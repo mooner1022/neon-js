@@ -113,7 +113,12 @@ explicitly; without either, scripts can observe the host's time zone and locale.
 `SyntaxError`/`RangeError`s or termination, never in a crashed host thread. A mutation fuzzer over the Test262 corpus
 (`dev.mooner.neonjs.test262.FuzzKt`) checks for engine-internal exceptions, runs that escape the time limit, and
 differences between the interpreter and compiled code. Classes used on error paths are initialized eagerly so that a
-`StackOverflowError` cannot poison class initialization for the whole JVM.
+`StackOverflowError` cannot poison class initialization for the whole JVM. On ART, which (unlike HotSpot) does not
+check for stack room at a method's entry, every class of the engine with a static initializer is (the build lists
+them; `-Dneonjs.preinit=all|errors` chooses): a script recursing to the end of a thread's stack through a native
+callback could otherwise make a class's first use fail there, and with it every context of the process. Classes of
+the platform and of other libraries are not covered: give threads running untrusted scripts a stack larger than the
+call depth needs (see below).
 
 ## Host responsibilities
 

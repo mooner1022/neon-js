@@ -33,6 +33,32 @@ subprojects {
         options.release.set(21)
     }
 
+    // The engine's classes that have a static initializer, listed for Agent to initialize before any script runs on
+    // ART (dev/mooner/neonjs/preinit/<module>.list): there a StackOverflowError inside one leaves the class unusable
+    // for the process (docs/SECURITY.md, "Class initialization")
+    if (name == "neon-vm" || name == "neonjs-core") {
+        val moduleName = name
+        val listRoot = layout.buildDirectory.dir("generated/preinit")
+        val compiled = tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin").flatMap { it.destinationDirectory }
+        val preinitList = tasks.register("preinitList") {
+            inputs.files(compiled)
+            outputs.dir(listRoot)
+            doLast {
+                val root = compiled.get().asFile
+                val names = root.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }
+                    .filter { f -> f.readBytes().let { b -> String(b, Charsets.ISO_8859_1).contains("<clinit>") } }
+                    .map { it.relativeTo(root).invariantSeparatorsPath.removeSuffix(".class").replace('/', '.') }
+                    .sorted().toList()
+                val out = listRoot.get().file("dev/mooner/neonjs/preinit/$moduleName.list").asFile
+                out.parentFile.mkdirs()
+                out.writeText(names.joinToString("\n", postfix = "\n"))
+            }
+        }
+        extensions.configure<SourceSetContainer> {
+            named("main") { resources.srcDir(preinitList.map { listRoot }) }
+        }
+    }
+
     if (name in publishedModules) {
         apply(plugin = "org.jetbrains.dokka")
         apply(plugin = "com.vanniktech.maven.publish")

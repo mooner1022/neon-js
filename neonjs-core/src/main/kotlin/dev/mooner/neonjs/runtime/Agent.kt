@@ -546,6 +546,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
          */
         init {
             val loader = Agent::class.java.classLoader
+            if (preinitsAll()) preinitAll(loader)
             for (name in listOf(
                 "dev.mooner.neonjs.runtime.JSException", "dev.mooner.neonjs.runtime.JSErrorObject", "dev.mooner.neonjs.runtime.ErrorKind",
                 "dev.mooner.neonjs.runtime.TerminationException", "dev.mooner.neonjs.runtime.ExecutionTimeoutException",
@@ -560,6 +561,38 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
                     Class.forName(name, true, loader)
                 } catch (_: ClassNotFoundException) {
                     // optional / renamed class
+                }
+            }
+        }
+
+        /**
+         * Whether every class of the engine with a static initializer is initialized up front, not only those of the
+         * error paths: on ART by default (`-Dneonjs.preinit=all|errors`). HotSpot checks for a few dozen KB of stack
+         * at each method's entry, so a static initializer that starts also finishes; ART does not, and a script
+         * recursing to the end of a 1 MB thread stack through a native callback (forEach, sort, a reviver) made the
+         * first use of `runtime.Null` fail there, and every context of the process after it.
+         */
+        private fun preinitsAll(): Boolean = when (System.getProperty("neonjs.preinit")) {
+            "all" -> true
+            "errors" -> false
+            else -> System.getProperty("java.vm.name")?.let { it.contains("Dalvik") || it.contains("ART") } == true
+        }
+
+        /** Initializes the classes the build listed (dev/mooner/neonjs/preinit/<module>.list). */
+        private fun preinitAll(loader: ClassLoader?) {
+            for (module in listOf("neon-vm", "neonjs-core")) {
+                val names = try {
+                    Agent::class.java.getResourceAsStream("/dev/mooner/neonjs/preinit/$module.list")?.use { it.reader().readLines() }
+                } catch (_: java.io.IOException) {
+                    null
+                } ?: continue
+                for (name in names) {
+                    if (name.isEmpty()) continue
+                    try {
+                        Class.forName(name, true, loader)
+                    } catch (_: Throwable) {
+                        // a class of another platform (its dependencies missing): never used here
+                    }
                 }
             }
         }
