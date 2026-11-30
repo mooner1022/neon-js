@@ -334,6 +334,9 @@ object WebGlobals {
 
     private const val B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
+    /** The value of each ASCII character in [B64], -1 for none (a search of [B64] per character was most of atob's time). */
+    private val B64_VALUE = ByteArray(128) { -1 }.also { t -> for ((i, c) in B64.withIndex()) t[c.code] = i.toByte() }
+
     private fun installBase64(realm: Realm) {
         WebInterface.globalOperation(realm, "btoa", 1) { f, _, a, _ ->
             Idl.required(a, 1, "btoa")
@@ -357,7 +360,12 @@ object WebGlobals {
     /** The forgiving-base64 decode of the Infra standard, to a binary string; null on failure. */
     internal fun forgivingBase64Decode(input: String): String? {
         val sb = StringBuilder(input.length)
-        for (c in input) if (c != ' ' && c != '\t' && c != '\n' && c != '\u000C' && c != '\r') sb.append(c)
+        // (a long string is decoded within the limits, checked every 64K characters)
+        val agent = if (input.length > 1 shl 16) dev.mooner.neonjs.runtime.Agent.current.get() else null
+        for ((k, c) in input.withIndex()) {
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\u000C' && c != '\r') sb.append(c)
+            if (k and 0xFFFF == 0xFFFF) agent?.checkInterrupt()
+        }
         var len = sb.length
         if (len % 4 == 0) {
             if (len > 0 && sb[len - 1] == '=') len--
@@ -368,8 +376,10 @@ object WebGlobals {
         var buffer = 0
         var bits = 0
         for (i in 0 until len) {
-            val v = B64.indexOf(sb[i])
+            val c = sb[i]
+            val v = if (c.code < 128) B64_VALUE[c.code].toInt() else -1
             if (v < 0) return null
+            if (i and 0xFFFF == 0xFFFF) agent?.checkInterrupt()
             buffer = (buffer shl 6) or v
             bits += 6
             if (bits >= 8) {

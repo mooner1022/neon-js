@@ -68,6 +68,7 @@ internal object Uint8ArrayCodec {
             for (i in o.byteOffset until o.byteOffset + len) {
                 val b = data[i].toInt() and 0xFF
                 sb.append(HEX[b ushr 4]).append(HEX[b and 15])
+                if (i and 0xFFFFF == 0xFFFFF) f.realm.agent.checkInterrupt()
             }
             sb.toString()
         }
@@ -133,10 +134,13 @@ internal object Uint8ArrayCodec {
         val sb = StringBuilder((len + 2) / 3 * 4)
         var i = off
         val end = off + len
+        val agent = if (len > 1 shl 20) Agent.current.get() else null
+        var steps = 0
         while (end - i >= 3) {
             val n = ((data[i].toInt() and 0xFF) shl 16) or ((data[i + 1].toInt() and 0xFF) shl 8) or (data[i + 2].toInt() and 0xFF)
             sb.append(alphabet[n ushr 18]).append(alphabet[(n ushr 12) and 63]).append(alphabet[(n ushr 6) and 63]).append(alphabet[n and 63])
             i += 3
+            if (++steps and 0x3FFFF == 0) agent?.checkInterrupt()
         }
         when (end - i) {
             1 -> {

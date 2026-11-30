@@ -769,14 +769,14 @@ internal object TypedArrayBuiltins {
             // (the copies below, made at once: charged before)
             Agent.current.get()?.reserveAllocation(len.toLong() * 32)
             // no user code can run: sort the raw numeric values directly
+            val agent = Agent.current.get()
             if (ta.type.isBigInt) {
-                val b = Array(len) { ta.getIndex(it) as BigInteger }
-                b.sort()
-                return arrayOf(*b)
+                val b = Array<Any?>(len) { ta.getIndex(it) }
+                return sortInRuns(b, agent) { x, y -> (x as BigInteger).compareTo(y as BigInteger) }
             }
             val d = DoubleArray(len) { ta.getIndex(it) as Double }
-            java.util.Arrays.sort(d) // total order: -0 < +0, NaN last
-            return Array(len) { d[it] }
+            val sorted = sortInRuns(d, agent)
+            return Array(len) { sorted[it] }
         }
         val items = Array<Any?>(len) { ta.getIndex(it) }
         val fn = cmp as JSObject
@@ -784,6 +784,91 @@ internal object TypedArrayBuiltins {
             val v = Ops.toNumber(fn.call(Undefined, arrayOf(x, y)))
             if (v < 0) -1 else if (v > 0) 1 else 0
         }
+    }
+
+    /** Elements [sortInRuns] sorts at once, between two checks of the limits. */
+    private const val SORT_RUN = 1 shl 18
+
+    /**
+     * [items] sorted by [cmp], a consistent order of values no code of the script runs in: runs of [SORT_RUN] sorted
+     * by Arrays.sort, then merged, the limits checked after each run and each [SORT_RUN] elements merged. Arrays.sort
+     * of a whole array ran past them (30 million elements: 1.5 s).
+     */
+    private fun sortInRuns(items: Array<Any?>, agent: Agent?, cmp: Comparator<Any?>): Array<Any?> {
+        val n = items.size
+        var lo = 0
+        while (lo < n) {
+            val hi = minOf(lo + SORT_RUN, n)
+            java.util.Arrays.sort(items, lo, hi, cmp)
+            agent?.checkInterrupt()
+            lo = hi
+        }
+        if (n <= SORT_RUN) return items
+        var src = items
+        var dst = arrayOfNulls<Any?>(n)
+        var width = SORT_RUN
+        var merged = 0
+        while (width < n) {
+            var start = 0
+            while (start < n) {
+                val mid = minOf(start + width, n)
+                val end = minOf(start + 2 * width, n)
+                var a = start
+                var b = mid
+                for (k in start until end) {
+                    dst[k] = if (a < mid && (b >= end || cmp.compare(src[a], src[b]) <= 0)) src[a++] else src[b++]
+                    if (++merged == SORT_RUN) {
+                        merged = 0
+                        agent?.checkInterrupt()
+                    }
+                }
+                start = end
+            }
+            val t = src
+            src = dst
+            dst = t
+            width *= 2
+        }
+        return src
+    }
+
+    /** [sortInRuns] of doubles, in their total order (-0 < +0, NaN last, as Arrays.sort's), unboxed. */
+    private fun sortInRuns(items: DoubleArray, agent: Agent?): DoubleArray {
+        val n = items.size
+        var lo = 0
+        while (lo < n) {
+            val hi = minOf(lo + SORT_RUN, n)
+            java.util.Arrays.sort(items, lo, hi)
+            agent?.checkInterrupt()
+            lo = hi
+        }
+        if (n <= SORT_RUN) return items
+        var src = items
+        var dst = DoubleArray(n)
+        var width = SORT_RUN
+        var merged = 0
+        while (width < n) {
+            var start = 0
+            while (start < n) {
+                val mid = minOf(start + width, n)
+                val end = minOf(start + 2 * width, n)
+                var a = start
+                var b = mid
+                for (k in start until end) {
+                    dst[k] = if (a < mid && (b >= end || java.lang.Double.compare(src[a], src[b]) <= 0)) src[a++] else src[b++]
+                    if (++merged == SORT_RUN) {
+                        merged = 0
+                        agent?.checkInterrupt()
+                    }
+                }
+                start = end
+            }
+            val t = src
+            src = dst
+            dst = t
+            width *= 2
+        }
+        return src
     }
 
     /** Stable bottom-up merge sort tolerant of inconsistent comparators. */

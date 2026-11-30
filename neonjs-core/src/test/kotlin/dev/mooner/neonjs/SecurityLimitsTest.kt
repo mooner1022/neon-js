@@ -227,4 +227,23 @@ class SecurityLimitsTest {
             assertEquals(0, c.eval(made.replace("MAKE", "setTimeout(() => {}, 1e9)")).asInt())
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun longLinearBuiltInsCheckTheLimitsAsTheyGo() {
+        for (code in listOf(
+            "new Float64Array(2e7).sort()",
+            "new BigInt64Array(1e7).sort()",
+            "new Uint8Array(1e8).toHex()",
+            "new Uint8Array(1e8).toBase64()",
+        )) assertEndsWithin(2000, code)
+        assertEndsWithin(3000, "atob('QUFB'.repeat(5e7))", web = true)
+        ctx(timeLimit(30_000)).use { c ->
+            assertEquals("-1,-0,0,2,3,Infinity,NaN -1,2,3", c.eval("""let t = new Float64Array([3, NaN, -0, 0, -1, Infinity, 2]).sort();
+                [...t].map(x => Object.is(x, -0) ? '-0' : x).join() + ' ' + new BigInt64Array([3n, -1n, 2n]).sort().join()""").asString())
+            // sorted in runs, then merged
+            assertEquals(true, c.eval("""let a = new Float64Array(1e6); for (let i = 0; i < a.length; i++) a[i] = (i * 7919) % 1000003 - 500000;
+                a[5] = NaN; a[7] = -0; a.sort(); let ok = Number.isNaN(a[a.length - 1]); for (let i = 1; i < a.length - 1; i++) if (a[i - 1] > a[i]) ok = false; ok""").asBoolean())
+        }
+    }
 }
