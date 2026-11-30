@@ -106,6 +106,10 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
                 if (radix != 0) {
                     val digits = s.substring(2)
                     if (digits.any { Character.digit(it, radix) < 0 || it.code > 127 }) return NaN
+                    // (more digits than this is beyond the 10^400 checkRange makes Infinity: BigInteger's parse is
+                    // quadratic)
+                    val significant = digits.length - digits.indexOfFirst { it != '0' }.let { if (it < 0) digits.length else it }
+                    if (significant * (31 - Integer.numberOfLeadingZeros(radix)) > 1400) return PosInf
                     return checkRange(BigDecimal(BigInteger(digits, radix)), false)
                 }
             }
@@ -118,6 +122,7 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
             val body = s.substring(i)
             if (body == "Infinity") return if (negative) NegInf else PosInf
             if (!isDecimalLiteral(body)) return NaN
+            if (body.length > LONG_LITERAL) return checkRange(folded(body, negative), negative)
             val bd = try {
                 BigDecimal(body)
             } catch (_: RuntimeException) {
@@ -129,6 +134,56 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
                 return if (body.contains("e-") || body.contains("E-")) (if (negative) NegZero else of(BigDecimal.ZERO)) else if (negative) NegInf else PosInf
             }
             return checkRange(if (negative) bd.negate() else bd, negative)
+        }
+
+        /** Literals longer than this are folded ([folded]) rather than given whole to BigDecimal, whose parse is quadratic. */
+        private const val LONG_LITERAL = 1000
+
+        /**
+         * Significant digits kept of a long literal. A formatted number shows at most the digits from 10^400 (beyond, it
+         * is Infinity) down to 10^-100 (maximumFractionDigits): with one more digit standing for all those dropped
+         * (1 if any of them is not 0), every rounding comes out as with all of them.
+         */
+        private const val KEPT_DIGITS = 520
+
+        /**
+         * The value of valid StrUnsignedDecimalLiteral [body], negated if [negative], with its significant digits after
+         * the [KEPT_DIGITS]th folded into one: linear in the literal, where BigDecimal(String) took minutes for 5M digits.
+         */
+        private fun folded(body: String, negative: Boolean): BigDecimal {
+            val e = body.indexOfFirst { it == 'e' || it == 'E' }
+            val mantissa = if (e < 0) body else body.substring(0, e)
+            var exp = 0L
+            if (e >= 0) {
+                var k = e + 1
+                val neg = body[k] == '-'
+                if (body[k] == '+' || body[k] == '-') k++
+                while (k < body.length) {
+                    exp = minOf(exp * 10 + (body[k] - '0'), 1_000_000_000L)
+                    k++
+                }
+                if (neg) exp = -exp
+            }
+            val dot = mantissa.indexOf('.').let { if (it < 0) mantissa.length else it }
+            val digits = StringBuilder(KEPT_DIGITS + 1)
+            var lead = -1L // the decimal exponent of the first significant digit
+            var sticky = false
+            for (k in mantissa.indices) {
+                val c = mantissa[k]
+                if (c == '.') continue
+                if (lead < 0 && digits.isEmpty()) {
+                    if (c == '0') continue
+                    lead = (if (k < dot) dot - k - 1 else dot - k).toLong() + exp
+                }
+                if (digits.length < KEPT_DIGITS) digits.append(c) else if (c != '0') sticky = true
+            }
+            if (digits.isEmpty()) return BigDecimal.ZERO
+            // out of range either way (checkRange)
+            if (lead > 500) return BigDecimal.ONE.scaleByPowerOfTen(500).let { if (negative) it.negate() else it }
+            if (lead < -500) return BigDecimal.ZERO
+            if (sticky) digits.append('1')
+            val v = BigDecimal(BigInteger(digits.toString()), (digits.length - 1 - lead).toInt())
+            return if (negative) v.negate() else v
         }
 
         /** StrUnsignedDecimalLiteral (digits with optional '.' and exponent; no separators). */

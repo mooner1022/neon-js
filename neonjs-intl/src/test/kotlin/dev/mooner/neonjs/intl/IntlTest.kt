@@ -33,6 +33,29 @@ class IntlTest {
     private fun eval(code: String, policy: SandboxPolicy? = null): String =
         (if (policy == null) ctx() else ctx(policy)).use { it.eval(code).asString() }
 
+    /** Strings were exact decimals made by BigDecimal(String), quadratic: five million digits took minutes. */
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun longNumericStringsFormatInLinearTime() {
+        val policy = SandboxPolicy.builder().defaultLocale("en-US").timeZone("UTC").maxExecutionTime(5000).build()
+        for (code in listOf(
+            "new Intl.NumberFormat('en').format('1' + '0'.repeat(5e6))",
+            "new Intl.NumberFormat('en', { maximumFractionDigits: 100 }).format('0.' + '1'.repeat(5e6)).length",
+            "new Intl.NumberFormat('en').format('0x' + 'f'.repeat(1e6))",
+        )) {
+            val start = System.nanoTime()
+            eval("String($code)", policy)
+            assertTrue(System.nanoTime() - start < 5_000_000_000L, code)
+        }
+        // what is dropped still rounds as it did
+        assertEquals("1 | 1.001 | 1.002 | -0.25 | 0 | 100 | 12,345,678,901,234,567,890,100,000 | ∞", eval("""
+            let f = new Intl.NumberFormat('en', { maximumFractionDigits: 3, roundingMode: 'halfEven' });
+            let g = new Intl.NumberFormat('en', { maximumSignificantDigits: 21 });
+            [f.format('1.0005' + '0'.repeat(2000)), f.format('1.0005' + '0'.repeat(2000) + '1'), f.format('1.0015' + '0'.repeat(2000)),
+             f.format('-' + '0'.repeat(3000) + '2.5e-1'), f.format('0.' + '0'.repeat(1500) + '1'), f.format('1' + '0'.repeat(1000) + 'e-998'),
+             g.format('12345678901234567890123456' + '.0'.padEnd(2000, '0')), g.format('9'.repeat(1200))].join(' | ')"""))
+    }
+
     @Test
     fun intlIsInstalled() {
         assertEquals("1,234.5", eval("new Intl.NumberFormat('en-US').format(1234.5)"))
