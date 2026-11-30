@@ -112,8 +112,8 @@ class AddressRange private constructor(private val base: ByteArray, private val 
 
 /**
  * The rule against non-public addresses: loopback, private (RFC 1918, unique local), carrier-grade NAT, link-local,
- * multicast, unspecified, documentation, benchmarking and reserved ranges, and the IPv4 addresses inside IPv6 ones
- * (mapped, NAT64, 6to4) by the IPv4 rule.
+ * multicast, unspecified, documentation, benchmarking and reserved ranges, local-use NAT64, and the IPv4 addresses
+ * inside IPv6 ones (mapped, translated, NAT64, 6to4) by the IPv4 rule.
  */
 object AddressRules {
     private val V4_BLOCKED = listOf(
@@ -123,6 +123,8 @@ object AddressRules {
     ).map { AddressRange.parse(it) }
     private val V6_BLOCKED = listOf(
         "::/128", "::1/128", "100::/64", "2001::/23", "2001:db8::/32", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
+        // local-use NAT64 (RFC 8215): translated by the network's own gateway, to whatever it routes to
+        "64:ff9b:1::/48",
     ).map { AddressRange.parse(it) }
     private val NAT64 = AddressRange.parse("64:ff9b::/96")
     private val SIX_TO_FOUR = AddressRange.parse("2002::/16")
@@ -136,6 +138,10 @@ object AddressRules {
         // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d) addresses
         if (b.copyOfRange(0, 10).all { it == 0.toByte() } && (b[10] == 0xFF.toByte() && b[11] == 0xFF.toByte() || b[10] == 0.toByte() && b[11] == 0.toByte())) {
             if (b[10] == 0.toByte() && b.copyOfRange(12, 16).all { it == 0.toByte() }) return false
+            return isPublic(InetAddress.getByAddress(b.copyOfRange(12, 16)))
+        }
+        // IPv4-translated (::ffff:0:a.b.c.d, RFC 2765)
+        if (b.copyOfRange(0, 8).all { it == 0.toByte() } && b[8] == 0xFF.toByte() && b[9] == 0xFF.toByte() && b[10] == 0.toByte() && b[11] == 0.toByte()) {
             return isPublic(InetAddress.getByAddress(b.copyOfRange(12, 16)))
         }
         if (NAT64.contains(a)) return isPublic(InetAddress.getByAddress(b.copyOfRange(12, 16)))

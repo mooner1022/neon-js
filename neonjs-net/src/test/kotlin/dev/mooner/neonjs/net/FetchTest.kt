@@ -143,11 +143,11 @@ class FetchTest {
     @Test
     fun addressRules() {
         fun public(a: String) = AddressRules.isPublic(java.net.InetAddress.getByName(a))
-        for (a in listOf("8.8.8.8", "1.1.1.1", "2606:4700::1111", "64:ff9b::808:808", "2002:808:808::1")) assertTrue(public(a), a)
+        for (a in listOf("8.8.8.8", "1.1.1.1", "2606:4700::1111", "64:ff9b::808:808", "2002:808:808::1", "::ffff:0:808:808")) assertTrue(public(a), a)
         for (a in listOf(
             "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1",
             "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fd12::1", "ff02::1", "::ffff:10.0.0.1", "64:ff9b::a00:1",
-            "2002:a00:1::1", "2001:db8::1",
+            "2002:a00:1::1", "2001:db8::1", "64:ff9b:1::a00:1", "64:ff9b:1:808:8:800::", "::ffff:0:a00:1", "::ffff:0:7f00:1",
         )) assertFalse(public(a), a)
         val o = NetOptions.builder().allowAddresses("10.0.0.0/8").build()
         assertTrue(AddressRules.allows(o, java.net.InetAddress.getByName("10.9.9.9")))
