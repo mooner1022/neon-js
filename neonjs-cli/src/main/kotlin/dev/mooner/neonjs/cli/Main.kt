@@ -150,8 +150,9 @@ private fun cliMain(args: Array<String>): Int {
     }
     if (!node && envGiven) usageError("--env and --env-file need --node")
     if (!node && scriptArgs.isNotEmpty()) usageError("the arguments after -- are the script's process.argv: they need --node")
-    System.setOut(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Terminal.charset("stdout.encoding")))
-    System.setErr(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, Terminal.charset("stderr.encoding")))
+    // (the constructor taking a charset's name: the one taking a Charset is Android's only from API 33)
+    System.setOut(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true, Terminal.charset("stdout.encoding").name()))
+    System.setErr(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, Terminal.charset("stderr.encoding").name()))
     // as Node: a later file's variables replace an earlier one's, and the environment given otherwise (--env) wins
     if (envFiles.isNotEmpty()) {
         val fromFiles = LinkedHashMap<String, String>()
@@ -365,7 +366,9 @@ private object Terminal {
     /** The charset of the stream whose encoding the system property [property] names (the console's when unset). */
     fun charset(property: String): java.nio.charset.Charset {
         if (!isTerminal) return Charsets.UTF_8
-        return System.getProperty(property)?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() } ?: console!!.charset()
+        // (Console.charset is Java 17's, Android's from API 33)
+        return System.getProperty(property)?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
+            ?: runCatching { console!!.charset() }.getOrNull() ?: Charsets.UTF_8
     }
 }
 
