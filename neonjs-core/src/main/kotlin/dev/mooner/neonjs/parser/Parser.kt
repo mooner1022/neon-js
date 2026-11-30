@@ -370,22 +370,12 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
             val lp = lex.start
             label = parseLabelIdent()
             semicolon()
-            var found = false
-            for (i in labels.indices.reversed()) {
-                val l = labels[i]
-                if (l.name == label) {
-                    if (!isBreak && l.kind != 1) raise(lp, "Illegal continue statement: '$label' does not denote an iteration statement")
-                    found = true
-                    break
-                }
-            }
-            if (!found) raise(lp, "Undefined label '$label'")
+            val l = labels.named(label)
+            if (l == null) raise(lp, "Undefined label '$label'")
+            else if (!isBreak && l.kind != 1) raise(lp, "Illegal continue statement: '$label' does not denote an iteration statement")
         } else {
-            var found = false
-            for (i in labels.indices.reversed()) {
-                val l = labels[i]
-                if (l.name == null && (l.kind == 1 || (isBreak && l.kind == 2))) { found = true; break }
-            }
+            val top = labels.top()
+            val found = top != null && (if (isBreak) top.breakableBelow else top.loopBelow)
             if (!found) raise(p.start, if (isBreak) "Illegal break statement" else "Illegal continue statement: no surrounding iteration statement")
         }
         return fin(if (isBreak) BreakStatement(label) else ContinueStatement(label), p)
@@ -401,14 +391,14 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
     }
 
     private fun pushLoopLabel() {
-        labels.add(Label(null, 1, lex.start))
+        labels.push(null, Label.Target(1, lex.start))
     }
 
     private fun parseDoWhile(p: SP): Node {
         next()
         pushLoopLabel()
         val body = parseStatement("do")
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         expectKw("while")
         val test = parseParenExpression()
         eat(T.SEMI)
@@ -420,7 +410,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         val test = parseParenExpression()
         pushLoopLabel()
         val body = parseStatement("while")
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         return fin(WhileStatement(test, body), p)
     }
 
@@ -473,7 +463,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         val disc = parseParenExpression()
         val cases = ArrayList<SwitchCase>()
         expect(T.LBRACE)
-        labels.add(Label(null, 2, lex.start))
+        labels.push(null, Label.Target(2, lex.start))
         enterScope(0)
         val oldSwitchDepth = switchCaseDepth
         switchCaseDepth = scopeStack.size
@@ -512,7 +502,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         next()
         switchCaseDepth = oldSwitchDepth
         exitScope()
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         return fin(SwitchStatement(disc, cases), p)
     }
 
@@ -544,19 +534,17 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         val name = label.name
         if (name == "await" && (inAsync || inModule)) raise(label.start, "Cannot use 'await' as a label")
         if (name == "yield" && (inGenerator || strict)) raise(label.start, "Cannot use 'yield' as a label")
-        for (l in labels) if (l.name == name) raise(label.start, "Label '$name' has already been declared")
+        if (labels.named(name) != null) raise(label.start, "Label '$name' has already been declared")
         val kind = if (isKw("for") || isKw("while") || isKw("do")) 1 else if (isKw("switch")) 2 else 0
-        for (i in labels.indices.reversed()) {
-            val l = labels[i]
-            if (l.statementStart == p.start) {
-                l.statementStart = lex.start
-                l.kind = kind
-            } else break
-        }
-        labels.add(Label(name, kind, lex.start))
+        // The labels before this one label the same statement: they share a target, updated once.
+        val top = labels.top()
+        val target = if (top != null && top.name != null && top.target.statementStart == p.start) {
+            top.target.also { it.statementStart = lex.start; it.kind = kind }
+        } else Label.Target(kind, lex.start)
+        labels.push(name, target)
         val newContext = if (context == null) "label" else if (!context.contains("label")) context + "label" else context
         val body = parseStatement(newContext)
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         return fin(LabeledStatement(name, body), p)
     }
 
@@ -665,7 +653,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         expect(T.RPAREN)
         val body = parseStatement("for")
         exitScope()
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         return fin(ForStatement(init, test, update, body), p)
     }
 
@@ -683,7 +671,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         expect(T.RPAREN)
         val body = parseStatement("for")
         exitScope()
-        labels.removeAt(labels.size - 1)
+        labels.pop()
         return if (isIn) fin(ForInStatement(left, right, body), p) else fin(ForOfStatement(left, right, body, isAwait), p)
     }
 

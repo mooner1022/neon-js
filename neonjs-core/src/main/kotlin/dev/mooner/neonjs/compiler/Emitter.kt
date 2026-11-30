@@ -460,11 +460,13 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
 
     // ================================================================== statements
 
-    private var pendingLabels: List<String> = emptyList()
+    /** The labels of the statement being compiled (a list that grew by copying made nested labels quadratic). */
+    private val pendingLabels = ArrayList<String>()
 
-    private fun takeLabels(): List<String> {
-        val l = pendingLabels
-        pendingLabels = emptyList()
+    private fun takeLabels(): Set<String> {
+        if (pendingLabels.isEmpty()) return emptySet()
+        val l = HashSet(pendingLabels)
+        pendingLabels.clear()
         return l
     }
 
@@ -556,15 +558,15 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
             is BreakStatement -> emitJumpTo(findBreakTarget(n.label), false)
             is ContinueStatement -> emitJumpTo(findContinueTarget(n.label), true)
             is LabeledStatement -> {
-                pendingLabels = pendingLabels + n.label
+                pendingLabels.add(n.label)
                 val body = n.body
                 if (body is FunctionDeclaration) {
-                    pendingLabels = emptyList()
+                    pendingLabels.clear()
                     stmt(body)
                     return
                 }
                 stmt(body)
-                pendingLabels = emptyList()
+                pendingLabels.clear()
             }
             is WhileStatement -> whileStmt(n)
             is DoWhileStatement -> doWhile(n)
@@ -884,7 +886,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         if (fs != null) exitScope(fs)
     }
 
-    private fun forLoopRest(n: ForStatement, fs: Scope?, labels: List<String>) {
+    private fun forLoopRest(n: ForStatement, fs: Scope?, labels: Set<String>) {
         val perIter = fs != null && fs.perIteration && fs.needsEnv
         if (perIter) emit(Op.COPY_SCOPE)
         val top = newLabel()

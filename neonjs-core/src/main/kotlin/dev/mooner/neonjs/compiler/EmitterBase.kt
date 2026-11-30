@@ -15,8 +15,8 @@ class Label {
 /** Control-flow context used to compile break / continue / return. */
 internal abstract class Ctl(val parent: Ctl?)
 
-internal class LoopCtl(parent: Ctl?, val labels: List<String>, val breakLabel: Label, val continueLabel: Label?, val isSwitch: Boolean) : Ctl(parent)
-internal class LabelCtl(parent: Ctl?, val labels: List<String>, val breakLabel: Label) : Ctl(parent)
+internal class LoopCtl(parent: Ctl?, val labels: Set<String>, val breakLabel: Label, val continueLabel: Label?, val isSwitch: Boolean) : Ctl(parent)
+internal class LabelCtl(parent: Ctl?, val labels: Set<String>, val breakLabel: Label) : Ctl(parent)
 internal class ScopeCtl(parent: Ctl?, val scope: Scope) : Ctl(parent)
 internal class IterCtl(parent: Ctl?, val iterReg: Int, val isAsync: Boolean) : Ctl(parent)
 internal class FinallyCtl(parent: Ctl?, val kindReg: Int, val valueReg: Int, val entry: Label) : Ctl(parent) {

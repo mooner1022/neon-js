@@ -407,7 +407,7 @@ internal class RecoveringParser(
         fun restore() {
             while (scopeStack.size > depth) scopeStack.removeAt(scopeStack.size - 1)
             labels = labelList
-            while (labels.size > labelCount) labels.removeAt(labels.size - 1)
+            while (labels.size > labelCount) labels.pop()
             privateNames = names
             strict = wasStrict
             yieldPos = y; awaitPos = a; awaitIdentPos = ai
@@ -673,8 +673,7 @@ internal class RecoveringParser(
             val d = declared[i]
             when (d.kind) {
                 D_LEXICAL -> {
-                    val at = d.scope.lexical.lastIndexOf(d.name)
-                    if (at >= 0) d.scope.lexical.removeAt(at)
+                    d.scope.lexical.removeOne(d.name)
                 }
                 D_FUNCTION -> d.scope.functions.remove(d.name)
                 else -> d.scope.vars.remove(d.name)

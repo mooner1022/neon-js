@@ -17,14 +17,68 @@ internal const val SCOPE_VAR = SCOPE_TOP or SCOPE_FUNCTION or SCOPE_CLASS_STATIC
 
 internal class PScope(val flags: Int) {
     val vars = HashSet<String>()
-    val lexical = ArrayList<String>()
+    /** Names declared lexically, as counts: the recovery mode undoes one declaration at a time (a name may be declared twice there). */
+    val lexical = NameCounts()
     val functions = HashSet<String>()
     /** First name declared via simple catch param (for Annex B var redeclaration). */
     var catchParam: String? = null
     var inClassFieldInit = false
 }
 
-internal class Label(val name: String?, var kind: Int /* 0 = other, 1 = loop, 2 = switch */, var statementStart: Int)
+/** A multiset of names, with constant-time lookups (a list's made a scope of n declarations quadratic to parse). */
+internal class NameCounts {
+    private val counts = HashMap<String, Int>()
+
+    fun contains(name: String) = counts.containsKey(name)
+
+    fun add(name: String) {
+        counts.merge(name, 1, Int::plus)
+    }
+
+    /** Removes one declaration of [name]. */
+    fun removeOne(name: String) {
+        val n = counts[name] ?: return
+        if (n == 1) counts.remove(name) else counts[name] = n - 1
+    }
+}
+
+/**
+ * The labels around a statement. Consecutive labels of one statement (`a: b: for …`) share their [Target], which the
+ * next label of the chain updates once. [loopBelow] and [breakableBelow] say whether an unlabelled loop (or switch) is
+ * here or below, so that an unlabelled break or continue looks only at the top.
+ */
+internal class Label(val name: String?, val target: Target, val loopBelow: Boolean, val breakableBelow: Boolean) {
+    class Target(var kind: Int /* 0 = other, 1 = loop, 2 = switch */, var statementStart: Int)
+
+    val kind get() = target.kind
+}
+
+/** The label stack of a function body, with its named labels in a map (a scan of the stack made nested labels quadratic). */
+internal class LabelStack {
+    private val list = ArrayList<Label>()
+    private val named = HashMap<String, Label>()
+
+    val size get() = list.size
+
+    fun top(): Label? = list.lastOrNull()
+
+    fun named(name: String): Label? = named[name]
+
+    fun push(name: String?, target: Label.Target) {
+        val top = list.lastOrNull()
+        val unlabelled = name == null
+        val loop = (top?.loopBelow ?: false) || (unlabelled && target.kind == 1)
+        val breakable = (top?.breakableBelow ?: false) || (unlabelled && (target.kind == 1 || target.kind == 2))
+        val l = Label(name, target, loop, breakable)
+        list.add(l)
+        if (name != null) named[name] = l
+    }
+
+    fun pop() {
+        val l = list.removeAt(list.size - 1)
+        if (l.name != null) named.remove(l.name)
+    }
+}
 
 internal class PrivateNameScope(val parent: PrivateNameScope?) {
     /** name -> kind string: "field", "method", "get", "set", "accessor"; with static prefix "s" */
@@ -66,7 +120,7 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
     var strict = options.strict || options.isModule
 
     val scopeStack = ArrayList<PScope>()
-    var labels = ArrayList<Label>()
+    var labels = LabelStack()
     var privateNames: PrivateNameScope? = null
 
     /** Positions of yield/await expressions and 'await' identifiers (for arrow param validation). */
@@ -414,9 +468,9 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
 
     // ------------------------------------------------------------ labels
 
-    fun withFreshLabels(): ArrayList<Label> {
+    fun withFreshLabels(): LabelStack {
         val old = labels
-        labels = ArrayList()
+        labels = LabelStack()
         return old
     }
 
