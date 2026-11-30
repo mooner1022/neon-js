@@ -10,8 +10,22 @@ import java.util.TreeMap
  * program sees only what is preopened from it ([WasiConfig.Builder.preopen]), and nothing of the host's: a host
  * directory is copied in ([fromHost]), never opened.
  */
-class WasiFs(@JvmField val clock: WasiClock = WasiClock.SYSTEM) {
+class WasiFs @JvmOverloads constructor(
+    @JvmField val clock: WasiClock = WasiClock.SYSTEM,
+    /**
+     * Most bytes the files may hold together; a write past it fails with ENOSPC. A program could otherwise make the
+     * host allocate up to 2 GiB per file with a write of four bytes at an offset, and as many files as it liked.
+     */
+    @JvmField val maxBytes: Long = DEFAULT_MAX_BYTES,
+) {
     private var nextIno = 1L
+
+    /** What the files' arrays hold together (their capacity, what [maxBytes] limits). */
+    var usedBytes = 0L
+        private set
+
+    /** The agent of the program writing (WasiFunctions sets it): growth is charged to its allocation budget. */
+    internal var agent: dev.mooner.neonjs.runtime.VmAgent? = null
 
     /** One inode: its number, links and times (nanoseconds since the epoch). */
     sealed class Node(@JvmField val ino: Long, now: Long, @JvmField val fs: WasiFs) {
@@ -29,12 +43,35 @@ class WasiFs(@JvmField val clock: WasiClock = WasiClock.SYSTEM) {
         override val fileType get() = FileType.REGULAR_FILE
         override val size get() = length
 
-        /** Makes the file [n] bytes long: cut, or grown with zeros. */
+        /**
+         * Makes the file [n] bytes long: cut, or grown with zeros (ENOSPC past the file system's [maxBytes] or where
+         * the array cannot be allocated).
+         */
         fun resize(n: Long) {
             if (n > Int.MAX_VALUE - 8) fail(Errno.FBIG)
-            if (n > data.size) data = data.copyOf(maxOf(n.toInt(), minOf(data.size * 2L, Int.MAX_VALUE - 8L).toInt()))
+            if (n > data.size) {
+                val room = fs.maxBytes - fs.usedBytes + data.size
+                if (n > room) fail(Errno.NOSPC)
+                // doubled, as far as the room allows
+                val cap = maxOf(n, minOf(data.size * 2L, Int.MAX_VALUE - 8L, room))
+                fs.agent?.reserveAllocation(cap)
+                val grown = try {
+                    data.copyOf(cap.toInt())
+                } catch (_: OutOfMemoryError) {
+                    fail(Errno.NOSPC)
+                }
+                fs.usedBytes += cap - data.size
+                data = grown
+            }
             if (n < length) java.util.Arrays.fill(data, n.toInt(), length.toInt(), 0)
             length = n
+        }
+
+        /** The file is gone (no link left): its bytes no longer count. */
+        internal fun released() {
+            fs.usedBytes -= data.size
+            data = ByteArray(0)
+            length = 0
         }
     }
 
@@ -74,11 +111,15 @@ class WasiFs(@JvmField val clock: WasiClock = WasiClock.SYSTEM) {
         val f = newFile()
         f.data = content.copyOf()
         f.length = content.size.toLong()
+        usedBytes += content.size
         link(d, parts.last(), f)
         return f
     }
 
     companion object {
+        /** [maxBytes] by default: 256 MiB. */
+        const val DEFAULT_MAX_BYTES = 256L shl 20
+
         /** A file system holding a copy of the host directory [dir] (files, directories and symbolic links). */
         @JvmStatic
         fun fromHost(dir: Path, clock: WasiClock = WasiClock.SYSTEM): WasiFs {
@@ -98,6 +139,7 @@ class WasiFs(@JvmField val clock: WasiClock = WasiClock.SYSTEM) {
                     else -> newFile().also {
                         it.data = Files.readAllBytes(p)
                         it.length = it.data.size.toLong()
+                        usedBytes += it.data.size
                     }
                 }
                 link(to, name, n)

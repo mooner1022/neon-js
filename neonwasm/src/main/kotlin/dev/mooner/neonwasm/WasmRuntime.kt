@@ -9,13 +9,21 @@ import java.nio.ByteOrder
  * A linear memory (§4.2.8): a byte array of whole pages. A JVM array holds at most 2 GiB, so a memory grows to
  * [MAX_PAGES] (32,767 pages) here, not wasm32's 65,536: past that `memory.grow` gives -1, as wasm allows.
  */
-class WasmMemory(type: MemType) {
+class WasmMemory @JvmOverloads constructor(type: MemType, agent: VmAgent? = null) {
     @JvmField val max: Long = type.limits.max
     @JvmField var bytes: ByteArray
 
     init {
+        // charged before it is made, as memory.grow is: a 15-byte module asked for 2 GiB uncharged, and a failure was
+        // the host's OutOfMemoryError
         if (type.limits.min > MAX_PAGES) throw WasmException("out of memory: ${type.limits.min} pages")
-        bytes = ByteArray((type.limits.min * PAGE).toInt())
+        val size = type.limits.min * PAGE
+        agent?.reserveAllocation(size)
+        bytes = try {
+            ByteArray(size.toInt())
+        } catch (_: OutOfMemoryError) {
+            throw WasmException("out of memory: ${type.limits.min} pages")
+        }
     }
 
     val pages: Int get() = bytes.size / PAGE
@@ -52,14 +60,30 @@ class WasmTable(@JvmField val elemType: Int, initial: Int, @JvmField val max: Lo
 
     constructor(type: TableType) : this(type.elemType, checkSize(type.limits.min), type.limits.max)
 
+    /** A module's table, charged to [agent] before it is made. */
+    internal constructor(type: TableType, agent: VmAgent?) : this(type.elemType, reserve(checkSize(type.limits.min), agent), type.limits.max)
+
     val size: Int get() = elems.size
 
-    /** table.grow: the old size, or -1 past the maximum or this runtime's limit. */
-    fun grow(delta: Long, init: Any?): Int {
+    /**
+     * table.grow: the old size, or -1 past the maximum, this runtime's limit or [agent]'s allocation budget (the
+     * new array charged before it is made, as memory.grow's are), or where it cannot be allocated.
+     */
+    @JvmOverloads
+    fun grow(delta: Long, init: Any?, agent: VmAgent? = null): Int {
         val old = elems.size
         val n = old + delta
         if (n > MAX_SIZE || max >= 0 && n > max) return -1
-        val a = elems.copyOf(n.toInt())
+        try {
+            agent?.reserveAllocation(n * REF_BYTES)
+        } catch (_: dev.mooner.neonjs.runtime.ResourceLimitException) {
+            return -1
+        }
+        val a = try {
+            elems.copyOf(n.toInt())
+        } catch (_: OutOfMemoryError) {
+            return -1
+        }
         java.util.Arrays.fill(a, old, n.toInt(), init)
         elems = a
         return old
@@ -69,9 +93,17 @@ class WasmTable(@JvmField val elemType: Int, initial: Int, @JvmField val max: Lo
         /** This runtime's limit on a table's elements. */
         const val MAX_SIZE = 10_000_000L
 
+        /** Bytes an element is charged (a reference). */
+        private const val REF_BYTES = 8L
+
         private fun checkSize(min: Long): Int {
             if (min > MAX_SIZE) throw WasmException("out of memory: a table of $min elements")
             return min.toInt()
+        }
+
+        private fun reserve(n: Int, agent: VmAgent?): Int {
+            agent?.reserveAllocation(n * REF_BYTES)
+            return n
         }
     }
 }

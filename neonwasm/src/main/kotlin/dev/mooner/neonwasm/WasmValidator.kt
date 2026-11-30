@@ -107,8 +107,11 @@ internal class WasmValidator(private val m: WasmModule) {
 private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>, private val index: Int, body: FuncBody) {
     private val type = m.funcType(index)
     private val r = WasmReader(m.bytes, body.codeStart, body.codeEnd)
-    private val localTypes = type.params + body.locals
-    private val nLocals = localTypes.size
+    private val body = body
+    private val nParams = type.params.size
+    private val nLocals = nParams + body.localCount
+
+    private fun localType(x: Int): Int = if (x < nParams) type.params[x] else body.localType(x - nParams)
     private val out = IntList(maxOf(16, (body.codeEnd - body.codeStart) * 2))
 
     // the operand stack's types
@@ -134,7 +137,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
         pushCtrl(BLOCK, EMPTY, type.results)
         while (csp > 0) instruction()
         if (!r.atEnd) malformed("section size mismatch")
-        val refLocals = BooleanArray(nLocals) { ValType.isRef(localTypes[it]) }
+        val refLocals = body.hasRefLocals || type.params.any { ValType.isRef(it) }
         return Code(type, out.toArray(), nLocals, refLocals, nLocals + maxVsp + 1, index)
     }
 
@@ -411,7 +414,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
             0x20, 0x21, 0x22 -> {
                 val x = r.u32()
                 if (x >= nLocals) invalid("unknown local $x")
-                val t = localTypes[x]
+                val t = localType(x)
                 when (op) {
                     0x20 -> push(t)
                     0x21 -> pop(t)

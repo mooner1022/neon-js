@@ -13,7 +13,8 @@ internal class WasiFiles(private val w: Wasi) {
 
     fun register(m: MutableMap<String, HostFunction>) {
         m["fd_close"] = wasiFunction("i") { a ->
-            if (w.fds.remove(a[0] as Int) == null) fail(Errno.BADF)
+            val f = w.fds.remove(a[0] as Int) ?: fail(Errno.BADF)
+            if (f is Fd.File) releaseIfGone(f.node)
             Errno.SUCCESS
         }
         m["fd_renumber"] = wasiFunction("ii") { a ->
@@ -22,8 +23,9 @@ internal class WasiFiles(private val w: Wasi) {
             val f = w.fd(from)
             w.fd(to)
             if (from != to) {
-                w.fds[to] = f
+                val replaced = w.fds.put(to, f)
                 w.fds.remove(from)
+                if (replaced is Fd.File) releaseIfGone(replaced.node)
             }
             Errno.SUCCESS
         }
@@ -438,9 +440,15 @@ internal class WasiFiles(private val w: Wasi) {
         }
     }
 
+    /** A file no name and no descriptor leads to any more: its bytes no longer count against the file system's limit. */
+    private fun releaseIfGone(node: WasiFs.Node) {
+        if (node is WasiFs.File && node.nlink <= 0 && w.fds.values.none { it is Fd.File && it.node === node }) node.released()
+    }
+
     private fun unlink(dir: WasiFs.Dir, name: String) {
         val node = dir.entries.remove(name) ?: fail(Errno.NOENT)
         node.nlink--
+        releaseIfGone(node)
         val t = w.config.clock.realtimeNanos()
         node.ctim = t
         dir.mtim = t

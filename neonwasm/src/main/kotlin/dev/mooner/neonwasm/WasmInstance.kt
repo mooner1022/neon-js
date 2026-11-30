@@ -34,18 +34,32 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
      * instantiation; what it changed in imported memories and tables stays.
      */
     fun instantiate(module: WasmModule, imports: WasmImports = WasmImports.NONE): WasmInstance {
+        // (what instantiating allocates is charged within a window of its own, as a call's is)
+        if (agent.depth == 0) agent.startLimits()
         val inst = WasmInstance(module, this)
         inst.link(imports)
         inst.initialize()
         return inst
     }
 
+    /**
+     * Makes the value stack [size] slots long. Its growth is charged before it is made, and capped at [MAX_STACK]
+     * slots: frames of 50,000 locals 3,000 calls deep wanted 150 million, and the failure was the host's
+     * OutOfMemoryError. Past either it is a trap.
+     */
     internal fun ensure(size: Int) {
         if (size <= stack.size) return
-        var n = stack.size
+        if (size > MAX_STACK) throw WasmTrap("call stack exhausted")
+        var n = stack.size.toLong()
         while (n < size) n *= 2
-        stack = stack.copyOf(n)
-        refs = refs.copyOf(n)
+        n = minOf(n, MAX_STACK.toLong())
+        agent.reserveAllocation(n * SLOT_BYTES)
+        try {
+            stack = stack.copyOf(n.toInt())
+            refs = refs.copyOf(n.toInt())
+        } catch (_: OutOfMemoryError) {
+            throw WasmTrap("call stack exhausted")
+        }
     }
 
     /** A call from the host: [args] raw, written above the stack in use. */
@@ -62,6 +76,8 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
             Interpreter.run(this, f, fp)
         } catch (_: StackOverflowError) {
             throw WasmTrap("call stack exhausted")
+        } catch (_: OutOfMemoryError) {
+            throw WasmTrap("out of memory")
         } finally {
             agent.depth = depth
             top = fp
@@ -91,6 +107,9 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
 
     internal companion object {
         const val LOOP_BUDGET = 4096
+        /** Most slots of the value stack (16 bytes each: a number's bits and a reference). */
+        const val MAX_STACK = 1 shl 23
+        const val SLOT_BYTES = 16L
     }
 }
 
@@ -152,9 +171,14 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
             fs.add(ModuleFunction(m.funcType(index), this, m.codes[i]))
         }
         funcs = fs.toTypedArray()
-        for (t in m.tables) ts.add(WasmTable(t))
+        val agent = context.agent
+        try {
+            for (t in m.tables) ts.add(WasmTable(t, agent))
+        } catch (_: OutOfMemoryError) {
+            throw WasmException("out of memory: tables")
+        }
         tables = ts.toTypedArray()
-        for (t in m.memories) ms.add(WasmMemory(t))
+        for (t in m.memories) ms.add(WasmMemory(t, agent))
         memory = ms.firstOrNull()
         // globals' initializers read imported globals only, which are all there now
         globals = gs.toTypedArray()

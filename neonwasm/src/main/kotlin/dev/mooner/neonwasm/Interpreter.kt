@@ -233,7 +233,7 @@ internal object Interpreter {
                 }
                 Op.TABLE_GROW -> {
                     sp--
-                    s[sp - 1] = inst.tables[c[pc++]].grow(s[sp] and MASK, r[sp - 1]).toLong()
+                    s[sp - 1] = inst.tables[c[pc++]].grow(s[sp] and MASK, r[sp - 1], agent).toLong()
                 }
                 Op.TABLE_SIZE -> s[sp++] = inst.tables[c[pc++]].size.toLong()
                 Op.TABLE_FILL -> {

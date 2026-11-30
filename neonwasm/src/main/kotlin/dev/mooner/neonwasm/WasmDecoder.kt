@@ -353,10 +353,7 @@ internal class WasmDecoder(private val bytes: ByteArray) {
             counts[g] = n.toInt()
             kinds[g] = valType(f)
         }
-        val locals = IntArray(total.toInt())
-        var i = 0
-        for (g in 0 until groups) repeat(counts[g]) { locals[i++] = kinds[g] }
-        return FuncBody(locals, f.pos, f.end)
+        return FuncBody(counts, kinds, f.pos, f.end)
     }
 
     companion object {

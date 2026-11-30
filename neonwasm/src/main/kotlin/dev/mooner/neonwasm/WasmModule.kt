@@ -39,8 +39,32 @@ object SegmentMode {
     const val DECLARATIVE = 2
 }
 
-/** A function body as decoded: its declared locals' types (after the parameters) and where its code is. */
-class FuncBody(@JvmField val locals: IntArray, @JvmField val codeStart: Int, @JvmField val codeEnd: Int)
+/**
+ * A function body as decoded: its declared locals (after the parameters) as the binary gives them, in runs of
+ * [localCounts] locals of type [localKinds], and where its code is. Runs, not a type per local: "50,000 i32s" takes a
+ * few bytes to write, and a module of 16 KB made 500 MB of arrays when they were expanded.
+ */
+class FuncBody(@JvmField val localCounts: IntArray, @JvmField val localKinds: IntArray, @JvmField val codeStart: Int, @JvmField val codeEnd: Int) {
+    /** The ends of the runs: run g holds the locals before ends[g]. */
+    private val ends = IntArray(localCounts.size).also { e -> var t = 0; for (g in localCounts.indices) { t += localCounts[g]; e[g] = t } }
+
+    /** How many locals are declared. */
+    val localCount: Int get() = if (ends.isEmpty()) 0 else ends[ends.size - 1]
+
+    /** The type of declared local [i]. */
+    fun localType(i: Int): Int {
+        var lo = 0
+        var hi = ends.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (ends[mid] > i) hi = mid else lo = mid + 1
+        }
+        return localKinds[lo]
+    }
+
+    /** Whether a declared local holds a reference. */
+    val hasRefLocals: Boolean get() = localKinds.indices.any { localCounts[it] > 0 && ValType.isRef(localKinds[it]) }
+}
 
 /**
  * A decoded and validated module (§2.5): [decode] checks the binary format and validates, so that a [WasmModule]

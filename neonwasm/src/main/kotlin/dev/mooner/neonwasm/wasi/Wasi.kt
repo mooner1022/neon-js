@@ -50,6 +50,7 @@ class Wasi(@JvmField val config: WasiConfig) {
      */
     fun run(context: WasmContext, module: WasmModule, other: WasmImports = WasmImports.NONE): Int {
         agent = context.agent
+        for ((_, dir) in config.preopens) dir.fs.agent = context.agent
         val wasi = imports()
         val inst = try {
             context.instantiate(module) { m, n -> wasi.resolve(m, n) ?: other.resolve(m, n) }

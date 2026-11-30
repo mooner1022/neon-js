@@ -11,15 +11,14 @@ internal class Code(
     @JvmField val code: IntArray,
     /** parameters and declared locals */
     @JvmField val nLocals: Int,
-    /** whether each local holds a reference (kept in the frame's reference slots) */
-    @JvmField val refLocals: BooleanArray,
+    /** whether a local holds a reference (kept in the frame's reference slots) */
+    @JvmField val hasRefLocals: Boolean,
     /** slots the frame needs: its locals and its deepest operand stack */
     @JvmField val frameSize: Int,
     @JvmField val index: Int,
 ) {
     @JvmField val nParams = type.params.size
     @JvmField val nResults = type.results.size
-    @JvmField val hasRefLocals = refLocals.any { it }
 }
 
 /**

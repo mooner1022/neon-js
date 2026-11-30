@@ -66,6 +66,12 @@ Not yet supported:
     limit, the instruction budget, the allocation limit and the host's interrupt. These end the execution with a
     `TerminationException`, which is not a trap.
   - `memory.grow` is charged against the allocation limit beforehand; where the limit refuses, the result is −1.
+    So are a module's memories and tables at instantiation (a `ResourceLimitException`; a failed allocation is a
+    `WasmException`, never the host's `OutOfMemoryError`) and `table.grow` (−1).
+  - The value stack's growth is charged too, and capped at 8M slots: past either, or where it cannot be allocated,
+    the call is a trap, "call stack exhausted" (frames of 50,000 locals 3,000 calls deep wanted 150M).
+  - A function's declared locals are kept as the binary gives them, in runs of one type, never one entry per
+    local: "50,000 i32s" takes a few bytes to write.
 - **The host's API** (not a stable API yet):
   - `WasmContext(config).instantiate(module, imports)`, then `instance.function(name)!!.call(args)`.
   - Values cross as `Int` (i32), `Long` (i64), `Float` (f32), `Double` (f64), and references as they are: a
@@ -152,6 +158,8 @@ val code = wasi.run(WasmContext(VmConfig()), WasmModule.decode(bytes))
 - A program sees only what its configuration gives it: its arguments and environment (nothing of the host's), its
   streams, and the preopened directories of in-memory file systems.
 - No host file is ever opened: `WasiFs.fromHost` copies a directory in.
+- **Size.** The files of a `WasiFs` hold at most `maxBytes` together (256 MiB by default); a write or resize past it
+  is ENOSPC, and growth is charged to the allocation limit. A removed file no descriptor holds no longer counts.
 - There are no sockets (`sock_*` give ENOTSOCK, or EBADF for no descriptor) and no processes (`proc_raise` is
   ENOSYS).
 - **Paths.** A path is resolved from the directory descriptor a call is given, and that directory is the boundary.
