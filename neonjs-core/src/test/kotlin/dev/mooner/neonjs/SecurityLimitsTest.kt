@@ -93,4 +93,26 @@ class SecurityLimitsTest {
             assertEquals("1461501637330902918203684832716283019655932542975,-58,true,true,true,-1,127,-128,255,5,-9223372036854775808,31,92", r)
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun iterationConsumersCheckTheLimitsOfNativeIterators() {
+        val source = "'a'.repeat(2 ** 23).matchAll(/a/g)"
+        val consumers = listOf(
+            "[...S]",
+            "(function (...a) {})(...S)",
+            "new Set(S)",
+            "Iterator.from(S).toArray()",
+            "let [a, ...rest] = S",
+            "Promise.all(S)",
+            "Promise.race(S)",
+            "[...{ [Symbol.iterator]() { return { next: S.next.bind(S) } } }]",
+        )
+        val budget = SandboxPolicy.builder().maxAllocatedBytes(64L shl 20).build()
+        for (consumer in consumers) {
+            val code = "var S = $source; $consumer"
+            assertEndsWithin(3000, code)
+            ctx(budget).use { c -> assertThrows<NeonResourceLimitException>(consumer) { c.eval(code) } }
+        }
+    }
 }

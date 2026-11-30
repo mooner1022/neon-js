@@ -59,6 +59,17 @@ open class VmAgent(config: VmConfig) {
     }
 
     /**
+     * Counts one step of a loop that calls nothing that checks (a native function's call, a host callback) and checks
+     * the limits once per 1,024 of them, as calls of the language's functions do at entry.
+     */
+    fun tick() {
+        if (--callBudget < 0) {
+            callBudget = 1024
+            checkInterrupt()
+        }
+    }
+
+    /**
      * Charges work of about [nanos] that will run with no check inside (a library call on large operands) *before* it
      * happens, as [reserveAllocation] does memory: throws the time limit's exception at once when the work would end
      * past the deadline, and takes it from the instruction budget (an instruction per 4 ns). Callers estimate low, so

@@ -95,6 +95,9 @@ object Iteration {
             it.rawResult = null
             return resultValue(rec, raw)
         }
+        // A native next (or one bound, or behind a proxy) checks nothing, and neither do the loops consuming it (spread,
+        // new Set, Promise.all, …): a matchAll or a segmenter's iterator would run them past every limit.
+        Agent.current.get()?.tick()
         val r: Any?
         try {
             r = Ops.call(rec.nextMethod, rec.iterator, EMPTY_ARGS)
@@ -132,6 +135,7 @@ object Iteration {
 
     @JvmStatic
     fun callNext(rec: IteratorRecord, v: Any?): Any? {
+        Agent.current.get()?.tick()
         try {
             return Ops.call(rec.nextMethod, rec.iterator, if (v === Undefined) EMPTY_ARGS else arrayOf(v))
         } catch (e: Throwable) {
