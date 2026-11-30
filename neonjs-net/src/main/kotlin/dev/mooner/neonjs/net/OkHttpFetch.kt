@@ -141,7 +141,9 @@ internal class OkHttpFetch(private val clients: NetClients, private val usage: N
         val headers = Headers.Builder()
         var userAgent = false
         for ((n, v) in request.headers) {
-            // values are ByteStrings: code units up to 0xFF, which OkHttp's own check would refuse above 0x7E
+            // values are ByteStrings: code units up to 0xFF, which OkHttp's own check would refuse above 0x7E. OkHttp
+            // writes them as UTF-8, so those from 0x80 go out as two bytes, not as Fetch's one (README, a known
+            // difference): no API of it writes a header's bytes as they are
             headers.addUnsafeNonAscii(n, v)
             if (n.equals("User-Agent", ignoreCase = true)) userAgent = true
         }

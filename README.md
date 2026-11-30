@@ -527,7 +527,9 @@ shares the host's connection pool, DNS and TLS settings; the policy applies to a
 another origin), sends no cookies and keeps no cache, decodes gzip, and rejects with `TypeError: fetch failed` and the
 reason as `cause`, as Node's does. Request headers that the transport decides (`Host`, `Content-Length`,
 `Connection`, `Transfer-Encoding`, `Accept-Encoding`, `Proxy-*`, `Sec-WebSocket-*`…) are left out; scripts may set
-`Cookie`, `Origin`, `User-Agent` as in Node and Deno. `WebSocket` offers no extensions (no permessage-deflate), fires
+`Cookie`, `Origin`, `User-Agent` as in Node and Deno. A header value's code units from U+0080 to U+00FF go out as their
+UTF-8 bytes (`\u0085` as `C2 85`), not as the single byte Fetch's ByteStrings make them: OkHttp writes headers as
+UTF-8 only. `WebSocket` offers no extensions (no permessage-deflate), fires
 an `ErrorEvent` on failure as Node and Deno do, and an open one keeps the event loop waiting. Scripts also get the
 modules `undici` (its web classes are the globals; dispatchers change nothing; `request` is unavailable) and `ws`
 (`WebSocket` is the global one, constructed by ws' name; no server), so libraries written for them load.
