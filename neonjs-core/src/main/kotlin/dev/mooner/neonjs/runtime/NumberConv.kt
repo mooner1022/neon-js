@@ -236,11 +236,25 @@ object NumberConv {
         for (i in from until s.length) {
             if (digitVal(s[i], radix) < 0) return Double.NaN
         }
-        val len = s.length - from
-        if ((radix == 16 && len <= 13) || (radix == 8 && len <= 17) || (radix == 2 && len <= 53)) {
-            return java.lang.Long.parseLong(s.substring(from), radix).toDouble()
-        }
-        return BigInteger(s.substring(from), radix).toDouble()
+        return radixToDouble(s, from, s.length, radix)
+    }
+
+    /**
+     * The number of the digits of [s] in [from, to) in [radix] (each a digit of it), correctly rounded. Only the
+     * significant digits a double can hold are converted: BigInteger's parse is quadratic, and a million hex digits
+     * took 20 s to make Infinity.
+     */
+    @JvmStatic
+    fun radixToDouble(s: CharSequence, from: Int, to: Int, radix: Int): Double {
+        var i = from
+        while (i < to && s[i] == '0') i++
+        val len = to - i
+        if (len == 0) return 0.0
+        if (len <= 10) return java.lang.Long.parseLong(s.subSequence(i, to).toString(), radix).toDouble()
+        // with more digits than this, the number is at least radix^(len - 1) >= 2^1025: Infinity
+        val maxDigits = (1025 / (Math.log(radix.toDouble()) / Math.log(2.0))).toInt() + 2
+        if (len > maxDigits) return Double.POSITIVE_INFINITY
+        return BigInteger(s.subSequence(i, to).toString(), radix).toDouble()
     }
 
     // ------------------------------------------------------------------ toFixed / toExponential / toPrecision

@@ -47,4 +47,24 @@ class SecurityLimitsTest {
         // Parsing is not under the time limit, so the bound is on the parse itself (each took 6 to 90 s).
         for (code in cases) assertEndsWithin(5000, code, timeLimit(60_000))
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun numbersInOtherRadixesConvertInLinearTime() {
+        val cases = listOf(
+            "Number('0x' + 'f'.repeat(1e6))",
+            "'0b' + '1'.repeat(4e6) == 1",
+            "+('0o' + '7'.repeat(1.5e6))",
+            "parseInt('f'.repeat(1e6), 16)",
+            "parseInt('z'.repeat(1e6), 36)",
+            "eval('0x' + 'f'.repeat(1e6))",
+        )
+        for (code in cases) assertEndsWithin(3000, code)
+        ctx(timeLimit()).use { c ->
+            val r = c.eval("""[Number('0x1fffffffffffff'), Number('0x20000000000001'), Number('0x' + 'f'.repeat(256)),
+                parseInt('1'.repeat(64), 2), parseInt('0'.repeat(1e5) + '11', 3), 0x123456789abcdef, 0o7777777777777777777,
+                Number('0x' + '0'.repeat(1e6) + 'ff')].join()""").asString()
+            assertEquals("9007199254740991,9007199254740992,Infinity,18446744073709552000,4,81985529216486900,144115188075855870,255", r)
+        }
+    }
 }

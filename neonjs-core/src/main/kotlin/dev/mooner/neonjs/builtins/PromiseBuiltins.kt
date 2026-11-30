@@ -369,11 +369,9 @@ internal object GlobalBuiltins {
         var end = 0
         while (end < s.length && NumberConv.digitVal(s[end], r) >= 0) end++
         if (end == 0) return Double.NaN
-        val z = s.substring(0, end)
         val v = if (r == 10 && end > 15) {
-            java.lang.Double.parseDouble(z)
-        } else if (end <= 10) java.lang.Long.parseLong(z, r).toDouble()
-        else java.math.BigInteger(z, r).toDouble()
+            java.lang.Double.parseDouble(s.substring(0, end))
+        } else NumberConv.radixToDouble(s, 0, end, r)
         return sign * v
     }
 }
