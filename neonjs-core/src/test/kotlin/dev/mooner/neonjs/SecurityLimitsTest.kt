@@ -115,4 +115,24 @@ class SecurityLimitsTest {
             ctx(budget).use { c -> assertThrows<NeonResourceLimitException>(consumer) { c.eval(code) } }
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun regExpsCompileInLinearTime() {
+        val cases = listOf(
+            "let s = ''; for (let i = 0; i < 50000; i++) s += '(?<n' + i + '>a)?'; new RegExp(s)",
+            "new RegExp('a|'.repeat(300000) + 'b')",
+            "new RegExp('(?<=' + 'a'.repeat(300000) + ')b')",
+        )
+        for (code in cases) assertEndsWithin(3000, code)
+        ctx(timeLimit()).use { c ->
+            val r = c.eval("""[/(?<=ab|cd)x/.exec('cdx').index, /(?<=a(b)c)x/.exec('abcx')[1], /(?<a>x)|(?<a>y)/.exec('y').groups.a,
+                /(a)|(b)|(c)/.exec('c').join(), /x(?:a|b|c)*y/.exec('xabcbay')[0], /(?<=(\d+)(\d+))${'$'}/.exec('1053').slice(1).join(),
+                'abc'.replace(/b|c|a/g, '-'), /((?<a>x)|y)|(?<a>z)/.exec('z').groups.a].join('|')""").asString()
+            assertEquals("2|b|y|c,,,c|xabcbay|1,053|---|z", r)
+            for (p in listOf("(?<a>x)(?<a>y)", "(?:(?<a>x)|(?<a>y))(?<a>z)")) {
+                assertEquals("SyntaxError", c.eval("try { new RegExp('$p') } catch (e) { e.name }").asString())
+            }
+        }
+    }
 }

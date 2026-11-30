@@ -68,6 +68,8 @@ internal class RegExpCompiler private constructor(private val src: String, priva
     private var anyGroupName = false
     /** Group names that may participate together with a group defined at the current position. */
     private var visibleNames = HashSet<String>()
+    /** The names added to [visibleNames], in order: what an alternative added is what follows its start's mark. */
+    private val nameLog = ArrayList<String>()
     private val stringGroups = ArrayList<StringGroup>()
     private var depth = 0
 
@@ -171,44 +173,62 @@ internal class RegExpCompiler private constructor(private val src: String, priva
 
     // ------------------------------------------------------------------ disjunction / alternative
 
+    /**
+     * `a|b|c` as `SPLIT L1; a; GOTO END; L1: SPLIT L2; b; GOTO END; L2: c; END:`. Each alternative's split is inserted
+     * before it once the next `|` shows there is one, moving that alternative only: a split inserted at the start of
+     * the whole disjunction each time moved all of it, and 300,000 alternatives took a minute to compile.
+     */
     private fun parseDisjunction(backward: Boolean) {
         enterNesting()
-        val start = code.size
-        val snapshot: HashSet<String>? = if (hasNamedGroups()) HashSet(visibleNames) else null
-        var accum: HashSet<String>? = null
+        // the names an alternative adds are not visible in the next one, all of them are after the disjunction
+        val mark = nameLog.size
+        var accum: ArrayList<String>? = null
+        var altStart = code.size
         parseAlternative(backward)
+        var gotos: IntBuf? = null
         while (ch(pos) == '|'.code) {
             pos++
-            if (snapshot != null) {
-                if (accum == null) accum = HashSet()
-                accum.addAll(visibleNames)
-                visibleNames = HashSet(snapshot)
+            if (nameLog.size > mark) {
+                if (accum == null) accum = ArrayList()
+                for (i in mark until nameLog.size) {
+                    visibleNames.remove(nameLog[i])
+                    accum.add(nameLog[i])
+                }
+                nameLog.subList(mark, nameLog.size).clear()
             }
-            val len = code.size - start
-            code.insert(start, 2)
-            code[start] = Op.SPLIT_NEXT_FIRST
-            code[start + 1] = len + 2
-            val gotoSlot = emitJump(Op.GOTO)
+            val len = code.size - altStart
+            code.insert(altStart, 2)
+            code[altStart] = Op.SPLIT_NEXT_FIRST
+            code[altStart + 1] = len + 2
+            if (gotos == null) gotos = IntBuf()
+            gotos.add(emitJump(Op.GOTO))
+            altStart = code.size
             parseAlternative(backward)
-            patch(gotoSlot)
         }
-        if (accum != null) visibleNames.addAll(accum)
+        if (gotos != null) for (i in 0 until gotos.size) patch(gotos[i])
+        if (accum != null) for (name in accum) if (visibleNames.add(name)) nameLog.add(name)
         depth--
     }
 
     private fun parseAlternative(backward: Boolean) {
         val start = code.size
+        // a lookbehind's terms are matched backwards: reversed once all are made (moving each to the front as it was
+        // made was quadratic)
+        val termStarts = if (backward) IntBuf() else null
         while (true) {
             val c = ch(pos)
             if (c < 0 || c == '|'.code || c == ')'.code) break
-            val termStart = code.size
+            termStarts?.add(code.size)
             parseTerm(backward)
-            if (backward && termStart != start) {
-                // reverse the order of the terms
-                val termSize = code.size - termStart
-                val term = code.a.copyOfRange(termStart, code.size)
-                System.arraycopy(code.a, start, code.a, start + termSize, termStart - start)
-                System.arraycopy(term, 0, code.a, start, termSize)
+        }
+        if (termStarts != null && termStarts.size > 1) {
+            val terms = code.a.copyOfRange(start, code.size)
+            var to = start
+            for (t in termStarts.size - 1 downTo 0) {
+                val from = termStarts[t]
+                val until = if (t + 1 < termStarts.size) termStarts[t + 1] else start + terms.size
+                System.arraycopy(terms, from - start, code.a, to, until - from)
+                to += until - from
             }
         }
     }
@@ -306,6 +326,7 @@ internal class RegExpCompiler private constructor(private val src: String, priva
                             val name = parseGroupName(pos + 3) ?: error("invalid capture group name")
                             pos = escEnd
                             if (!visibleNames.add(name)) error("duplicate capture group name")
+                            nameLog.add(name)
                             anyGroupName = true
                             lastAtomStart = code.size
                             lastCaptureCount = captureCount
