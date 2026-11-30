@@ -428,6 +428,9 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
 
     override fun defineOwnProperty(key: Any, desc: PropertyDescriptor): Boolean {
         if (desc.isAccessor) return false
+        // a writable member (a field, a Map view's entry, an element) cannot be made read-only: false, so that
+        // Object.freeze and defineProperty throw rather than report a change that was not made
+        if (desc.hasWritable && !desc.writable && getOwnProperty(key)?.writable == true) return false
         if (!desc.hasValue) return hasOwnProperty(key)
         return set(key, desc.value, this)
     }

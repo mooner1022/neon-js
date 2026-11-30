@@ -412,6 +412,21 @@ class SecurityTest {
         }
     }
 
+    /** Object.freeze of a host Map or List returned as if it had frozen it; its entries stayed writable. */
+    @Test
+    fun freezingAHostCollectionThrows() {
+        ctx().use { c ->
+            c["m"] = HashMap(mapOf("a" to 1))
+            c["l"] = ArrayList(listOf(1, 2))
+            assertEquals("TypeError", c.eval("try { Object.freeze(m); 'frozen' } catch (e) { e.name }").asString())
+            assertEquals("TypeError", c.eval("try { Object.freeze(l); 'frozen' } catch (e) { e.name }").asString())
+            assertEquals("TypeError", c.eval("try { Object.defineProperty(m, 'a', { writable: false }); 'done' } catch (e) { e.name }").asString())
+            // what they can do still works
+            assertEquals(9, c.eval("Object.defineProperty(l, 0, { value: 9, writable: true, enumerable: true, configurable: true }); l.get(0)").asInt())
+            assertEquals("7,7", c.eval("Array.prototype.fill.call(l, 7); [...l].join()").asString())
+        }
+    }
+
     @Test
     fun deniedClassesStayDenied() {
         val access = HostAccess.builder(HostAccess.Level.ALL).allowLookup { true }.build()
