@@ -47,6 +47,8 @@ open class VmAgent(config: VmConfig) {
     @JvmField var callBudget = 1024
     @JvmField var deadlineNanos = 0L
     @JvmField var statementsLeft = Long.MAX_VALUE
+    /** Blocks this agent queued for the background compiler that no thread took yet (dev.mooner.neonjs.jit.JitQueue). */
+    @JvmField val jitQueued = java.util.concurrent.atomic.AtomicInteger()
     private var allocationBase = 0L
 
     /**

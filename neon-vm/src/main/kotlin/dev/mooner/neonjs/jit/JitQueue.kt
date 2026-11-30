@@ -44,12 +44,15 @@ class JitTask internal constructor(
  *
  * System properties: `neonjs.jit.threads` (workers; 0 = no background compilation, everything is compiled on the
  * calling thread), `neonjs.jit.batch` (largest batch, default 32), `neonjs.jit.maxPending` (queued blocks beyond which
- * callers compile themselves, default 4096). Work done by the workers is not charged to any context's limits.
+ * callers compile themselves, default 4096), `neonjs.jit.maxPendingPerContext` (the same for the blocks one context
+ * queued, default 512: so that one cannot fill the queue the engines share). Work done by the workers is not charged to
+ * any context's limits; what a caller compiles itself is.
  */
 object JitQueue {
     @JvmField val THREADS: Int = Integer.getInteger("neonjs.jit.threads", (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 2))
     private val BATCH: Int = Integer.getInteger("neonjs.jit.batch", 32).coerceAtLeast(1)
     private val MAX_PENDING: Int = Integer.getInteger("neonjs.jit.maxPending", 4096)
+    private val MAX_PENDING_PER_OWNER: Int = Integer.getInteger("neonjs.jit.maxPendingPerContext", 512)
 
     /** Batches compiled by the workers, the blocks in them, and queued blocks taken over by threads needing them. */
     @JvmField val batches = AtomicLong()
@@ -73,9 +76,14 @@ object JitQueue {
             pending.decrementAndGet()
             return false
         }
+        if (owner != null && owner.jitQueued.incrementAndGet() > MAX_PENDING_PER_OWNER) {
+            owner.jitQueued.decrementAndGet()
+            pending.decrementAndGet()
+            return false
+        }
         val t = JitTask(cb, backend, owner, claimed = false)
         if (!TASK.compareAndSet(cb, null, t)) {
-            pending.decrementAndGet()
+            dequeued(t)
             return true
         }
         // installed in between (its task was detached just before ours was attached): withdraw ours
@@ -88,13 +96,19 @@ object JitQueue {
         return true
     }
 
+    /** [t] left state QUEUED (or was never queued): it counts no longer as pending, for everyone and for its owner. */
+    private fun dequeued(t: JitTask) {
+        pending.decrementAndGet()
+        t.owner?.jitQueued?.decrementAndGet()
+    }
+
     /** Attaches [t], a task already claimed by the calling thread, to its block; false if the block has a task. */
     internal fun attach(t: JitTask): Boolean = TASK.compareAndSet(t.cb, null, t)
 
     /** Takes queued task [t] over for the calling thread; false if a worker has it already (or it was withdrawn). */
     internal fun claim(t: JitTask): Boolean {
         if (!t.state.compareAndSet(JitTask.QUEUED, JitTask.RUNNING)) return false
-        pending.decrementAndGet()
+        dequeued(t)
         takenOver.incrementAndGet()
         return true
     }
@@ -134,7 +148,7 @@ object JitQueue {
 
     private fun withdraw(t: JitTask) {
         if (!t.state.compareAndSet(JitTask.QUEUED, JitTask.CANCELLED)) return
-        pending.decrementAndGet()
+        dequeued(t)
         TASK.compareAndSet(t.cb, t, null)
         t.finish()
     }
@@ -179,7 +193,7 @@ object JitQueue {
             queue.drainTo(batch, BATCH - 1)
             for (t in batch) if (t.state.compareAndSet(JitTask.QUEUED, JitTask.RUNNING)) mine.add(t)
             if (mine.isEmpty()) continue
-            pending.addAndGet(-mine.size)
+            for (t in mine) dequeued(t)
             batches.incrementAndGet()
             batchedBlocks.addAndGet(mine.size.toLong())
             run(ArrayList(mine))

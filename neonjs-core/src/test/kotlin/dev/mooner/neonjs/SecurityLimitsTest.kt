@@ -135,4 +135,16 @@ class SecurityLimitsTest {
             }
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun compilingOnTheCallingThreadIsBoundedByTheLimits() {
+        // functions made to be slow to compile, compiled before their first call in compiled mode
+        val make = "function mk(n, k) { var b = 'var a = ' + k + ';'; for (var i = 0; i < n; i++) b += 'if (x > ' + i + ') { a += ' + i + ' } else { a -= 1 }'; return Function('x', b + 'return a') }"
+        for ((count, branches) in listOf(5 to 8000, 40 to 600)) {
+            assertEndsWithin(3000, "$make; var r = 0; for (var j = 0; j < $count; j++) r += mk($branches, j)(5)", mode = ExecutionMode.COMPILED)
+        }
+        // a block too large to compile still runs
+        ctx(timeLimit(30_000), ExecutionMode.COMPILED).use { c -> assertEquals(-7985, c.eval("$make; mk(8000, 0)(5)").asInt()) }
+    }
 }

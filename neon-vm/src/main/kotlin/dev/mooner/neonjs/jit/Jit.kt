@@ -165,9 +165,17 @@ object Jit {
     private fun compilable(cb: CodeUnit): Boolean =
         cb.compiled == null && !cb.jitFailed && cb.jitTask == null && canCompile(cb)
 
-    /** Whether some tier compiles [cb], as its language says (Dialect.canCompile). */
+    /**
+     * Blocks of more instructions than this are not compiled (`-Dneonjs.jit.maxCodeSize`). Their classes would exceed
+     * the JVM's 64 KB a method (a block of 27,000 instructions already did), found only after up to three attempts at
+     * them, and compiling takes time that grows faster than the block: in compiled mode, on the calling thread with no
+     * check inside, a script could make it take as long as it liked.
+     */
+    @JvmField val MAX_CODE_SIZE: Int = Integer.getInteger("neonjs.jit.maxCodeSize", 32768)
+
+    /** Whether some tier compiles [cb], as its language says (Dialect.canCompile), and it is not too large. */
     @JvmStatic
-    fun canCompile(cb: CodeUnit): Boolean = dev.mooner.neonjs.jit.opt.Dialects.of(cb).canCompile(cb)
+    fun canCompile(cb: CodeUnit): Boolean = cb.code.size <= MAX_CODE_SIZE && dev.mooner.neonjs.jit.opt.Dialects.of(cb).canCompile(cb)
 
     /** Compiled code for [cb] now: compiled on this thread, taken over from the queue, or awaited from a worker. */
     private fun compileNow(cb: CodeUnit, agent: VmAgent): CompiledCode? {
@@ -181,9 +189,15 @@ object Jit {
             val t = cb.jitTask as JitTask?
             if (t == null) {
                 val own = JitTask(cb, backend(agent), agent, claimed = true)
-                if (JitQueue.attach(own)) JitQueue.run(listOf(own))
+                if (JitQueue.attach(own)) {
+                    JitQueue.run(listOf(own))
+                    // compiled on this thread, with no check inside: the time limit and interrupts, before the next
+                    // one (not the instruction budget: compiling runs none of the script's)
+                    agent.checkWaitLimits()
+                }
             } else if (JitQueue.claim(t)) {
                 JitQueue.run(listOf(t))
+                agent.checkWaitLimits()
             } else {
                 // a worker is compiling it; stay responsive to interrupts (the call then runs interpreted)
                 try {
