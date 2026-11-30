@@ -147,4 +147,18 @@ class SecurityLimitsTest {
         // a block too large to compile still runs
         ctx(timeLimit(30_000), ExecutionMode.COMPILED).use { c -> assertEquals(-7985, c.eval("$make; mk(8000, 0)(5)").asInt()) }
     }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun jsArraysForJavaArrayParametersAreCappedAndCharged() {
+        val access = HostAccess.builder(HostAccess.Level.ALL).allowLookup { it == "java.util.Arrays" }.build()
+        val policy = SandboxPolicy.builder().exposeJavaGlobal(true).maxExecutionTime(500).maxAllocatedBytes(64L shl 20).build()
+        NeonEngine.builder().hostAccess(access).sandbox(policy).build().newContext().use { c ->
+            val arrays = "Java.type('java.util.Arrays')"
+            // a sparse array's length costs nothing: past the cap, a RangeError; within it, charged before it is made
+            assertEquals("RangeError", c.eval("let a = []; a.length = 2 ** 27; try { $arrays.deepHashCode(a) } catch (e) { e.name }").asString())
+            assertThrows<NeonResourceLimitException> { c.eval("let b = []; b.length = 2 ** 26; $arrays.deepHashCode(b)") }
+            assertEquals(3, c.eval("$arrays.asList([1, 2, 3]).size()").asInt())
+        }
+    }
 }

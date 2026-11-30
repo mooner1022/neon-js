@@ -586,13 +586,7 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
                 if (!v.isSet && t == Map::class.java) return JSMapEntriesView(this, v, elementType(gt, 0), elementType(gt, 1))
                 if (v.isSet && (t == Set::class.java || t == Collection::class.java || t == Iterable::class.java)) return JSSetView(this, v, elementType(gt, 0))
             }
-            if (t.isArray && Ops.isArray(v)) {
-                val ct = t.componentType
-                val n = Ops.lengthOfArrayLike(v).toInt()
-                val arr = java.lang.reflect.Array.newInstance(ct, n)
-                for (i in 0 until n) java.lang.reflect.Array.set(arr, i, toHost(v.get(i, v), ct))
-                return arr
-            }
+            if (t.isArray && Ops.isArray(v)) return javaArrayOf(v, t.componentType)
             if ((t == List::class.java || t == Collection::class.java || t == Iterable::class.java) && Ops.isArray(v)) {
                 return JSListView(this, v, elementType(gt, 0))
             }
@@ -716,12 +710,38 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
             if (n > 0) System.arraycopy(ta.buffer.data, ta.byteOffset, out, 0, n)
             return out
         }
-        val arr = java.lang.reflect.Array.newInstance(ct, n)
+        val arr = javaArray(ct, n.toLong())
         for (i in 0 until n) {
             java.lang.reflect.Array.set(arr, i, toHost(ta.getIndex(i), ct))
             if (i and 1023 == 1023) realm.agent.checkInterrupt()
         }
         return arr
+    }
+
+    /**
+     * A Java array of [ct] holding the elements of array-like [v] (a JS array given for an array parameter, or to
+     * Java.to). A sparse array's length costs nothing to set, so the array is capped and charged like [newArray]'s,
+     * and its filling checks the limits.
+     */
+    private fun javaArrayOf(v: JSObject, ct: Class<*>): Any {
+        val n = Ops.lengthOfArrayLike(v)
+        val arr = javaArray(ct, n)
+        for (i in 0 until n.toInt()) {
+            java.lang.reflect.Array.set(arr, i, toHost(v.get(PK.fromIndex(i.toLong()), v), ct))
+            if (i and 1023 == 1023) realm.agent.checkInterrupt()
+        }
+        return arr
+    }
+
+    /** A zero-initialized Java array of [ct] and length [n]: capped, charged before it is made, a RangeError if it fails. */
+    private fun javaArray(ct: Class<*>, n: Long): Any {
+        if (n < 0 || n > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: $n")
+        realm.agent.reserveAllocation(n * (if (ct.isPrimitive) 8 else 4))
+        return try {
+            java.lang.reflect.Array.newInstance(ct, n.toInt())
+        } catch (_: OutOfMemoryError) {
+            throw JSException.rangeError("Java array allocation failed: length $n")
+        }
     }
 
     /**
@@ -1037,31 +1057,16 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
     fun newArray(component: Class<*>, len: Any?): Any? {
         val d = Ops.toIntegerOrInfinity(len)
         if (d < 0 || d > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: ${Ops.toDisplayString(len)}")
-        realm.agent.reserveAllocation(d.toLong() * (if (component.isPrimitive) 8 else 4))
-        val arr = try {
-            java.lang.reflect.Array.newInstance(component, d.toInt())
-        } catch (_: OutOfMemoryError) {
-            throw JSException.rangeError("Java array allocation failed: length ${d.toInt()}")
-        }
-        return toJS(arr)
+        return toJS(javaArray(component, d.toLong()))
     }
 
     /** Converts a JS array-like (or iterable host collection) to a Java array / List of the given type. */
     fun convertTo(v: Any?, t: Class<*>): Any? {
-        if (t.isArray && v is JSObject && v !is HostObject) {
-            val n = Ops.lengthOfArrayLike(v)
-            if (n > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: $n")
-            val ct = t.componentType
-            val arr = java.lang.reflect.Array.newInstance(ct, n.toInt())
-            for (i in 0 until n.toInt()) {
-                java.lang.reflect.Array.set(arr, i, toHost(v.get(PK.fromIndex(i.toLong()), v), ct))
-                if (i and 1023 == 1023) realm.agent.checkInterrupt()
-            }
-            return arr
-        }
+        if (t.isArray && v is JSObject && v !is HostObject) return javaArrayOf(v, t.componentType)
         if ((t == List::class.java || t == java.util.ArrayList::class.java || t == Collection::class.java) && v is JSObject && v !is HostObject) {
             val n = Ops.lengthOfArrayLike(v)
             if (n > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java list length: $n")
+            realm.agent.reserveAllocation(n * 4)
             val out = java.util.ArrayList<Any?>(n.toInt())
             for (i in 0 until n.toInt()) {
                 out.add(toObject(v.get(PK.fromIndex(i.toLong()), v)))
