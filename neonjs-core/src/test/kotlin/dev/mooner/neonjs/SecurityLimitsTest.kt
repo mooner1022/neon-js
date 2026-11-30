@@ -161,4 +161,32 @@ class SecurityLimitsTest {
             assertEquals(3, c.eval("$arrays.asList([1, 2, 3]).size()").asInt())
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun builtInsMakingLongStringsCheckTheLengthLimit() {
+        val policy = SandboxPolicy.builder().maxStringLength(1_000_000).maxExecutionTime(10_000).build()
+        val cases = listOf(
+            "'\uFDFA'.repeat(1e5).normalize('NFKD')",
+            "escape('\u20AC'.repeat(5e5))",
+            "RegExp.escape('\\n'.repeat(3e5).replaceAll('\\n', '\\u2028'))",
+            "new Uint8Array(9e5).toBase64()",
+            "new Uint8Array(9e5).toHex()",
+            "const e = new Error(); e.name = 'y'.repeat(6e5); e.message = 'z'.repeat(6e5); e.toString()",
+        )
+        for (code in cases) ctx(policy).use { c ->
+            assertEquals("RangeError", c.eval("try { $code; 'made' } catch (e) { e.name }").asString(), code)
+        }
+        // normalize: charged before it is made, and checked as it goes
+        ctx(SandboxPolicy.builder().maxAllocatedBytes(64L shl 20).build()).use { c ->
+            assertThrows<NeonResourceLimitException> { c.eval("'\uFDFA'.repeat(2 ** 22).normalize('NFKD')") }
+        }
+        assertEndsWithin(3000, "'\u1E9B\u0323'.repeat(3e7).normalize('NFKD')")
+        // made in pieces, the same as made at once
+        ctx(timeLimit(20_000)).use { c ->
+            val r = c.eval("""let u = '\uAC00\uAC01e\u0301 \uFDFA\uFF8A\uFF9E\u212B\u1100\u1161\u11A8=\u0338ab\u0327\u0301\u1E9B\u0323\u0B47\u0B3E';
+                let s = u.repeat(30000); ['NFC', 'NFD', 'NFKC', 'NFKD'].map(f => s.normalize(f) === u.normalize(f).repeat(30000)).join()""").asString()
+            assertEquals("true,true,true,true", r)
+        }
+    }
 }

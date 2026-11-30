@@ -48,19 +48,21 @@ internal object Uint8ArrayCodec {
             if (len < 0) typeErr("Uint8Array.prototype.setFromHex: typed array is detached or out of bounds")
             setResult(f.realm, into, fromHex(s.toString(), len))
         }
-        proto.method(realm, "toBase64", 0) { _, t, args, _ ->
+        proto.method(realm, "toBase64", 0) { f, t, args, _ ->
             val o = thisUint8Array(t, "toBase64")
             val opts = optionsObject(args.arg(0))
             val url = alphabetOption(opts)
             val omitPadding = opts != null && Ops.toBoolean(opts.get("omitPadding", opts))
             val len = o.lengthOrOOB()
             if (len < 0) typeErr("Uint8Array.prototype.toBase64: typed array is detached or out of bounds")
+            f.realm.agent.checkStringLength((len + 2L) / 3 * 4)
             toBase64(o.buffer.data, o.byteOffset, len, if (url) URL else STD, !omitPadding)
         }
-        proto.method(realm, "toHex", 0) { _, t, _, _ ->
+        proto.method(realm, "toHex", 0) { f, t, _, _ ->
             val o = thisUint8Array(t, "toHex")
             val len = o.lengthOrOOB()
             if (len < 0) typeErr("Uint8Array.prototype.toHex: typed array is detached or out of bounds")
+            f.realm.agent.checkStringLength(len * 2L)
             val data = o.buffer.data
             val sb = StringBuilder(len * 2)
             for (i in o.byteOffset until o.byteOffset + len) {

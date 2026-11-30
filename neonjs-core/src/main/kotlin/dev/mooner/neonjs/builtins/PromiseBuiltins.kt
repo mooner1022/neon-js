@@ -306,7 +306,8 @@ internal object GlobalBuiltins {
         // (an encoding is up to 9 times as long as the string encoded)
         g.method(realm, "encodeURI", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.encode(Ops.toString(args.arg(0)), ";/?:@&=+$,-_.!~*'()#")) }
         g.method(realm, "encodeURIComponent", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.encode(Ops.toString(args.arg(0)), "-_.!~*'()")) }
-        g.method(realm, "escape", 1) { _, _, args, _ -> URICoding.escape(Ops.toString(args.arg(0))) }
+        // (up to 6 times as long)
+        g.method(realm, "escape", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.escape(Ops.toString(args.arg(0)))) }
         g.method(realm, "unescape", 1) { _, _, args, _ -> URICoding.unescape(Ops.toString(args.arg(0))) }
     }
 

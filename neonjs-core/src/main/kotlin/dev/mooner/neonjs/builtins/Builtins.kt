@@ -503,12 +503,13 @@ internal object ErrorBuiltins {
         realm.errorConstructors[ErrorKind.ERROR] = errCtor
         errProto.value("name", "Error")
         errProto.value("message", "")
-        errProto.method(realm, "toString", 0) { _, t, _, _ ->
+        errProto.method(realm, "toString", 0) { f, t, _, _ ->
             if (t !is JSObject) typeErr("Error.prototype.toString called on non-object")
             val n = t.get("name", t)
             val m = t.get("message", t)
             val name = if (n === Undefined) "Error" else Ops.toString(n)
             val msg = if (m === Undefined) "" else Ops.toString(m)
+            if (name.isNotEmpty() && msg.isNotEmpty()) f.realm.agent.checkStringLength(name.length + 2L + msg.length)
             if (name.isEmpty()) msg else if (msg.isEmpty()) name else "$name: $msg"
         }
         errCtor.method(realm, "isError", 1) { _, _, args, _ -> args.arg(0) is JSErrorObject }

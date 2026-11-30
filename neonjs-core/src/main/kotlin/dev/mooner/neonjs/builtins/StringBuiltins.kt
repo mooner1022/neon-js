@@ -95,6 +95,52 @@ internal object StringBuiltins {
         return if (p < 0 || p >= s.length) Double.NaN else s[p.toInt()].code.toDouble()
     }
 
+    /** Pieces [normalize] cuts a long string into, about. */
+    private const val NORMALIZE_PIECE = 1 shl 16
+
+    /**
+     * String.prototype.normalize within the limits. A form may make a string up to 18 times as long (NFKD of U+FDFA),
+     * so the result is made piece by piece, the string-length limit and the other limits checked after each, and
+     * each piece charged for its longest result before it is made. Pieces end only where no form changes across the
+     * cut ([safeCut]).
+     */
+    private fun normalize(agent: Agent, s: String, form: java.text.Normalizer.Form): String {
+        val compat = form == java.text.Normalizer.Form.NFKC || form == java.text.Normalizer.Form.NFKD
+        val growth = if (compat) 18L else 4L
+        if (s.length <= NORMALIZE_PIECE) {
+            agent.reserveAllocation(s.length * 2L * growth)
+            return agent.checkedString(java.text.Normalizer.normalize(s, form))
+        }
+        if (java.text.Normalizer.isNormalized(s, form)) return s
+        val out = StringBuilder(s.length)
+        var start = 0
+        while (start < s.length) {
+            var end = minOf(start + NORMALIZE_PIECE, s.length)
+            while (end < s.length && !safeCut(s[end])) end++
+            agent.reserveAllocation(out.length * 2L + (end - start) * 2L * growth)
+            out.append(java.text.Normalizer.normalize(s.subSequence(start, end), form))
+            agent.checkStringLength(out.length.toLong())
+            agent.checkInterrupt()
+            start = end
+        }
+        return out.toString()
+    }
+
+    /**
+     * Whether a piece may end before [c]: a character that is the second of no composition and no reordering moves,
+     * so that no form changes across the cut. Not a mark (the non-starters, and the vowel signs that compose), not a
+     * conjoining or compatibility jamo, not a halfwidth form (NFKC makes some marks), not half of a surrogate pair.
+     */
+    private fun safeCut(c: Char): Boolean {
+        if (c.code < 0x80) return true
+        if (Character.isSurrogate(c)) return false
+        when (Character.getType(c).toByte()) {
+            Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> return false
+        }
+        val x = c.code
+        return !(x in 0x1100..0x11FF || x in 0x3130..0x318F || x in 0xA960..0xA97F || x in 0xD7B0..0xD7FF || x in 0xFF00..0xFFEF)
+    }
+
     fun thisStr(t: Any?, m: String): String {
         if (t === Undefined || t === Null) typeErr("String.prototype.$m called on null or undefined")
         return Ops.toString(t)
@@ -254,7 +300,7 @@ internal object StringBuiltins {
             val rx = regexpCreate(f.realm, regexp, "g")
             Ops.invoke(rx, JSSymbol.matchAll, arrayOf(s))
         }
-        proto.method(realm, "normalize", 0) { _, t, args, _ ->
+        proto.method(realm, "normalize", 0) { f, t, args, _ ->
             val s = thisStr(t, "normalize")
             val fs = if (args.arg(0) === Undefined) "NFC" else Ops.toString(args.arg(0))
             val form = when (fs) {
@@ -264,7 +310,7 @@ internal object StringBuiltins {
                 "NFKD" -> java.text.Normalizer.Form.NFKD
                 else -> rangeErr("The normalization form should be one of NFC, NFD, NFKC, NFKD.")
             }
-            java.text.Normalizer.normalize(s, form)
+            normalize(f.realm.agent, s, form)
         }
         for ((name, atStart) in listOf("padEnd" to false, "padStart" to true)) {
             proto.method(realm, name, 1) { f, t, args, _ ->

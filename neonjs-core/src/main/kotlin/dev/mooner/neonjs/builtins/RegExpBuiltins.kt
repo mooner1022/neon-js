@@ -136,9 +136,9 @@ internal object RegExpBuiltins {
         realm.intrinsics["%RegExp%"] = ctor
         realm.global("RegExp", ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
-        ctor.method(realm, "escape", 1) { _, _, args, _ ->
+        ctor.method(realm, "escape", 1) { f, _, args, _ ->
             val s = args.arg(0) as? CharSequence ?: typeErr("RegExp.escape requires a string argument")
-            escape(s.toString())
+            f.realm.agent.checkedString(escape(s.toString()))
         }
 
         val exec = proto.method(realm, "exec", 1) { f, t, args, _ ->
