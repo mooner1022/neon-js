@@ -186,7 +186,7 @@ object Ops {
         is Boolean -> if (v) "true" else "false"
         Undefined -> "undefined"
         Null -> "null"
-        is BigInteger -> v.toString()
+        is BigInteger -> BigInts.toString(v)
         is JSSymbol -> throw JSException.typeError("Cannot convert a Symbol value to a string")
         is JSObject -> toString(toPrimitive(v, HINT_STRING))
         null -> "undefined"
@@ -261,14 +261,14 @@ object Ops {
                 val radix = when (s[1]) { 'x', 'X' -> 16; 'o', 'O' -> 8; 'b', 'B' -> 2; else -> 0 }
                 if (radix != 0) {
                     for (i in 2 until s.length) if (NumberConv.digitVal(s[i], radix) < 0) return null
-                    return BigInteger(s.substring(2), radix)
+                    return BigInts.parse(s, 2, s.length, radix)
                 }
             }
             var i = 0
             if (s[0] == '+' || s[0] == '-') i++
             if (i == s.length) return null
             for (j in i until s.length) if (s[j] !in '0'..'9') return null
-            return BigInteger(if (s[0] == '+') s.substring(1) else s)
+            return BigInts.parse(s, i, s.length, 10, negative = s[0] == '-')
         } catch (_: NumberFormatException) {
             return null
         }
@@ -483,8 +483,7 @@ object Ops {
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return na * nb
         if (na is BigInteger && nb is BigInteger) {
-            if (na.bitLength().toLong() + nb.bitLength() > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
-            return na.multiply(nb)
+            return BigInts.multiply(na, nb)
         }
         throw mixError()
     }
@@ -497,7 +496,7 @@ object Ops {
         if (na is Double && nb is Double) return na / nb
         if (na is BigInteger && nb is BigInteger) {
             if (nb.signum() == 0) throw JSException.rangeError("Division by zero")
-            return na.divide(nb)
+            return BigInts.divide(na, nb)
         }
         throw mixError()
     }
@@ -510,7 +509,7 @@ object Ops {
         if (na is Double && nb is Double) return na % nb
         if (na is BigInteger && nb is BigInteger) {
             if (nb.signum() == 0) throw JSException.rangeError("Division by zero")
-            return na.rem(nb)
+            return BigInts.rem(na, nb)
         }
         throw mixError()
     }
@@ -539,9 +538,7 @@ object Ops {
         if (base.signum() == 0 || base == BigInteger.ONE) return base
         if (base == BigInteger.ONE.negate()) return if (e.testBit(0)) base else BigInteger.ONE
         if (e.bitLength() > 31) throw JSException.rangeError("Maximum BigInt size exceeded")
-        val ei = e.toInt()
-        if (base.bitLength().toLong() * ei > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
-        return base.pow(ei)
+        return BigInts.pow(base, e.toInt())
     }
 
     @JvmStatic
@@ -610,8 +607,7 @@ object Ops {
         }
         val n = y.toInt()
         if (n > 0) {
-            if (x.bitLength().toLong() + n > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
-            return x.shiftLeft(n)
+            return BigInts.shiftLeft(x, n)
         }
         return x.shiftRight(-n)
     }
@@ -899,7 +895,7 @@ object Ops {
         is Boolean -> v.toString()
         Undefined, null -> "undefined"
         Null -> "null"
-        is BigInteger -> v.toString()
+        is BigInteger -> BigInts.toString(v)
         is JSSymbol -> v.toString()
         is JSObject -> if (v.isCallable) "function" else "[object ${v.className}]"
         else -> v.toString()

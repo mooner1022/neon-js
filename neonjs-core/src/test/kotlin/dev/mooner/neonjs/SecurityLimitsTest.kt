@@ -3,6 +3,7 @@ package dev.mooner.neonjs
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.TimeUnit
 
 /**
@@ -65,6 +66,31 @@ class SecurityLimitsTest {
                 parseInt('1'.repeat(64), 2), parseInt('0'.repeat(1e5) + '11', 3), 0x123456789abcdef, 0o7777777777777777777,
                 Number('0x' + '0'.repeat(1e6) + 'ff')].join()""").asString()
             assertEquals("9007199254740991,9007199254740992,Infinity,18446744073709552000,4,81985529216486900,144115188075855870,255", r)
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun bigIntOperationsAreChargedBeforeTheyRun() {
+        val slow = listOf(
+            "BigInt('9'.repeat(3e6))",
+            "7n ** 100000000n",
+            "let a = (1n << 100000000n) - 1n; a * a",
+            "((1n << 20000000n) - 1n).toString()",
+            "let a = (1n << 200000000n) - 1n; a / ((1n << 100000000n) + 1n)",
+        )
+        for (code in slow) assertEndsWithin(3000, code)
+        val budget = SandboxPolicy.builder().maxAllocatedBytes(20L shl 20).build()
+        for (code in listOf("1n << 1000000000n", "BigInt.asUintN(2 ** 30, -1n)", "2n ** (2n ** 29n)")) ctx(budget).use { c ->
+            assertThrows<NeonResourceLimitException>(code) { c.eval(code) }
+        }
+        ctx(timeLimit(10_000)).use { c ->
+            val r = c.eval("""[BigInt('0x' + 'ff'.repeat(20)), BigInt('-' + '12345678901234567890'.repeat(2000)) % 97n,
+                String(BigInt('98765432109876543210'.repeat(2000))) === '98765432109876543210'.repeat(2000),
+                BigInt('0b' + '1'.repeat(70)) === 2n ** 70n - 1n, BigInt('0o' + '7'.repeat(30)) === 8n ** 30n - 1n,
+                BigInt.asIntN(8, 255n), BigInt.asIntN(8, 127n), BigInt.asIntN(8, -128n), BigInt.asUintN(8, -1n),
+                BigInt.asUintN(2 ** 20, 5n), BigInt.asIntN(64, -(2n ** 63n)), 0x1fn, (3n ** 300n).toString(36).length].join()""").asString()
+            assertEquals("1461501637330902918203684832716283019655932542975,-58,true,true,true,-1,127,-128,255,5,-9223372036854775808,31,92", r)
         }
     }
 }

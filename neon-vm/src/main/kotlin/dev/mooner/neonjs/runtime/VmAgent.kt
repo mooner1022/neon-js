@@ -58,6 +58,19 @@ open class VmAgent(config: VmConfig) {
         if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
     }
 
+    /**
+     * Charges work of about [nanos] that will run with no check inside (a library call on large operands) *before* it
+     * happens, as [reserveAllocation] does memory: throws the time limit's exception at once when the work would end
+     * past the deadline, and takes it from the instruction budget (an instruction per 4 ns). Callers estimate low, so
+     * that what is refused would have run past the limit anyway.
+     */
+    fun chargeWork(nanos: Long) {
+        if (interruptRequested) throw InterruptedExecutionException("Execution interrupted")
+        if (deadlineNanos != 0L && System.nanoTime() + nanos > deadlineNanos) throw ExecutionTimeoutException("Execution time limit exceeded")
+        statementsLeft -= nanos / 4
+        if (statementsLeft < 0) throw ResourceLimitException("Instruction limit exceeded")
+    }
+
     fun startLimits() {
         interruptRequested = false
         restartLimits()

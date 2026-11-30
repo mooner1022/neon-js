@@ -321,8 +321,13 @@ internal object BigIntBuiltins {
                     if (b.bitLength() < bits) b else rangeErr("Maximum BigInt size exceeded")
                 } else {
                     val n = bits.toInt()
-                    val mod = b.mod(BigInteger.ONE.shiftLeft(n))
-                    if (mod.testBit(n - 1)) mod.subtract(BigInteger.ONE.shiftLeft(n)) else mod
+                    // fits in n signed bits: as it is (and no mask of n bits made for a small number)
+                    if (b.bitLength() < n) b
+                    else {
+                        val m = BigInts.powerOfTwo(n)
+                        val mod = b.mod(m)
+                        if (mod.testBit(n - 1)) mod.subtract(m) else mod
+                    }
                 }
             }
         }
@@ -331,15 +336,16 @@ internal object BigIntBuiltins {
             val b = Ops.toBigInt(args.arg(1))
             if (bits > Ops.MAX_BIGINT_BITS) {
                 if (b.signum() >= 0 && b.bitLength() <= bits) b else rangeErr("Maximum BigInt size exceeded")
-            } else b.mod(BigInteger.ONE.shiftLeft(bits.toInt()))
+            } else if (b.signum() >= 0 && b.bitLength() <= bits) b
+            else b.mod(BigInts.powerOfTwo(bits.toInt()))
         }
-        proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> thisBigInt(t, "toLocaleString").toString() }
+        proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> BigInts.toString(thisBigInt(t, "toLocaleString")) }
         proto.method(realm, "toString", 0) { _, t, args, _ ->
             val x = thisBigInt(t, "toString")
             val r = args.arg(0)
             val radix = if (r === Undefined) 10.0 else Ops.toIntegerOrInfinity(r)
             if (radix < 2 || radix > 36) rangeErr("toString() radix must be between 2 and 36")
-            x.toString(radix.toInt())
+            BigInts.toString(x, radix.toInt())
         }
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisBigInt(t, "valueOf") }
         proto.value(JSSymbol.toStringTag, "BigInt", Attr.CONFIGURABLE)

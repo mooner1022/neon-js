@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.parser
 
+import dev.mooner.neonjs.runtime.BigInts
 import dev.mooner.neonjs.runtime.NumberConv
 import java.math.BigInteger
 
@@ -413,7 +414,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
                 if (cur() == 'n'.code) {
                     pos++
                     type = T.BIGINT
-                    value = BigInteger(sb.toString(), radix)
+                    value = BigInts.parse(sb, 0, sb.length, radix)
                 } else {
                     type = T.NUM
                     value = NumberConv.radixToDouble(sb, 0, sb.length, radix)
@@ -454,7 +455,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
             if (cur() == 'n'.code) {
                 pos++
                 type = T.BIGINT
-                value = BigInteger(sb.toString())
+                value = BigInts.parse(sb, 0, sb.length, 10)
                 checkAfterNumber()
                 return
             }
