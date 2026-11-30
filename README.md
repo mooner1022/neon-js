@@ -404,7 +404,7 @@ val policy = SandboxPolicy.builder()
     .maxStatements(50_000_000)          // instruction budget
     .maxCallDepth(1_000)
     .maxStringLength(16 * 1024 * 1024)
-    .maxAllocatedBytes(256L * 1024 * 1024)   // per evaluation, measured by HotSpot's thread allocation counter
+    .maxAllocatedBytes(256L * 1024 * 1024)   // per evaluation: HotSpot's thread allocation counter, heap growth on ART
     .allowEval(false)                   // eval / Function constructor / ShadowRealm.prototype.evaluate
     .deterministic(seed = 42, fixedTime = 0) // Math.random and Date.now become reproducible (UTC, en-US)
     .timeZone("Asia/Seoul")             // local time zone of Date / Temporal.Now, instead of the host's
@@ -675,8 +675,8 @@ directly, without class files, is reviewed in [docs/DEX_BACKEND.md](docs/DEX_BAC
 Without a device, `-Dneonjs.codeDefiner=dev.mooner.neonjs.android.DexCheckingDefiner` runs any test suite on a JVM with
 every generated class translated by dx first (the whole Test262 main suite passes this way, also with D8:
 `neonjs-android-d8` on the class path and `-Dneonjs.dexConverter=d8`); `-Dneonjs.codeDefiner=isolated` reproduces the
-class loading conditions only. Limit on Android: memory-allocation limits (`maxAllocatedBytes`) are unavailable (HotSpot
-only).
+class loading conditions only. On Android, `maxAllocatedBytes` is the heap's growth during an evaluation, coarser than
+HotSpot's per-thread count (docs/SECURITY.md, "Allocation budget").
 
 Android 8.0 and 8.1 (API 26–27): class hierarchy analysis in their ART keeps a pointer to the only implementation of an
 interface method after the implementing class has been unloaded, and reads it when the next implementing class is

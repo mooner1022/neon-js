@@ -141,8 +141,12 @@ call depth needs (see below).
   thread must be large enough to reach that depth (deep recursion otherwise ends in a `RangeError` from a
   `StackOverflowError`, which is safe but earlier than configured). The CLI uses `-Xss16m`; give embedding
   threads a few MB of stack for the default depth.
-- **Allocation budget** relies on HotSpot's per-thread allocation counter (`com.sun.management.ThreadMXBean`); on
-  other JVMs it is unavailable and only the size caps apply. Memory retained across evaluations is not limited:
+- **Allocation budget** counts the thread's allocations with HotSpot's per-thread counter
+  (`com.sun.management.ThreadMXBean`). Where there is none (ART), it is the heap's growth since the evaluation started,
+  sampled with the time checks and before large allocations: what other threads allocate meanwhile counts too, the
+  heap is collected once before an evaluation is stopped for it, and an evaluation is also stopped when it brings the
+  heap within a sixteenth of its maximum. It is coarser than HotSpot's (garbage made and collected does not count),
+  but it stops a script before the process runs out of memory. Memory retained across evaluations is not limited:
   bound the lifetime of contexts that run untrusted code.
 - **Module loading.** `FileSystemModuleLoader` confines resolution to its root directory (including through
   symbolic links). Custom loaders must do their own confinement.

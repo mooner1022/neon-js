@@ -13,7 +13,10 @@ open class VmConfig {
     @JvmField var maxExecutionMillis = 0L
     /** Instruction budget (approximate, counted at loop back-edges and calls; 0 = unlimited). */
     @JvmField var maxStatements = 0L
-    /** Bytes the thread may allocate per top-level evaluation (0 = unlimited; HotSpot only). */
+    /**
+     * Bytes the thread may allocate per top-level evaluation (0 = unlimited). Counted by HotSpot's per-thread counter;
+     * where there is none (ART), approximated by the heap's growth since the evaluation started ([VmAgent]).
+     */
     @JvmField var maxAllocatedBytes = 0L
     /** dev.mooner.neonjs.ExecutionMode ordinal: 0 interpreter, 1 compiled, 2 adaptive (dev.mooner.neonjs.jit.Jit). */
     @JvmField var executionMode = 0
@@ -56,8 +59,41 @@ open class VmAgent(config: VmConfig) {
      * otherwise only sampled periodically, so a few huge allocations between two checks could exhaust the heap.
      */
     fun reserveAllocation(bytes: Long) {
-        if (bytes < 65536 || config.maxAllocatedBytes <= 0 || threadMX == null) return
+        if (bytes < 65536 || config.maxAllocatedBytes <= 0) return
+        if (threadMX == null) {
+            checkHeap(bytes)
+            return
+        }
         if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
+    }
+
+    /** When the heap was last collected by [checkHeap] (nanoTime). */
+    private var lastHeapGc = 0L
+
+    /**
+     * The allocation budget where the runtime counts no thread's allocations (ART): the heap's growth since the
+     * evaluation started, [extra] bytes about to be allocated included, may not pass the budget, nor the heap come
+     * within a sixteenth of its maximum. What other threads allocate meanwhile counts too, and garbage until it is
+     * collected: past the budget, the heap is collected (at most every 50 ms) and measured again before the
+     * evaluation is stopped. Without this, the budget did nothing on ART, and a loop filling an array took the host
+     * process down with an OutOfMemoryError.
+     */
+    private fun checkHeap(extra: Long) {
+        if (!overHeap(extra)) return
+        val now = System.nanoTime()
+        if (now - lastHeapGc > 50_000_000L) {
+            lastHeapGc = now
+            Runtime.getRuntime().gc()
+            if (!overHeap(extra)) return
+        }
+        throw ResourceLimitException("Memory allocation limit exceeded")
+    }
+
+    private fun overHeap(extra: Long): Boolean {
+        val rt = Runtime.getRuntime()
+        val used = rt.totalMemory() - rt.freeMemory()
+        val growth = used - allocationBase + extra
+        return growth > config.maxAllocatedBytes || (growth > 0 && used + extra > rt.maxMemory() - rt.maxMemory() / 16)
     }
 
     /**
@@ -93,8 +129,10 @@ open class VmAgent(config: VmConfig) {
     fun restartLimits() {
         deadlineNanos = if (config.maxExecutionMillis > 0) System.nanoTime() + config.maxExecutionMillis * 1_000_000 else 0L
         statementsLeft = if (config.maxStatements > 0) config.maxStatements else Long.MAX_VALUE
-        if (config.maxAllocatedBytes > 0) allocationBase = threadAllocatedBytes()
+        if (config.maxAllocatedBytes > 0) allocationBase = if (threadMX != null) threadAllocatedBytes() else usedHeap()
     }
+
+    private fun usedHeap(): Long = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() }
 
     /**
      * The state of the limits, for a thread that lets others evaluate meanwhile ([startLimits] replaces it; the
@@ -133,8 +171,9 @@ open class VmAgent(config: VmConfig) {
         if (deadlineNanos != 0L && System.nanoTime() > deadlineNanos) throw ExecutionTimeoutException("Execution time limit exceeded")
         statementsLeft -= 4096
         if (statementsLeft < 0) throw ResourceLimitException("Instruction limit exceeded")
-        if (config.maxAllocatedBytes > 0 && threadMX != null) {
-            if (threadAllocatedBytes() - allocationBase > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
+        if (config.maxAllocatedBytes > 0) {
+            if (threadMX == null) checkHeap(0)
+            else if (threadAllocatedBytes() - allocationBase > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
         }
     }
 
@@ -145,7 +184,8 @@ open class VmAgent(config: VmConfig) {
     }
 
     private companion object {
-        val threadMX: com.sun.management.ThreadMXBean? = try {
+        /** HotSpot's per-thread allocation counter; none on ART, or with `-Dneonjs.allocationCounter=heap` (tests). */
+        val threadMX: com.sun.management.ThreadMXBean? = if (System.getProperty("neonjs.allocationCounter") == "heap") null else try {
             (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)?.also {
                 if (it.isThreadAllocatedMemorySupported && !it.isThreadAllocatedMemoryEnabled) it.isThreadAllocatedMemoryEnabled = true
             }

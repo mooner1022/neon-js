@@ -15,7 +15,10 @@ class SandboxPolicy private constructor(b: Builder) {
     val maxCallDepth: Int = b.maxCallDepth
     /** Maximum length of a JS string. */
     val maxStringLength: Int = b.maxStringLength
-    /** Maximum bytes the evaluating thread may allocate during one top-level evaluation (HotSpot only). 0 = unlimited. */
+    /**
+     * Maximum bytes the evaluating thread may allocate during one top-level evaluation; 0 = unlimited. HotSpot counts
+     * the thread's allocations; on ART it is the heap's growth meanwhile (docs/SECURITY.md).
+     */
     val maxAllocatedBytes: Long = b.maxAllocatedBytes
     /** Whether `eval` and the Function/GeneratorFunction/AsyncFunction constructors may compile code at runtime. */
     val allowEval: Boolean = b.allowEval
