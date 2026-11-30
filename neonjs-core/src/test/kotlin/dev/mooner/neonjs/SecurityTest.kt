@@ -45,6 +45,14 @@ open class Guarded {
     open fun notExported() = "not exported"
 }
 
+/** An interface an embedder denies, and the ways a class may implement it. */
+interface Danger { fun secret(): String }
+interface SubDanger : Danger
+open class DangerBase : Danger { override fun secret() = "base" }
+class DangerSub : DangerBase()
+class DangerOverride : DangerBase() { override fun secret() = "override" }
+class DangerViaSub : SubDanger { override fun secret() = "via sub-interface" }
+
 class SecurityTest {
     private fun ctx(policy: SandboxPolicy = SandboxPolicy.STRICT, access: HostAccess = HostAccess.ALL, mode: ExecutionMode = ExecutionMode.INTERPRETER) =
         NeonEngine.builder().sandbox(policy).hostAccess(access).executionMode(mode).build().newContext()
@@ -362,6 +370,18 @@ class SecurityTest {
         // what it gives still calls the base class's version
         ctx(p, filtered).use { c ->
             assertEquals("hello!", c.eval("var B = Java.extend(Java.type('$name'), { hello() { return Java.super(this).hello() + '!' } }); new B().hello()").asString())
+        }
+    }
+
+    /** denyClass of an interface covered only classes implementing it themselves, by name. */
+    @Test
+    fun aDeniedInterfaceCoversItsSubInterfacesAndSubclasses() {
+        val access = HostAccess.builder(HostAccess.Level.ALL).denyClass(Danger::class.java.name).build()
+        ctx(access = access).use { c ->
+            for (o in listOf(DangerBase(), DangerSub(), DangerOverride(), DangerViaSub())) {
+                c["o"] = o
+                assertEquals("undefined", c.eval("typeof o.secret").asString(), o.javaClass.simpleName)
+            }
         }
     }
 

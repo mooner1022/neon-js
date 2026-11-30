@@ -93,7 +93,28 @@ class HostAccess private constructor(b: Builder) {
             if (isNameDenied(n) && (k === c || !base(k) || n in deniedClasses || deniedPrefixes.any { n.startsWith(it) })) return true
             k = k.superclass
         }
-        for (i in c.interfaces) if (isNameDenied(i.name, packages = false)) return true
+        return anyInterface(c) { isNameDenied(it.name, packages = false) }
+    }
+
+    /**
+     * Whether [test] holds for an interface of [c]: one a class of its superclass chain implements, or one such an
+     * interface extends. Only the interfaces [c] itself implemented were looked at: a class implementing a denied
+     * interface through a sub-interface, or through its superclass (overriding the method there), passed.
+     */
+    private inline fun anyInterface(c: Class<*>, test: (Class<*>) -> Boolean): Boolean {
+        val seen = HashSet<Class<*>>()
+        val todo = ArrayDeque<Class<*>>()
+        var k: Class<*>? = c
+        while (k != null) {
+            todo.addAll(k.interfaces)
+            k = k.superclass
+        }
+        while (todo.isNotEmpty()) {
+            val i = todo.removeFirst()
+            if (!seen.add(i)) continue
+            if (test(i)) return true
+            todo.addAll(i.interfaces)
+        }
         return false
     }
 
@@ -129,8 +150,7 @@ class HostAccess private constructor(b: Builder) {
             if (isNameDenied(k.name, packages = false)) return true
             k = k.superclass
         }
-        for (i in c.interfaces) if (isNameDenied(i.name, packages = false)) return true
-        return false
+        return anyInterface(c) { isNameDenied(it.name, packages = false) }
     }
 
     /** Can JS see members of [c] at all? */
