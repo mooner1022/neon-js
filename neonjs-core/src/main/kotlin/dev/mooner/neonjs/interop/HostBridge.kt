@@ -333,7 +333,25 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
             mapOf(b to setOf(s, i, l, f, d), s to setOf(i, l, f, d), c to setOf(i, l, f, d), i to setOf(l, f, d), l to setOf(f, d), f to setOf(d))
         }
 
-        /** Resolves `int`, `java.lang.String[]`, `int[][]`... to a class (array syntax and primitive names). */
+        /**
+         * [name] as [classForName] reads it: without blanks around the name and its `[]`s. What a lookup filter is
+         * given, so that it judges the name that is loaded (` x.Y` passed a filter refusing names that start `x.`).
+         */
+        fun lookupName(name: String): String {
+            var n = name.trim()
+            var dims = 0
+            while (n.endsWith("[]")) {
+                dims++
+                n = n.substring(0, n.length - 2).trim()
+            }
+            return n + "[]".repeat(dims)
+        }
+
+        /**
+         * Resolves `int`, `java.lang.String[]`, `int[][]`... to a class (array syntax and primitive names). The class is
+         * not initialized: its static initializer runs at its first use, once the policy has allowed it, not for a
+         * class the policy then refuses.
+         */
         fun classForName(name: String, loader: ClassLoader?): Class<*> {
             var n = name.trim()
             var dims = 0
@@ -350,7 +368,7 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
                 "long" -> java.lang.Long.TYPE
                 "float" -> java.lang.Float.TYPE
                 "double" -> java.lang.Double.TYPE
-                else -> Class.forName(n, true, loader)
+                else -> Class.forName(n, false, loader)
             }
             if (dims == 0 && c.isPrimitive) throw ClassNotFoundException("$name is a primitive type")
             repeat(dims) { c = java.lang.reflect.Array.newInstance(c, 0).javaClass }

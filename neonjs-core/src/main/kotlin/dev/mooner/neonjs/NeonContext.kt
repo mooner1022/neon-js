@@ -653,7 +653,8 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
 
     /** Resolves a class name for the Java global, applying the lookup filter and the class access policy. */
     /** The class [n] names where JS may load it (as [lookupClass] decides), else null: a package's name, for `java.x`. */
-    private fun packageClass(n: String): Class<*>? {
+    private fun packageClass(name: String): Class<*>? {
+        val n = HostBridge.lookupName(name)
         if (!engine.hostAccess.isLookupAllowed(n)) return null
         val c = try {
             HostBridge.classForName(n, Thread.currentThread().contextClassLoader ?: javaClass.classLoader)
@@ -665,7 +666,8 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         return c.takeIf { engine.hostAccess.isClassAccessible(it) }
     }
 
-    private fun lookupClass(n: String, loader: ClassLoader? = Thread.currentThread().contextClassLoader ?: javaClass.classLoader): Class<*> {
+    private fun lookupClass(name: String, loader: ClassLoader? = Thread.currentThread().contextClassLoader ?: javaClass.classLoader): Class<*> {
+        val n = HostBridge.lookupName(name)
         if (!engine.hostAccess.isLookupAllowed(n)) throw JSException.typeError("Access to host class $n is not allowed")
         val c = try {
             HostBridge.classForName(n, loader)

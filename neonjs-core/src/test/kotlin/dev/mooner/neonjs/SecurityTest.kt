@@ -53,6 +53,17 @@ class DangerSub : DangerBase()
 class DangerOverride : DangerBase() { override fun secret() = "override" }
 class DangerViaSub : SubDanger { override fun secret() = "via sub-interface" }
 
+object InitFlags { @JvmField @Volatile var ran = false }
+
+/** A class whose static initializer has an effect: it must not run for a lookup the policy refuses. */
+class InitProbe {
+    companion object {
+        init {
+            InitFlags.ran = true
+        }
+    }
+}
+
 class SecurityTest {
     private fun ctx(policy: SandboxPolicy = SandboxPolicy.STRICT, access: HostAccess = HostAccess.ALL, mode: ExecutionMode = ExecutionMode.INTERPRETER) =
         NeonEngine.builder().sandbox(policy).hostAccess(access).executionMode(mode).build().newContext()
@@ -382,6 +393,22 @@ class SecurityTest {
                 c["o"] = o
                 assertEquals("undefined", c.eval("typeof o.secret").asString(), o.javaClass.simpleName)
             }
+        }
+    }
+
+    @Test
+    fun aRefusedClassIsNotInitialized() {
+        val name = InitProbe::class.java.name
+        val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
+        val access = HostAccess.builder(HostAccess.Level.ALL).allowLookup { true }.denyClass(name).build()
+        ctx(p, access).use { c -> assertThrows<NeonException> { c.eval("Java.type('$name')") } }
+        assertFalse(InitFlags.ran, "the static initializer of a denied class ran")
+        // the lookup filter judges the name that is loaded, blanks and all
+        val filtered = HostAccess.builder(HostAccess.Level.ALL).allowLookup { !it.startsWith("java.lang.") }.build()
+        ctx(p, filtered).use { c ->
+            assertThrows<NeonException> { c.eval("Java.type(' java.lang.Math')") }
+            assertThrows<NeonException> { c.eval("Java.type('java.lang.Math [] ')") }
+            assertEquals(3, c.eval("Java.type(' java.util.ArrayList ') && Java.type('java.util.Collections').max(Java.type('java.util.List').of(1, 3, 2))").asInt())
         }
     }
 
