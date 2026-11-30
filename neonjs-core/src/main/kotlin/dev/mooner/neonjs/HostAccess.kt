@@ -272,7 +272,11 @@ class HostAccess private constructor(b: Builder) {
 
         fun classFilter(f: (Class<*>) -> Boolean) = apply { classFilter = f }
         fun memberFilter(f: (Member) -> Boolean) = apply { memberFilter = f }
-        /** Permits `Java.type(name)` for class names accepted by [f]. */
+        /**
+         * Permits `Java.type(name)` for class names accepted by [f] (the name as it is loaded: no blanks, `[]` for
+         * arrays). Make it an allow list of what scripts need, not `{ true }` or a list of names to refuse: the
+         * built-in deny list names known dangers only, and the class path holds many more classes than it does.
+         */
         fun allowLookup(f: (String) -> Boolean) = apply { lookupFilter = f }
         /** Additional predicate for classes (applied after the deny list). */
         fun filterClasses(f: (Class<*>) -> Boolean) = apply { classFilter = f }
@@ -399,11 +403,21 @@ class HostAccess private constructor(b: Builder) {
             "java.lang.SecurityManager", "java.lang.Module", "java.lang.ModuleLayer", "java.lang.StackWalker",
             "java.lang.ref.Cleaner", "sun.misc.Unsafe", "java.lang.invoke.MethodHandles",
             "java.lang.invoke.MethodHandles\$Lookup", "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
+            // Android: processes, system services and properties, heap dumps, the application's Context (the rest of
+            // android., as android.widget.Toast, stays usable)
+            "android.os.Process", "android.os.ServiceManager", "android.os.SystemProperties", "android.os.Debug",
+            "android.app.ActivityThread", "android.app.AppGlobals",
         )
         val defaultDeniedPrefixes = listOf(
             "java.lang.reflect.", "java.lang.invoke.", "sun.", "com.sun.", "jdk.internal.", "java.security.",
             "javax.script.", "java.lang.instrument.", "java.lang.management.", "kotlin.reflect.", "kotlin.jvm.internal.",
             "com.ibm.icu.", "okhttp3.", "okio.",
+            // calls by name, lookups of remote objects, transformations with extension functions, Java run in-process,
+            // native memory: reflection by other means
+            "java.beans.", "javax.naming.", "javax.management.", "javax.xml.transform.", "jdk.jshell.", "java.lang.foreign.",
+            "jdk.incubator.foreign.", "javax.tools.", "java.rmi.", "jdk.dynalink.",
+            // Android's system calls (android.system.Os: kill, execve, open) and runtime
+            "android.system.", "dalvik.", "libcore.", "com.android.",
             // the engine's own packages
             "dev.mooner.neonjs.android.", "dev.mooner.neonjs.builtins.", "dev.mooner.neonjs.cli.", "dev.mooner.neonjs.compiler.",
             "dev.mooner.neonjs.ext.", "dev.mooner.neonjs.interop.", "dev.mooner.neonjs.intl.", "dev.mooner.neonjs.jit.", "dev.mooner.neonjs.lint.", "dev.mooner.neonjs.net.", "dev.mooner.neonjs.node.",

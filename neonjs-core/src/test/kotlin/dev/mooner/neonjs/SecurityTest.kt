@@ -418,7 +418,11 @@ class SecurityTest {
         val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
         ctx(p, access).use { c ->
             for (cls in listOf("java.lang.Class", "java.lang.System", "java.lang.Runtime", "java.lang.ProcessBuilder", "java.lang.Thread",
-                "java.lang.reflect.Method", "java.lang.invoke.MethodHandles", "sun.misc.Unsafe", "java.lang.ClassLoader")) {
+                "java.lang.reflect.Method", "java.lang.invoke.MethodHandles", "sun.misc.Unsafe", "java.lang.ClassLoader",
+                // reflection by other means: calls by name, remote lookups, extension functions, in-process Java, native memory
+                "java.beans.Expression", "java.beans.XMLDecoder", "javax.naming.InitialContext", "javax.management.MBeanServerFactory",
+                "javax.xml.transform.TransformerFactory", "jdk.jshell.JShell", "java.lang.foreign.MemorySegment", "java.lang.foreign.Linker",
+                "javax.tools.ToolProvider", "java.rmi.Naming")) {
                 assertThrows<NeonException>(cls) { c.eval("Java.type('$cls')") }
             }
             // an allowed class still works

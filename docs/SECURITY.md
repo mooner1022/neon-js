@@ -69,7 +69,11 @@ context's thread as host code, under no sandbox limits of their own.
 At every level a deny list blocks `java.lang.Class`, class loaders, `System`, `Runtime`, processes, threads,
 `SecurityManager`, modules, `StackWalker`, `Unsafe`, `MethodHandles`, object serialization streams, reflection
 and `java.lang.invoke` packages, `sun.*`/`com.sun.*`/`jdk.internal.*`, `java.security.*`, management and
-instrumentation APIs, and the engine itself: all of its packages, and the API classes that control engines, contexts,
+instrumentation APIs, the APIs that are reflection by other means (`java.beans` calls by name, JNDI's `javax.naming`,
+JMX's `javax.management`, XSLT's extension functions in `javax.xml.transform`, `jdk.jshell`, `javax.tools`,
+`java.rmi`, `jdk.dynalink`, native memory in `java.lang.foreign`), Android's system calls and runtime
+(`android.system.*`, `dalvik.*`, `libcore.*`, `com.android.*`, `android.os.Process`, `ServiceManager`,
+`SystemProperties`, `Debug`, `android.app.ActivityThread`), and the engine itself: all of its packages, and the API classes that control engines, contexts,
 policies and values or read files (`NeonEngine`, `NeonContext`, `NeonValue`, `NeonScript`, `HostAccess`,
 `SandboxPolicy`, the module loaders), so engine objects a script gets hold of are opaque (exceptions, annotations and
 the interfaces host code implements stay visible). `getClass` (while `java.lang.Class` is denied),
@@ -81,7 +85,9 @@ instances of their subclasses unless the embedder denies them itself: `java.lang
 public methods are those of their interfaces, and `kotlin.jvm.internal`, the bases of Kotlin lambdas and function
 references, which can then be called while their own members (reflection) stay hidden. Only lambdas, anonymous
 classes and objects whose only role is a functional interface are callable, through that interface. `Java.type`
-additionally requires an explicit `allowLookup` predicate. `Java.extend` requires `allowImplementations` and only
+additionally requires an explicit `allowLookup` predicate. Make it an allow list of the classes scripts need
+(`setOf(...)::contains`, or a package or two), not `{ true }` or a list of what to refuse: the deny list is a list of
+known dangers, and the JDK, Android and the host's libraries have more classes than it names. `Java.extend` requires `allowImplementations` and only
 extends accessible, non-final, non-denied classes; adapters are defined in their own class loader, and under
 `EXPLICIT` their methods are visible only where they override an exported method. Host-defined modules
 (`defineModule`) expose exactly the values given.
