@@ -37,6 +37,14 @@ class OtherThread(private val pool: java.util.concurrent.ExecutorService, privat
     }
 }
 
+/** A base class for Java.extend whose members the policies below hide. */
+open class Guarded {
+    @HostExport open fun hello() = "hello"
+    protected open fun protectedSecret() = "protected"
+    open fun filteredOut() = "filtered"
+    open fun notExported() = "not exported"
+}
+
 class SecurityTest {
     private fun ctx(policy: SandboxPolicy = SandboxPolicy.STRICT, access: HostAccess = HostAccess.ALL, mode: ExecutionMode = ExecutionMode.INTERPRETER) =
         NeonEngine.builder().sandbox(policy).hostAccess(access).executionMode(mode).build().newContext()
@@ -337,6 +345,23 @@ class SecurityTest {
             c["r"] = Runnable { }
             c["l"] = java.util.List.of(1, 2)
             assertEquals("function,undefined,undefined", c.eval("[typeof r, typeof l.size, typeof l.length].join()").asString())
+        }
+    }
+
+    /** Java.super gave every overridable method of the base class, whatever the policy said of it. */
+    @Test
+    fun javaSuperCallsOnlyWhatThePolicyAllows() {
+        val name = Guarded::class.java.name
+        val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
+        val script = "var A = Java.extend(Java.type('$name')); var s = Java.super(new A({}));" +
+            "[typeof s.hello, typeof s.protectedSecret, typeof s.filteredOut, typeof s.notExported].join()"
+        val filtered = HostAccess.builder(HostAccess.Level.ALL).allowLookup { it == name }.filterMembers { it.name != "filteredOut" }.build()
+        ctx(p, filtered).use { c -> assertEquals("function,undefined,undefined,function", c.eval(script).asString()) }
+        val explicit = HostAccess.builder(HostAccess.Level.EXPLICIT).allowLookup { it == name }.build()
+        ctx(p, explicit).use { c -> assertEquals("function,undefined,undefined,undefined", c.eval(script).asString()) }
+        // what it gives still calls the base class's version
+        ctx(p, filtered).use { c ->
+            assertEquals("hello!", c.eval("var B = Java.extend(Java.type('$name'), { hello() { return Java.super(this).hello() + '!' } }); new B().hello()").asString())
         }
     }
 

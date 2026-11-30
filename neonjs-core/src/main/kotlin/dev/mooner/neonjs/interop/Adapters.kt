@@ -33,7 +33,10 @@ class AdapterClass(
     val constructors: List<Pair<Constructor<*>, Constructor<*>>>,
     /** Generated `super$` bridges by JS method name, for Java.super(). */
     val superMethods: Map<String, List<Method>>,
-)
+) {
+    /** The overridable method super-bridge [bridge] (`super$name$index`) calls. */
+    fun baseOf(bridge: Method): Method = methods[bridge.name.substringAfterLast('$').toInt()]
+}
 
 /**
  * Generates JVM subclasses of host classes / implementations of several interfaces whose methods are implemented by
@@ -358,10 +361,22 @@ class AdapterClassObject(
         return bridge.toJS(instance)
     }
 
-    /** `Java.super(instance)`: an object whose methods run the base-class implementations. */
+    /**
+     * `Java.super(instance)`: an object whose methods run the base-class implementations, of the methods the policy
+     * lets JS call on the base class (public, exported under EXPLICIT, passing the member filter): a protected method,
+     * or one the policy hides, is overridable but not callable from JS.
+     */
     fun superOf(instance: HostObject): JSObject {
         val o = JSObject(bridge.realm.objectPrototype)
-        for ((name, list) in adapter.superMethods) o.defineOwn(name, HostMethodFunction(bridge, name, list, instance.target), Attr.WC)
+        val base = adapter.cls.superclass ?: Any::class.java
+        for ((name, list) in adapter.superMethods) {
+            val callable = list.filter {
+                val m = adapter.baseOf(it)
+                // (an interface's adapter extends Object: the method's own type is the one JS would call it on)
+                bridge.access.isMemberAccessible(if (base != Any::class.java) base else m.declaringClass, m)
+            }
+            if (callable.isNotEmpty()) o.defineOwn(name, HostMethodFunction(bridge, name, callable, instance.target), Attr.WC)
+        }
         return o
     }
 }
