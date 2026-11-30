@@ -365,12 +365,13 @@ internal object AtomicsBuiltins {
         try {
             if (rawLoad(block.data, a.byteIndex, a.size) != a.value) immediate = "not-equal"
             else if (a.timeoutMs == 0.0) immediate = "timed-out"
-            else if (agent.externalSourceCount >= MAX_ASYNC_WAITERS) overLimit = true
+            // (counted with the timers: SandboxPolicy.maxTimers)
+            else if (agent.externalSourceCount >= minOf(MAX_ASYNC_WAITERS, agent.config.maxTimers)) overLimit = true
             else addAsyncWaiter(AsyncWaiter(agent, realm, promise, block, a.byteIndex), a.timeoutMs)
         } finally {
             block.lock.unlock()
         }
-        if (overLimit) rangeErr("Atomics.waitAsync: too many pending waiters (limit $MAX_ASYNC_WAITERS per agent)")
+        if (overLimit) rangeErr("Atomics.waitAsync: too many pending waiters (limit ${minOf(MAX_ASYNC_WAITERS, agent.config.maxTimers)} per agent)")
         result.createDataPropertyOrThrow("async", immediate == null)
         result.createDataPropertyOrThrow("value", immediate ?: promise)
         return result

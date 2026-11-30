@@ -39,8 +39,19 @@ class SandboxPolicy private constructor(b: Builder) {
     val defaultLocale: String? = b.defaultLocale ?: if (b.randomSeed != null) "en-US" else null
     /** Local time zone seen by Date and Temporal.Now; null = the host's (UTC when [Builder.deterministic] is used). */
     val timeZone: java.time.ZoneId? = b.timeZone ?: if (b.randomSeed != null) java.time.ZoneOffset.UTC else null
-    /** Most timers (`setTimeout` / `setInterval`, see NeonEngine.Builder.webGlobals) a context may have pending. */
+    /**
+     * Most timers (`setTimeout` / `setInterval`, see NeonEngine.Builder.webGlobals) a context may have pending,
+     * counted together with its pending `Atomics.waitAsync` waiters and other sources of tasks (host futures awaited,
+     * fetches); RangeError beyond.
+     */
     val maxTimers: Int = b.maxTimers
+    /**
+     * Whether a call that ends with a limit's exception or an interrupt drops what the script left pending: its
+     * queued jobs, its timers, its `Atomics.waitAsync` waiters and the tasks other APIs scheduled. On by default:
+     * otherwise a stopped script goes on in the context's next call (any eval or event loop runs the jobs), with a new
+     * time window each time. Off, the context keeps them, as a browser's tab keeps a page's timers.
+     */
+    val cancelPendingOnTermination: Boolean = b.cancelPendingOnTermination
     /**
      * Whether [maxExecutionMillis], [maxStatements] and [maxAllocatedBytes] apply to each task of the event loop (a
      * timer callback or a host future's completion, with the microtasks it queues) rather than to the whole
@@ -65,6 +76,7 @@ class SandboxPolicy private constructor(b: Builder) {
         var defaultLocale: String? = null
         var maxTimers = 10_000
         var limitsPerTask = false
+        var cancelPendingOnTermination = true
 
         fun maxExecutionTime(millis: Long) = apply { maxExecutionMillis = millis }
         fun maxStatements(n: Long) = apply { maxStatements = n }
@@ -86,6 +98,8 @@ class SandboxPolicy private constructor(b: Builder) {
         fun maxTimers(n: Int) = apply { require(n >= 0) { "maxTimers must be >= 0" }; maxTimers = n }
         /** Applies the time, instruction and allocation limits to each task of the event loop (default: to each call). */
         fun limitsPerTask(b: Boolean) = apply { limitsPerTask = b }
+        /** See [SandboxPolicy.cancelPendingOnTermination]; default true. */
+        fun cancelPendingOnTermination(b: Boolean) = apply { cancelPendingOnTermination = b }
         fun build() = SandboxPolicy(this)
     }
 

@@ -59,6 +59,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         cfg.maxStringLength = p.maxStringLength
         cfg.maxAllocatedBytes = p.maxAllocatedBytes
         cfg.limitsPerTask = p.limitsPerTask
+        cfg.maxTimers = p.maxTimers
         cfg.allowCodeGeneration = p.allowEval
         cfg.timeZone = p.timeZone
         cfg.defaultLocale = p.defaultLocale
@@ -110,6 +111,12 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
                         val r = block()
                         if (top && engine.autoRunJobs) agent.runJobs()
                         r
+                    } catch (e: TerminationException) {
+                        if (top) terminated()
+                        throw e
+                    } catch (e: OutOfMemoryError) {
+                        if (top) terminated()
+                        throw e
                     } finally {
                         depth--
                     }
@@ -119,6 +126,20 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             entered.set(outer)
             left.signalAll()
             lock.unlock()
+        }
+    }
+
+    /**
+     * A call ended with a limit's exception or an interrupt ([SandboxPolicy.cancelPendingOnTermination]): what the
+     * stopped script left pending is dropped, so that it does not go on in the next call, with a new time window.
+     */
+    private fun terminated() {
+        if (!engine.sandbox.cancelPendingOnTermination) return
+        try {
+            agent.dropPending()
+            (realm.intrinsicsAny["%Timers%"] as? dev.mooner.neonjs.ext.WebGlobals.Timers)?.purge()
+        } catch (_: Throwable) {
+            // (out of memory still): the exception goes on
         }
     }
 

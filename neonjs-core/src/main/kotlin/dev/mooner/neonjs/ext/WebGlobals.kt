@@ -206,18 +206,27 @@ object WebGlobals {
         internal val active = HashMap<Int, Timer>()
         private var nextId = 1
         /** Pending tasks of [task]. */
-        private var tasks = 0
+        private val tasks = HashSet<ScheduledTask>()
+
+        /** Whether a new timer or task would exceed [max], counted with the agent's other sources (waitAsync waiters…). */
+        private fun full(): Boolean = active.size + tasks.size >= max || realm.agent.externalSourceCount >= max
+
+        /** Forgets the timers and tasks withdrawn by Agent.dropPending (owner thread). */
+        fun purge() {
+            active.values.removeIf { it.cancelled }
+            tasks.removeIf { it.cancelled }
+        }
 
         /**
          * Runs [job] as a task of the realm's agent after [ms] milliseconds. With [keepsAlive] false the pending task
          * does not keep an event loop waiting (as Node's unref'd timers). Null after the agent closed.
          */
         fun task(ms: Long, keepsAlive: Boolean, job: Runnable): ScheduledTask? {
-            if (active.size + tasks >= max) rangeErr("Too many active timers (limit $max)")
+            if (full()) rangeErr("Too many active timers (limit $max)")
             val agent = realm.agent
             val t = ScheduledTask()
             if (!agent.addExternalSource(t, keepsAlive)) return null
-            tasks++
+            tasks.add(t)
             t.future = scheduler.schedule({
                 agent.postExternalJob {
                     if (finish(t) && !t.cancelled) job.run()
@@ -241,7 +250,7 @@ object WebGlobals {
         private fun finish(t: ScheduledTask): Boolean {
             if (t.done) return false
             t.done = true
-            tasks--
+            tasks.remove(t)
             realm.agent.removeExternalSource(t)
             return true
         }
@@ -249,7 +258,7 @@ object WebGlobals {
         internal fun start(name: String, fn: Any?, delay: Any?, args: Array<Any?>, repeat: Boolean): Any? {
             if (!Ops.isCallable(fn)) typeErr("$name requires a function (string callbacks are not supported)")
             val ms = delayOf(delay)
-            if (active.size + tasks >= max) rangeErr("Too many active timers (limit $max)")
+            if (full()) rangeErr("Too many active timers (limit $max)")
             var id = nextId
             while (active.containsKey(id)) id = if (id == Int.MAX_VALUE) 1 else id + 1
             nextId = if (id == Int.MAX_VALUE) 1 else id + 1

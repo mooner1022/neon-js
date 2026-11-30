@@ -35,7 +35,10 @@ Concatenation and the joining of strings check it from 65,536 characters, so a s
 those make only from there.
 Exceeded limits are sticky for the rest of the evaluation, so the condition is raised again at the next check even
 if host code swallowed the exception. Every entry into a context from the host (`eval`, a call through a
-`NeonValue`, a callback proxy invoked by a host thread) starts a fresh limit window.
+`NeonValue`, a callback proxy invoked by a host thread) starts a fresh limit window. A call that ends with a limit's
+exception or an interrupt drops what the stopped script left pending (its queued jobs, timers, `Atomics.waitAsync`
+waiters and scheduled tasks), so that it does not go on in the next call with a new window;
+`cancelPendingOnTermination(false)` keeps them, as a browser keeps a page's timers.
 
 **Host access.** Nothing of the host is visible unless the host puts it there (`ctx[...]`, `exposeClass`,
 `defineModule`, `setFunction`) or enables the `Java` global or the package globals (`exposeJavaPackages`: `java.x.Y`
@@ -139,7 +142,7 @@ differences between the interpreter and compiled code. Classes used on error pat
   scripts its methods.
 - **Timers** (`webGlobals(true)`). One shared daemon thread schedules all timers; it only queues jobs, and the
   callbacks run on the context's thread under its limits. Timers are capped per context (`maxTimers`, which
-  `AbortSignal.timeout` counts against too), take no string callbacks, and are cancelled when the context is closed.
+  `AbortSignal.timeout` and `Atomics.waitAsync` waiters count against too), take no string callbacks, and are cancelled when the context is closed.
   An exception thrown by an event listener does not escape `dispatchEvent`: it is rethrown by a microtask, so it
   reaches the context's uncaught error handler (or ends the call running jobs without one). A `Blob`'s size is
   charged to the allocation budget before its bytes are allocated (a blob of many copies of another is cheap to ask

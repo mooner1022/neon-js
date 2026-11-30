@@ -189,4 +189,42 @@ class SecurityLimitsTest {
             assertEquals("true,true,true,true", r)
         }
     }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun aStoppedScriptLeavesNothingPending() {
+        val policy = SandboxPolicy.builder().maxExecutionTime(500).build()
+        ctx(policy, web = true).use { c ->
+            c.eval("var hits = 0")
+            assertThrows<NeonTimeoutException> {
+                c.eval("setTimeout(function again() { hits++; const t = Date.now(); while (Date.now() - t < 400); setTimeout(again, 0) }, 0); Promise.resolve().then(function loop() { hits++; return Promise.resolve().then(loop) }); while (true) {}")
+            }
+            for (i in 0 until 3) {
+                Thread.sleep(20)
+                assertEquals(0, c.eval("hits").asInt())
+            }
+            // timers work again afterwards
+            assertEquals(1, c.eval("setTimeout(() => {}, 1e9); 1").asInt())
+        }
+        // kept where the host asks
+        val keep = SandboxPolicy.builder().maxExecutionTime(500).cancelPendingOnTermination(false).build()
+        ctx(keep, web = true).use { c ->
+            c.eval("var hits = 0")
+            assertThrows<NeonTimeoutException> { c.eval("setTimeout(() => hits++, 0); while (true) {}") }
+            Thread.sleep(50)
+            c.runJobs()
+            assertEquals(1, c.eval("hits").asInt())
+        }
+    }
+
+    @Test
+    fun waitAsyncWaitersCountAsTimers() {
+        val policy = SandboxPolicy.builder().maxTimers(100).build()
+        ctx(policy, web = true).use { c ->
+            val made = "(() => { let n = 0; try { for (;;) { MAKE; n++ } } catch (e) { if (e.name !== 'RangeError') throw e } return n })()"
+            assertEquals(100, c.eval(made.replace("MAKE", "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1e9)")).asInt())
+            // together with the timers
+            assertEquals(0, c.eval(made.replace("MAKE", "setTimeout(() => {}, 1e9)")).asInt())
+        }
+    }
 }

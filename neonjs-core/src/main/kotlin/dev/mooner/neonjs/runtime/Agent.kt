@@ -21,6 +21,8 @@ class RuntimeConfig : VmConfig() {
     @JvmField var limitsPerTask = false
     /** Whether eval / Function constructors may compile code at runtime. */
     @JvmField var allowCodeGeneration = true
+    /** Most timers, Atomics.waitAsync waiters and other pending sources of tasks together (SandboxPolicy.maxTimers). */
+    @JvmField var maxTimers = 10_000
 }
 
 /** Module loader hooks used by import() and import.meta. */
@@ -342,6 +344,31 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
                 s.cancel()
             } catch (_: RuntimeException) {
                 // a failing withdrawal must not prevent closing the others
+            }
+        }
+    }
+
+    /**
+     * Drops all that is pending: the jobs and ticks queued, the external jobs posted and the sources that would post
+     * more (timers, waiters), which are withdrawn. Unlike [closeExternal], sources may be added again afterwards.
+     * Owner thread.
+     */
+    fun dropPending() {
+        jobs.clear()
+        ticks.clear()
+        externalLock.lock()
+        try {
+            externalJobs.clear()
+            externalCount = 0
+        } finally {
+            externalLock.unlock()
+        }
+        for (s in externalSources.toList() + idleSources.toList()) {
+            removeExternalSource(s)
+            try {
+                s.cancel()
+            } catch (_: RuntimeException) {
+                // a failing withdrawal must not prevent the others'
             }
         }
     }
