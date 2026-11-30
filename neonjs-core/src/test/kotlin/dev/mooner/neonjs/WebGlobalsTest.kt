@@ -271,7 +271,8 @@ class WebGlobalsTest {
         // encoding a label in Punycode takes time in its length times its distinct code points, and nothing bounds
         // that length: the time limit stops it
         ctx(SandboxPolicy.builder().maxExecutionTime(300).build()).use { c ->
-            c.eval("var label = Array.from({ length: 200000 }, (_, i) => String.fromCharCode(0x4E00 + i % 20000)).join('')")
+            // (made with repeat: built element by element, it took most of the time limit itself)
+            c.eval("var label = String.fromCharCode(...Array.from({ length: 20000 }, (_, i) => 0x4E00 + i)).repeat(10)")
             val start = System.nanoTime()
             assertThrows<NeonTimeoutException> { c.eval("new URL('http://' + label + '/')") }
             val ms = (System.nanoTime() - start) / 1_000_000
