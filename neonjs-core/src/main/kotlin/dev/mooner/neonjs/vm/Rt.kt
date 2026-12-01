@@ -699,7 +699,7 @@ object Rt {
             return
         }
         val sameStep = v.capturedAt?.get() === f && v.capturedPc == f.pc && v.capturedActivation == f.activation
-        if (v.stackTrace == null || sameStep) {
+        if (!v.hasStack || sameStep) {
             f.pc = pc
             f.realm.agent.captureStack(v)
         }

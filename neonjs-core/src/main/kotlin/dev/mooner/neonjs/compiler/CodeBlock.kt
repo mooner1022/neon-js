@@ -273,13 +273,17 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
 
     /** Source position for a pc (offset in source), or -1. */
     fun positionAt(pc: Int): Int {
+        // (pc, position) pairs in increasing pc: the last pair at or before [pc], by binary search
         val t = lineTable
+        var lo = 0
+        var hi = t.size / 2 - 1
         var best = -1
-        var i = 0
-        while (i < t.size) {
-            if (t[i] > pc) break
-            best = t[i + 1]
-            i += 2
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (t[mid * 2] <= pc) {
+                best = t[mid * 2 + 1]
+                lo = mid + 1
+            } else hi = mid - 1
         }
         return best
     }

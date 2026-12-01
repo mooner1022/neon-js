@@ -67,8 +67,27 @@ class SourceLocation(@JvmField val sourceName: String?, @JvmField val line: Int,
 /** Ordinary object with an `[[ErrorData]]` internal slot. */
 open class JSErrorObject(proto: JSObject?) : JSObject(proto) {
     override val className: String get() = "Error"
-    /** Captured JS stack trace (without the "Name: message" header). */
-    @JvmField var stackTrace: String? = null
+    /**
+     * Captured JS stack trace (without the "Name: message" header): made from [pendingStack] when first read. A write
+     * replaces both.
+     */
+    var stackTrace: String? = null
+        get() {
+            val p = pendingStack
+            if (p != null) {
+                pendingStack = null
+                field = p.format()
+            }
+            return field
+        }
+        set(value) {
+            pendingStack = null
+            field = value
+        }
+    /** The frames of a stack captured but not yet made text ([stackTrace]). */
+    @JvmField var pendingStack: CapturedStack? = null
+    /** Whether a stack was captured (without making its text). */
+    val hasStack: Boolean get() = pendingStack != null || stackTrace != null
     /**
      * For errors raised by the engine itself (not by `new Error`): the JS frame that was on top when the stack was
      * captured (weakly) and its pc then. That pc may lag behind the failing instruction, so the stack is captured again
@@ -89,3 +108,57 @@ open class JSErrorObject(proto: JSObject?) : JSObject(proto) {
 }
 
 // TerminationException and its subclasses: VmAgent.kt (the core's)
+
+/**
+ * The frames of a JS stack, as Agent.captureStack records them: for each, the function (a JSClosure, or the code
+ * block's name where the frame has no function) and the code block and pc it was at. Made text by [format].
+ */
+class CapturedStack {
+    private var names = arrayOfNulls<Any>(8)
+    private var codes = arrayOfNulls<dev.mooner.neonjs.compiler.CodeBlock>(8)
+    private var pcs = IntArray(8)
+    private var size = 0
+
+    fun add(name: Any, code: dev.mooner.neonjs.compiler.CodeBlock, pc: Int) {
+        if (size == pcs.size) {
+            names = names.copyOf(size * 2)
+            codes = codes.copyOf(size * 2)
+            pcs = pcs.copyOf(size * 2)
+        }
+        names[size] = name
+        codes[size] = code
+        pcs[size] = pc
+        size++
+    }
+
+    /** The position of the first frame that has one (the error's location), or null. */
+    fun firstLocation(): SourceLocation? {
+        for (i in 0 until size) {
+            val code = codes[i]!!
+            val src = code.source ?: continue
+            val pos = code.positionAt(pcs[i])
+            if (pos < 0) continue
+            val (l, c) = src.lineCol(pos)
+            return SourceLocation(src.name, l, c)
+        }
+        return null
+    }
+
+    fun format(): String {
+        val sb = StringBuilder()
+        for (i in 0 until size) {
+            val n = names[i]
+            val name = if (n is dev.mooner.neonjs.vm.JSClosure) n.debugName().ifEmpty { "<anonymous>" } else n.toString()
+            val code = codes[i]!!
+            val pos = code.positionAt(pcs[i])
+            val src = code.source
+            sb.append("    at ").append(name)
+            if (src != null && pos >= 0) {
+                val (l, c) = src.lineCol(pos)
+                sb.append(" (").append(src.name).append(':').append(l).append(':').append(c).append(')')
+            }
+            sb.append('\n')
+        }
+        return sb.toString().trimEnd()
+    }
+}

@@ -459,10 +459,16 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     /** Captures a JS stack trace string from the active interpreter frames. */
     fun captureStack(): String = captureStack(null, 50)
 
-    /** Gives [o] the JS stack trace of the active frames, and their location (JSErrorObject.location). */
+    /**
+     * Gives [o] the JS stack of the active frames and their location (JSErrorObject.location). Only the frames are
+     * recorded here; their text is made when first read (JSErrorObject.stackTrace), as most errors caught are never
+     * shown: making it took a lookup and a string per frame, so creating an error 50 calls deep cost ~65 µs on ART.
+     */
     fun captureStack(o: JSErrorObject) {
-        o.location = null
-        o.stackTrace = captureStack(null, 50, o)
+        val st = CapturedStack()
+        walkStack(null, 50, st)
+        o.location = st.firstLocation()
+        o.pendingStack = st
     }
 
     /**
@@ -471,7 +477,14 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
      * stack.
      */
     fun captureStack(skipThrough: JSObject?, limit: Int, into: JSErrorObject? = null): String {
-        val sb = StringBuilder()
+        val st = CapturedStack()
+        walkStack(skipThrough, limit, st)
+        if (into != null && into.location == null) into.location = st.firstLocation()
+        return st.format()
+    }
+
+    /** Records in [out] at most [limit] frames of the active stack, innermost first ([captureStack]'s skipping). */
+    private fun walkStack(skipThrough: JSObject?, limit: Int, out: CapturedStack) {
         var skipping = skipThrough != null
         var f = topFrame
         var n = 0
@@ -488,7 +501,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
                     if (skipping) {
                         if (fn === skipThrough) skipping = false
                     } else {
-                        appendFrame(sb, fn.debugName().ifEmpty { "<anonymous>" }, fn.code, pc, into)
+                        out.add(fn, fn.code, pc)
                         if (++n >= limit) break
                     }
                     if (level == 0) break
@@ -501,25 +514,11 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
             if (skipping) {
                 if (f.fn != null && f.fn === skipThrough) skipping = false
             } else {
-                appendFrame(sb, f.fn?.debugName()?.ifEmpty { "<anonymous>" } ?: f.code.name, f.code, f.pc, into)
+                out.add(f.fn ?: f.code.name, f.code, f.pc)
                 n++
             }
             f = f.parent
         }
-        return sb.toString().trimEnd()
-    }
-
-    /** A frame of the trace; the first with a position is also [into]'s location. */
-    private fun appendFrame(sb: StringBuilder, name: String, code: dev.mooner.neonjs.compiler.CodeBlock, pc: Int, into: JSErrorObject?) {
-        val pos = code.positionAt(pc)
-        val src = code.source
-        sb.append("    at ").append(name)
-        if (src != null && pos >= 0) {
-            val (l, c) = src.lineCol(pos)
-            sb.append(" (").append(src.name).append(':').append(l).append(':').append(c).append(')')
-            if (into != null && into.location == null) into.location = SourceLocation(src.name, l, c)
-        }
-        sb.append('\n')
     }
 
     inline fun <R> enter(block: () -> R): R {
