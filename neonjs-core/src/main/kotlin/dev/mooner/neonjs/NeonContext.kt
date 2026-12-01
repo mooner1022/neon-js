@@ -286,7 +286,14 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         val ex = if (v is JSErrorObject && isSyntaxError(v)) NeonSyntaxException(e.describe(), at?.line ?: 0, at?.column ?: 0, at?.sourceName)
         else NeonException(e.describe(), hostCause)
         ex.guestValue = NeonValue(this, v)
-        ex.jsStack = e.jsStack
+        // (made text here, outside the evaluation's guard: what fails must not reach the host as an Error)
+        ex.jsStack = try {
+            e.jsStack
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: StackOverflowError) {
+            null
+        }
         if (at != null) {
             ex.line = at.line
             ex.column = at.column
@@ -325,7 +332,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         val access = engine.hostAccess
         val shown = access.isInstanceAccessible(cause.javaClass)
         err.defineOwn("name", exceptionName(cause.javaClass, access), Attr.WC)
-        err.defineOwn(bridge.hostCauseKey, HostObject(bridge, cause, dev.mooner.neonjs.interop.HostClassInfo.of(Any::class.java, HostAccess.NONE)), Attr.NONE)
+        err.hostCause = cause
         if (shown && access.allowExceptionAccess) bridge.exposeExceptionMembers(err, cause)
         return err
     }

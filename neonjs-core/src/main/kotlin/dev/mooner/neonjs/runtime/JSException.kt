@@ -86,6 +86,12 @@ open class JSErrorObject(proto: JSObject?) : JSObject(proto) {
         }
     /** The frames of a stack captured but not yet made text ([stackTrace]). */
     @JvmField var pendingStack: CapturedStack? = null
+    /**
+     * The host exception a HostError stands for, for the host (NeonException's cause) and the engine. Not a property:
+     * under a symbol it was found with Object.getOwnPropertySymbols, and the object behind it, passed through a host
+     * collection, came back with the exception's members whatever allowExceptionAccess said.
+     */
+    @JvmField var hostCause: Throwable? = null
     /** Whether a stack was captured (without making its text). */
     val hasStack: Boolean get() = pendingStack != null || stackTrace != null
     /**
@@ -148,14 +154,15 @@ class CapturedStack {
         val sb = StringBuilder()
         for (i in 0 until size) {
             val n = names[i]
-            val name = if (n is dev.mooner.neonjs.vm.JSClosure) n.debugName().ifEmpty { "<anonymous>" } else n.toString()
+            // (a function's name is any string a script gives it: 50 frames of a long one made a text past every limit)
+            val name = (if (n is dev.mooner.neonjs.vm.JSClosure) n.debugName().ifEmpty { "<anonymous>" } else n.toString()).let { if (it.length > 200) it.substring(0, 200) + "…" else it }
             val code = codes[i]!!
             val pos = code.positionAt(pcs[i])
             val src = code.source
             sb.append("    at ").append(name)
             if (src != null && pos >= 0) {
                 val (l, c) = src.lineCol(pos)
-                sb.append(" (").append(src.name).append(':').append(l).append(':').append(c).append(')')
+                sb.append(" (").append(src.name.let { if (it.length > 500) it.substring(0, 500) + "…" else it }).append(':').append(l).append(':').append(c).append(')')
             }
             sb.append('\n')
         }
