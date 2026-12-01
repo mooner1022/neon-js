@@ -455,7 +455,22 @@ internal class IrBuilder(
                         pop()
                         add(cur, l).hasResult = true
                         stack.add(l)
-                    } else if (ic == null) inst(op, arrayOf(pop()), result = true)
+                    } else if (ic == null) {
+                        val member = hostMemberAt(pc, a)
+                        val hosts = dev.mooner.neonjs.interop.HostInvokers
+                        if (member != null && hosts.singleMethod(member)) {
+                            // a host object's method, as the site's cache names it for the class it saw: bound without
+                            // the lookup; another receiver leaves before the instruction
+                            val m = before(Inst(JsIr.HOST_METHOD, arrayOf(stack.last()), g.dataIndex(member), 0, 0, pc, stmt))
+                            pop()
+                            add(cur, m).hasResult = true
+                            stack.add(m)
+                        } else if (member != null && hosts.readMember(member)) {
+                            // its field or bean property: read by the member's invoker
+                            val obj = pop()
+                            stack.add(add(cur, Inst(JsIr.HOST_GET, arrayOf(obj), a, g.dataIndex(member), 0, pc, stmt).also { it.hasResult = true }))
+                        } else inst(op, arrayOf(pop()), result = true)
+                    }
                     else {
                         // the receiver's shape (and its prototypes', for an inherited property) as the cache saw it,
                         // then the slot; anything else leaves before the instruction
@@ -555,7 +570,9 @@ internal class IrBuilder(
                         if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                         val inputs = Array(n) { stack[stack.size - n + it] }
                         repeat(n) { stack.removeAt(stack.size - 1) }
-                        inst(op, inputs, result = true)
+                        // a host method read above (HOST_METHOD): called through its invoker
+                        val host = a <= HOST_CALL_ARGS && (inputs[0] as? Inst)?.op == JsIr.HOST_METHOD
+                        inst(if (host) JsIr.HOST_CALL else op, inputs, result = true)
                     } else {
                         cur = inline(cur, target, pc, a, stmt, regs, stack)
                     }
@@ -588,6 +605,17 @@ internal class IrBuilder(
         }
 
         // -------------------------------------------------------------- inlined calls
+
+        /**
+         * The host member (a HostMember) the GET_PROP at [pc] of site constant [k] read last, where the site saw host
+         * objects only; else null.
+         */
+        private fun hostMemberAt(pc: Int, k: Int): Any? {
+            if (!speculate || code.t2FailedAt(pc)) return null
+            val s = code.constants[k] as? PropSite ?: return null
+            if (s.entry != null) return null
+            return dev.mooner.neonjs.interop.HostInvokers.memberOf(s.aux)
+        }
 
         /** The code block to compile the CALL at [pc] (or, [construct], the NEW) inlined with, or null. */
         private fun inlineTarget(pc: Int, construct: Boolean = false): CodeBlock? {
@@ -752,6 +780,8 @@ internal class IrBuilder(
         return false
     }
     companion object {
+        /** The most arguments of a call made through a host method's invoker in place (HOST_CALL). */
+        const val HOST_CALL_ARGS = 4
         private val NO_REGS = IntArray(0)
 
         /** Instructions with no [arity] that the builder builds itself (iteration, the finally dispatch, methods). */

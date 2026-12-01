@@ -12,6 +12,11 @@ import org.objectweb.asm.Opcodes.*
 private const val GLOBAL_ENV = "dev/mooner/neonjs/runtime/GlobalEnv"
 private const val NATIVE = "dev/mooner/neonjs/runtime/NativeFunction"
 private const val ARRAY = "dev/mooner/neonjs/runtime/JSArray"
+private const val HOST_INVOKER = "dev/mooner/neonjs/interop/HostInvoker"
+private const val HOST_METHOD_FN = "dev/mooner/neonjs/interop/HostMethodFunction"
+private const val HOST_OBJECT = "dev/mooner/neonjs/interop/HostObject"
+private const val HOST_BRIDGE = "dev/mooner/neonjs/interop/HostBridge"
+private const val JITRT = "dev/mooner/neonjs/jit/JitRt"
 private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
@@ -1012,6 +1017,10 @@ internal class JsCodegen(
                 done(i, JT.BOOL)
                 return
             }
+            JsIr.HOST_METHOD, JsIr.HOST_CALL, JsIr.HOST_GET -> {
+                hostInst(i)
+                return
+            }
             JsIr.PART -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, CONSTS_D)
@@ -1122,6 +1131,138 @@ internal class JsCodegen(
         if (intResult && cls != JT.NN && result == JT.NUM) mv.visitInsn(I2D)
         done(i, result)
         return true
+    }
+
+    /** A host object's member read or called in place (JsIr.HOST_METHOD, HOST_CALL, HOST_GET). */
+    private fun hostInst(i: Inst) {
+        when (i.op) {
+            JsIr.HOST_CALL -> hostCall(i)
+            JsIr.HOST_GET -> hostGet(i)
+            else -> {
+                // JitRt.hostMethod: the bound method, or null (to the exit) for another receiver
+                val l = Label()
+                val m = temp()
+                load(i.inputs[0], JT.ANY)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                rt("hostMethod", "($OBJ$OBJ)$OBJ")
+                mv.visitVarInsn(ASTORE, m)
+                mv.visitVarInsn(ALOAD, m)
+                mv.visitJumpInsn(IFNULL, l)
+                mv.visitVarInsn(ALOAD, m)
+                done(i, JT.ANY)
+                exits.add(specExit(l, i))
+            }
+        }
+    }
+
+    /**
+     * HOST_CALL: the method's invoker called here (HostInvoker.call, its receiver's class profiled at this very
+     * instruction, so the JVM inlines the invoker and the host method into the loop), where the method has one that
+     * has run and it takes the arguments; else the call as any other makes it.
+     */
+    private fun hostCall(i: Inst) {
+        val n = i.a
+        storePc(i)
+        val fn = temp()
+        val thisV = temp()
+        val inv = temp()
+        val r = temp()
+        val args = IntArray(n) { temp() }
+        load(i.inputs[0], JT.ANY)
+        mv.visitVarInsn(ASTORE, fn)
+        load(i.inputs[1], JT.ANY)
+        mv.visitVarInsn(ASTORE, thisV)
+        for (k in 0 until n) {
+            load(i.inputs[2 + k], JT.ANY)
+            mv.visitVarInsn(ASTORE, args[k])
+        }
+        val slow = Label()
+        val end = Label()
+        mv.visitVarInsn(ALOAD, fn)
+        frame()
+        iconst(i.pc)
+        rt(if (inInlinedBody) "ihostInvoker" else "hostInvoker", "($OBJ${FRAME_D}I)$OBJ")
+        mv.visitVarInsn(ASTORE, inv)
+        mv.visitVarInsn(ALOAD, inv)
+        mv.visitJumpInsn(IFNULL, slow)
+        mv.visitVarInsn(ALOAD, inv)
+        mv.visitTypeInsn(CHECKCAST, HOST_INVOKER)
+        // (the function is a HostMethodFunction: hostInvoker gave an invoker)
+        mv.visitVarInsn(ALOAD, fn)
+        mv.visitTypeInsn(CHECKCAST, HOST_METHOD_FN)
+        mv.visitFieldInsn(GETFIELD, HOST_METHOD_FN, "bridge", "L$HOST_BRIDGE;")
+        mv.visitVarInsn(ALOAD, fn)
+        mv.visitTypeInsn(CHECKCAST, HOST_METHOD_FN)
+        mv.visitFieldInsn(GETFIELD, HOST_METHOD_FN, "target", OBJ)
+        if (n == 0) mv.visitFieldInsn(GETSTATIC, JITRT, "NO_ARGS", CONSTS_D)
+        else {
+            iconst(n)
+            mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+            for (k in 0 until n) {
+                mv.visitInsn(DUP)
+                iconst(k)
+                mv.visitVarInsn(ALOAD, args[k])
+                mv.visitInsn(AASTORE)
+            }
+        }
+        mv.visitMethodInsn(INVOKEVIRTUAL, HOST_INVOKER, "call", "($OBJ$OBJ$CONSTS_D)$OBJ", false)
+        mv.visitVarInsn(ASTORE, r)
+        mv.visitVarInsn(ALOAD, r)
+        mv.visitFieldInsn(GETSTATIC, HOST_INVOKER, "NOT_APPLICABLE", OBJ)
+        mv.visitJumpInsn(IF_ACMPNE, end)
+        mv.visitLabel(slow)
+        mv.visitVarInsn(ALOAD, fn)
+        mv.visitVarInsn(ALOAD, thisV)
+        for (k in 0 until n) mv.visitVarInsn(ALOAD, args[k])
+        if (!emitHelper(Op.CALL, i.pc, n, 0, 0)) throw JitBailout("no code for a call")
+        mv.visitVarInsn(ASTORE, r)
+        mv.visitLabel(end)
+        mv.visitVarInsn(ALOAD, r)
+        done(i, JT.ANY)
+    }
+
+    /** HOST_GET: the member's invoker called here, as [hostCall] calls a method's; else the GET_PROP's own read. */
+    private fun hostGet(i: Inst) {
+        storePc(i)
+        val o = temp()
+        val inv = temp()
+        val r = temp()
+        val slow = Label()
+        val end = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitVarInsn(ASTORE, o)
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.b)
+        mv.visitInsn(AALOAD)
+        rt("hostReader", "($OBJ$OBJ)$OBJ")
+        mv.visitVarInsn(ASTORE, inv)
+        mv.visitVarInsn(ALOAD, inv)
+        mv.visitJumpInsn(IFNULL, slow)
+        mv.visitVarInsn(ALOAD, inv)
+        mv.visitTypeInsn(CHECKCAST, HOST_INVOKER)
+        // (the receiver is a HostObject: hostReader gave an invoker)
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitTypeInsn(CHECKCAST, HOST_OBJECT)
+        mv.visitFieldInsn(GETFIELD, HOST_OBJECT, "bridge", "L$HOST_BRIDGE;")
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitTypeInsn(CHECKCAST, HOST_OBJECT)
+        mv.visitFieldInsn(GETFIELD, HOST_OBJECT, "target", OBJ)
+        mv.visitFieldInsn(GETSTATIC, JITRT, "NO_ARGS", CONSTS_D)
+        mv.visitMethodInsn(INVOKEVIRTUAL, HOST_INVOKER, "call", "($OBJ$OBJ$CONSTS_D)$OBJ", false)
+        mv.visitVarInsn(ASTORE, r)
+        mv.visitVarInsn(ALOAD, r)
+        mv.visitFieldInsn(GETSTATIC, HOST_INVOKER, "NOT_APPLICABLE", OBJ)
+        mv.visitJumpInsn(IF_ACMPNE, end)
+        mv.visitLabel(slow)
+        mv.visitVarInsn(ALOAD, o)
+        if (!emitHelper(Op.GET_PROP, i.pc, i.a, 0, 0)) throw JitBailout("no code for a property read")
+        mv.visitVarInsn(ASTORE, r)
+        mv.visitLabel(end)
+        mv.visitVarInsn(ALOAD, r)
+        done(i, JT.ANY)
     }
 
     /**

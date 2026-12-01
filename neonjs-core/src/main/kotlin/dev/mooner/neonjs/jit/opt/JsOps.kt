@@ -44,7 +44,7 @@ internal object JsOps : OpTable {
 
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET -> " ${i.a}"
         else -> ""
     }
 
@@ -127,6 +127,8 @@ internal object JsOps : OpTable {
         def(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
+        // (a host object's bound method: made once per object, nothing else)
+        def(JsIr.HOST_METHOD, REMOVABLE)
 
         // suspensions (generators, async functions): where an activation resumes, a slot of its frame
         def(Ir.RESUME_SLOT, REMOVABLE)
@@ -139,7 +141,7 @@ internal object JsOps : OpTable {
         def(Ir.THROW_ERROR, THROWS or LICM_BARRIER)
 
         // operations that may do anything and take Objects
-        for (op in intArrayOf(Op.CALL, Op.NEW, Op.STORE_GLOBAL, Op.PUT_PROP)) def(op, ANYTHING or OBJECT_OPERANDS)
+        for (op in intArrayOf(Op.CALL, Op.NEW, Op.STORE_GLOBAL, Op.PUT_PROP, JsIr.HOST_CALL, JsIr.HOST_GET)) def(op, ANYTHING or OBJECT_OPERANDS)
         def(Op.GET_PROP, object : OpInfo(JsIr.name(Op.GET_PROP), ANYTHING) {
             override fun readsField(i: Inst, g: Graph): Any? = (ScalarReplacement.codeOf(g, i).constants[i.a] as? PropSite)?.key
         })

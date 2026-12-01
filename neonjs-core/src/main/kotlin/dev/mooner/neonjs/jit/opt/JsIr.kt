@@ -103,6 +103,22 @@ object JsIr {
      */
     const val DISPOSE_MORE = 2023
     const val DISPOSE_AWAIT_VALUE = 2024
+    /**
+     * (obj) a method of a host object read through the member its site's cache held (HostObject.getAt): the function
+     * bound to obj where obj is a host object of the member's class ([Inst.a] indexes the HostMember in the graph's
+     * data); anything else exits to [Inst.state], before the instruction. (fn, this, args) HOST_CALL: a CALL of such
+     * a function, [Inst.a] arguments, made through the method's generated invoker where it has one (HostInvoker; the
+     * call's own instruction, which the JVM profiles and inlines there), else as any call.
+     */
+    const val HOST_METHOD = 2025
+    const val HOST_CALL = 2026
+    /**
+     * (obj) a GET_PROP ([Inst.a]: its site's constant) of a field or a bean property of a host object, read through
+     * the member the site's cache held ([Inst.b] indexes the HostMember in the graph's data): the member's generated
+     * invoker called in place where obj is a host object of the member's class and the invoker has run; anything else
+     * as the GET_PROP reads it (no exit).
+     */
+    const val HOST_GET = 2027
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -137,6 +153,9 @@ object JsIr {
         YSTAR_MODE -> "YStarMode"
         DISPOSE_MORE -> "DisposeMore"
         DISPOSE_AWAIT_VALUE -> "DisposeAwaitValue"
+        HOST_METHOD -> "HostMethod"
+        HOST_CALL -> "HostCall"
+        HOST_GET -> "HostGet"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }

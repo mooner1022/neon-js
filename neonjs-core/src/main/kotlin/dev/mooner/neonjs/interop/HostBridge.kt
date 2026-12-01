@@ -267,11 +267,33 @@ class HostBridge @JvmOverloads constructor(
         private val queue = java.lang.ref.ReferenceQueue<Any>()
         private val map = HashMap<Any, java.lang.ref.WeakReference<HostObject>>()
 
-        operator fun get(o: Any): HostObject? = map[Probe(o)]?.get()
+        /**
+         * The wrappers looked up last, by their objects' identity hashes (the map's own weak references): an object a
+         * script reads again and again (`msg.room`, an API object's property) is found without a probe and a lookup.
+         */
+        private val recent = arrayOfNulls<java.lang.ref.WeakReference<HostObject>>(RECENT)
+
+        operator fun get(o: Any): HostObject? {
+            val h = System.identityHashCode(o)
+            val i = (h xor (h ushr 7)) and (RECENT - 1)
+            val r = recent[i]?.get()
+            if (r != null && r.target === o) return r
+            val ref = map[Probe(o)] ?: return null
+            val w = ref.get() ?: return null
+            recent[i] = ref
+            return w
+        }
 
         operator fun set(o: Any, w: HostObject) {
             while (true) map.remove(queue.poll() ?: break)
-            map[Key(o, queue)] = java.lang.ref.WeakReference(w)
+            val ref = java.lang.ref.WeakReference(w)
+            map[Key(o, queue)] = ref
+            val h = System.identityHashCode(o)
+            recent[(h xor (h ushr 7)) and (RECENT - 1)] = ref
+        }
+
+        private companion object {
+            const val RECENT = 128
         }
     }
 
@@ -1105,7 +1127,9 @@ class HostBridge @JvmOverloads constructor(
      * then decides. An invoker that does not link is dropped from [slot] and from the policy.
      */
     internal fun direct(inv: HostInvoker, slot: InvokerSlot, target: Any?, args: Array<Any?>): Any? = try {
-        inv.call(this, target, args)
+        val r = inv.call(this, target, args)
+        if (!inv.proven && r !== HostInvoker.NOT_APPLICABLE) inv.proven = true
+        r
     } catch (_: HostInvoker.LinkFailure) {
         slot.invoker = null
         HostInvokers.failed(access, inv)

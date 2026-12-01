@@ -44,6 +44,17 @@ class HostMethodFunction(
         return bridge.invoke(overloads[i], o.sigs[i], recv, args)
     }
 
+    /**
+     * The generated call of the method where it has one overload and that call has run ([HostInvoker.proven]), for
+     * code that calls it in place (the optimizing tier's HOST_CALL); else null.
+     */
+    internal fun provenInvoker(): HostInvoker? {
+        val o = choice ?: return null
+        if (o.sigs.size != 1) return null
+        val inv = o.sigs[0].invoker ?: return null
+        return if (inv.proven) inv else null
+    }
+
     override fun sourceText(): String = "function ${debugName()}() { [native code] }"
 }
 
@@ -114,6 +125,9 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
         }
         return b[index] ?: HostMethodFunction(bridge, name, list, target).also { b[index] = it }
     }
+
+    /** The method [m] names, bound to this object ([m] being a member of this object's class). */
+    internal fun boundMethod(m: HostMember): HostMethodFunction = boundMethod(m.index, m.name, m.methods!!)
 
     /** As [get], with the member the site's key names in this class kept in the site (the same for its instances). */
     override fun getAt(site: PropSite): Any? {

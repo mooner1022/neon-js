@@ -1002,6 +1002,43 @@ object JitRt {
     }
     @JvmStatic fun callSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? = call(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
 
+    // host methods read and called in place by the optimizing tier (JsIr.HOST_METHOD, HOST_CALL)
+
+    /** The method [member] (a HostMember) names, bound to [o], where [o] is a host object of the member's class; else null. */
+    @JvmStatic fun hostMethod(o: Any?, member: Any?): Any? {
+        if (o !is dev.mooner.neonjs.interop.HostObject) return null
+        val m = member as dev.mooner.neonjs.interop.HostMember
+        return if (o.info === m.info) o.boundMethod(m) else null
+    }
+
+    /**
+     * The invoker to call host method [fn] (what [hostMethod] gave) with, or null for a call made as any other; the
+     * frame's position at the call first, as [call] records it ([ihostInvoker]: from an inlined body, as [icall]).
+     */
+    @JvmStatic fun hostInvoker(fn: Any?, f: Frame, pc: Int): Any? {
+        f.pc = pc
+        return (fn as dev.mooner.neonjs.interop.HostMethodFunction).provenInvoker()
+    }
+    @JvmStatic fun ihostInvoker(fn: Any?, f: Frame, pc: Int): Any? {
+        f.inlinePc = pc
+        return (fn as dev.mooner.neonjs.interop.HostMethodFunction).provenInvoker()
+    }
+
+    /**
+     * The invoker to read field or bean property [member] (a HostMember) of [o] with, where [o] is a host object of the
+     * member's class and the invoker has run; else null, for a read made as any other.
+     */
+    @JvmStatic fun hostReader(o: Any?, member: Any?): Any? {
+        if (o !is dev.mooner.neonjs.interop.HostObject) return null
+        val m = member as dev.mooner.neonjs.interop.HostMember
+        if (o.info !== m.info) return null
+        val inv = (if (m.field != null) m.invoker else m.getterSig?.invoker) ?: return null
+        return if (inv.proven) inv else null
+    }
+
+    /** No arguments, for the calls generated code makes with none. */
+    @JvmField val NO_ARGS: Array<Any?> = EMPTY_ARGS
+
     @JvmStatic fun construct(fnv: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
         f.pc = pc
         if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) throw JSException.typeError("${Rt.calleeText(f.code, pc, fnv)} is not a constructor")

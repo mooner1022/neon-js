@@ -39,6 +39,12 @@ class Probe {
     fun apply(f: java.util.function.IntUnaryOperator, x: Int) = f.applyAsInt(x)
     fun uuid(u: java.util.UUID) = u.version()
     val name: String get() = "probe"
+    val self: Probe get() = this
+    fun maybe(some: Boolean): Probe? = if (some) this else null
+    fun unit() = Unit
+    fun klass(): Class<*> = String::class.java
+    fun value(v: NeonValue): NeonValue = v
+    fun day(): java.time.DayOfWeek = java.time.DayOfWeek.MONDAY
 
     companion object {
         @JvmField var total = 3
@@ -110,8 +116,11 @@ class HostInvokerTest {
             assertEquals("a|1|true|2.5", both("p.join('a', 1, true, 2.5)"))
             assertEquals("true", both("p.same(p)"))
             assertEquals("probe", both("p.name"))
+            // results of final host classes are wrapped directly: the same wrapper each time, null as null
+            assertEquals("true,true,null,true", both("[p.self === p, p.maybe(true) === p, String(p.maybe(false)), p.day() === p.day()].join()"))
+            assertEquals("undefined,function,object", both("[String(p.unit()), typeof p.klass(), typeof p.value({a: 1})].join()"))
         }
-        assertEquals(13, n)
+        assertEquals(19, n)
     }
 
     @Test
@@ -252,5 +261,84 @@ class HostInvokerTest {
         } finally {
             HostInvokers.threshold = 0
         }
+    }
+
+    /**
+     * [names] of [src] compiled by the optimizing tier after [warm] ran interpreted (the sites' caches filled, the
+     * invokers made and run), then [expr]; the tier's IR of each function too.
+     */
+    private fun withT2(src: String, names: List<String>, warm: String, expr: String, setup: (NeonContext) -> Unit): Pair<String, String> {
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
+            .hostAccess(access).build().newContext().use { ctx ->
+                setup(ctx)
+                ctx.eval(src)
+                ctx.eval(warm)
+                val ir = StringBuilder()
+                for (n in names) {
+                    val cb = (ctx.eval(n).raw as dev.mooner.neonjs.vm.JSClosure).code
+                    val base = cb.baseline ?: dev.mooner.neonjs.jit.JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
+                    ir.append(dev.mooner.neonjs.jit.opt.IrPrinter.print(dev.mooner.neonjs.jit.opt.IrBuilder(cb, ints = true, elems = true).build()))
+                    val t2 = dev.mooner.neonjs.jit.opt.T2.compile(cb, dev.mooner.neonjs.jit.CodeDefiners.default)
+                        ?: fail("$n not compiled by T2: ${dev.mooner.neonjs.jit.opt.T2.failureReasons.keys}")
+                    assertNotSame(base, t2)
+                    dev.mooner.neonjs.jit.Jit.install(cb, t2)
+                }
+                return ctx.eval(expr).asString() to ir.toString()
+            }
+    }
+
+    @Test
+    fun optimizingTierCallsInvokersInPlace() {
+        val src = """
+            function lens(n) { var s = 0; for (var i = 0; i < n; i++) s += p.len(); return s }
+            function calls(o, n) { var s = ''; for (var i = 0; i < n; i++) s += o.echo('a' + i) + o.twice(i) + o.join('x', i, i > 1, 0.5); return s }
+            function text(o) { try { return String(o.twice(1.5)) } catch (e) { return e.name } }
+            function fails(o) { try { return o.fail() } catch (e) { return 'caught ' + e.message } }
+            function over(o) { return o.over(1) + o.over('s') }
+            function count(o) { o.nothing(); o.nothing(); return o.calls }
+            function reads(o, n) { var s = 0; for (var i = 0; i < n; i++) s += o.count + o.name.length + (o.label === null ? 1 : 0) + o.calls; return s }
+        """.trimIndent()
+        val expr = "[lens(10), calls(p, 3), text(p), fails(p), over(p), count(p), reads(p, 5), reads({count: 1, name: 'ab', label: null, calls: 2}, 3), " +
+            // another receiver than the class the site saw: a JS object with the same names, a host object of another class
+            "calls({echo: x => '[' + x + ']', twice: x => -x, join: () => '!'}, 2), lens(1), text({twice: x => x * 2})].join('|')"
+        val warm = "lens(3); calls(p, 3); text(p); fails(p); over(p); count(p); reads(p, 3)"
+        val expected = ctx(false).use { c -> c["p"] = Probe(); c.eval(src); c.eval(warm); c.eval(expr).asString() }
+        for (stress in listOf(0, 3)) {
+            val saved = dev.mooner.neonjs.jit.Jit.DEOPT_STRESS
+            dev.mooner.neonjs.jit.Jit.DEOPT_STRESS = stress
+            try {
+                val (actual, ir) = withT2(src, listOf("lens", "calls", "text", "fails", "over", "count", "reads"), warm, expr) { it["p"] = Probe() }
+                assertEquals(expected, actual, "deoptStress=$stress")
+                // one overload: read and called in place; several: as any call
+                assertEquals(8, Regex("HostCall").findAll(ir).count(), ir)
+                assertEquals(8, Regex("HostMethod").findAll(ir).count(), ir)
+                // fields and bean properties: read in place (count's `o.calls` and the four of reads)
+                assertEquals(5, Regex("HostGet").findAll(ir).count(), ir)
+            } finally {
+                dev.mooner.neonjs.jit.Jit.DEOPT_STRESS = saved
+            }
+        }
+    }
+
+    @Test
+    fun optimizingTierCallsInvokersInInlinedBodies() {
+        // the host call and read are in a function compiled inlined: the frame's position is the inlined body's, as the
+        // stack of an error thrown by a callback of the host method shows
+        val src = """
+            function inner(o, i) { return o.twice(i) + o.count }
+            function outer(o, n) { var s = 0; for (var i = 0; i < n; i++) s += inner(o, i); return s }
+            function inner2(o, f) { var r = o.apply(f, 1); return r }
+            function outer2(o, f, n) { var s = 0; for (var i = 0; i < n; i++) s += inner2(o, f); return s }
+            function stackOf(o) { try { return outer2(o, function boom(x) { throw new Error('in') }, 1) } catch (e) { return String(e.stack).split('\n').slice(0, 4).join(';') } }
+        """.trimIndent()
+        val warm = "outer(p, 40); outer2(p, x => x + 1, 40)"
+        val expr = "[outer(p, 10), outer({twice: x => 1, count: 1}, 3), outer2(p, x => x * 2, 3), stackOf(p)].join('|')"
+        val expected = ctx(false).use { c -> c["p"] = Probe(); c.eval(src); c.eval(warm); c.eval(expr).asString() }
+        assertTrue(expected.contains("at boom") && expected.contains("at inner2") && expected.contains("at outer2"), expected)
+        val (actual, ir) = withT2(src, listOf("outer", "outer2"), warm, expr) { it["p"] = Probe() }
+        assertEquals(expected, actual)
+        assertEquals(2, Regex("HostCall").findAll(ir).count(), ir)
+        assertEquals(1, Regex("HostGet").findAll(ir).count(), ir)
+        assertEquals(2, Regex("InlineEnter").findAll(ir).count(), ir)
     }
 }

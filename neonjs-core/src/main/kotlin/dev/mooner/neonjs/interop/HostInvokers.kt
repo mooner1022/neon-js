@@ -43,6 +43,12 @@ abstract class HostInvoker {
     /** The member this calls or reads. */
     @JvmField internal var member: Member? = null
 
+    /**
+     * Whether a call through this has returned: its code links, so [call] throws nothing but what the member throws
+     * (the optimizing tier's code calls it without [HostBridge.direct] around it).
+     */
+    @JvmField internal var proven = false
+
     abstract fun call(bridge: Any, target: Any?, args: Array<Any?>): Any?
 
     /**
@@ -68,6 +74,9 @@ abstract class HostInvoker {
         }
 
         @JvmStatic fun toJS(bridge: Any, v: Any?): Any? = (bridge as HostBridge).toJS(v)
+
+        /** [v] of a class whose instances are host objects and nothing else ([HostInvokers.alwaysWrapped]): its wrapper. */
+        @JvmStatic fun wrap(bridge: Any, v: Any?): Any = if (v == null) Null else (bridge as HostBridge).wrap(v)
 
         /** A `long` result, as [HostBridge.toJS] gives it. */
         @JvmStatic fun ofLong(v: Long): Any =
@@ -188,6 +197,15 @@ internal object HostInvokers {
             // (never: the queue is unbounded and the executor is not shut down)
         }
     }
+
+    /** [aux] (what a property site's cache holds) where it is a host member, else null. */
+    fun memberOf(aux: Any?): Any? = aux as? HostMember
+
+    /** Whether [member] (a HostMember) is a method of one overload: the ones an invoker decides alone. */
+    fun singleMethod(member: Any): Boolean = (member as HostMember).methods.let { it != null && it.size == 1 && !it[0].isVarArgs }
+
+    /** Whether [member] (a HostMember) is a field or a bean property: read, not called. */
+    fun readMember(member: Any): Boolean = (member as HostMember).methods == null
 
     /** [inv] did not link ([HostInvoker.LinkFailure]): its member stays on reflection under [access]. */
     fun failed(access: HostAccess, inv: HostInvoker) {
@@ -343,7 +361,7 @@ internal object HostInvokers {
         init.visitEnd()
         val mv = cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "call", "($OBJ$OBJ[$OBJ)$OBJ", null, null)
         mv.visitCode()
-        if (member is Field) emitRead(mv, member) else emitCall(mv, member as Method, access, valueClass)
+        if (member is Field) emitRead(mv, member, valueClass) else emitCall(mv, member as Method, access, valueClass)
         mv.visitMaxs(0, 0)
         mv.visitEnd()
         cw.visitEnd()
@@ -372,7 +390,7 @@ internal object HostInvokers {
         mv.visitLabel(ok)
     }
 
-    private fun emitRead(mv: MethodVisitor, f: Field) {
+    private fun emitRead(mv: MethodVisitor, f: Field, valueClass: Class<*>) {
         val owner = Type.getInternalName(f.declaringClass)
         val desc = Type.getDescriptor(f.type)
         if (Modifier.isStatic(f.modifiers)) {
@@ -383,7 +401,7 @@ internal object HostInvokers {
             mv.visitTypeInsn(CHECKCAST, owner)
             mv.visitFieldInsn(GETFIELD, owner, f.name, desc)
         }
-        result(mv, f.type)
+        result(mv, f.type, valueClass)
         mv.visitInsn(ARETURN)
     }
 
@@ -532,7 +550,7 @@ internal object HostInvokers {
         mv.visitMethodInsn(INVOKESTATIC, BASE, "error", "(${OBJ}L$BASE;Ljava/lang/Throwable;)Ljava/lang/Throwable;", false)
         mv.visitInsn(ATHROW)
         mv.visitLabel(after)
-        result(mv, m.returnType)
+        result(mv, m.returnType, valueClass)
         mv.visitInsn(ARETURN)
     }
 
@@ -659,8 +677,20 @@ internal object HostInvokers {
         return true
     }
 
+    /**
+     * Whether every value of declared type [t] is a host object to JS ([HostBridge.toJS] ends in [HostBridge.wrap] for
+     * it): a final class (so the value's class is [t]) that is none of the types toJS gives another meaning: strings,
+     * numbers, booleans, classes, futures, Kotlin's Unit, the engine's own values and views.
+     */
+    private fun alwaysWrapped(t: Class<*>, valueClass: Class<*>): Boolean =
+        Modifier.isFinal(t.modifiers) && !t.isPrimitive && !t.isArray && t != valueClass && t != Class::class.java &&
+            !CharSequence::class.java.isAssignableFrom(t) && !Number::class.java.isAssignableFrom(t) &&
+            t != java.lang.Boolean::class.java && t != Character::class.java && t.name != "kotlin.Unit" &&
+            !java.util.concurrent.CompletionStage::class.java.isAssignableFrom(t) && !java.lang.reflect.Proxy.isProxyClass(t) &&
+            !t.name.startsWith("dev.mooner.neonjs.")
+
     /** The member's value on the stack (of type [t]) as the JS value [HostBridge.toJS] makes of it. */
-    private fun result(mv: MethodVisitor, t: Class<*>) {
+    private fun result(mv: MethodVisitor, t: Class<*>, valueClass: Class<*>) {
         when (t) {
             Void.TYPE -> mv.visitFieldInsn(GETSTATIC, BASE, "UNDEFINED", OBJ)
             java.lang.Double.TYPE -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
@@ -687,7 +717,7 @@ internal object HostInvokers {
                 // (the bridge under the value)
                 mv.visitVarInsn(ALOAD, BRIDGE)
                 mv.visitInsn(SWAP)
-                mv.visitMethodInsn(INVOKESTATIC, BASE, "toJS", "($OBJ$OBJ)$OBJ", false)
+                mv.visitMethodInsn(INVOKESTATIC, BASE, if (alwaysWrapped(t, valueClass)) "wrap" else "toJS", "($OBJ$OBJ)$OBJ", false)
             }
         }
     }
