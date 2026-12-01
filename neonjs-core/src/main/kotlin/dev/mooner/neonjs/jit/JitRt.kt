@@ -341,6 +341,10 @@ object JitRt {
         // the stack trace first, while an inlined call the exception came from still shows in it
         val v = Rt.catchValue(t, f.realm, f, f.pc)
         dropInlined(f)
+        // a step for the limits: a loop that goes round through its handler (`for (;;) { try { throw 1 } catch (e) {} }`)
+        // has no back edge in the optimizing tier's layout, where handlers come before the loop's header, and ran on
+        // past every limit
+        f.realm.agent.tick()
         return v
     }
 

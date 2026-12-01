@@ -87,6 +87,9 @@ open class NativeFunction(
 
     override fun call(thisArg: Any?, args: Array<Any?>): Any? {
         val ag = realm.agent
+        // a call like any other for the limits: natives calling natives (a bound join as a toString, a native as a
+        // callback of forEach) otherwise never reached a check
+        ag.tick()
         val prev = ag.currentRealm
         if (prev === realm) return impl.invoke(this, thisArg, args, null)
         ag.currentRealm = realm
@@ -99,6 +102,7 @@ open class NativeFunction(
 
     override fun construct(args: Array<Any?>, newTarget: JSObject): Any? {
         val ag = realm.agent
+        ag.tick()
         val prev = ag.currentRealm
         if (prev === realm) return impl.invoke(this, Undefined, args, newTarget)
         ag.currentRealm = realm
@@ -129,6 +133,8 @@ class BoundFunction(
     private fun allArgs(args: Array<Any?>): Array<Any?> {
         if (boundArgs.isEmpty()) return args
         if (args.isEmpty()) return boundArgs.copyOf()
+        // (as Function.prototype.apply's limit: a chain of bound functions otherwise multiplies its arguments unchecked)
+        if (boundArgs.size.toLong() + args.size > 10_000_000) throw JSException.rangeError("Too many arguments")
         val a = arrayOfNulls<Any?>(boundArgs.size + args.size)
         System.arraycopy(boundArgs, 0, a, 0, boundArgs.size)
         System.arraycopy(args, 0, a, boundArgs.size, args.size)

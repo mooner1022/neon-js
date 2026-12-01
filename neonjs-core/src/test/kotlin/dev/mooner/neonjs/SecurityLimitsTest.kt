@@ -246,4 +246,62 @@ class SecurityLimitsTest {
                 a[5] = NaN; a[7] = -0; a.sort(); let ok = Number.isNaN(a[a.length - 1]); for (let i = 1; i < a.length - 1; i++) if (a[i - 1] > a[i]) ok = false; ok""").asBoolean())
         }
     }
+
+    private fun budget() = SandboxPolicy.builder().maxExecutionTime(500).maxAllocatedBytes(64L shl 20).build()
+
+    @Test
+    @Timeout(180, unit = TimeUnit.SECONDS)
+    fun nativeCallsAndOperationsOnLargeOperandsCountAgainstTheLimits() {
+        // each ran 7 to 160 times the limit, or without end: a loop is checked every 4,096 back-edges, and what a
+        // native function did on a large operand in between counted for nothing
+        for (code in listOf(
+            "var s = 'a'.repeat(2e7), c = 0; for (var i = 0; i < 4000; i++) c += s.indexOf('b')",
+            "var u = new Uint8Array(3e7); for (var i = 0; i < 4000; i++) u.fill(i)",
+            "var a = 1n << 80000000n; for (var i = 0; i < 4000; i++) a = ~a",
+            "var a = 1n << 80000000n, b = a + 0n, c = 0; for (var i = 0; i < 4000; i++) c += a == b",
+            "var s = '1'.repeat(2e7), c = 0; for (var i = 0; i < 4000; i++) c += Number(s)",
+            "var s = '[' + '1,'.repeat(5e6) + '1]', c = 0; for (var i = 0; i < 4000; i++) c += JSON.parse(s).length",
+            "var s = 'a'.repeat(2e7), c = 0; for (var i = 0; i < 4000; i++) c += /b/.test(s)",
+            // natives calling natives, with no loop of the script's
+            "var s = 'a'.repeat(2e7); new Array(1000).fill('b').forEach(String.prototype.indexOf, s)",
+            "var a = []; for (var i = 0; i < 200; i++) { a = [a, a]; a.toString = Array.prototype.join.bind(a, '') } String(a)",
+            "var a = []; for (var i = 0; i < 200; i++) a = [a, a]; a.flat(Infinity)",
+        )) assertEndsWithin(3000, code, budget())
+    }
+
+    @Test
+    @Timeout(180, unit = TimeUnit.SECONDS)
+    fun fastPathsOfIterationKeysAndArgumentsAreCheckedAndCharged() {
+        // each exhausted the heap under a 64 MB budget
+        for (code in listOf(
+            "var a = []; a.length = 2 ** 32 - 1; new Set(a.keys())",
+            "var a = []; a.length = 2 ** 32 - 1; [...a.keys()]",
+            "var a = []; a.length = 2 ** 32 - 1; Promise.all(a.keys())",
+            "Object.keys('a'.repeat(2e7))",
+            "({...'a'.repeat(2e7)})",
+            "Reflect.ownKeys(new Uint8Array(5e7))",
+            "'a'.repeat(3e7).match(/a/g)",
+            "var f = function () { return arguments.length }; var args = new Array(1e5).fill(0); for (var i = 0; i < 1000; i++) f = f.bind(null, ...args); f()",
+            "(function () { return arguments.length })(...new Array(3e7))",
+        )) assertEndsWithin(3000, code, budget())
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun loopsThroughAHandlerEndAtTheLimitInCompiledCode() {
+        // the handler came before the loop's header in the optimizing tier's layout: no back edge, no check, no end
+        val cases = listOf(
+            "function* g() { for (;;) { try { throw 1 } catch (e) {} } } g().next()",
+            "function* g() { var u; for (;;) { try { u.x } catch (e) {} } } g().next()",
+            "async function f() { for (;;) { try { throw 1 } catch (e) { continue } finally {} } } f()",
+            "function f(n) { var i = 0; while (true) { try { i++; if (i < n) throw 1; return i } catch (e) {} } } for (var k = 0; k < 300; k++) f(500); f(1 / 0)",
+        )
+        for (code in cases) {
+            assertEndsWithin(3000, code, mode = ExecutionMode.COMPILED)
+            NeonEngine.builder().sandbox(timeLimit()).executionMode(ExecutionMode.COMPILED).optimizingTier(true).build().newContext().use { c ->
+                val ms = timed(c, code)
+                assertTrue(ms < 3000, "optimizing tier, took $ms ms: $code")
+            }
+        }
+    }
 }

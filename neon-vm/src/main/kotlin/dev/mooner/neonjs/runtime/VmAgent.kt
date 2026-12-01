@@ -108,6 +108,23 @@ open class VmAgent(config: VmConfig) {
     }
 
     /**
+     * Counts work over about [n] elements (characters scanned or copied, array elements moved) that is about to run with
+     * no check inside, as [tick] counts a call: 4,096 elements are one call, so the limits are checked at least once per
+     * about four million elements, and before every operation larger than that. Without it a loop of such operations on
+     * a large operand ran thousands of them (seconds each 4,096 back-edges) between two checks.
+     */
+    fun work(n: Long) {
+        if (n < 4096) return
+        val units = n ushr 12
+        if (units >= callBudget) {
+            callBudget = 1024
+            checkInterrupt()
+        } else {
+            callBudget -= units.toInt()
+        }
+    }
+
+    /**
      * Charges work of about [nanos] that will run with no check inside (a library call on large operands) *before* it
      * happens, as [reserveAllocation] does memory: throws the time limit's exception at once when the work would end
      * past the deadline, and takes it from the instruction budget (an instruction per 4 ns). Callers estimate low, so

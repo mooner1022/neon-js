@@ -468,6 +468,8 @@ internal object RegExpBuiltins {
 
     private fun newMatcher(realm: Realm, prog: RegExpProgram, s: String): RegExpMatcher {
         val agent = realm.agent
+        // (a search may scan the whole input without reaching the matcher's own checks)
+        agent.work(s.length.toLong())
         return prog.matcher(s) { agent.checkInterrupt() }
     }
 
@@ -649,9 +651,12 @@ internal object RegExpBuiltins {
             val m = newMatcher(realm, prog, s)
             var li = 0L
             var legacy: LegacyRegExpStatics? = null
+            val agent = realm.agent
             while (li <= s.length && guardStack { m.match(li.toInt()) }) {
                 val start = maxOf(m.start(0), li.toInt())
                 val e = m.end(0)
+                agent.tick()
+                if (out.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(out.size * 64L)
                 out.add(s.substring(start, e))
                 if (out.size == 1) legacy = legacyTarget(realm, rx)
                 legacy?.update(s, start, e, m, prog.captureCount - 1)

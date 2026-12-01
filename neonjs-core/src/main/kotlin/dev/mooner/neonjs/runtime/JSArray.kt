@@ -411,6 +411,7 @@ class JSStringObject(proto: JSObject?, @JvmField val value: String) : JSObject(p
     }
 
     override fun ownPropertyKeys(): MutableList<Any> {
+        if (value.length >= 4096) Agent.current.get()?.let { it.reserveAllocation(value.length * 24L); it.work(value.length.toLong()) }
         val extra = ArrayList<Any>(value.length)
         for (i in value.indices) extra.add(i)
         val keys = ordinaryOwnKeys(extra)

@@ -248,7 +248,10 @@ object Ops {
 
     @JvmStatic
     fun checkBigInt(b: BigInteger): BigInteger {
-        if (b.bitLength() > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
+        val bits = b.bitLength()
+        if (bits > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
+        // the linear operations (add, subtract, not, the bitwise ones) on large values count against the limits
+        if (bits >= 1 shl 18) Agent.current.get()?.work((bits ushr 3).toLong())
         return b
     }
 
@@ -302,7 +305,11 @@ object Ops {
         // first, instead of two interface calls of CharSequence.length and two toString()s
         if (a is String && b is String) return a == b
         if (a is CharSequence) return b is CharSequence && (a === b || contentEquals(a, b))
-        if (a is BigInteger) return b is BigInteger && a == b
+        if (a is BigInteger) {
+            if (b !is BigInteger) return false
+            if (a.bitLength() >= 1 shl 18) Agent.current.get()?.work((a.bitLength() ushr 3).toLong())
+            return a == b
+        }
         if (a is Boolean) return b is Boolean && a == b
         return a === b
     }
@@ -552,27 +559,27 @@ object Ops {
         if (a is Double) return -a
         val n = toNumeric(a)
         if (n is Double) return -n
-        return n.cast<BigInteger>().negate()
+        return checkBigInt(n.cast<BigInteger>().negate())
     }
 
     @JvmStatic
     fun bitNot(a: Any?): Any? {
         val n = toNumeric(a)
         if (n is Double) return toInt32(n).inv().toDouble()
-        return n.cast<BigInteger>().not()
+        return checkBigInt(n.cast<BigInteger>().not())
     }
 
     @JvmStatic
     fun inc(a: Any?): Any? {
         if (a is Double) return a + 1.0
-        if (a is BigInteger) return a.add(BigInteger.ONE)
+        if (a is BigInteger) return checkBigInt(a.add(BigInteger.ONE))
         throw IllegalStateException("inc on non-numeric")
     }
 
     @JvmStatic
     fun dec(a: Any?): Any? {
         if (a is Double) return a - 1.0
-        if (a is BigInteger) return a.subtract(BigInteger.ONE)
+        if (a is BigInteger) return checkBigInt(a.subtract(BigInteger.ONE))
         throw IllegalStateException("dec on non-numeric")
     }
 
@@ -581,7 +588,7 @@ object Ops {
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return opI(toInt32(na), toInt32(nb)).toDouble()
-        if (na is BigInteger && nb is BigInteger) return opB(na, nb)
+        if (na is BigInteger && nb is BigInteger) return checkBigInt(opB(na, nb))
         throw mixError()
     }
 

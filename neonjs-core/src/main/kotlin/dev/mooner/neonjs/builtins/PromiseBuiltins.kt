@@ -296,8 +296,8 @@ internal object GlobalBuiltins {
         realm.evalFunction = g.method(realm, "eval", 1) { f, _, args, _ -> Evaluator.indirectEval(f.realm, args.arg(0)) }
         g.method(realm, "isFinite", 1) { _, _, args, _ -> val d = Ops.toNumber(args.arg(0)); !d.isNaN() && !d.isInfinite() }
         g.method(realm, "isNaN", 1) { _, _, args, _ -> Ops.toNumber(args.arg(0)).isNaN() }
-        val pf = g.method(realm, "parseFloat", 1) { _, _, args, _ -> parseFloat(Ops.toString(args.arg(0))) }
-        val pi = g.method(realm, "parseInt", 2) { _, _, args, _ -> parseInt(Ops.toString(args.arg(0)), args.arg(1)) }
+        val pf = g.method(realm, "parseFloat", 1) { f, _, args, _ -> parseFloat(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }) }
+        val pi = g.method(realm, "parseInt", 2) { f, _, args, _ -> parseInt(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }, args.arg(1)) }
         val numCtor = g.get("Number") as JSObject
         numCtor.defineOwn("parseFloat", pf, Attr.WC)
         numCtor.defineOwn("parseInt", pi, Attr.WC)

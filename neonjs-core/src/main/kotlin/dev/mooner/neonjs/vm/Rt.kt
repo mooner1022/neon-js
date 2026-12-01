@@ -492,7 +492,9 @@ object Rt {
         if (src === Undefined || src === Null) return
         val from = Ops.toObject(src)
         val keys = from.ownPropertyKeys()
+        val agent = if (keys.size >= 64) Agent.current.get() else null
         for (k in keys) {
+            agent?.tick()
             if (excluded != null && (excluded.contains(k))) continue
             val d = from.getOwnProperty(k)
             if (d != null && d.enumerable) {
@@ -505,6 +507,7 @@ object Rt {
     fun arraySpread(realm: Realm, arr: JSArray, v: Any?) {
         if (v is JSArray && v.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !v.sparse && Iteration.isPristineArrayIteration(realm, v)) {
             val n = v.length.toInt()
+            realm.agent.work(n.toLong())
             for (i in 0 until n) arr.pushInit(v.get(i, v))
             return
         }
@@ -529,6 +532,7 @@ object Rt {
 
     @JvmStatic
     fun createUnmappedArguments(realm: Realm, args: Array<Any?>): JSObject {
+        if (args.size >= 4096) realm.agent.reserveAllocation(args.size * 64L)
         val o = JSArgumentsObject(realm.objectPrototype)
         o.defineOwn("length", args.size.toDouble(), Attr.WC)
         for (i in args.indices) o.defineOwn(i, args[i], Attr.ALL)
@@ -542,6 +546,7 @@ object Rt {
         val realm = fn.realm
         if (env == null || slots.isEmpty()) {
             // no parameters: nothing to map, but callee is the function
+            if (args.size >= 4096) realm.agent.reserveAllocation(args.size * 64L)
             val o = JSArgumentsObject(realm.objectPrototype)
             o.defineOwn("length", args.size.toDouble(), Attr.WC)
             for (i in args.indices) o.defineOwn(i, args[i], Attr.ALL)
@@ -549,6 +554,7 @@ object Rt {
             o.defineOwn("callee", fn, Attr.WC)
             return o
         }
+        if (args.size >= 4096) realm.agent.reserveAllocation(args.size * 64L)
         val o = JSMappedArguments(realm.objectPrototype, env)
         o.defineOwn("length", args.size.toDouble(), Attr.WC)
         for (i in args.indices) o.defineOwn(i, args[i], Attr.ALL)

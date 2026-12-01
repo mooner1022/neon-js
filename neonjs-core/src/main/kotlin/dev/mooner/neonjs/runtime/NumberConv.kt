@@ -195,6 +195,7 @@ object NumberConv {
     fun stringToNumber(str: CharSequence): Double {
         val s = trim(str)
         val n = s.length
+        if (n >= 4096) Agent.current.get()?.work(n.toLong())
         if (n == 0) return 0.0
         val c0 = s[0]
         if (n > 2 && c0 == '0') {

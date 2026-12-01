@@ -143,7 +143,10 @@ internal object StringBuiltins {
 
     fun thisStr(t: Any?, m: String): String {
         if (t === Undefined || t === Null) typeErr("String.prototype.$m called on null or undefined")
-        return Ops.toString(t)
+        val s = Ops.toString(t)
+        // a method of a long string scans or copies it: counted against the limits (VmAgent.work)
+        if (s.length >= 4096) Agent.current.get()?.work(s.length.toLong())
+        return s
     }
 
     fun thisStringValue(t: Any?, m: String): String = when (t) {

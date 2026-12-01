@@ -13,6 +13,7 @@ internal object JSONBuiltins {
         json.value(JSSymbol.toStringTag, "JSON", Attr.CONFIGURABLE)
         json.method(realm, "parse", 2) { f, _, args, _ ->
             val text = Ops.toString(args.arg(0))
+            f.realm.agent.work(text.length.toLong())
             val reviver = args.arg(1)
             // without a reviver the source text of values (json-parse-with-source) is never seen: values are made
             // directly, without the parse tree
@@ -163,6 +164,7 @@ internal object JSONBuiltins {
             }
             while (true) {
                 ws()
+                realm.agent.tick()
                 val v = value()
                 nodes.add(v)
                 a.pushInit(v.value)
@@ -187,6 +189,7 @@ internal object JSONBuiltins {
             while (true) {
                 ws()
                 if (i >= s.length || s[i] != '"') err()
+                realm.agent.tick()
                 val k = string()
                 ws()
                 if (i >= s.length || s[i] != ':') err()
@@ -371,6 +374,9 @@ internal object JSONBuiltins {
             }
             while (true) {
                 ws()
+                // (every element and member is a step for the limits: a text of many small values, or of keys that
+                // collide in the property table, otherwise ran to its end whatever the limits)
+                realm.agent.tick()
                 a.pushInit(value())
                 ws()
                 if (i >= s.length) err("Unexpected end of JSON input")
@@ -397,6 +403,7 @@ internal object JSONBuiltins {
                 if (i >= s.length || s[i] != ':') err()
                 i++
                 ws()
+                realm.agent.tick()
                 o.createDataProperty(k, value())
                 ws()
                 if (i >= s.length) err("Unexpected end of JSON input")

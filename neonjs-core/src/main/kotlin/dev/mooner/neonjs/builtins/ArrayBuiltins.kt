@@ -755,7 +755,10 @@ internal object ArrayBuiltins {
     private fun flatten(target: JSObject, src: JSObject, srcLen: Long, start0: Long, depth: Double, mapper: JSObject?, thisArg: Any?): Long {
         var targetIndex = start0
         var si = 0L
+        val agent = Agent.current()
         while (si < srcLen) {
+            // (arrays that share their elements, a = [a, a] repeated, are walked once per path: 2^depth steps)
+            agent.tick()
             val pk = key(si)
             if (src.hasProperty(pk)) {
                 var el = src.get(pk, src)

@@ -150,6 +150,7 @@ class JSTypedArray internal constructor(
 
     override fun ownPropertyKeys(): MutableList<Any> {
         val n = lengthOrOOB()
+        if (n >= 4096) Agent.current.get()?.let { it.reserveAllocation(n * 24L); it.work(n.toLong()) }
         return ordinaryOwnKeys(if (n > 0) List<Any>(n) { it } else null)
     }
 
@@ -196,7 +197,10 @@ internal object TypedArrayBuiltins {
     fun validate(t: Any?, method: String, write: Boolean = false): JSTypedArray {
         val ta = t as? JSTypedArray ?: typeErr("$method: receiver is not a typed array")
         if (write && ta.buffer.immutable) typeErr("$method: typed array is backed by an immutable ArrayBuffer")
-        if (ta.lengthOrOOB() < 0) typeErr("$method: typed array is detached or out of bounds")
+        val n = ta.lengthOrOOB()
+        if (n < 0) typeErr("$method: typed array is detached or out of bounds")
+        // a method of a large typed array fills, copies or scans it: counted against the limits (VmAgent.work)
+        if (n >= 4096) Agent.current.get()?.work(n.toLong())
         return ta
     }
 

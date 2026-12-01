@@ -171,13 +171,15 @@ internal object ObjectBuiltins {
         realm.objectConstructor = ctor
         realm.global("Object", ctor)
 
-        ctor.method(realm, "assign", 2) { _, _, args, _ ->
+        ctor.method(realm, "assign", 2) { f, _, args, _ ->
             val to = Ops.toObject(args.arg(0))
+            val agent = f.realm.agent
             for (i in 1 until args.size) {
                 val src = args[i]
                 if (src === Undefined || src === Null) continue
                 val from = Ops.toObject(src)
                 for (k in from.ownPropertyKeys()) {
+                    agent.tick()
                     val d = from.getOwnProperty(k)
                     if (d != null && d.enumerable) to.setOrThrow(k, from.get(k, from))
                 }
@@ -401,8 +403,11 @@ internal object ObjectBuiltins {
             return Builtins.arrayOf(realm, out)
         }
         val out = ArrayList<Any?>()
+        val agent = realm.agent
         for (k in o.ownPropertyKeys()) {
             if (k is JSSymbol) continue
+            agent.tick()
+            if (out.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(out.size * 64L)
             val d = o.getOwnProperty(k) ?: continue
             if (!d.enumerable) continue
             when (kind) {

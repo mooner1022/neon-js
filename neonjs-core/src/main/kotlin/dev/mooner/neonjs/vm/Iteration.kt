@@ -108,6 +108,7 @@ object Iteration {
         if (it is ArrayIteratorObject && nm is NativeFunction && nm === nm.realm.arrayIteratorNext && nm.realm.agent.currentRealm === nm.realm) {
             // the intrinsic next of an array iterator of the current realm: its result object would be fresh, reading it
             // unobservable
+            nm.realm.agent.tick()
             val v = try {
                 ArrayBuiltins.step(nm.realm, it)
             } catch (e: Throwable) {
