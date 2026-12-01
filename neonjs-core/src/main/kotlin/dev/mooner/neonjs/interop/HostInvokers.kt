@@ -179,6 +179,8 @@ internal object HostInvokers {
      */
     fun request(bridge: HostBridge, member: Member, slot: InvokerSlot) {
         if (!ENABLED || !bridge.directCalls) return
+        // (not even a refusal is noted for an adapter's member: the note would keep its class, see eligible)
+        if (Adapters.isAdapter(member.declaringClass)) return
         val access = bridge.access
         val known = access.invokers[member]
         if (known != null) {
@@ -302,6 +304,9 @@ internal object HostInvokers {
     // ------------------------------------------------------------------ which members
 
     private fun eligible(member: Member, valueClass: Class<*>): Boolean {
+        // a Java.extend adapter's class lives as long as its context: an invoker, kept by the policy for good
+        // (HostAccess.invokers), would keep the class, its loader and itself in the process after it
+        if (Adapters.isAdapter(member.declaringClass)) return false
         if (!linkable(member.declaringClass)) return false
         if (member is Field) return linkable(member.type)
         val m = member as Method
