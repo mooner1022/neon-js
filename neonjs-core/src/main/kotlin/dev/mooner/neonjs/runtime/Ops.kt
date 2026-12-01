@@ -298,6 +298,9 @@ object Ops {
     @JvmStatic
     fun strictEquals(a: Any?, b: Any?): Boolean {
         if (a is Double) return b is Double && a == b
+        // the common case of strings (`cmd === "help"`, a switch's cases): String.equals, an intrinsic comparing lengths
+        // first, instead of two interface calls of CharSequence.length and two toString()s
+        if (a is String && b is String) return a == b
         if (a is CharSequence) return b is CharSequence && (a === b || contentEquals(a, b))
         if (a is BigInteger) return b is BigInteger && a == b
         if (a is Boolean) return b is Boolean && a == b
@@ -305,7 +308,10 @@ object Ops {
     }
 
     @JvmStatic
-    fun contentEquals(a: CharSequence, b: CharSequence): Boolean = a.length == b.length && a.toString() == b.toString()
+    fun contentEquals(a: CharSequence, b: CharSequence): Boolean {
+        if (a is String && b is String) return a == b
+        return a.length == b.length && a.toString() == b.toString()
+    }
 
     @JvmStatic
     fun sameValue(a: Any?, b: Any?): Boolean {
