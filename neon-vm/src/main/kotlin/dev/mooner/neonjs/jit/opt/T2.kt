@@ -37,7 +37,10 @@ object T2 {
      * that would run in the JVM's bytecode interpreter, far slower than the baseline's compiled code: the block keeps
      * its baseline.
      */
-    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", 8000)
+    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", dev.mooner.neonjs.jit.CodeDefiner.HOTSPOT_MAX)
+
+    /** Whether `-Dneonjs.jit.t2MaxCode` set [MAX_CODE]: then it alone decides, not the definer (CodeDefiner.compilesMethod). */
+    private val MAX_CODE_SET = System.getProperty("neonjs.jit.t2MaxCode") != null
 
     private val counter = AtomicLong()
     private val debugShown = AtomicLong()
@@ -258,7 +261,10 @@ object T2 {
                 bytes = generate()
             }
             val size = IrCodegen.codeLength(bytes!!, "run")
-            if (size > MAX_CODE) throw JitBailout("code of $size bytes: past what the JVM compiles")
+            // past the size every platform compiles, the platform decides (ART by the dex code a definer makes)
+            if (size > MAX_CODE && (MAX_CODE_SET || !definer.compilesMethod(name, bytes, "run", size))) {
+                throw JitBailout("code of $size bytes: past what the JVM compiles")
+            }
             bytes
         } catch (e: JitBailout) {
             if (System.getProperty("neonjs.jit.t2Debug") != null && e.message!!.contains("no local") && debugShown.incrementAndGet() <= 2) {

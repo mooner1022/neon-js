@@ -475,8 +475,11 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
       per value (and per temporary) means hundreds, and those past 255 took `wide` instructions twice the size.
     - On-stack replacement checks a header's registers in one call (`JitRt.osrKinds`) and reads each with one more
       (`slotNum`/`slotInt`/`slotBool`): 9 bytes a register instead of 33.
-    - Code still past 8,000 bytes (`-Dneonjs.jit.t2MaxCode`) is generated again without loop copies, and past that
-      not used: the block keeps its baseline.
+    - Code still past 8,000 bytes is generated again without loop copies, and past that the code definer decides
+      (`CodeDefiner.compilesMethod`): HotSpot compiles larger methods only with `-XX:-DontCompileHugeMethods`; on
+      Android the dex the class becomes must stay within ART's 10,000 code units (dx optimizes large methods, so JVM
+      code of 12-16 KB often fits). Otherwise the block keeps its baseline. `-Dneonjs.jit.t2MaxCode` sets a fixed limit
+      instead.
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,

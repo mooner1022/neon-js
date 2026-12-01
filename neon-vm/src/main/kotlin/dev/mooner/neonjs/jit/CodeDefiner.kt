@@ -33,6 +33,19 @@ interface CodeDefiner {
      */
     fun defineAll(classes: List<GeneratedClass>, parent: ClassLoader): List<Class<*>> =
         classes.map { define(it.name, it.bytes, parent) }
+
+    /**
+     * Whether the platform's JIT compiles [method] of class [name] (class file [bytes]), whose JVM code is
+     * [codeLength] bytes, larger than the size every platform compiles (8,000 bytes: HotSpot's
+     * `DontCompileHugeMethods`). A method it does not compile runs interpreted, far slower than smaller code would; the
+     * optimizing tier then keeps the baseline's code (dev.mooner.neonjs.jit.opt.T2).
+     */
+    fun compilesMethod(name: String, bytes: ByteArray, method: String, codeLength: Int): Boolean = codeLength <= HOTSPOT_MAX
+
+    companion object {
+        /** The largest method HotSpot compiles by default (`-XX:+DontCompileHugeMethods`). */
+        const val HOTSPOT_MAX = 8000
+    }
 }
 
 /** A class generated at run time: binary name and class file. */
@@ -43,6 +56,10 @@ class GeneratedClass(@JvmField val name: String, @JvmField val bytes: ByteArray)
  * class loader each.
  */
 open class JvmCodeDefiner : CodeDefiner {
+    /** HotSpot compiles methods of any size where `-XX:-DontCompileHugeMethods` is given. */
+    override fun compilesMethod(name: String, bytes: ByteArray, method: String, codeLength: Int): Boolean =
+        codeLength <= CodeDefiner.HOTSPOT_MAX || HUGE_METHODS_COMPILED
+
     override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
         if (name.startsWith(JIT_PACKAGE) && parent === JvmCodeDefiner::class.java.classLoader) {
             val l = if (VISIBLE_CLASSES) MethodHandles.privateLookupIn(LOOKUP.defineClass(bytes), LOOKUP)
@@ -64,6 +81,17 @@ open class JvmCodeDefiner : CodeDefiner {
         private val LOOKUP = MethodHandles.lookup()
         /** Whether JIT code is defined as ordinary (never unloaded) classes, which profilers show: `-Dneonjs.jit.visibleClasses`. */
         val VISIBLE_CLASSES = System.getProperty("neonjs.jit.visibleClasses") != null
+
+        /** Whether this HotSpot runs with `-XX:-DontCompileHugeMethods` (false where that cannot be told). */
+        val HUGE_METHODS_COMPILED: Boolean = try {
+            val cls = Class.forName("com.sun.management.HotSpotDiagnosticMXBean")
+            @Suppress("UNCHECKED_CAST")
+            val bean = java.lang.management.ManagementFactory.getPlatformMXBean(cls as Class<out java.lang.management.PlatformManagedObject>)
+            val option = cls.getMethod("getVMOption", String::class.java).invoke(bean, "DontCompileHugeMethods")
+            option.javaClass.getMethod("getValue").invoke(option) == "false"
+        } catch (_: Throwable) {
+            false
+        }
     }
 }
 

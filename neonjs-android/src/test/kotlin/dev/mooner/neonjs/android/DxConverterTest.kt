@@ -12,6 +12,8 @@ import dev.mooner.neonjs.jit.JvmCompiler
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.parser.ParseOptions
 import dev.mooner.neonjs.parser.Parser
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -47,6 +49,32 @@ class DxConverterTest {
         val optimized = largestCodeItem(DxConverter.toDex(listOf(cls), 26, 9000))
         assertTrue(plain > ART_HUGE_METHOD, "unoptimized: $plain code units, optimized $optimized")
         assertTrue(optimized < ART_HUGE_METHOD && optimized * 2 < plain, "optimized: $optimized code units, unoptimized $plain")
+    }
+
+    @Test
+    fun methodSizesAreReadFromTheDex() {
+        val body = (0 until 50).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val cls = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
+        for (optimizeFrom in intArrayOf(9000, Int.MAX_VALUE)) {
+            val dex = DxConverter.toDex(listOf(cls), 26, optimizeFrom)
+            // `run` is the class's largest method (its exits are small)
+            assertEquals(largestCodeItem(dex), DexSizes.largestMethod(dex, "run"))
+        }
+        assertEquals(-1, DexSizes.largestMethod(DxConverter.toDex(listOf(cls), 26, 9000), "noSuchMethod"))
+    }
+
+    @Test
+    fun theDefinerAsksTheDexWhetherArtCompilesAMethod() {
+        val body = (0 until 50).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val cls = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
+        // within ART's limit once dx optimizes it, whatever its JVM size; past it unoptimized
+        assertTrue(DexCodeDefiner(converter = DxConverter).compilesMethod(cls.name, cls.bytes, "run", 9_000))
+        val plain = object : DexConverter by DxConverter {
+            override fun toDex(classes: List<GeneratedClass>, minSdk: Int): ByteArray = DxConverter.toDex(classes, minSdk, Int.MAX_VALUE)
+        }
+        assertFalse(DexCodeDefiner(converter = plain).compilesMethod(cls.name, cls.bytes, "run", 9_000))
+        // at most HotSpot's size, nothing is translated
+        assertTrue(DexCodeDefiner(converter = plain).compilesMethod(cls.name, cls.bytes, "run", 8_000))
     }
 
     @Test
