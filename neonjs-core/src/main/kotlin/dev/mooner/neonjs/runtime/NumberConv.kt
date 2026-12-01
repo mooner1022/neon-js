@@ -193,6 +193,20 @@ object NumberConv {
 
     @JvmStatic
     fun stringToNumber(str: CharSequence): Double {
+        // decimal digits alone, as most strings converted are ("42", an id, a count): exact in a long up to 15 of
+        // them, without the trim, the scan and Double.parseDouble below (50 ns for "345")
+        val len = str.length
+        if (len in 1..15) {
+            var v = 0L
+            var i = 0
+            while (i < len) {
+                val c = str[i]
+                if (c < '0' || c > '9') break
+                v = v * 10 + (c - '0')
+                i++
+            }
+            if (i == len) return v.toDouble()
+        }
         val s = trim(str)
         val n = s.length
         if (n >= 4096) Agent.current.get()?.work(n.toLong())
@@ -260,10 +274,51 @@ object NumberConv {
 
     // ------------------------------------------------------------------ toFixed / toExponential / toPrecision
 
+    private val POW10 = doubleArrayOf(1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15)
+
+    /**
+     * [toFixed] where |x| * 10^f is below 2^50, without the BigDecimal of the general case (0.5 µs): the integer n
+     * nearest to x * 10^f, the larger of two equally near. The product is rounded, so its exact error is computed too
+     * (Dekker's product: no fused multiply-add, which Android has only from API 33) and decides when the rounded
+     * product falls on a half: 1.45 * 10 rounds to 14.5, but 1.45 is below 1.45 and gives "1.4".
+     */
+    private fun fixedFast(x: Double, f: Int): String? {
+        if (f < 0 || f > 15) return null
+        val a = abs(x)
+        val scale = POW10[f]
+        val p = a * scale
+        if (!(p < 1125899906842624.0)) return null
+        // p + err == a * scale exactly
+        val ca = 134217729.0 * a
+        val ah = ca - (ca - a)
+        val al = a - ah
+        val cs = 134217729.0 * scale
+        val sh = cs - (cs - scale)
+        val sl = scale - sh
+        val err = ((ah * sh - p) + ah * sl + al * sh) + al * sl
+        var n = p.toLong()
+        val frac = p - n
+        // (below a half the error cannot reach it: it is at most half the spacing of doubles at p, and frac a multiple)
+        if (frac > 0.5 || (frac == 0.5 && err >= 0.0)) n++
+        val digits = n.toString()
+        val sb = StringBuilder(digits.length + f + 3)
+        if (x < 0) sb.append('-')
+        if (f == 0) return sb.append(digits).toString()
+        if (digits.length <= f) {
+            sb.append("0.")
+            repeat(f - digits.length) { sb.append('0') }
+            sb.append(digits)
+        } else {
+            sb.append(digits, 0, digits.length - f).append('.').append(digits, digits.length - f, digits.length)
+        }
+        return sb.toString()
+    }
+
     @JvmStatic
     fun toFixed(x: Double, f: Int): String {
         if (x != x) return "NaN"
         if (abs(x) >= 1e21) return toString(x)
+        fixedFast(x, f)?.let { return it }
         val bd = BigDecimal(x).setScale(f, RoundingMode.HALF_UP)
         val s = bd.abs().toPlainString()
         val neg = x < 0

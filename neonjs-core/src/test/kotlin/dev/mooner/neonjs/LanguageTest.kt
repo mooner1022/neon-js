@@ -229,4 +229,33 @@ class LanguageTest {
             var seen = []; var m = new Map([[1, 1]]); m.forEach(function (v, k) { seen.push(k); if (k < 5) m.set(k + 1, 1) });
             it.next().done + ' ' + seen.join()""", "true 1,2,3,4,5")
     }
+
+    /** pop, shift and slice move a dense array's elements directly; anything else about the array takes the generic steps. */
+    @Test
+    fun arrayMethodsOnDenseArraysAndTheOthers() {
+        both("var a = [1, 2, 3, 4]; [a.pop(), a.shift(), a.join(), a.length, a.slice(1).join(), a.slice().length, a.slice(5).length, a.slice(-1)[0]].join('|')", "4|1|2,3|2|3|2|0|3")
+        // holes read the prototype, so they are not moved directly
+        both("Array.prototype[1] = 'p'; var a = [0, , 2]; var r = [a.slice().join(), a.shift(), a.join(), a.pop(), a.length].join('|'); delete Array.prototype[1]; r", "0,p,2|0|p,2|2|1")
+        both("var a = [1, , 3]; a.pop(); a.pop(); String(a.length) + (0 in a) + (1 in a)", "1truefalse")
+        // frozen and length-locked arrays throw; an empty array gives undefined
+        both("var a = Object.freeze([1, 2]); var r = []; try { a.pop() } catch (e) { r.push(e.name) } try { a.shift() } catch (e) { r.push(e.name) } r.join() + a.length + [].pop() + [].shift()",
+            "TypeError,TypeError2undefinedundefined")
+        both("var a = [1, 2]; Object.defineProperty(a, 'length', { writable: false }); try { a.pop() } catch (e) { e.name + a.length }", "TypeError2")
+        // species: a constructor of its own, a changed Array.prototype.constructor, a subclass
+        both("var a = [1, 2, 3]; a.constructor = { [Symbol.species]: function (n) { return { length: 0, made: n } } }; String(a.slice(1).made)", "2")
+        both("class A extends Array {} var a = A.from([1, 2, 3]); String(a.slice(1) instanceof A) + a.map(function (x) { return x }).constructor.name", "trueA")
+        both("var seen = 0; var d = Object.getOwnPropertyDescriptor(Array, Symbol.species); Object.defineProperty(Array, Symbol.species, { get: function () { seen++; return undefined }, configurable: true });" +
+            "[1, 2].slice(); [1].map(function (x) { return x }); Object.defineProperty(Array, Symbol.species, d); String(seen)", "2")
+        // the arguments of slice may change the array before it is read
+        both("var a = [1, 2, 3, 4]; a.slice({ valueOf: function () { a.length = 2; return 0 } }).length + ',' + a.length", "4,2")
+    }
+
+    @Test
+    fun numbersFromStringsAndToFixed() {
+        both("[+'42', +'007', +'', +' 5 ', +'-5', +'1e3', +'0x10', +'123456789012345', +'1234567890123456789', Number('12a'), 1 / +'-0', 1 / +'0'].join()",
+            "42,7,0,5,-5,1000,16,123456789012345,1234567890123456800,NaN,-Infinity,Infinity")
+        both("[(1.45).toFixed(1), (1.005).toFixed(2), (2.5).toFixed(0), (-2.5).toFixed(0), (0.000001).toFixed(7), (-0.0001).toFixed(2), (-0).toFixed(2), (123.456).toFixed(10)," +
+            "(1e20).toFixed(2), (0.5).toFixed(0), (1.5).toFixed(0), (8.345).toFixed(2), (1234.5678).toFixed(15), (0.1).toFixed(20)].join()",
+            "1.4,1.00,3,-3,0.0000010,-0.00,0.00,123.4560000000,100000000000000000000.00,1,2,8.35,1234.567800000000034,0.10000000000000000555")
+    }
 }
