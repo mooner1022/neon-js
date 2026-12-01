@@ -380,7 +380,24 @@ internal object NumberFormatIcu {
         "latn"
     }
 
-    fun icuLocale(dataLocale: String, nu: String): ULocale = ULocale.forLanguageTag("$dataLocale-u-nu-$nu")
+    fun icuLocale(dataLocale: String, nu: String): ULocale {
+        val tag = "$dataLocale-u-nu-$nu"
+        return locales[tag] ?: ULocale.forLanguageTag(tag).also { if (locales.size < 1024) locales[tag] = it }
+    }
+
+    /** ULocales by tag (immutable): parsing one took a part of each NumberFormat made. */
+    private val locales = java.util.concurrent.ConcurrentHashMap<String, ULocale>()
+
+    /**
+     * Formatters by their settings (equal settings, equal formatters: ICU compares them), shared by every NumberFormat
+     * of an engine's process: ICU's formatters are immutable and thread-safe, and become fast (compiled) only after a
+     * few uses. One made per object, as `n.toLocaleString()` or `new Intl.NumberFormat(…)` per call does, never got
+     * there: ~18 µs a format on HotSpot, ~44 µs on ART. At most [SHARED_MAX], least recently used out first.
+     */
+    private val shared = object : LinkedHashMap<LocalizedNumberFormatter, LocalizedNumberFormatter>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LocalizedNumberFormatter, LocalizedNumberFormatter>?): Boolean = size > SHARED_MAX
+    }
+    private const val SHARED_MAX = 256
 
     /** CurrencyDigits(currency) */
     fun currencyDigits(code: String): Int = try {
@@ -445,7 +462,13 @@ internal object NumberFormatIcu {
         val dependent = nf.digits.signDependent
         val idx = if (dependent && signum < 0) 1 else 0
         nf.icuFormatters[idx]?.let { return it as LocalizedNumberFormatter }
-        val f = icuCall { settings(nf, signum).locale(icuLocale(nf.dataLocale, nf.numberingSystem)) }
+        val made = icuCall { settings(nf, signum).locale(icuLocale(nf.dataLocale, nf.numberingSystem)) }
+        // (ICU's MeasureUnit.hashCode throws for compound units, `kilometer-per-hour`: such formatters are not shared)
+        val f = try {
+            synchronized(shared) { shared.getOrPut(made) { made } }
+        } catch (_: RuntimeException) {
+            made
+        }
         nf.icuFormatters[idx] = f
         return f
     }
