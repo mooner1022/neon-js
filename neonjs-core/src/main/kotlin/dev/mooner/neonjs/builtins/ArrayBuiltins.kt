@@ -715,6 +715,19 @@ internal object ArrayBuiltins {
     fun step(realm: Realm, it: ArrayIteratorObject): Any? {
         val o = it.iterated ?: return NotFound
         val idx = it.index
+        if (o.special and JSObject.FOREIGN_ARRAY != 0 && o is ForeignArray) {
+            // a host List or array: its length and elements read directly
+            if (idx >= o.foreignLength()) {
+                it.iterated = null
+                return NotFound
+            }
+            it.index = idx + 1
+            return when (it.kind) {
+                0 -> idx.toDouble()
+                1 -> o.foreignElement(idx.toInt())
+                else -> Builtins.arrayOf(realm, listOf(idx.toDouble(), o.foreignElement(idx.toInt())))
+            }
+        }
         val n = if (o is TypedArrayLike) {
             if (o.isOutOfBounds()) typeErr("Cannot perform %ArrayIteratorPrototype%.next on a detached or out-of-bounds TypedArray")
             o.typedLength()

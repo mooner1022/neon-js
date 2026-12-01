@@ -15,4 +15,20 @@ interface ForeignArray {
      * collection's length cannot change and [items] is not as long as [deleteCount].
      */
     fun spliceElements(start: Int, deleteCount: Int, items: Array<Any?>): Array<Any?>
+
+    /** The collection's length: what its `length` reads. */
+    fun foreignLength(): Int
+
+    /**
+     * Element [i] (`0 <= i < foreignLength()`) as a JS value: what a read of index [i] gives, without the property key
+     * and `length` lookups of the general [[Get]] (iterating a List element by element made both for each).
+     */
+    fun foreignElement(i: Int): Any?
+}
+
+/** Element [i] of [o] where [o] is a foreign array that has it, else [NotFound] (take the general [[Get]]). */
+@Suppress("NOTHING_TO_INLINE")
+inline fun foreignElementOrNotFound(o: Any?, i: Int): Any? {
+    if (o is JSObject && o.special and JSObject.FOREIGN_ARRAY != 0 && o is ForeignArray && i >= 0 && i < o.foreignLength()) return o.foreignElement(i)
+    return NotFound
 }

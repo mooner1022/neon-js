@@ -829,6 +829,8 @@ object JitRt {
         if (key >= 0) {
             if (o is JSArray) return o.getIndexFast(key)
             if (o is JSTypedArray) return o.getIndex(key)
+            val v = foreignElementOrNotFound(o, key)
+            if (v !== NotFound) return v
         }
         return Rt.getElem(f.realm, o, Ops.num(key))
     }

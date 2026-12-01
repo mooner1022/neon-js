@@ -149,7 +149,17 @@ object Rt {
             val i = key.toInt()
             if (i >= 0 && i.toDouble() == key) return o.getIndex(i)
         }
-        if (o is JSObject) return o.get(Ops.toPropertyKey(key), o)
+        if (o is JSObject) {
+            // a host List or array's element, without the property key and `length` lookups
+            if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) {
+                val i = key.toInt()
+                if (i.toDouble() == key) {
+                    val v = foreignElementOrNotFound(o, i)
+                    if (v !== NotFound) return v
+                }
+            }
+            return o.get(Ops.toPropertyKey(key), o)
+        }
         if (o === Undefined || o === Null) {
             throw JSException.typeError("Cannot read properties of ${Ops.toDisplayString(o)} (reading '${if (key is JSSymbol) key.toString() else Ops.toDisplayString(key)}')")
         }

@@ -82,6 +82,10 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
         else -> java.lang.reflect.Array.get(target, i)
     }
 
+    override fun foreignLength(): Int = length()
+
+    override fun foreignElement(i: Int): Any? = bridge.toJS(element(i))
+
     private fun method(name: String): HostMethodFunction? {
         info.methodIndex[name]?.let { return boundMethod(it, name, info.instanceMethods[name]!!) }
         val m = info.overload(name, static = false) ?: return null
