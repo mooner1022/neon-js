@@ -42,6 +42,9 @@ abstract class GraphBuilder(
     /** After the facts after guards ([KnownShapes]) replaced values, kinds inferred again: the language's cleanup. */
     protected open fun afterFacts(kinds: Kinds) {}
 
+    /** After every pass, before the graph is numbered: what the language makes of the instructions as they came out. */
+    protected open fun finish(kinds: Kinds) {}
+
     fun build(): Graph {
         unbuildable()?.let { throw JitBailout(it) }
         val start = newBlock(-1, null)
@@ -75,6 +78,7 @@ abstract class GraphBuilder(
             afterFacts(kinds)
             removeDeadCode(kinds)
         }
+        finish(kinds)
         QuietInlines.run(g, kinds)
         number()
         return g

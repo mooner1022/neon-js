@@ -89,6 +89,63 @@ internal class IrBuilder(
 
     override fun afterFacts(kinds: Kinds) = foldChecks(kinds)
 
+    override fun finish(kinds: Kinds) {
+        if (speculate) fuseAdds(kinds)
+    }
+
+    /**
+     * The additions of properties to an object without any (a constructor's `this.a = a; this.b = b`) as one
+     * ADD_SLOTS: where the object is still without a property map, the map of the last shape is made at once, as an
+     * object literal's is, in place of an empty map moved along a transition per property. The run starts at an
+     * ADD_SLOT of an object of an empty shape (its checks and its exit stay, the instruction's) and goes on over
+     * ADD_SLOTs of the same object with nothing left to check (KnownShapes: the shape is the one the addition before
+     * moved to); the last shape must have its layout (a map got there property by property).
+     *
+     * For an object the code just made (NEW_THIS), instructions between the additions that only compute (`this.n = a
+     * + 1`: no exit, no effect, the object not among their inputs) stay before the run, which is made at its last
+     * addition: nothing between sees the object, and the first addition's exit, taken later, finds what it would have.
+     */
+    private fun fuseAdds(kinds: Kinds) {
+        val all = KnownShapes.SHAPE or KnownShapes.EXTENSIBLE or KnownShapes.CHAIN
+        for (b in g.blocks) {
+            var k = 0
+            while (k < b.insts.size) {
+                val first = b.insts[k]
+                k++
+                if (first.op != JsIr.ADD_SLOT) continue
+                val from = g.data[first.a] as? dev.mooner.neonjs.runtime.Shape ?: continue
+                if (!from.shared || from.size != 0) continue
+                val obj = first.inputs[0]
+                val fresh = obj is Inst && obj.op == JsIr.NEW_THIS
+                val run = arrayListOf(first)
+                var at = k
+                while (at < b.insts.size && run.size < dev.mooner.neonjs.runtime.PropertyMap.MAX_LAYOUT) {
+                    val next = b.insts[at]
+                    if (next.op == JsIr.ADD_SLOT) {
+                        if (next.inputs[0] !== obj || next.known != all || next.state != null || g.data[next.a] !== g.data[run.last().b]) break
+                        run.add(next)
+                    } else if (!fresh || next.state != null || !g.ops.removable(next, kinds) || next.inputs.any { it === obj }) break
+                    at++
+                }
+                // (one addition too: the map of an object's first property made with it)
+                val shapes = Array(run.size) { g.data[run[it].b] as dev.mooner.neonjs.runtime.Shape }
+                val layout = shapes.last().layout ?: continue
+                if (layout.shape !== shapes.last() || layout.keys.size != run.size || shapes.withIndex().any { (n, s) -> s.size != n + 1 }) continue
+                val fused = Inst(JsIr.ADD_SLOTS, arrayOf(obj, *Array(run.size) { run[it].inputs[1] }), first.a,
+                    g.dataIndex(dev.mooner.neonjs.jit.SlotRun(layout, shapes)), first.c, first.pc, first.stmt)
+                fused.state = first.state
+                fused.known = first.known
+                fused.origin = first.origin
+                fused.block = b
+                // at the last addition's place, the others gone
+                val last = b.insts.indexOf(run.last())
+                b.insts[last] = fused
+                for (r in run) if (r !== run.last()) b.insts.remove(r)
+                k = b.insts.indexOf(fused) + 1
+            }
+        }
+    }
+
     /**
      * A value checked as an int32 (CHECK_INT32) is held as an int, which pays only where it is used as one: a bitwise
      * operand, an element key, a comparison with another int, an int phi. Where it is only used as a double, it would be

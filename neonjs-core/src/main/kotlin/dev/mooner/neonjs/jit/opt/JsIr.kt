@@ -119,6 +119,13 @@ object JsIr {
      * as the GET_PROP reads it (no exit).
      */
     const val HOST_GET = 2027
+    /**
+     * (obj, values) a run of ADD_SLOTs of one object as one instruction (IrBuilder.fuseAdds): the first one's checks
+     * ([Inst.a], [Inst.c], its exit; the others had none left), then, where the object has no property map yet, the
+     * map of the last one's shape with the values, made at once as an object literal's is; else the additions one by
+     * one. [Inst.b] indexes the run's SlotRun (the last shape's layout, each addition's shape) in the graph's data.
+     */
+    const val ADD_SLOTS = 2028
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -156,6 +163,7 @@ object JsIr {
         HOST_METHOD -> "HostMethod"
         HOST_CALL -> "HostCall"
         HOST_GET -> "HostGet"
+        ADD_SLOTS -> "AddSlots"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }

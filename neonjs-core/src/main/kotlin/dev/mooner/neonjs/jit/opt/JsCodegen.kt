@@ -433,47 +433,8 @@ internal class JsCodegen(
                 exits.add(specExit(l, i))
                 return
             }
-            JsIr.ADD_SLOT -> {
-                // the receiver's shape and its prototypes' as the cache saw them, an extensible object (PropCache.put's
-                // ADD case), then the transition
-                val l = Label()
-                val o = temp()
-                receiver(i, o, l)
-                if (i.known and KnownShapes.EXTENSIBLE == 0) {
-                    mv.visitVarInsn(ALOAD, o)
-                    mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "extensible", "Z")
-                    mv.visitJumpInsn(IFEQ, l)
-                }
-                if (i.c >= 0 && i.known and KnownShapes.CHAIN == 0) {
-                    val chain = g.data[i.c] as Array<*>
-                    val h = temp()
-                    mv.visitVarInsn(ALOAD, o)
-                    mv.visitVarInsn(ASTORE, h)
-                    for (k in chain.indices) {
-                        mv.visitVarInsn(ALOAD, h)
-                        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
-                        mv.visitInsn(DUP)
-                        mv.visitVarInsn(ASTORE, h)
-                        mv.visitJumpInsn(IFNULL, l)
-                        mv.visitVarInsn(ALOAD, dataLocal)
-                        iconst(i.c)
-                        mv.visitInsn(AALOAD)
-                        mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
-                        iconst(k)
-                        mv.visitInsn(AALOAD)
-                        val t = temp()
-                        mv.visitVarInsn(ASTORE, t)
-                        shapeCheckWith(h, t, l)
-                    }
-                }
-                mv.visitVarInsn(ALOAD, o)
-                mv.visitVarInsn(ALOAD, dataLocal)
-                iconst(i.b)
-                mv.visitInsn(AALOAD)
-                mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/Shape")
-                load(i.inputs[1], JT.ANY)
-                rt("addSlot", "(Ldev/mooner/neonjs/runtime/JSObject;Ldev/mooner/neonjs/runtime/Shape;$OBJ)V")
-                if (i.state != null) exits.add(specExit(l, i))
+            JsIr.ADD_SLOT, JsIr.ADD_SLOTS -> {
+                addSlot(i)
                 return
             }
             JsIr.LOAD_SLOT, JsIr.STORE_SLOT -> {
@@ -1135,6 +1096,64 @@ internal class JsCodegen(
         if (intResult && cls != JT.NN && result == JT.NUM) mv.visitInsn(I2D)
         done(i, result)
         return true
+    }
+
+    /** ADD_SLOT, and a run of them as one (ADD_SLOTS). */
+    private fun addSlot(i: Inst) {
+        val op = i.op
+            // the receiver's shape and its prototypes' as the cache saw them, an extensible object (PropCache.put's
+            // ADD case), then the transition (a run's: the last shape's map made at once, JitRt.addSlots)
+            val l = Label()
+            val o = temp()
+            receiver(i, o, l)
+            if (i.known and KnownShapes.EXTENSIBLE == 0) {
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "extensible", "Z")
+                mv.visitJumpInsn(IFEQ, l)
+            }
+            if (i.c >= 0 && i.known and KnownShapes.CHAIN == 0) {
+                val chain = g.data[i.c] as Array<*>
+                val h = temp()
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitVarInsn(ASTORE, h)
+                for (k in chain.indices) {
+                    mv.visitVarInsn(ALOAD, h)
+                    mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
+                    mv.visitInsn(DUP)
+                    mv.visitVarInsn(ASTORE, h)
+                    mv.visitJumpInsn(IFNULL, l)
+                    mv.visitVarInsn(ALOAD, dataLocal)
+                    iconst(i.c)
+                    mv.visitInsn(AALOAD)
+                    mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
+                    iconst(k)
+                    mv.visitInsn(AALOAD)
+                    val t = temp()
+                    mv.visitVarInsn(ASTORE, t)
+                    shapeCheckWith(h, t, l)
+                }
+            }
+            mv.visitVarInsn(ALOAD, o)
+            mv.visitVarInsn(ALOAD, dataLocal)
+            iconst(i.b)
+            mv.visitInsn(AALOAD)
+            if (op == JsIr.ADD_SLOTS) {
+                val n = i.inputs.size - 1
+                iconst(n)
+                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                for (k in 0 until n) {
+                    mv.visitInsn(DUP)
+                    iconst(k)
+                    load(i.inputs[1 + k], JT.ANY)
+                    mv.visitInsn(AASTORE)
+                }
+                rt("addSlots", "(Ldev/mooner/neonjs/runtime/JSObject;$OBJ$CONSTS_D)V")
+            } else {
+                mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/Shape")
+                load(i.inputs[1], JT.ANY)
+                rt("addSlot", "(Ldev/mooner/neonjs/runtime/JSObject;Ldev/mooner/neonjs/runtime/Shape;$OBJ)V")
+            }
+            if (i.state != null) exits.add(specExit(l, i))
     }
 
     /** A host object's member read or called in place (JsIr.HOST_METHOD, HOST_CALL, HOST_GET). */

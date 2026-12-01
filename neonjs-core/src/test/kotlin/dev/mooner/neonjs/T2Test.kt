@@ -217,6 +217,61 @@ class T2Test {
     }
 
     @Test
+    fun constructorsAddTheirPropertiesAtOnce() {
+        // a run of this.x = ... of a fresh object is one AddSlots: the last shape's map made at once. The objects are
+        // those the interpreter makes: key order, attributes, what is added, deleted and enumerated afterwards
+        val src = """
+            function P2(a, b) { this.a = a; this.b = b }
+            function P4(a, b, c, d) { this.a = a; this.b = b; this.c = c; this.d = d }
+            function Mixed(a, b) { this.a = a; this.n = a + 1; this.b = b; this.list = []; this.c = 3; this.d = 4 }
+            class K { constructor(a, b) { this.a = a; this.b = b } }
+            class WithField { f = 7; constructor(a, b) { this.a = a; this.b = b } }
+            class Base { constructor(a) { this.a = a; this.z = 0 } }
+            class Derived extends Base { constructor(a, b) { super(a); this.b = b; this.c = a } }
+            function make2(n) { var out = []; for (var i = 0; i < n; i++) out.push(new P2(i, 'b' + i)); return out }
+            function make4(n) { var out = []; for (var i = 0; i < n; i++) out.push(new P4(i, null, i * 1.5, 'd')); return out }
+            function makeMixed(n) { var out = []; for (var i = 0; i < n; i++) out.push(new Mixed(i, i)); return out }
+            function makeK(n) { var out = []; for (var i = 0; i < n; i++) out.push(new K(i, i + 1)); return out }
+            function makeField(n) { var out = []; for (var i = 0; i < n; i++) out.push(new WithField(i, i + 1)); return out }
+            function makeDerived(n) { var out = []; for (var i = 0; i < n; i++) out.push(new Derived(i, i + 1)); return out }
+            function show(o) {
+                var keys = []; for (var k in o) keys.push(k)
+                var d = Object.getOwnPropertyDescriptor(o, 'b')
+                var s = JSON.stringify(o) + keys.join('') + Object.keys(o).length + [d.writable, d.enumerable, d.configurable].join('')
+                o.late = 1; delete o.a; o.a = 'again'
+                return s + '>' + Object.keys(o).join('') + (o instanceof Object) + Object.getPrototypeOf(o).constructor.name
+            }
+            function all(n) { return [make2(n), make4(n), makeMixed(n), makeK(n), makeField(n), makeDerived(n)].map(l => l.map(show).join(';')).join('|') }
+        """.trimIndent()
+        val names = listOf("make2", "make4", "makeMixed", "makeK", "makeField", "makeDerived")
+        val warm = "all(40)"
+        // a setter that appears for a key the run adds: the first addition's check leaves, and the setter runs
+        val expr = "all(3) + '#' + (function () { var seen = 0; Object.defineProperty(P2.prototype, 'b', { set(v) { seen++ }, configurable: true }); " +
+            "var o = make2(2)[1]; delete P2.prototype.b; return seen + Object.keys(o).join('') + Object.keys(make2(1)[0]).join('') })()"
+        val expected = interpreted(src, "$warm; $expr")
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
+            .build().newContext().use { ctx ->
+                ctx.agent.config.tier2 = true
+                ctx.eval(src)
+                ctx.eval(warm)
+                val fused = HashMap<String, Int>()
+                for (n in names) {
+                    val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
+                    val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
+                    fused[n] = Regex("AddSlots").findAll(ir).count()
+                    cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
+                    Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
+                }
+                // (Mixed: a, n and b together, over the sum computed between them)
+                assertEquals(mapOf("make2" to 1, "make4" to 1, "makeMixed" to 1, "makeK" to 1), fused.filterKeys { it in setOf("make2", "make4", "makeMixed", "makeK") }, fused.toString())
+                // (a class with a field starts with it, a derived one with its base's properties: additions to objects
+                // that have some are left as they are)
+                assertEquals(0, fused["makeField"], fused.toString())
+                assertEquals(expected, ctx.eval(expr).asString())
+            }
+    }
+
+    @Test
     fun loopsAroundHandlersKeepTheirNumbers() {
         // the registers a handler reads are kept in homes: read there with the kinds of what is stored in them, so the
         // loop's counters stay numbers although the handler's values meet them at the loop's head
@@ -967,7 +1022,8 @@ class T2Test {
         assertTrue(ir.contains("known=5"), ir)
         // the constructor's second property added without a check, its properties then read as the values added
         val mk = irOf(src, "make", profiled = true)
-        assertTrue(mk.contains("known=7") && !mk.contains("LoadSlot"), mk)
+        // (the two additions are one instruction: IrBuilder.fuseAdds)
+        assertTrue(mk.contains("AddSlots") && !mk.contains("LoadSlot"), mk)
         same(src, listOf("len2", "make", "addBoth", "storeLoad", "viaCall", "shadowed", "guarded"),
             "var o = { x: 5 }; var r1 = addBoth(o, o); var q = { x: 0 }; [len2({ x: 3, y: 4 }), make(10), r1, JSON.stringify(o), " +
                 "storeLoad(q, q), viaCall({ x: 1 }, bump), viaCall({ x: 1 }, keep), addBoth({ x: 1 }, { x: 2 }), " +

@@ -124,6 +124,7 @@ internal object JsOps : OpTable {
         def(JsIr.STORE_SLOT, SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or OBJECT_OPERANDS, HOIST_NEVER))
         // (the object's shape moves on)
         def(JsIr.ADD_SLOT, WRITES_HEAP or OBJECT_OPERANDS)
+        def(JsIr.ADD_SLOTS, WRITES_HEAP or OBJECT_OPERANDS)
         def(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
