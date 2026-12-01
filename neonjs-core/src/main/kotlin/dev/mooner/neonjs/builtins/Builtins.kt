@@ -445,7 +445,20 @@ internal object ObjectBuiltins {
 }
 
 /** Wrapper giving SameValueZero semantics to map keys. */
-class MapKey private constructor(@JvmField val value: Any?) {
+class MapKey private constructor(@JvmField val value: Any?) : Comparable<MapKey> {
+    /**
+     * An order among keys of one hash, for the tree a HashMap makes of a bin of many: strings of one `String.hashCode`
+     * are easy to make ("Aa", "BB" and their combinations), numbers of one hash too, and a bin of keys it cannot order
+     * is searched whole (n keys, n^2 steps). 0 where there is no order to give: the map then compares with equals.
+     */
+    override fun compareTo(other: MapKey): Int {
+        val a = value
+        val b = other.value
+        return if (a is String && b is String) a.compareTo(b)
+        else if (a is Double && b is Double) java.lang.Double.compare(if (a.isNaN()) Double.NaN else a, if (b.isNaN()) Double.NaN else b)
+        else 0
+    }
+
     override fun equals(other: Any?): Boolean = other is MapKey && Ops.sameValueZero(value, other.value)
     override fun hashCode(): Int = when (val v = value) {
         is Double -> if (v == 0.0) 0 else v.hashCode()

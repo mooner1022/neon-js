@@ -44,6 +44,12 @@ class PropertyMap private constructor(
     /** Number of live entries. */
     @JvmField var count = used
     private var index: IntArray? = null
+    /**
+     * Whether the index is by [seededHash]: once keys were seen to pile up in it (strings of one `String.hashCode` are
+     * easy to make: "Aa" and "BB", and their combinations), which made n properties cost n^2 probes: an object of 65,536
+     * such keys took 40 s to parse from JSON.
+     */
+    private var seeded = false
     /** True once an Int key was ever added (to speed up ownKeys ordering). */
     @JvmField var hasIndexKeys = false
 
@@ -63,7 +69,7 @@ class PropertyMap private constructor(
             return -1
         }
         val mask = idx.size - 1
-        var h = spread(keyHash(key)) and mask
+        var h = slot(key) and mask
         while (true) {
             val e = idx[h]
             if (e == 0) return -1
@@ -81,6 +87,22 @@ class PropertyMap private constructor(
     }
 
     private fun spread(h: Int): Int = h xor (h ushr 16) xor (h ushr 7)
+
+    /** Where [key] starts in the index (before the mask). */
+    private fun slot(key: Any): Int = if (seeded) seededHash(key) else spread(keyHash(key))
+
+    /** A hash of [key] no script can predict: of a string's characters and the process's seed. */
+    private fun seededHash(key: Any): Int {
+        var h = SEED
+        when (key) {
+            is String -> for (i in 0 until key.length) h = (h xor key[i].code) * -0x61c88647 + (h ushr 15)
+            is Int -> h = (h xor key) * -0x61c88647
+            else -> h = h xor System.identityHashCode(key)
+        }
+        h = (h xor (h ushr 16)) * -0x7a143595
+        h = (h xor (h ushr 13)) * -0x3d4d51cb
+        return h xor (h ushr 16)
+    }
 
     /** Adds a new entry (caller guarantees the key is absent). Returns entry index. */
     fun add(key: Any, value: Any?, attrs: Int): Int {
@@ -194,25 +216,41 @@ class PropertyMap private constructor(
         if (key is Int) hasIndexKeys = true
         val idx = index
         if (idx != null) {
-            if (used * 2 > idx.size) rebuildIndex(idx.size * 2) else insertIndex(idx, key, i)
+            if (used * 2 > idx.size) rebuildIndex(idx.size * 2)
+            else if (insertIndex(idx, key, i) && !seeded) {
+                seeded = true
+                rebuildIndex(idx.size)
+            }
         } else if (used > 8) rebuildIndex(32)
         return i
     }
 
-    private fun insertIndex(idx: IntArray, key: Any, entry: Int) {
+    /** Returns whether the key's place was more than [MAX_PROBES] from where it starts. */
+    private fun insertIndex(idx: IntArray, key: Any, entry: Int): Boolean {
         val mask = idx.size - 1
-        var h = spread(keyHash(key)) and mask
+        val h0 = slot(key) and mask
+        var h = h0
         while (idx[h] != 0) h = (h + 1) and mask
         idx[h] = entry + 1
+        return ((h - h0) and mask) > MAX_PROBES
     }
 
     private fun rebuildIndex(size: Int) {
         var sz = size
         while (sz < used * 2) sz *= 2
-        val idx = IntArray(sz)
+        var idx = IntArray(sz)
+        var far = false
         for (i in 0 until used) {
             val k = keys[i]
-            if (k !== Deleted) insertIndex(idx, k!!, i)
+            if (k !== Deleted && insertIndex(idx, k!!, i)) far = true
+        }
+        if (far && !seeded) {
+            seeded = true
+            idx = IntArray(sz)
+            for (i in 0 until used) {
+                val k = keys[i]
+                if (k !== Deleted) insertIndex(idx, k!!, i)
+            }
         }
         index = idx
     }
@@ -283,6 +321,10 @@ class PropertyMap private constructor(
     )
 
     companion object {
+        /** Probes after which an index goes by [seededHash] (a table half full has runs of a few tens at most). */
+        private const val MAX_PROBES = 128
+        private val SEED = java.security.SecureRandom().nextInt()
+
         /** Largest literal built from a [Layout] (larger maps need the hash index). */
         const val MAX_LAYOUT = 8
 

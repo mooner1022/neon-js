@@ -304,4 +304,25 @@ class SecurityLimitsTest {
             }
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun keysOfOneHashDoNotMakePropertiesOrMapsQuadratic() {
+        // 2^16 strings of one String.hashCode ("Aa" and "BB" combined): 40 s as a JSON object's keys, before
+        val keys = "var ks = ['']; for (var b = 0; b < 16; b++) { var n = []; for (var k of ks) { n.push(k + 'Aa'); n.push(k + 'BB') } ks = n }"
+        ctx(timeLimit(60_000)).use { c ->
+            c.eval(keys)
+            val start = System.nanoTime()
+            assertEquals("65536,65535,false,true,65536", c.eval("""
+                var o = JSON.parse('{' + ks.map(k => '"' + k + '":1').join(',') + '}');
+                var ok = 0; for (var k of ks) if (o[k] === 1) ok++;
+                delete o[ks[5]];
+                var p = {}; for (var k of ks) p[k] = 1;
+                var m = new Map(); for (var k of ks) m.set(k, 1); var s = new Set(ks);
+                var mk = 0; for (var k of ks) if (m.get(k) === 1 && s.has(k)) mk++;
+                [ok, Object.keys(o).length, ks[5] in o, ks[6] in o, mk].join()""").asString())
+            val ms = (System.nanoTime() - start) / 1_000_000
+            assertTrue(ms < 5000, "took $ms ms")
+        }
+    }
 }
