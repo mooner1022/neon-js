@@ -343,7 +343,8 @@ internal object HostInvokers {
     private fun looksAtCaller(m: Method): Boolean {
         val d = m.declaringClass
         // (the classes an application or a library brings act for themselves: their loader is not the platform's)
-        if (d.classLoader != null && d.classLoader !== PLATFORM_LOADER) return false
+        val loader = d.classLoader
+        if (loader != null && loader !== BOOT_LOADER && loader !== PLATFORM_LOADER) return false
         val n = d.name
         if (n in CALLER_SENSITIVE_CLASSES || CALLER_SENSITIVE_PACKAGES.any { n.startsWith(it) }) return true
         return try {
@@ -352,6 +353,9 @@ internal object HostInvokers {
             true
         }
     }
+
+    /** The loader of the platform's core classes as they report it: null on a JVM, the boot class loader's object on Android. */
+    private val BOOT_LOADER: ClassLoader? = Any::class.java.classLoader
 
     private val PLATFORM_LOADER: ClassLoader? = try {
         ClassLoader::class.java.getMethod("getPlatformClassLoader").invoke(null) as ClassLoader?
