@@ -71,6 +71,12 @@ class ForInIterator(start: JSObject) {
 object Iteration {
     @JvmStatic
     fun getIterator(realm: Realm, obj: Any?, async: Boolean): IteratorRecord {
+        // an array of this realm iterated by the original iterator: made directly (no lookup of @@iterator and next, no
+        // call), as destructuring (`const [a, b] = arr`), spread and for-of start
+        if (!async && obj is JSArray && obj.javaClass === JSArray::class.java && obj.proto === realm.arrayPrototype &&
+            (obj.props?.find(JSSymbol.iterator) ?: -1) < 0 && arrayIterationIntact(realm)) {
+            return IteratorRecord(ArrayIteratorObject(realm.arrayIteratorPrototype, obj, 1), realm.arrayIteratorNext)
+        }
         if (async) {
             val m = Ops.getMethod(obj, JSSymbol.asyncIterator)
             if (m === Undefined) {
@@ -212,11 +218,59 @@ object Iteration {
         return a
     }
 
+    /** Whether Array.prototype[@@iterator] and %ArrayIteratorPrototype%.next of [realm] are the original functions. */
+    private fun arrayIterationIntact(realm: Realm): Boolean {
+        val ap = realm.arrayPrototype.props ?: return false
+        val aip = realm.arrayIteratorPrototype.props ?: return false
+        val values = realm.arrayValues ?: return false
+        if (ap.shape === realm.iterApShape && aip.shape === realm.iterAipShape &&
+            ap.values[realm.iterApSlot] === values && aip.values[realm.iterAipSlot] === realm.arrayIteratorNext) return true
+        // (an uncacheable shape stays the same object as properties change: never trusted)
+        if (!ap.shape.cacheable || !aip.shape.cacheable) return false
+        val s1 = ap.find(JSSymbol.iterator)
+        val s2 = aip.find("next")
+        if (s1 < 0 || s2 < 0 || ap.flags[s1] and Attr.ACCESSOR != 0 || aip.flags[s2] and Attr.ACCESSOR != 0) return false
+        if (ap.values[s1] !== values || aip.values[s2] !== realm.arrayIteratorNext) return false
+        realm.iterApShape = ap.shape
+        realm.iterApSlot = s1
+        realm.iterAipShape = aip.shape
+        realm.iterAipSlot = s2
+        return true
+    }
+
+    /**
+     * Whether closing [rec] does nothing observable: an array iterator of its realm without own properties, on the
+     * original prototype chain (%ArrayIteratorPrototype%, %IteratorPrototype%, Object.prototype), none with a `return`.
+     */
+    private fun closesQuietly(rec: IteratorRecord): Boolean {
+        val it = rec.iterator
+        val nm = rec.nextMethod
+        if (it !is ArrayIteratorObject || it.props != null || nm !is NativeFunction) return false
+        val realm = nm.realm
+        if (nm !== realm.arrayIteratorNext || it.proto !== realm.arrayIteratorPrototype) return false
+        val aip = realm.arrayIteratorPrototype
+        val ip = realm.iteratorPrototype
+        val op = realm.objectPrototype
+        val a = aip.props ?: return false
+        val i = ip.props ?: return false
+        val o = op.props ?: return false
+        if (a.shape === realm.closeAipShape && i.shape === realm.closeIpShape && o.shape === realm.closeOpShape) return true
+        if (!a.shape.cacheable || !i.shape.cacheable || !o.shape.cacheable) return false
+        if (aip.proto !== ip || ip.proto !== op || op.proto != null) return false
+        if (aip.special and JSObject.SPECIAL_ALL != 0 || ip.special and JSObject.SPECIAL_ALL != 0 || op.special and JSObject.SPECIAL_ALL != 0) return false
+        if (a.find("return") >= 0 || i.find("return") >= 0 || o.find("return") >= 0) return false
+        realm.closeAipShape = a.shape
+        realm.closeIpShape = i.shape
+        realm.closeOpShape = o.shape
+        return true
+    }
+
     /** IteratorClose with a normal completion. */
     @JvmStatic
     fun closeNormal(rec: IteratorRecord) {
         if (rec.done) return
         rec.done = true
+        if (closesQuietly(rec)) return
         val it = rec.iterator
         val ret = Ops.getMethod(it, "return")
         if (ret === Undefined) return
@@ -229,6 +283,7 @@ object Iteration {
     fun closeOnThrow(rec: IteratorRecord) {
         if (rec.done) return
         rec.done = true
+        if (closesQuietly(rec)) return
         try {
             val it = rec.iterator
             val ret = Ops.getMethod(it, "return")

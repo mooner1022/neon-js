@@ -676,6 +676,7 @@ internal object ArrayBuiltins {
         val values = proto.method(realm, "values", 0) { f, t, _, _ -> ArrayIteratorObject(f.realm.arrayIteratorPrototype, Ops.toObject(t), 1) }
         realm.arrayProtoValues = values
         proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
+        realm.arrayValues = values
         proto.method(realm, "with", 2) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)

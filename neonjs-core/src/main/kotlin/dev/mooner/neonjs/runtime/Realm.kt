@@ -58,6 +58,20 @@ class Realm(@JvmField val agent: Agent) {
     /** Host-defined data attached to this realm. */
     @JvmField var hostData: Any? = null
 
+    /**
+     * Array iteration without its observable steps (vm.Iteration): Array.prototype.values as installed, and the shapes
+     * and slots of the prototypes last seen intact (their @@iterator and next the original functions, no `return` on the
+     * array iterators' prototype chain). A shape is a structural fact; the slots' values are compared each time.
+     */
+    @JvmField var arrayValues: JSObject? = null
+    @JvmField var iterApShape: Shape? = null
+    @JvmField var iterApSlot = -1
+    @JvmField var iterAipShape: Shape? = null
+    @JvmField var iterAipSlot = -1
+    @JvmField var closeAipShape: Shape? = null
+    @JvmField var closeIpShape: Shape? = null
+    @JvmField var closeOpShape: Shape? = null
+
     fun intrinsic(name: String): JSObject = intrinsics[name] ?: throw IllegalStateException("missing intrinsic $name")
 
     fun newError(kind: ErrorKind, message: String): JSErrorObject {
