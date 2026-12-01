@@ -789,6 +789,28 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
     internal inner class JSImplementation(val target: JSObject, private val iface: Class<*>) : InvocationHandler {
         val bridge: HostBridge get() = this@HostBridge
 
+        /**
+         * The Sig of the method last called, by name and arity where the interface has one method of that name and
+         * arity (a functional interface's): a proxy on ART is handed a new Method for every call, which [proxySigs]
+         * hashes and compares (copying parameter type arrays) each time.
+         */
+        private var lastName: String? = null
+        private var lastArity = -1
+        private var lastSig: Sig? = null
+
+        private fun sigOf(method: Method): Sig {
+            val name = method.name
+            val arity = method.parameterCount
+            if (name == lastName && arity == lastArity) return lastSig!!
+            val s = proxySigs[method] ?: Sig(method).also { proxySigs[method] = it }
+            if (iface.methods.count { it.name == name && it.parameterCount == arity } == 1) {
+                lastName = name
+                lastArity = arity
+                lastSig = s
+            }
+            return s
+        }
+
         override fun invoke(proxy: Any, method: Method, args: Array<Any?>?): Any? = when {
             method.declaringClass == Any::class.java -> when (method.name) {
                 "toString" -> "JSProxy[${iface.simpleName}]"
@@ -812,7 +834,7 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
                     }
                     (fn as JSObject).call(v, jsArgs)
                 }
-                val s = proxySigs[method] ?: Sig(method).also { proxySigs[method] = it }
+                val s = sigOf(method)
                 if (s.returnType == Void.TYPE) null else toHost(r, s.returnType, s.genericReturn())
             }
         }
