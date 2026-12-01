@@ -40,6 +40,12 @@ interface Dialect {
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
 
+    /** The source line of the statement at [pc] of [cb], for the line numbers of generated code (profilers); -1 if unknown. */
+    fun lineAt(cb: CodeUnit, pc: Int): Int = -1
+
+    /** The source name of [cb], for generated code's SourceFile (profilers); null if unknown. */
+    fun sourceNameOf(cb: CodeUnit): String? = null
+
     /**
      * Whether an interpreted loop of [cb] gets it compiled and goes on in its code (Jit.loop), as its calls get it
      * compiled; JavaScript's eval code and module bodies are compiled at neither.

@@ -691,7 +691,22 @@ abstract class IrCodegen(
         // an inlined body's position: Frame.pc stays at its call
         mv.visitFieldInsn(PUTFIELD, frameClass, if (curSite != null) "inlinePc" else "pc", "I")
         storedPc = i.stmt
+        if (lineNumbers) {
+            // the JS line as the JVM line number, so profilers attribute samples of this code to the script's lines (an
+            // inlined body's: its own code's)
+            val line = g.dialect.lineAt(curSite?.code ?: g.code, i.stmt)
+            if (line in 1..65535 && line != lastLine) {
+                val l = Label()
+                mv.visitLabel(l)
+                mv.visitLineNumber(line, l)
+                lastLine = line
+            }
+        }
     }
+
+    /** Whether the code gets line numbers ([storePc]); the last one given. */
+    private val lineNumbers = LINE_NUMBERS && !g.baselineCode
+    private var lastLine = -1
 
     companion object {
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
@@ -702,9 +717,16 @@ abstract class IrCodegen(
          * The class [name] (internal form): a T2Code with [g]'s code, constructed with the graph's data and the code
          * block, for class file [version].
          */
+        /**
+         * Whether the tier's code (not its baselines, whose classes are shared by their bytes) gets the JS lines as line
+         * numbers: `-Dneonjs.jit.lineNumbers=false` leaves them out.
+         */
+        @JvmField val LINE_NUMBERS = System.getProperty("neonjs.jit.lineNumbers") != "false"
+
         fun generate(g: Graph, name: String, version: Int): ByteArray {
             val cw = JitClassWriter()
             cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, SUPER, null)
+            if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code)?.let { cw.visitSource(it, null) }
             val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)
             init.visitCode()
             init.visitVarInsn(ALOAD, 0)

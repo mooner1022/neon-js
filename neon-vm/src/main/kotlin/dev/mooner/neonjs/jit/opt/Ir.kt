@@ -36,6 +36,8 @@ class Graph(
     @JvmField var tierUp = false
     /** Whether a loop was copied on a closure test (Unswitch): T2 builds the graph again without that where it is too large. */
     @JvmField var unswitched = false
+    /** Whether the graph is made into a baseline (T2.compileBaselines): its class is shared by its bytes. */
+    @JvmField var baselineCode = false
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {

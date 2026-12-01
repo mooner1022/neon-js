@@ -195,7 +195,10 @@ generated classes, for profilers), `neonjs.jit.typed` (`false` keeps numbers box
 numbers generated code stores into typed arrays and reads from arrays), `neonjs.jit.inline` (`false` compiles calls
 without inlining the callee), `neonjs.jit.inlineMinCount` (16: calls a site must have made to one function, while its
 caller ran interpreted, before that function is inlined there), `neonjs.jit.osrStress` (tests: every loop continues
-in compiled code after its first iteration), `neonjs.jit.dump` (a directory to write the generated classes to).
+in compiled code after its first iteration), `neonjs.jit.dump` (a directory to write the generated classes to),
+`neonjs.jit.lineNumbers` (`false` leaves the script's line numbers out of the optimizing tier's code; profilers attribute
+samples by them), `neonjs.jit.visibleClasses` (generated code as ordinary classes, which JFR shows in stack traces;
+they are never unloaded).
 
 ### Performance
 

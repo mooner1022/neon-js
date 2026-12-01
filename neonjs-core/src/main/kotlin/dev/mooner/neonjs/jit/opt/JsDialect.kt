@@ -43,6 +43,15 @@ internal object JsDialect : Dialect {
      * The baseline compiler's (T1), or, for generators and async functions, the tier's pipeline's; code with strict regions
      * inside sloppy code ([CodeBlock.strictPcs]) is rare, and stays interpreted.
      */
+    override fun lineAt(cb: CodeUnit, pc: Int): Int {
+        val code = cb as? dev.mooner.neonjs.compiler.CodeBlock ?: return -1
+        val src = code.source ?: return -1
+        val pos = code.positionAt(pc)
+        return if (pos < 0) -1 else src.lineCol(pos).first
+    }
+
+    override fun sourceNameOf(cb: CodeUnit): String? = (cb as? dev.mooner.neonjs.compiler.CodeBlock)?.source?.name
+
     override fun canCompile(cb: CodeUnit): Boolean =
         (cb as CodeBlock).strictPcs == null && (JvmCompiler.canCompile(cb) || T2.suspendable(cb))
 

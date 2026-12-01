@@ -248,7 +248,10 @@ object T2 {
         var g = g0
         val t1 = System.nanoTime()
         val bytes = try {
-            fun generate() = IrCodegen.generate(g, name, definer.classFileVersion)
+            fun generate(): ByteArray {
+                g.baselineCode = baseline
+                return IrCodegen.generate(g, name, definer.classFileVersion)
+            }
             var bytes = try {
                 generate()
             } catch (e: org.objectweb.asm.MethodTooLargeException) {
