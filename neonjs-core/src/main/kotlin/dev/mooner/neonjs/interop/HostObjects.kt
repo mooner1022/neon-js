@@ -30,6 +30,15 @@ class HostMethodFunction(
             recv = (thisArg as? HostObject)?.target ?: throw JSException.typeError("Host method ${debugName()} called on incompatible receiver")
         }
         val o = choice ?: bridge.overloads(overloads).also { choice = it }
+        if (o.sigs.size == 1) {
+            // one overload with a generated call: it tells whether the arguments are its own
+            val s = o.sigs[0]
+            val inv = s.invoker
+            if (inv != null) {
+                val r = bridge.direct(inv, s, recv, args)
+                if (r !== HostInvoker.NOT_APPLICABLE) return r
+            }
+        }
         val i = bridge.selectIndex(o, args)
         if (i < 0) throw JSException.typeError("No applicable overload for ${debugName()} with arguments (${args.joinToString { Ops.typeOf(it) }})")
         return bridge.invoke(overloads[i], o.sigs[i], recv, args)
@@ -122,9 +131,22 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
     }
 
     private fun read(m: HostMember): Any? {
-        m.field?.let { return bridge.toJS(read(it)) }
+        val f = m.field
+        if (f != null) {
+            var inv = m.invoker
+            if (inv == null && m.reads >= 0 && ++m.reads > HostInvokers.threshold) {
+                m.reads = -1
+                HostInvokers.request(bridge, f, m)
+                inv = m.invoker
+            }
+            if (inv != null) {
+                val v = bridge.direct(inv, m, target, EMPTY_ARGS)
+                if (v !== HostInvoker.NOT_APPLICABLE) return v
+            }
+            return bridge.toJS(read(f))
+        }
         m.methods?.let { return boundMethod(m.index, m.name, it) }
-        return bridge.invoke(m.getter!!, target, EMPTY_ARGS)
+        return bridge.invoke(m.getter!!, m.getterSig!!, target, EMPTY_ARGS)
     }
 
     private fun isMap() = info.mapLike

@@ -200,6 +200,14 @@ in compiled code after its first iteration), `neonjs.jit.dump` (a directory to w
 samples by them), `neonjs.jit.visibleClasses` (generated code as ordinary classes, which JFR shows in stack traces;
 they are never unloaded).
 
+A host method or field a script uses often (256 calls) gets a small generated class that calls it directly, in every
+execution mode: reflection costs a call about 110ns on ART. The classes are made on a background thread with the
+engine's `codeDefiner` and shared by the engines of one `HostAccess`; members are called by reflection until theirs is
+ready, and for good where no class can be made (varargs methods, members with non-public types, the platform's methods
+that act for their caller). `directHostCalls(false)` keeps an engine on reflection; system properties:
+`neonjs.interop.invokers` (`false` for every engine), `neonjs.interop.invokerThreshold` (256; 0 makes each class at the
+first call, on the calling thread).
+
 ### Performance
 
 On a desktop JVM, over ten workloads ([`bench/compare.js`](bench/compare.js); geometric mean of the times):

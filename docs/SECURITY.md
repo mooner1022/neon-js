@@ -92,6 +92,13 @@ extends accessible, non-final, non-denied classes; adapters are defined in their
 `EXPLICIT` their methods are visible only where they override an exported method. Host-defined modules
 (`defineModule`) expose exactly the values given.
 
+Members a script calls often are called by generated classes instead of reflection (`directHostCalls`, on by
+default). Which members a script reaches is decided before, when a class's members are collected under the policy;
+a generated class calls the one member it was made for, converts arguments and results as the reflective path does,
+and never reaches a script. The platform's methods that act on behalf of their caller (`@CallerSensitive` ones, and
+those of `Class`, `ClassLoader`, `Thread`, `System`, `java.lang.reflect`, `java.lang.invoke`, `java.security` and the
+like, where a lifted deny list exposes them) stay on reflection, so their caller is the engine as before.
+
 The embedder can lift entries of the built-in deny list (`HostAccess.Builder.allowClass`, `allowPackage`) or drop it
 (`defaultDenyList(false)`); classes it denies itself (`denyClass`, `denyPackage`) stay denied. A lifted class is then
 as exposed as any other: lifting `java.lang.System` hands scripts `exit`, `setProperty`, `getenv` and `load` unless a

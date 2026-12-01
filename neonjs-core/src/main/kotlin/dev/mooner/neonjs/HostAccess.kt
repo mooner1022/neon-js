@@ -63,6 +63,13 @@ class HostAccess private constructor(b: Builder) {
     internal val classInfos = java.util.concurrent.ConcurrentHashMap<Class<*>, dev.mooner.neonjs.interop.HostClassInfo>()
 
     /**
+     * The generated direct calls of the members called often under this policy (a
+     * [dev.mooner.neonjs.interop.HostInvoker], or a mark for a member that gets none), shared and collected as
+     * [classInfos] are.
+     */
+    internal val invokers = java.util.concurrent.ConcurrentHashMap<java.lang.reflect.Member, Any>()
+
+    /**
      * Whether the class named [n] is on the deny list: denied by the embedder ([Builder.denyClass],
      * [Builder.denyPackage]), or on the built-in list and not lifted. [packages] also applies the package entries.
      */

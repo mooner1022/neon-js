@@ -78,7 +78,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             val realm = Realm(agent)
             Builtins.install(realm)
             r = realm
-            br = HostBridge(realm, engine.hostAccess, this)
+            br = HostBridge(realm, engine.hostAccess, this, engine.directHostCalls)
             realm.hostData = this
             agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
             if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, br) }

@@ -15,7 +15,14 @@ internal class HostMember(
     @JvmField val methods: List<Method>?,
     @JvmField val index: Int,
     @JvmField val getter: Method?,
-)
+) : InvokerSlot {
+    /** What a call of [getter] needs, at hand for every context (reads of a property count towards one invoker). */
+    @JvmField val getterSig: HostBridge.Sig? = getter?.let { HostBridge.Sig(it) }
+
+    /** The generated read of [field] once it has been read often ([HostInvokers]), and the reads counted until then. */
+    @Volatile override var invoker: HostInvoker? = null
+    @JvmField var reads = 0
+}
 
 /** Reflection metadata of a host class as seen from JS under a [HostAccess] policy. */
 class HostClassInfo private constructor(val cls: Class<*>, val access: HostAccess) {
@@ -81,11 +88,16 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
      * property sites keep it (HostObject.getAt).
      */
     internal fun member(name: String): HostMember? {
-        instanceFields[name]?.let { return HostMember(this, name, it, null, -1, null) }
-        methodIndex[name]?.let { return HostMember(this, name, null, instanceMethods[name], it, null) }
-        instanceGetters[name]?.let { return HostMember(this, name, null, null, -1, it) }
-        return null
+        members[name]?.let { return it }
+        val m = instanceFields[name]?.let { HostMember(this, name, it, null, -1, null) }
+            ?: methodIndex[name]?.let { HostMember(this, name, null, instanceMethods[name], it, null) }
+            ?: instanceGetters[name]?.let { HostMember(this, name, null, null, -1, it) }
+            ?: return null
+        return members.putIfAbsent(name, m) ?: m
     }
+
+    /** The [member]s found so far: one per name, so that every site reading it counts towards the same invoker. */
+    private val members = java.util.concurrent.ConcurrentHashMap<String, HostMember>()
 
     private fun jsName(m: AccessibleObject, default: String): String = m.getAnnotation(HostName::class.java)?.value ?: default
 
@@ -311,7 +323,7 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
         }
 
         /** Whether [c]'s package is exported by its module (always true where there are no modules, e.g. Android). */
-        private fun isExported(c: Class<*>): Boolean {
+        internal fun isExported(c: Class<*>): Boolean {
             if (!HAS_MODULES) return true
             val mod = c.module
             val pkg = c.name.substringBeforeLast('.', "")

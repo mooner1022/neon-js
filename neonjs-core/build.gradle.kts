@@ -20,6 +20,11 @@ tasks.test {
     jvmArgs("-Xss16m")
     // frames and argument arrays are reused as on ART (off by default on HotSpot): FramePoolTest and the rest test that
     systemProperty("neonjs.framePool", "true")
+    // -PinvokerThreshold=0: host members are called by their generated invokers from the first call on, in every test
+    // (dev.mooner.neonjs.interop.HostInvokers); by default only HostInvokerTest does that
+    (findProperty("invokerThreshold") as String?)?.let { systemProperty("neonjs.interop.invokerThreshold", it) }
+    // -PcodeDefiner=isolated: generated classes as a dex-based platform defines them (CodeDefiners.default)
+    (findProperty("codeDefiner") as String?)?.let { systemProperty("neonjs.codeDefiner", it) }
     // Test262, where tools/check.sh checks it out: TolerantProbeTest reads all of it (and is skipped without it); its
     // revision is an input, so that a run without it is not reused once it is there
     val test262 = rootProject.file(System.getenv("TEST262") ?: "third_party/test262")

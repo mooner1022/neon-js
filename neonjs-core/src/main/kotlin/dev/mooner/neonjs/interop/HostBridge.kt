@@ -31,7 +31,13 @@ interface ContextGate {
 /**
  * Converts values between JS and the host, selects overloads and creates host wrappers. One bridge per context.
  */
-class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate) {
+class HostBridge @JvmOverloads constructor(
+    val realm: Realm,
+    val access: HostAccess,
+    val gate: ContextGate,
+    /** Whether members called often get generated direct calls ([HostInvokers]) in place of reflection. */
+    internal val directCalls: Boolean = true,
+) {
     private val wrappers = WrapperCache()
 
     private val classObjects = HashMap<Class<*>, HostClassObject>()
@@ -49,7 +55,12 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
      * What calls need of a method or constructor, computed once per context: reflection copies the parameter types on
      * every call, and ART parses generic signatures again each time.
      */
-    internal class Sig(private val e: Executable) {
+    internal class Sig(private val e: Executable) : InvokerSlot {
+        /** The generated direct call of the method once it has been called often ([HostInvokers]). */
+        @Volatile override var invoker: HostInvoker? = null
+        /** The calls counted until an invoker is asked for; -1 from then on. */
+        @JvmField var calls = 0
+
         @JvmField val params: Array<Class<*>> = e.parameterTypes
         @JvmField val varArgs: Boolean = e.isVarArgs
         @JvmField val returnType: Class<*> = (e as? Method)?.returnType ?: Void.TYPE
@@ -1064,6 +1075,16 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
 
     /** [invoke] with the [Sig] of [m] at hand. */
     internal fun invoke(m: Method, s: Sig, target: Any?, args: Array<Any?>): Any? {
+        var inv = s.invoker
+        if (inv == null && s.calls >= 0 && ++s.calls > HostInvokers.threshold) {
+            s.calls = -1
+            HostInvokers.request(this, m, s)
+            inv = s.invoker
+        }
+        if (inv != null) {
+            val r = direct(inv, s, target, args)
+            if (r !== HostInvoker.NOT_APPLICABLE) return r
+        }
         val conv = convertArgs(s, args)
         val r = try {
             m.invoke(target, *conv)
@@ -1077,6 +1098,18 @@ class HostBridge(val realm: Realm, val access: HostAccess, val gate: ContextGate
         }
         if (s.returnType == Void.TYPE) return Undefined
         return toJS(r)
+    }
+
+    /**
+     * The call (or read) [inv] makes, or [HostInvoker.NOT_APPLICABLE] where it is not its member's to take: reflection
+     * then decides. An invoker that does not link is dropped from [slot] and from the policy.
+     */
+    internal fun direct(inv: HostInvoker, slot: InvokerSlot, target: Any?, args: Array<Any?>): Any? = try {
+        inv.call(this, target, args)
+    } catch (_: HostInvoker.LinkFailure) {
+        slot.invoker = null
+        HostInvokers.failed(access, inv)
+        HostInvoker.NOT_APPLICABLE
     }
 
     fun construct(c: Constructor<*>, args: Array<Any?>): Any? {

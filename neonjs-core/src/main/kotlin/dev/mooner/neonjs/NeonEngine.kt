@@ -77,6 +77,8 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
     val optimizingTier: Boolean = b.optimizingTier
     val sandbox: SandboxPolicy = b.sandbox
     val hostAccess: HostAccess = b.hostAccess
+    /** Whether host members called often are called by generated code in place of reflection ([Builder.directHostCalls]). */
+    val directHostCalls: Boolean = b.directHostCalls
     /** Automatically run pending Promise jobs when a top-level evaluation returns. */
     val autoRunJobs: Boolean = b.autoRunJobs
     val console: NeonConsole? = b.console
@@ -121,6 +123,7 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
         var optimizingTier = java.lang.Boolean.getBoolean("neonjs.jit.tier2")
         var sandbox = SandboxPolicy.UNRESTRICTED
         var hostAccess = HostAccess.NONE
+        var directHostCalls = true
         var autoRunJobs = true
         var console: NeonConsole? = NeonConsole.STDIO
         var webGlobals = false
@@ -190,6 +193,15 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
         fun optimizingTier(enabled: Boolean) = apply { optimizingTier = enabled }
         fun sandbox(p: SandboxPolicy) = apply { sandbox = p }
         fun hostAccess(a: HostAccess) = apply { hostAccess = a }
+
+        /**
+         * Whether a host method or field a script uses often (a few hundred calls) gets a small generated class that
+         * calls it directly, made on a background thread with the [codeDefiner]; until then, and with `false`, members
+         * are called by reflection. On by default in every execution mode, the interpreter's too: what a script may
+         * reach is decided before, by the [hostAccess] policy. `-Dneonjs.interop.invokers=false` turns it off for
+         * every engine.
+         */
+        fun directHostCalls(enabled: Boolean) = apply { directHostCalls = enabled }
         fun autoRunJobs(b: Boolean) = apply { autoRunJobs = b }
 
         /**
