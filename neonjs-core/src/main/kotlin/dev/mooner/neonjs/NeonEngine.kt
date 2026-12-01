@@ -100,6 +100,7 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
     }
 
     /** Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException]. */
+    @JvmOverloads
     fun compile(source: String, name: String = "<script>"): NeonScript {
         val prog = try {
             Parser.parse(source, ParseOptions(sourceName = name))

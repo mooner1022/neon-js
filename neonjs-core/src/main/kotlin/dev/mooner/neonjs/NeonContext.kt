@@ -333,6 +333,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
     // ------------------------------------------------------------------ evaluation
 
     /** Evaluates script source code in the global scope. */
+    @JvmOverloads
     fun eval(code: String, name: String = "<eval>"): NeonValue = guarded {
         NeonValue(this, Evaluator.evaluateScript(realm, code, name))
     }
@@ -509,6 +510,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
      * [timeoutMillis]. Waiting counts against the sandbox's execution-time limit (unless [SandboxPolicy.limitsPerTask])
      * and can be stopped with [interrupt]. While it waits, other threads can use the context.
      */
+    @JvmOverloads
     fun runEventLoop(timeoutMillis: Long = Long.MAX_VALUE): Boolean = guarded { pumpUntil(timeoutMillis, null) }
 
     /**

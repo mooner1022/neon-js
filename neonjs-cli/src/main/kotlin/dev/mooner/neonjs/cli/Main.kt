@@ -266,16 +266,17 @@ private fun cliMain(args: Array<String>): Int {
                     }
                     try {
                         if (forceModule || f.endsWith(".mjs")) {
+                            if (dis) {
+                                val prog = dev.mooner.neonjs.parser.Parser.parse(src, dev.mooner.neonjs.parser.ParseOptions(isModule = true, sourceName = f))
+                                val m = dev.mooner.neonjs.compiler.Compiler.compileModule(prog, dev.mooner.neonjs.compiler.Source(f, src))
+                                printDisassembly(listOf(m.init, m.body))
+                            }
                             val (_, p) = Modules.runModule(realm, ModuleSource(file.absoluteFile.toURI().toString(), src))
                             eventLoop()
                             if (p.state == JSPromise.REJECTED) report(JSException(p.result))
                             continue
                         }
-                        if (dis) {
-                            val cb = Evaluator.compileScript(realm, src, f)
-                            println(cb.disassemble())
-                            for (c in cb.constants) if (c is dev.mooner.neonjs.compiler.CodeBlock) println(c.disassemble())
-                        }
+                        if (dis) printDisassembly(listOf(Evaluator.compileScript(realm, src, f)))
                         Evaluator.evaluateScript(realm, src, f)
                         agent.runJobs()
                     } catch (e: TerminationException) {
@@ -396,4 +397,16 @@ private class FileModuleLoader(private val realm: Realm) : dev.mooner.neonjs.vm.
     }
 
     override fun importMetaProperties(key: String): Map<String, Any?> = mapOf("url" to key)
+}
+
+/** `--dis`: the bytecode of [roots] and of every function nested in them, each once. */
+private fun printDisassembly(roots: List<dev.mooner.neonjs.compiler.CodeBlock>) {
+    val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<dev.mooner.neonjs.compiler.CodeBlock, Boolean>())
+    val queue = ArrayDeque(roots)
+    while (queue.isNotEmpty()) {
+        val cb = queue.removeFirst()
+        if (!seen.add(cb)) continue
+        println(cb.disassemble())
+        for (c in cb.constants) if (c is dev.mooner.neonjs.compiler.CodeBlock) queue.addLast(c)
+    }
 }
