@@ -40,6 +40,8 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var objectConstructor: JSObject
     lateinit var functionConstructor: JSObject
     lateinit var arrayConstructor: JSObject
+    /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
+    @JvmField var arraySpeciesGetter: Any? = null
     lateinit var throwTypeError: JSObject
     lateinit var evalFunction: JSObject
 
