@@ -291,7 +291,11 @@ class PropertyMap private constructor(
          * shape [root]; null when the result would not be a shared shape.
          */
         @JvmStatic
-        fun layoutOf(root: Shape?, keys: Array<Any>): Layout? {
+        fun layoutOf(root: Shape?, keys: Array<Any>): Layout? = layoutOf(root, keys, Attr.ALL)
+
+        /** [layoutOf] with every key's attributes [attrs]. */
+        @JvmStatic
+        fun layoutOf(root: Shape?, keys: Array<Any>, attrs: Int): Layout? {
             if (root == null || !root.shared || keys.size > MAX_LAYOUT) return null
             var s: Shape = root
             val ks = arrayOfNulls<Any?>(keys.size)
@@ -300,10 +304,10 @@ class PropertyMap private constructor(
             var hasIndex = false
             for (i in keys.indices) {
                 val k = keys[i]
-                s = s.append(k, Attr.ALL)
+                s = s.append(k, attrs)
                 if (!s.shared) return null
                 ks[i] = k
-                fs[i] = Attr.ALL
+                fs[i] = attrs
                 hs[i] = when (k) {
                     is String -> k.hashCode()
                     is Int -> k

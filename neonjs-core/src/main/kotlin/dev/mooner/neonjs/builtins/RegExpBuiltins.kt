@@ -436,10 +436,19 @@ internal object RegExpBuiltins {
             }
             site.compiled = prog
         }
-        val o = JSRegExp(realm.intrinsic(PROTO))
+        val proto = realm.regExpLiteralProto ?: realm.intrinsic(PROTO).also { realm.regExpLiteralProto = it }
+        val o = JSRegExp(proto)
         o.realm = realm
         o.legacyFeatures = true
-        o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
+        // `lastIndex` from the layout of the realm's literals (the shape defineOwn reaches, made once)
+        val root = Shape.emptyShapeOf(o)
+        var l = realm.regExpLiteralLayout
+        if (l == null || l.root !== root) {
+            l = PropertyMap.layoutOf(root, arrayOf("lastIndex"), Attr.WRITABLE)
+            realm.regExpLiteralLayout = l
+        }
+        if (l != null) o.props = PropertyMap.withLayout(l, arrayOf(0.0))
+        else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
         o.originalSource = site.pattern
         o.originalFlags = site.flags
         o.program = prog

@@ -72,6 +72,14 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var closeIpShape: Shape? = null
     @JvmField var closeOpShape: Shape? = null
 
+    /**
+     * What regular expression literals of this realm are made from (RegExpBuiltins.literal): %RegExp.prototype% and
+     * the layout of their one property, `lastIndex`, so that each evaluation of a literal makes its object without a
+     * lookup or a shape transition.
+     */
+    @JvmField var regExpLiteralProto: JSObject? = null
+    @JvmField var regExpLiteralLayout: PropertyMap.Layout? = null
+
     fun intrinsic(name: String): JSObject = intrinsics[name] ?: throw IllegalStateException("missing intrinsic $name")
 
     fun newError(kind: ErrorKind, message: String): JSErrorObject {
