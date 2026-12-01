@@ -544,6 +544,16 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     }
 
     companion object {
+        init {
+            // a regular expression's program is charged to the evaluation compiling it, and its growth is a step
+            dev.mooner.neonjs.regexp.RegExpEngine.onGrow = { ints ->
+                current.get()?.let {
+                    it.reserveAllocation(ints * 4L)
+                    it.tick()
+                }
+            }
+        }
+
         /** The calling thread's [ThreadState] (never null). */
         @JvmField val state: ThreadLocal<ThreadState> = ThreadLocal.withInitial { ThreadState() }
 

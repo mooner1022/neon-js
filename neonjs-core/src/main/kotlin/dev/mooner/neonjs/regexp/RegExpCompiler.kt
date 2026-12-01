@@ -19,7 +19,9 @@ internal class IntBuf {
     private fun ensure(n: Int) {
         if (n > a.size) {
             if (n > MAX_CODE_SIZE) throw RegExpSyntaxError("regular expression too large")
-            a = a.copyOf(maxOf(n, a.size * 2))
+            val grown = maxOf(n, a.size * 2)
+            if (grown >= 1 shl 14) RegExpEngine.onGrow?.invoke(grown)
+            a = a.copyOf(grown)
         }
     }
 
@@ -1076,6 +1078,8 @@ internal class RegExpCompiler private constructor(private val src: String, priva
             emitSingleSet(cs.chars, backward)
             return
         }
+        // (each occurrence of a class of strings copies them into sets of its own: charged as the code is)
+        if (strings.size >= 256) RegExpEngine.onGrow?.invoke(strings.size * 24)
         val byLength = java.util.TreeMap<Int, HashSet<String>>(Comparator.reverseOrder())
         var hasEmpty = false
         for (s in strings) {
