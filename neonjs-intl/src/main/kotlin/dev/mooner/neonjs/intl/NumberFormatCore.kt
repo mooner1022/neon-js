@@ -41,6 +41,21 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
         }
     }
 
+    /**
+     * Charges what ICU will take to read the value before it is handed over: its decimal digits squared (a BigInt of
+     * 1,200,000 bits took 55 s to format, with no check inside ICU).
+     */
+    fun chargeIcu() {
+        val bits = when (val v = value) {
+            is BigInteger -> v.bitLength()
+            is BigDecimal -> v.unscaledValue().bitLength()
+            else -> 0
+        }
+        if (bits < 1 shl 14) return
+        val digits = bits * 0.30103
+        dev.mooner.neonjs.runtime.Agent.current.get()?.chargeWork((digits * digits * 0.3).toLong())
+    }
+
     /** The value handed to ICU. */
     fun toIcu(): Number = when (kind) {
         NAN -> Double.NaN
@@ -473,9 +488,14 @@ internal object NumberFormatIcu {
         return f
     }
 
-    fun format(nf: JSIntlNumberFormat, x: IntlMV): FormattedNumber = icuCall { formatter(nf, x.signum()).format(x.toIcu()) }
+    fun format(nf: JSIntlNumberFormat, x: IntlMV): FormattedNumber = icuCall {
+        x.chargeIcu()
+        formatter(nf, x.signum()).format(x.toIcu())
+    }
 
     fun formatRange(nf: JSIntlNumberFormat, x: IntlMV, y: IntlMV): FormattedValue = icuCall {
+        x.chargeIcu()
+        y.chargeIcu()
         val first = settings(nf, x.signum())
         val sameMode = !nf.digits.signDependent || (x.signum() < 0) == (y.signum() < 0)
         val base = NumberRangeFormatter.withLocale(icuLocale(nf.dataLocale, nf.numberingSystem))
