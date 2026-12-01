@@ -3,6 +3,7 @@ package dev.mooner.neonjs.parser
 /** Binding kinds used for early-error redeclaration checks. */
 internal enum class Bind { NONE, VAR, LEXICAL, FUNCTION, SIMPLE_CATCH, OUTSIDE }
 
+internal const val MAX_SCOPE_DEPTH = 1500
 internal const val SCOPE_TOP = 1
 internal const val SCOPE_FUNCTION = 2
 internal const val SCOPE_ASYNC = 4
@@ -276,6 +277,10 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
     // ------------------------------------------------------------ scopes
 
     fun enterScope(flags: Int) {
+        // A bound on nesting: declaring a `var` and resolving a name walk the scopes around them, so source nested
+        // n deep with m names costs n * m steps before any limit of the sandbox applies (20,000 blocks around 900,000
+        // references, 2 MB of source, did not end in two minutes).
+        if (scopeStack.size >= MAX_SCOPE_DEPTH) lex.error("Scopes nested too deeply", lex.pos)
         scopeStack.add(PScope(flags))
     }
 
@@ -461,7 +466,8 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
         if (name == "arguments" && !isBinding) {
             if (!allowArguments) raise(pos, "'arguments' is not allowed in class field initializer or static initialization block")
         }
-        if (inStaticBlock && (name == "arguments" || name == "await")) raise(pos, "Cannot use '$name' in class static initialization block")
+        // (the names first: inStaticBlock walks the scopes, which for every identifier made deep nesting quadratic)
+        if ((name == "arguments" || name == "await") && inStaticBlock) raise(pos, "Cannot use '$name' in class static initialization block")
         if (keywords.contains(name)) raise(pos, "Unexpected reserved word '$name'")
         if (strict && strictReserved.contains(name)) raise(pos, "Unexpected strict mode reserved word '$name'")
     }
