@@ -484,6 +484,28 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,
     adaptive mode 18 s); docs/PERFORMANCE.md.
+  - host objects' members (`HostMethod`, `HostCall`, `HostGet`): where a GET_PROP's site saw host objects only and
+    its cache holds a member of the class it saw (HostObject.getAt), a method of one overload is read as the bound
+    function behind a guard on the receiver's class (another receiver exits before the read), and its call is made
+    through the method's generated invoker (interop.HostInvoker) by an `invokevirtual` of the tier's own, which the
+    JVM profiles and inlines there, the host method with it; a field or a bean property is read the same way. Both
+    fall back, in place and without an exit, to the general call or read where the member has no invoker that has
+    run yet or the invoker does not take the arguments. On HotSpot `pt.len()` 26.6 -> 9.0 ns, on ART 72 -> 34 ns.
+  - loops around `try`: a handler's entry reads the registers it needs from their homes (LOAD_HOME) with the join of
+    the kinds stored there, and Kinds waits for those stores as it waits for a phi's inputs. (Read as "anything" until
+    a store's kind was known, a counter the handler changes was an Object at the loop's head, and with it every
+    value of the loop: handlers' entries come first in the graph.) A throw the code's own handler covers jumps into
+    that handler past its first instruction, the exception in a local and the stack empty: HotSpot's C1 does not
+    compile a method whose exception handler normal control flow also reaches, and C2 refuses on-stack replacement
+    at a loop entered with a value on the stack, so such a method ran in the JVM's interpreter. HotSpot: a loop
+    with a `try` in which nothing is thrown 5.6 -> 0.8 ns an iteration (baseline 1.4), `throw 1` every other
+    iteration 292 -> 8.7 ns (baseline 9.0).
+  - a constructor's properties at once (`AddSlots`, IrBuilder.fuseAdds): the ADD_SLOTs of an object without
+    properties, one after another with no check left in the later ones (KnownShapes), are one instruction that
+    installs the last shape's layout with the values where the object has no map yet, as an object literal is made.
+    For an object the code just made, instructions between them that only compute stay before the run. HotSpot:
+    `new F(a, b, c, d)` 71 -> 26 ns (a literal of the same properties: 14). Classes with fields, derived classes and
+    base constructors that derived classes run too (their sites see several shapes) are not covered.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has
