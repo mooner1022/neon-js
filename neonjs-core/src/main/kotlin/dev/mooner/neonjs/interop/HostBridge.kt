@@ -176,6 +176,10 @@ class HostBridge @JvmOverloads constructor(
 
     /** The JS object behind [v] if [v] is an interface implementation this bridge made ([implement]), else null. */
     private fun implementedBy(v: Any): JSObject? {
+        if (v is JSImplemented) {
+            val d = v.neonDelegate()
+            return if (d is JSCallbackDelegate && d.bridge === this) d.target else null
+        }
         if (!Proxy.isProxyClass(v.javaClass)) return null
         val h = Proxy.getInvocationHandler(v)
         return if (h is JSImplementation && h.bridge === this) h.target else null
@@ -348,6 +352,16 @@ class HostBridge @JvmOverloads constructor(
     }
 
     companion object {
+        /**
+         * The JS function or object [o] runs, where [o] is an implementation of an interface some bridge made
+         * ([implement]: a generated class's instance or a proxy); else null.
+         */
+        internal fun implementationTarget(o: Any?): JSObject? {
+            if (o is JSImplemented) return (o.neonDelegate() as? JSCallbackDelegate)?.target
+            if (o == null || !Proxy.isProxyClass(o.javaClass)) return null
+            return (Proxy.getInvocationHandler(o) as? JSImplementation)?.target
+        }
+
         const val IMPOSSIBLE = Int.MAX_VALUE
         /** Largest Java array created from JS (elements); larger requests are a RangeError. */
         const val MAX_ARRAY_LENGTH = 1 shl 26
@@ -811,8 +825,12 @@ class HostBridge @JvmOverloads constructor(
     }
 
     /** Creates a host implementation of interface [iface] backed by a JS function or object. */
-    fun implement(v: JSObject, iface: Class<*>): Any =
-        Proxy.newProxyInstance(iface.classLoader ?: javaClass.classLoader, arrayOf(iface), JSImplementation(v, iface))
+    fun implement(v: JSObject, iface: Class<*>): Any {
+        // an instance of the interface's generated class where it has one, else a proxy
+        val impl = Implementations.of(this, iface)
+        if (impl != null) return impl.prototype.neonNew(JSCallbackDelegate(this, v, impl))
+        return Proxy.newProxyInstance(iface.classLoader ?: javaClass.classLoader, arrayOf(iface), JSImplementation(v, iface))
+    }
 
     /**
      * The handler of the proxies [implement] makes: calls run [target], the JS function or object. Handed back to
@@ -830,6 +848,9 @@ class HostBridge @JvmOverloads constructor(
         private var lastName: String? = null
         private var lastArity = -1
         private var lastSig: Sig? = null
+
+        /** The calls the interface's proxies have run under the policy, while its generated class is not asked for. */
+        private var uses: java.util.concurrent.atomic.AtomicInteger? = Implementations.uses(this@HostBridge, iface)
 
         private fun sigOf(method: Method): Sig {
             val name = method.name
@@ -849,12 +870,16 @@ class HostBridge @JvmOverloads constructor(
                 "toString" -> "JSProxy[${iface.simpleName}]"
                 // two proxies of one JS function or object are equal, as GraalJS's wrappers of one value are
                 "hashCode" -> System.identityHashCode(target)
-                "equals" -> args?.get(0).let { o ->
-                    o === proxy || o != null && Proxy.isProxyClass(o.javaClass) && (Proxy.getInvocationHandler(o) as? JSImplementation)?.target === target
-                }
+                "equals" -> args?.get(0).let { o -> o === proxy || implementationTarget(o) === target }
                 else -> null
             }
             else -> gate.enter {
+                // enough calls of the interface's proxies: its generated class is made (Implementations)
+                val u = uses
+                if (u != null && u.incrementAndGet() > HostInvokers.threshold) {
+                    uses = null
+                    Implementations.request(this@HostBridge, iface, u)
+                }
                 val jsArgs = arrayOfNulls<Any?>(args?.size ?: 0)
                 if (args != null) for (i in args.indices) jsArgs[i] = toJS(args[i])
                 val v = target

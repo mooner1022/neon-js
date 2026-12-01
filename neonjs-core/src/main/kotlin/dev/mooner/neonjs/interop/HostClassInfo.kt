@@ -391,6 +391,8 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
             c = cls
             while (c != null && c != Enum::class.java && !c.name.startsWith("kotlin.jvm.internal.")) {
                 for (i in c.interfaces) {
+                    // (what a generated implementation of an interface implements for the engine)
+                    if (i == JSImplemented::class.java) continue
                     val related = i.isAssignableFrom(fi) || fi.isAssignableFrom(i) && samOf(i) != null ||
                         KOTLIN_FUNCTION.isAssignableFrom(i) && KOTLIN_FUNCTION.isAssignableFrom(fi)
                     if (!related && i.methods.any { Modifier.isAbstract(it.modifiers) && !isObjectMethod(it) }) return null

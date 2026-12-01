@@ -12,4 +12,12 @@ public class PackageTypes {
     public Hidden make() {
         return new Hidden();
     }
+
+    interface Quiet {
+        String say(String to);
+    }
+
+    public String ask(Quiet q) {
+        return q.say("you") + "/" + q.getClass().getName().contains("Proxy");
+    }
 }

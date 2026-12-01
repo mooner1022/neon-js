@@ -207,6 +207,21 @@ internal object HostInvokers {
     /** Whether [member] (a HostMember) is a field or a bean property: read, not called. */
     fun readMember(member: Any): Boolean = (member as HostMember).methods == null
 
+    /** Runs [task] on the background thread invokers are made on (generated implementations of interfaces: [Implementations]). */
+    fun inBackground(task: () -> Unit) {
+        try {
+            worker.execute {
+                try {
+                    task()
+                } catch (e: Throwable) {
+                    if (System.getProperty("neonjs.jit.debug") != null) e.printStackTrace()
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // (never: the queue is unbounded and the executor is not shut down)
+        }
+    }
+
     /** [inv] did not link ([HostInvoker.LinkFailure]): its member stays on reflection under [access]. */
     fun failed(access: HostAccess, inv: HostInvoker) {
         inv.member?.let { access.invokers[it] = FAILED }
@@ -296,7 +311,7 @@ internal object HostInvokers {
     }
 
     /** Whether generated code in another class loader and package may name [t]: public all the way out, and exported. */
-    private fun linkable(t: Class<*>): Boolean {
+    fun linkable(t: Class<*>): Boolean {
         var c = t
         while (c.isArray) c = c.componentType
         if (c.isPrimitive) return true

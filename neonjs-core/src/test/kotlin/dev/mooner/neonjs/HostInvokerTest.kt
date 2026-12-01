@@ -52,6 +52,24 @@ class Probe {
     }
 }
 
+class Callbacks {
+    private var kept: Any? = null
+    fun keep(f: java.util.function.Function<Any?, Any?>) { kept = f }
+    fun kept(): Any? = kept
+    fun apply(x: Any?): Any? = @Suppress("UNCHECKED_CAST") (kept as java.util.function.Function<Any?, Any?>).apply(x)
+    fun run(r: Runnable): String { r.run(); return r.javaClass.name.substringBefore('$').substringAfterLast('.').take(4) }
+    fun ints(op: java.util.function.IntBinaryOperator, a: Int, b: Int) = op.applyAsInt(a, b)
+    fun compare(c: Comparator<Any?>, a: Any?, b: Any?) = c.compare(a, b)
+    fun reversed(c: Comparator<Any?>, a: Any?, b: Any?): String = try { c.reversed().compare(a, b).toString() } catch (e: Exception) { e.javaClass.simpleName }
+    fun greet(g: Greeter, who: String) = g.twice(who)
+    fun same(a: Runnable, b: Runnable, c: Runnable) = "${a == b},${a.hashCode() == b.hashCode()},${a == c},$a"
+    fun supply(s: java.util.function.Supplier<String>): String = try { s.get() } catch (e: Throwable) { "host saw " + e.javaClass.simpleName }
+    fun predicate(p: java.util.function.Predicate<Any?>, v: Any?) = p.test(v) && p.negate().test(v)
+    fun doubles(f: java.util.function.DoubleUnaryOperator, x: Double) = f.applyAsDouble(x)
+    fun sorted(l: List<Any?>, c: Comparator<Any?>): String = l.sortedWith(c).joinToString(",")
+    fun callable(c: java.util.concurrent.Callable<Any?>): Any? = c.call()
+}
+
 /**
  * Host members called by their generated invokers (dev.mooner.neonjs.interop.HostInvokers) give what reflection gives:
  * every script here runs in a context with invokers made at the first call and in one without them.
@@ -340,5 +358,70 @@ class HostInvokerTest {
         assertEquals(2, Regex("HostCall").findAll(ir).count(), ir)
         assertEquals(1, Regex("HostGet").findAll(ir).count(), ir)
         assertEquals(2, Regex("InlineEnter").findAll(ir).count(), ir)
+    }
+
+    private fun callbacks(script: String, times: Int = 2) = both(script, times) { it["c"] = Callbacks(); it["q"] = PackageTypes() }
+
+    @Test
+    fun interfacesImplementedByGeneratedClasses() {
+        val n = made {
+            // (the class's name: a generated one, not a proxy)
+            assertEquals("3,Neon", callbacks("(function () { var k = 0; var name = c.run(() => { k += 3 }); return k + ',' + name })()", times = 1))
+            assertEquals("7", callbacks("c.ints((a, b) => a + b, 3, 4)"))
+            assertEquals("-1", callbacks("c.compare((a, b) => a - b, 1, 2)"))
+            assertEquals("2.5", callbacks("c.doubles(x => x / 2, 5)"))
+            assertEquals("1,2,3", callbacks("c.sorted([3, 1, 2], (a, b) => a - b)"))
+            assertEquals("null", callbacks("String(c.callable(() => null))"))
+            // a function answers every method, the interface's defaults too; an object the methods it has
+            assertEquals("hi a/hi a", callbacks("c.greet({greet: w => 'hi ' + w}, 'a')"))
+            assertEquals("twice a", callbacks("c.greet({greet: w => 'hi ' + w, twice: w => 'twice ' + w}, 'a')"))
+            assertEquals("fn a", callbacks("c.greet(w => 'fn ' + w, 'a')"))
+            assertTrue(callbacks("c.greet({}, 'a')").startsWith("threw TypeError: greet is not implemented"))
+            callbacks("c.reversed((a, b) => a - b, 1, 2)")
+            callbacks("c.predicate(v => v > 1, 2)")
+            // what the function throws goes through the host's code; a result the method's type does not take is a TypeError
+            assertEquals("host saw JSException", callbacks("c.supply(() => { throw new Error('no') })"))
+            callbacks("c.supply(() => 5)")
+            callbacks("c.ints(() => 'x', 1, 2)")
+            callbacks("c.ints(() => 1.5, 1, 2)")
+        }
+        // Runnable, IntBinaryOperator, Comparator, DoubleUnaryOperator, Callable, Greeter, Predicate, Supplier (and the
+        // methods of Callbacks called twice or more)
+        assertTrue(n >= 8, "made: $n")
+    }
+
+    @Test
+    fun implementationsKeepTheJsValuesIdentity() {
+        // the function comes back as itself; two implementations of one function are equal; text as the proxies'
+        assertEquals("true,5", callbacks("(function () { var f = x => x + 1; c.keep(f); return (c.kept() === f) + ',' + c.apply(4) })()"))
+        assertEquals("true,true,false,JSProxy[Runnable]", callbacks("(function () { var f = () => 1, g = () => 2; return c.same(f, f, g) })()"))
+        // an interface generated code cannot implement keeps its proxy
+        assertEquals("to you/true", callbacks("q.ask(to => 'to ' + to)"))
+    }
+
+    @Test
+    fun implementationsAreMadeAfterTheProxiesCalls() {
+        HostInvokers.threshold = 8
+        try {
+            val a = HostAccess.builder(HostAccess.Level.ALL).build()
+            ctx(true, a).use { c ->
+                c["c"] = Callbacks()
+                val f = c.eval("(function (n) { var s = 0; for (var i = 0; i < n; i++) s += c.ints((x, y) => x * y, i, 2); return s })")
+                val name = c.eval("(function () { return c.run(() => {}) })")
+                assertEquals(56.0, f.call(8).asDouble())
+                // (the proxy class's name, then the generated one's once it is made)
+                val deadline = System.nanoTime() + 20_000_000_000L
+                while (System.nanoTime() < deadline) {
+                    assertEquals(2.0 * (0 + 1 + 2 + 3), f.call(4).asDouble())
+                    name.call()
+                    if (name.call().asString() == "Neon") break
+                    Thread.sleep(5)
+                }
+                assertEquals("Neon", name.call().asString())
+                assertEquals(999000.0, f.call(1000).asDouble())
+            }
+        } finally {
+            HostInvokers.threshold = 0
+        }
     }
 }

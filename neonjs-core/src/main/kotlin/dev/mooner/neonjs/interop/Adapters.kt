@@ -24,6 +24,19 @@ object AdapterSupport {
     @JvmField val NOT_HANDLED = Any()
 }
 
+/**
+ * What the classes generated for interfaces given to host code as JS functions or objects implement besides
+ * ([HostBridge.implement], [Implementations]): the engine reads an instance's delegate, and makes instances, without
+ * reflection. Their methods are synthetic in the generated class, so no script sees them.
+ */
+interface JSImplemented {
+    /** What runs this instance's methods. */
+    fun neonDelegate(): AdapterDelegate?
+
+    /** Another instance of this instance's class, run by [delegate]. */
+    fun neonNew(delegate: AdapterDelegate): Any
+}
+
 /** Structure of a generated adapter class. */
 class AdapterClass(
     val cls: Class<*>,
@@ -62,12 +75,17 @@ object Adapters {
         override fun loadClass(name: String, resolve: Boolean): Class<*> {
             if (name == AdapterDelegate::class.java.name) return AdapterDelegate::class.java
             if (name == AdapterSupport::class.java.name) return AdapterSupport::class.java
+            if (name == JSImplemented::class.java.name) return JSImplemented::class.java
             return super.loadClass(name, resolve)
         }
     }
 
-    /** Validates [types] (at most one class, the rest interfaces) and generates the adapter, defined by [definer]. */
-    fun generate(types: List<Class<*>>, definer: dev.mooner.neonjs.jit.CodeDefiner = dev.mooner.neonjs.jit.CodeDefiners.default): AdapterClass {
+    /**
+     * Validates [types] (at most one class, the rest interfaces) and generates the adapter, defined by [definer]; with
+     * [implemented], one that is a [JSImplemented] too.
+     */
+    fun generate(types: List<Class<*>>, definer: dev.mooner.neonjs.jit.CodeDefiner = dev.mooner.neonjs.jit.CodeDefiners.default,
+                 implemented: Boolean = false): AdapterClass {
         val base = types.firstOrNull { !it.isInterface } ?: Any::class.java
         if (types.count { !it.isInterface } > 1) throw JSException.typeError("Java.extend: at most one class may be extended")
         if (Modifier.isFinal(base.modifiers)) throw JSException.typeError("Java.extend: ${base.name} is final")
@@ -87,9 +105,33 @@ object Adapters {
             // the generated code never merges distinct reference types; avoid loading classes here
             override fun getCommonSuperClass(type1: String, type2: String): String = "java/lang/Object"
         }
-        cw.visit(minOf(V21, definer.classFileVersion), ACC_PUBLIC or ACC_SUPER or ACC_SYNTHETIC, internal, null, Type.getInternalName(base),
-            ifaces.map { Type.getInternalName(it) }.toTypedArray())
+        val implementedName = Type.getInternalName(JSImplemented::class.java)
+        // (an implementation of an interface is no lambda: to another context it is a function only where a proxy
+        // would be one, through an interface declared functional, HostClassInfo.findFunctionalMethod)
+        cw.visit(minOf(V21, definer.classFileVersion), ACC_PUBLIC or ACC_SUPER or (if (implemented) ACC_FINAL else ACC_SYNTHETIC), internal, null, Type.getInternalName(base),
+            (ifaces.map { Type.getInternalName(it) } + (if (implemented) listOf(implementedName) else emptyList())).toTypedArray())
         cw.visitField(ACC_PRIVATE or ACC_FINAL, DELEGATE_FIELD, "L$DELEGATE;", null, null).visitEnd()
+        if (implemented) {
+            // JSImplemented: the delegate, and an instance for another one
+            cw.visitMethod(ACC_PUBLIC or ACC_FINAL or ACC_SYNTHETIC, "neonDelegate", "()L$DELEGATE;", null, null).apply {
+                visitCode()
+                visitVarInsn(ALOAD, 0)
+                visitFieldInsn(GETFIELD, internal, DELEGATE_FIELD, "L$DELEGATE;")
+                visitInsn(ARETURN)
+                visitMaxs(0, 0)
+                visitEnd()
+            }
+            cw.visitMethod(ACC_PUBLIC or ACC_FINAL or ACC_SYNTHETIC, "neonNew", "(L$DELEGATE;)Ljava/lang/Object;", null, null).apply {
+                visitCode()
+                visitTypeInsn(NEW, internal)
+                visitInsn(DUP)
+                visitVarInsn(ALOAD, 1)
+                visitMethodInsn(INVOKESPECIAL, internal, "<init>", "(L$DELEGATE;)V", false)
+                visitInsn(ARETURN)
+                visitMaxs(0, 0)
+                visitEnd()
+            }
+        }
 
         for (c in ctors) {
             val pts = c.parameterTypes.map { Type.getType(it) }
@@ -378,5 +420,145 @@ class AdapterClassObject(
             if (callable.isNotEmpty()) o.defineOwn(name, HostMethodFunction(bridge, name, callable, instance.target), Attr.WC)
         }
         return o
+    }
+}
+
+/**
+ * The class generated for an interface JS functions and objects are given to host code as ([Implementations]): its
+ * [adapter], an instance to make others from, and what calls of its methods need at hand.
+ */
+internal class Implementation(@JvmField val iface: Class<*>, @JvmField val adapter: AdapterClass, @JvmField val prototype: JSImplemented) {
+    @JvmField val methods: Array<Method> = adapter.methods.toTypedArray()
+
+    /** For each method: 0, or which of Object's it is ([TO_STRING], [HASH_CODE], [EQUALS]). */
+    @JvmField val objectMethod = IntArray(methods.size) { i ->
+        val m = methods[i]
+        when {
+            m.declaringClass != Any::class.java && !isObjects(m) -> 0
+            m.name == "toString" -> TO_STRING
+            m.name == "hashCode" -> HASH_CODE
+            else -> EQUALS
+        }
+    }
+    private val sigs = arrayOfNulls<HostBridge.Sig>(methods.size)
+
+    fun sig(i: Int): HostBridge.Sig = sigs[i] ?: HostBridge.Sig(methods[i]).also { sigs[i] = it }
+
+    /** Whether [m] is toString(), hashCode() or equals(Object), which an interface may declare again. */
+    private fun isObjects(m: Method): Boolean = when (m.name) {
+        "toString", "hashCode" -> m.parameterCount == 0
+        "equals" -> m.parameterCount == 1 && m.parameterTypes[0] == Any::class.java
+        else -> false
+    }
+
+    companion object {
+        const val TO_STRING = 1
+        const val HASH_CODE = 2
+        const val EQUALS = 3
+    }
+}
+
+/**
+ * Runs the methods of a generated implementation of an interface with JS function or object [target], as the proxies
+ * of [HostBridge.JSImplementation] do: a function answers every method of the interface, an object the methods it has
+ * (the interface's default, or a TypeError, for the others); two implementations of one JS value are equal.
+ */
+internal class JSCallbackDelegate(@JvmField val bridge: HostBridge, @JvmField val target: JSObject, private val impl: Implementation) : AdapterDelegate {
+    override fun invoke(self: Any, index: Int, args: Array<Any?>): Any? {
+        when (impl.objectMethod[index]) {
+            Implementation.TO_STRING -> return "JSProxy[${impl.iface.simpleName}]"
+            Implementation.HASH_CODE -> return System.identityHashCode(target)
+            Implementation.EQUALS -> return args[0] === self || HostBridge.implementationTarget(args[0]) === target
+        }
+        return bridge.gate.enter { call(index, args) }
+    }
+
+    private fun call(index: Int, args: Array<Any?>): Any? {
+        val b = bridge
+        // (the array is this call's own: the generated method made it)
+        for (i in args.indices) args[i] = b.toJS(args[i])
+        val v = target
+        val r = if (v.isCallable) v.call(Undefined, args)
+        else {
+            val m = impl.methods[index]
+            val fn = v.get(m.name, v)
+            if (!Ops.isCallable(fn)) {
+                // (the generated method then runs the interface's default)
+                if (m.isDefault) return AdapterSupport.NOT_HANDLED
+                throw JSException.typeError("${m.name} is not implemented")
+            }
+            (fn as JSObject).call(v, args)
+        }
+        val s = impl.sig(index)
+        return if (s.returnType == Void.TYPE) null else b.toHost(r, s.returnType, s.genericReturn())
+    }
+}
+
+/**
+ * The generated implementations of the interfaces a policy's contexts give JS functions and objects as
+ * ([dev.mooner.neonjs.HostAccess.implementations]): a class per interface, in place of a `java.lang.reflect.Proxy`,
+ * whose calls are reflective (on ART about 1µs each, with a new Method object per call). One is made once the proxies
+ * of an interface have run [HostInvokers.threshold] calls, on the invokers' background thread; proxies made before
+ * stay proxies, and an interface with no class (not public, a type of a method not public, a platform that defines
+ * none) keeps them.
+ */
+internal object Implementations {
+    private val FAILED = Any()
+    private val PENDING = Any()
+
+    /** The class of [iface] under [bridge]'s policy where it is made; else null, and its proxies' calls counted. */
+    fun of(bridge: HostBridge, iface: Class<*>): Implementation? {
+        val known = bridge.access.implementations[iface]
+        if (known is Implementation) return known
+        if (known != null || !usable(bridge)) return null
+        if (HostInvokers.threshold > 0) return null
+        return make(bridge, iface)
+    }
+
+    private fun usable(bridge: HostBridge) = HostInvokers.ENABLED && bridge.directCalls
+
+    /** The counter of the calls [iface]'s proxies run under [bridge]'s policy, or null where none is kept (any more). */
+    fun uses(bridge: HostBridge, iface: Class<*>): java.util.concurrent.atomic.AtomicInteger? {
+        if (!usable(bridge)) return null
+        val m = bridge.access.implementations
+        return (m[iface] ?: m.putIfAbsent(iface, java.util.concurrent.atomic.AtomicInteger()) ?: m[iface]) as? java.util.concurrent.atomic.AtomicInteger
+    }
+
+    /** [iface]'s proxies have run enough calls: its class is made in the background. */
+    fun request(bridge: HostBridge, iface: Class<*>, counter: Any) {
+        if (!bridge.access.implementations.replace(iface, counter, PENDING)) return
+        HostInvokers.inBackground { make(bridge, iface) }
+    }
+
+    private fun make(bridge: HostBridge, iface: Class<*>): Implementation? {
+        val access = bridge.access
+        val made = try {
+            if (!eligible(iface)) null
+            else {
+                val definer = bridge.realm.agent.config.codeDefiner ?: dev.mooner.neonjs.jit.CodeDefiners.default
+                if (!dev.mooner.neonjs.jit.CodeDefiners.isUsable(definer)) null
+                else {
+                    val a = Adapters.generate(listOf(iface), definer, implemented = true)
+                    val proto = a.cls.getDeclaredConstructor(AdapterDelegate::class.java).newInstance(null) as JSImplemented
+                    Implementation(iface, a, proto)
+                }
+            }
+        } catch (e: Throwable) {
+            if (System.getProperty("neonjs.jit.debug") != null) e.printStackTrace()
+            null
+        }
+        access.implementations[iface] = made ?: FAILED
+        if (made != null) HostInvokers.made.incrementAndGet() else HostInvokers.refused.incrementAndGet()
+        return made
+    }
+
+    /** Whether a class generated elsewhere can implement [iface]: it and the types of its methods public and exported. */
+    private fun eligible(iface: Class<*>): Boolean {
+        if (!iface.isInterface || !HostInvokers.linkable(iface)) return false
+        for (m in iface.methods) {
+            if (Modifier.isStatic(m.modifiers)) continue
+            if (!HostInvokers.linkable(m.returnType) || m.parameterTypes.any { !HostInvokers.linkable(it) }) return false
+        }
+        return true
     }
 }

@@ -70,6 +70,13 @@ class HostAccess private constructor(b: Builder) {
     internal val invokers = java.util.concurrent.ConcurrentHashMap<java.lang.reflect.Member, Any>()
 
     /**
+     * The generated implementations of the interfaces JS functions and objects are given as under this policy (a
+     * [dev.mooner.neonjs.interop.Implementation], the calls its proxies have run until one is made, or a mark for an
+     * interface that gets none), shared and collected as [classInfos] are.
+     */
+    internal val implementations = java.util.concurrent.ConcurrentHashMap<Class<*>, Any>()
+
+    /**
      * Whether the class named [n] is on the deny list: denied by the embedder ([Builder.denyClass],
      * [Builder.denyPackage]), or on the built-in list and not lifted. [packages] also applies the package entries.
      */
