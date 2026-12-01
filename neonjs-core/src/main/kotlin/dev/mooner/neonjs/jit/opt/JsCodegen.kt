@@ -1348,13 +1348,23 @@ internal class JsCodegen(
         rt("toIntIndex", "($OBJ)I")
     }
 
+    /**
+     * Throws the Throwable on the stack, or, where a handler of this code covers the throw, jumps to that handler with it
+     * (where a thrown exception would land, with the same stack): HotSpot's compiled code took ~0.5 µs to find a
+     * handler in its own method for an `athrow`, so a loop throwing and catching ran 4x slower than the baseline's.
+     */
+    private fun throwOrJump(i: Inst) {
+        val h = i.block?.handler
+        if (h != null && h.catchEntry) mv.visitJumpInsn(GOTO, label[h]) else mv.visitInsn(ATHROW)
+    }
+
     override fun otherTerminator(i: Inst): Boolean {
         when (i.op) {
             Ir.THROW -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
                 rt("throwValue", "($OBJ)Ljava/lang/Throwable;")
-                mv.visitInsn(ATHROW)
+                throwOrJump(i)
             }
             Ir.THROW_ERROR -> {
                 storePc(i)
@@ -1362,7 +1372,7 @@ internal class JsCodegen(
                 iconst(i.b)
                 consts()
                 rt("throwError", "(II$CONSTS_D)Ljava/lang/Throwable;")
-                mv.visitInsn(ATHROW)
+                throwOrJump(i)
             }
             else -> return false
         }
