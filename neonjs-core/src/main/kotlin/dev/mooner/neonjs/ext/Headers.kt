@@ -29,17 +29,26 @@ internal object Headers {
             return if (values.isEmpty()) null else values.joinToString(", ")
         }
 
+        /** Bumped by every change of [list] that keeps its size ([sortedAndCombined]'s cache goes by both). */
+        private var version = 0
+        private var sorted: List<Pair<Any?, Any?>>? = null
+        private var sortedSize = -1
+        private var sortedVersion = -1
+
         fun append(name: String, value: String) {
+            version++
             // the name keeps the casing of the first header of that name
             val existing = list.firstOrNull { it.first.equals(name, ignoreCase = true) }?.first ?: name
             list.add(existing to value)
         }
 
         fun delete(name: String) {
+            version++
             list.removeIf { it.first.equals(name, ignoreCase = true) }
         }
 
         fun set(name: String, value: String) {
+            version++
             val first = list.indexOfFirst { it.first.equals(name, ignoreCase = true) }
             if (first < 0) {
                 list.add(name to value)
@@ -52,6 +61,17 @@ internal object Headers {
 
         /** "sort and combine": lower-case names in order, values combined except Set-Cookie's. */
         fun sortedAndCombined(): List<Pair<Any?, Any?>> {
+            // (asked again at every step of an iteration, so that it sees changes: sorted again only after one; sorting
+            // at each step made iterating n headers cost n^2 log n)
+            sorted?.let { if (sortedSize == list.size && sortedVersion == version) return it }
+            val out = sortAndCombine()
+            sorted = out
+            sortedSize = list.size
+            sortedVersion = version
+            return out
+        }
+
+        private fun sortAndCombine(): List<Pair<Any?, Any?>> {
             val values = java.util.TreeMap<String, ArrayList<String>>()
             for ((n, v) in list) values.getOrPut(n.lowercase(java.util.Locale.ROOT)) { ArrayList(1) }.add(v)
             val out = ArrayList<Pair<Any?, Any?>>(values.size)

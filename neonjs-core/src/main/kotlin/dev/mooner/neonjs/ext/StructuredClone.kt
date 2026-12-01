@@ -26,10 +26,11 @@ internal class StructuredClone(private val realm: Realm) {
 
     fun run(value: Any?, transfer: List<Any?>): Any? {
         val transferred = ArrayList<JSArrayBuffer>()
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JSArrayBuffer, Boolean>())
         for (t in transfer) {
             val b = t as? JSArrayBuffer
             if (b == null || b.isShared) throw dataCloneError("Value at index ${transferred.size} of the transfer list is not transferable")
-            if (transferred.any { it === b }) throw dataCloneError("ArrayBuffer at index ${transferred.size} is a duplicate in the transfer list")
+            if (!seen.add(b)) throw dataCloneError("ArrayBuffer at index ${transferred.size} is a duplicate in the transfer list")
             if (b.detached) throw dataCloneError("An ArrayBuffer in the transfer list is detached")
             if (b.immutable) throw dataCloneError("An immutable ArrayBuffer cannot be transferred")
             transferred.add(b)

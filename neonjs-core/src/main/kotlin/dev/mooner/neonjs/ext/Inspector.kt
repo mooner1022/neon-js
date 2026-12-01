@@ -31,7 +31,7 @@ object Inspector {
                 '\n' -> sb.append("\\n")
                 '\t' -> sb.append("\\t")
                 '\r' -> sb.append("\\r")
-                else -> if (c < ' ') sb.append(String.format("\\x%02x", c.code)) else sb.append(c)
+                else -> if (c < ' ') sb.append("\\x").append("0123456789abcdef"[c.code shr 4]).append("0123456789abcdef"[c.code and 15]) else sb.append(c)
             }
         }
         return sb.append('\'').toString()
@@ -68,7 +68,7 @@ object Inspector {
             is Boolean -> sb.append(v)
             is Double -> sb.append(if (v == 0.0 && 1.0 / v < 0) "-0" else NumberConv.toString(v))
             is CharSequence -> sb.append(quote(v.toString()))
-            is BigInteger -> sb.append(v).append('n')
+            is BigInteger -> sb.append(dev.mooner.neonjs.runtime.BigInts.toString(v)).append('n')
             is JSSymbol -> sb.append(v.toString())
             is HostObject -> sb.append("[Host ").append(v.target.javaClass.simpleName).append(": ").append(hostText(v.target)).append(']')
             is HostClassObject -> sb.append("[HostClass ").append(v.cls.name).append(']')
