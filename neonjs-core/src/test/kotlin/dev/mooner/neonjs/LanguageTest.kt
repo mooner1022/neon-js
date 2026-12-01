@@ -258,4 +258,23 @@ class LanguageTest {
             "(1e20).toFixed(2), (0.5).toFixed(0), (1.5).toFixed(0), (8.345).toFixed(2), (1234.5678).toFixed(15), (0.1).toFixed(20)].join()",
             "1.4,1.00,3,-3,0.0000010,-0.00,0.00,123.4560000000,100000000000000000000.00,1,2,8.35,1234.567800000000034,0.10000000000000000555")
     }
+
+    /** Closures and arguments objects get their own properties from a layout: the same keys, order and attributes as before. */
+    @Test
+    fun functionAndArgumentsObjectsHaveTheirProperties() {
+        both("""function f(a, b) {} var g = () => 1; function* h(x) {} class C { static m() {} } var o = { get x() { return 1 }, m() {} };
+            var d = Object.getOwnPropertyDescriptor, j = JSON.stringify;
+            [Reflect.ownKeys(f).join(), Reflect.ownKeys(g).join(), Reflect.ownKeys(h).join(), Reflect.ownKeys(C).join(), Reflect.ownKeys(o.m).join(), d(o, 'x').get.name,
+             f.length, j(d(f, 'prototype')), j(d(f, 'length')), j(d(f, 'caller')), f.prototype.constructor === f, j(d(f.prototype, 'constructor')).length,
+             new f() instanceof f, (f.x = 1, delete f.name, Reflect.ownKeys(f).join())].join(' | ')""",
+            "length,name,arguments,caller,prototype | length,name | length,name,prototype | length,name,prototype,m | length,name | get x | 2 | " +
+            "{\"value\":{},\"writable\":true,\"enumerable\":false,\"configurable\":false} | {\"value\":2,\"writable\":false,\"enumerable\":false,\"configurable\":true} | " +
+            "{\"writable\":false,\"enumerable\":false,\"configurable\":false} | true | 56 | true | length,arguments,caller,prototype,x")
+        both("""function s() { 'use strict'; return arguments } function l() { return arguments } function p(a) { a = 9; return arguments }
+            var a = s(1, 2), b = l(7), d = Object.getOwnPropertyDescriptor, r = [Reflect.ownKeys(a).map(String).join(), a.length, a[1], b.callee === l,
+              d(a, 'callee').get === d(a, 'callee').set, JSON.stringify(d(a, '0')), [...a].join(), s(1, 2, 3, 4, 5, 6, 7).length, p(1)[0], Object.prototype.toString.call(a)];
+            try { a.callee } catch (e) { r.push(e.name) } a[5] = 9; a.length = 1; delete a[0]; r.push(Reflect.ownKeys(a).map(String).join()); r.join(' | ')""",
+            "0,1,length,callee,Symbol(Symbol.iterator) | 2 | 2 | true | true | {\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true} | 1,2 | 7 | 9 | [object Arguments] | " +
+            "TypeError | 1,5,length,callee,Symbol(Symbol.iterator)")
+    }
 }

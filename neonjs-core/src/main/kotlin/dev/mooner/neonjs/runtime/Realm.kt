@@ -40,6 +40,16 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var objectConstructor: JSObject
     lateinit var functionConstructor: JSObject
     lateinit var arrayConstructor: JSObject
+    /**
+     * The property layouts closures are made with (Rt.makeClosure), by prototype (4) and own properties (8), each with
+     * the prototype's roots it was built from ([closureRoots]: its `childShapes` then, and the root shape of closures).
+     */
+    @JvmField val closureLayouts = arrayOfNulls<PropertyMap.Layout>(32)
+    @JvmField val closureRoots = arrayOfNulls<Any?>(8)
+    /** The layouts of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
+    @JvmField val argumentsLayouts = arrayOfNulls<PropertyMap.Layout>(12)
+    /** The layout of a constructor's `prototype` object: `constructor` alone. */
+    @JvmField var prototypeLayout: PropertyMap.Layout? = null
     /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
     @JvmField var arraySpeciesGetter: Any? = null
     lateinit var throwTypeError: JSObject

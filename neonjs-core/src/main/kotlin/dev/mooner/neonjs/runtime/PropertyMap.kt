@@ -337,7 +337,11 @@ class PropertyMap private constructor(
 
         /** [layoutOf] with every key's attributes [attrs]. */
         @JvmStatic
-        fun layoutOf(root: Shape?, keys: Array<Any>, attrs: Int): Layout? {
+        fun layoutOf(root: Shape?, keys: Array<Any>, attrs: Int): Layout? = layoutOf(root, keys, IntArray(keys.size) { attrs })
+
+        /** [layoutOf] with key i's attributes `attrs[i]`. */
+        @JvmStatic
+        fun layoutOf(root: Shape?, keys: Array<Any>, attrsOf: IntArray): Layout? {
             if (root == null || !root.shared || keys.size > MAX_LAYOUT) return null
             var s: Shape = root
             val ks = arrayOfNulls<Any?>(keys.size)
@@ -346,6 +350,7 @@ class PropertyMap private constructor(
             var hasIndex = false
             for (i in keys.indices) {
                 val k = keys[i]
+                val attrs = attrsOf[i]
                 s = s.append(k, attrs)
                 if (!s.shared) return null
                 ks[i] = k

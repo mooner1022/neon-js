@@ -392,6 +392,7 @@ object Rt {
         }
         val fn = JSClosure(realm, code, env, proto)
         fn.homeObject = home
+        if (makeClosureProps(realm, fn, code)) return fn
         fn.defineOwn("length", code.length.toDouble(), Attr.CONFIGURABLE)
         if (code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK) {
             val nm = when (code.kind) {
@@ -416,6 +417,82 @@ object Rt {
             fn.defineOwn("prototype", p, Attr.WRITABLE)
         }
         return fn
+    }
+
+    private val CLOSURE_KEYS = arrayOf<Any>("length", "name", "arguments", "caller", "prototype")
+    private val CLOSURE_ATTRS = intArrayOf(Attr.CONFIGURABLE, Attr.CONFIGURABLE, Attr.NONE, Attr.NONE, Attr.WRITABLE)
+    private val PROTOTYPE_KEYS = arrayOf<Any>("constructor")
+
+    /**
+     * The own properties of a new closure ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
+     * `caller`, a constructor's or generator's `prototype`) installed at once from a layout the realm keeps per kind,
+     * as an object literal's are: defined one by one, each was a lookup, a shape transition and a copy, and a function
+     * expression took 200 ns to evaluate. False where there is no shared layout (the caller defines them).
+     */
+    private fun makeClosureProps(realm: Realm, fn: JSClosure, code: CodeBlock): Boolean {
+        val flags = code.flags
+        val named = code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK
+        val sloppy = code.kind == FunctionKind.NORMAL && flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0
+        val generator = code.isGenerator
+        val withProto = generator || (flags and CodeBlock.CONSTRUCTOR != 0 && flags and CodeBlock.CLASS_CTOR == 0)
+        val pi = (if (generator) 1 else 0) or (if (code.isAsync) 2 else 0)
+        val variant = (if (named) 1 else 0) or (if (sloppy) 2 else 0) or (if (withProto) 4 else 0)
+        // the root shape of closures of this prototype: looked up by class (Function.prototype's objects are of several
+        // classes) only when the prototype's roots changed
+        val proto = fn.proto ?: return false
+        val cs = proto.childShapes
+        val root: Shape?
+        if (cs != null && realm.closureRoots[2 * pi] === cs) root = realm.closureRoots[2 * pi + 1] as Shape?
+        else {
+            root = Shape.emptyShapeOf(fn)
+            realm.closureRoots[2 * pi] = proto.childShapes
+            realm.closureRoots[2 * pi + 1] = root
+        }
+        if (root == null) return false
+        val idx = pi * 8 + variant
+        var l = realm.closureLayouts[idx]
+        if (l == null || l.root !== root) {
+            val n = 1 + (if (named) 1 else 0) + (if (sloppy) 2 else 0) + (if (withProto) 1 else 0)
+            val keys = arrayOfNulls<Any>(n)
+            val attrs = IntArray(n)
+            var k = 0
+            for (i in 0 until 5) {
+                val on = when (i) { 0 -> true; 1 -> named; 2, 3 -> sloppy; else -> withProto }
+                if (on) { keys[k] = CLOSURE_KEYS[i]; attrs[k] = CLOSURE_ATTRS[i]; k++ }
+            }
+            @Suppress("UNCHECKED_CAST")
+            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
+            realm.closureLayouts[idx] = l
+        }
+        val values = arrayOfNulls<Any?>(l.keys.size)
+        var k = 0
+        values[k++] = Ops.num(code.length)
+        if (named) values[k++] = when (code.kind) {
+            FunctionKind.GETTER -> "get " + code.name
+            FunctionKind.SETTER -> "set " + code.name
+            else -> code.name
+        }
+        if (sloppy) {
+            values[k++] = Undefined
+            values[k++] = Undefined
+        }
+        if (withProto) {
+            val p: JSObject
+            if (generator) p = JSObject(if (code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
+            else {
+                p = JSObject(realm.objectPrototype)
+                val proot = Shape.emptyShapeOf(p)
+                var pl = realm.prototypeLayout
+                if (pl == null || pl.root !== proot) {
+                    pl = PropertyMap.layoutOf(proot, PROTOTYPE_KEYS, Attr.WC)
+                    realm.prototypeLayout = pl
+                }
+                if (pl != null) p.props = PropertyMap.withLayout(pl, arrayOf(fn)) else p.defineOwn("constructor", fn, Attr.WC)
+            }
+            values[k] = p
+        }
+        fn.props = PropertyMap.withLayout(l, values)
+        return true
     }
 
     @JvmStatic
@@ -530,10 +607,42 @@ object Rt {
 
     // ------------------------------------------------------------------ arguments objects
 
+    /**
+     * The properties of arguments object [o] of up to 5 arguments, installed at once from a layout the realm keeps per
+     * count (`length`, the indices, @@iterator, `callee`: [callee], or the accessors that throw where it is null), as
+     * [makeClosureProps] does a closure's: defined one by one they took 250 ns. False where it does not apply.
+     */
+    private fun argumentsProps(realm: Realm, o: JSArgumentsObject, args: Array<Any?>, callee: JSObject?): Boolean {
+        val n = args.size
+        if (n > 5) return false
+        val root = Shape.emptyShapeOf(o) ?: return false
+        val idx = (if (callee == null) 0 else 6) + n
+        var l = realm.argumentsLayouts[idx]
+        if (l == null || l.root !== root) {
+            val keys = arrayOfNulls<Any>(n + 3)
+            val attrs = IntArray(n + 3)
+            keys[0] = "length"; attrs[0] = Attr.WC
+            for (i in 0 until n) { keys[i + 1] = i; attrs[i + 1] = Attr.ALL }
+            keys[n + 1] = JSSymbol.iterator; attrs[n + 1] = Attr.WC
+            keys[n + 2] = "callee"; attrs[n + 2] = if (callee == null) Attr.NONE or Attr.ACCESSOR else Attr.WC
+            @Suppress("UNCHECKED_CAST")
+            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
+            realm.argumentsLayouts[idx] = l
+        }
+        val values = arrayOfNulls<Any?>(n + 3)
+        values[0] = Ops.num(n)
+        System.arraycopy(args, 0, values, 1, n)
+        values[n + 1] = realm.arrayProtoValues
+        values[n + 2] = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
+        o.props = PropertyMap.withLayout(l, values)
+        return true
+    }
+
     @JvmStatic
     fun createUnmappedArguments(realm: Realm, args: Array<Any?>): JSObject {
         if (args.size >= 4096) realm.agent.reserveAllocation(args.size * 64L)
         val o = JSArgumentsObject(realm.objectPrototype)
+        if (argumentsProps(realm, o, args, null)) return o
         o.defineOwn("length", args.size.toDouble(), Attr.WC)
         for (i in args.indices) o.defineOwn(i, args[i], Attr.ALL)
         o.defineOwn(JSSymbol.iterator, realm.arrayProtoValues, Attr.WC)
@@ -548,6 +657,7 @@ object Rt {
             // no parameters: nothing to map, but callee is the function
             if (args.size >= 4096) realm.agent.reserveAllocation(args.size * 64L)
             val o = JSArgumentsObject(realm.objectPrototype)
+            if (argumentsProps(realm, o, args, fn)) return o
             o.defineOwn("length", args.size.toDouble(), Attr.WC)
             for (i in args.indices) o.defineOwn(i, args[i], Attr.ALL)
             o.defineOwn(JSSymbol.iterator, realm.arrayProtoValues, Attr.WC)
