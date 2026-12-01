@@ -14,8 +14,38 @@ class ForInIterator(start: JSObject) {
     private var idx = 0
     private val visited = HashSet<Any>()
 
+    /**
+     * The usual case, an ordinary object whose prototypes have no enumerable property: its enumerable keys as they were
+     * at the start (EnumCache), each still visited only while it is an enumerable own property.
+     */
+    private var fast: EnumCache.Entry? = null
+    private var fastShape: Shape? = null
+
+    init {
+        val e = EnumCache.of(start)
+        if (e != null && EnumCache.chainWithoutEnumerables(start.proto)) {
+            fast = e
+            // (an uncacheable shape stays the same object as keys go: no shortcut then)
+            fastShape = start.props?.shape?.takeIf { it.cacheable }
+        }
+    }
+
     /** Returns the next key as a JS string value, or null when exhausted. */
     fun next(): Any? {
+        val f = fast
+        if (f != null) {
+            val o = obj!!
+            while (idx < f.keys.size) {
+                val i = idx++
+                val k = f.keys[i]
+                val p = o.props ?: continue
+                // unchanged shape: the key is still there, enumerable; else it may have been deleted or redefined
+                if (p.shape === fastShape) return k
+                val at = p.find(k)
+                if (at >= 0 && p.flags[at] and Attr.ENUMERABLE != 0) return k
+            }
+            return null
+        }
         while (true) {
             val o = obj ?: return null
             var ks = keys

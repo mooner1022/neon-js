@@ -384,6 +384,22 @@ internal object ObjectBuiltins {
 
     /** EnumerableOwnProperties: kind 0 keys, 1 values, 2 entries. */
     fun enumerableOwn(realm: Realm, o: JSObject, kind: Int): JSArray {
+        // an ordinary object's keys from its property map (EnumCache); values read from their slots unless a getter
+        // could run (it might delete or redefine the keys still to come)
+        val e = EnumCache.of(o)
+        if (e != null && (kind == 0 || !e.hasAccessor)) {
+            val n = e.keys.size
+            val vals = o.props?.values
+            val out = ArrayList<Any?>(n)
+            for (j in 0 until n) {
+                when (kind) {
+                    0 -> out.add(e.keys[j])
+                    1 -> out.add(vals!![e.slots[j]])
+                    else -> out.add(Builtins.arrayOf(realm, listOf(e.keys[j], vals!![e.slots[j]])))
+                }
+            }
+            return Builtins.arrayOf(realm, out)
+        }
         val out = ArrayList<Any?>()
         for (k in o.ownPropertyKeys()) {
             if (k is JSSymbol) continue

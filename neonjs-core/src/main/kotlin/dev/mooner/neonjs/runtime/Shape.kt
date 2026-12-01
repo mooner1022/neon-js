@@ -45,6 +45,9 @@ class Shape private constructor(
      */
     @JvmField var layout: PropertyMap.Layout? = null
 
+    /** The enumerable keys of the objects of this (shared) shape: an EnumCache.Entry, EnumCache.NONE, or null until asked. */
+    @JvmField var enumCache: Any? = null
+
     /** Single transition (Shape) or a map of them (HashMap<TransitionKey, Shape>). */
     private var transitions: Any? = null
 
