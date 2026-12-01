@@ -13,9 +13,12 @@ internal object JSONBuiltins {
         json.value(JSSymbol.toStringTag, "JSON", Attr.CONFIGURABLE)
         json.method(realm, "parse", 2) { f, _, args, _ ->
             val text = Ops.toString(args.arg(0))
+            val reviver = args.arg(1)
+            // without a reviver the source text of values (json-parse-with-source) is never seen: values are made
+            // directly, without the parse tree
+            if (!Ops.isCallable(reviver)) return@method FastParser(f.realm, text).parseRoot()
             val parser = JsonParser(f.realm, text)
             val root = parser.parseRoot()
-            val reviver = args.arg(1)
             if (Ops.isCallable(reviver)) {
                 val holder = JSObject(f.realm.objectPrototype)
                 holder.createDataPropertyOrThrow("", root.value)
@@ -202,6 +205,209 @@ internal object JSONBuiltins {
         }
     }
 
+    /**
+     * JSON.parse without a reviver: [JsonParser]'s grammar and errors, making the values directly. Strings without
+     * escapes are cut from the text, integers of up to 15 digits are read without Double.parseDouble, and the keys of
+     * objects come from a small cache, so the objects of an array of records share their key strings.
+     */
+    class FastParser(val realm: Realm, val s: String) {
+        var i = 0
+        private val keyCache = arrayOfNulls<String>(64)
+        private val keyValues = arrayOfNulls<Any>(64)
+
+        private fun err(msg: String = "Unexpected token in JSON at position $i"): Nothing = throw JSException.syntaxError(msg)
+
+        private fun ws() {
+            while (i < s.length) {
+                val c = s[i]
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r') i++ else break
+            }
+        }
+
+        fun parseRoot(): Any? {
+            ws()
+            val v = value()
+            ws()
+            if (i != s.length) err()
+            return v
+        }
+
+        private fun value(): Any? {
+            if (i >= s.length) err("Unexpected end of JSON input")
+            return when (s[i]) {
+                '{' -> obj()
+                '[' -> arr()
+                '"' -> string()
+                't' -> lit("true", true)
+                'f' -> lit("false", false)
+                'n' -> lit("null", Null)
+                else -> num()
+            }
+        }
+
+        private fun lit(word: String, v: Any): Any {
+            if (!s.startsWith(word, i)) err()
+            i += word.length
+            return v
+        }
+
+        private fun num(): Any {
+            val st = i
+            var neg = false
+            if (i < s.length && s[i] == '-') { neg = true; i++ }
+            if (i >= s.length) err()
+            var v = 0L
+            val digitsStart = i
+            if (s[i] == '0') i++
+            else if (s[i] in '1'..'9') {
+                while (i < s.length && s[i] in '0'..'9') { v = v * 10 + (s[i] - '0'); i++ }
+            } else err()
+            var simple = i - digitsStart <= 15
+            if (i < s.length && s[i] == '.') {
+                simple = false
+                i++
+                if (i >= s.length || s[i] !in '0'..'9') err()
+                while (i < s.length && s[i] in '0'..'9') i++
+            }
+            if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
+                simple = false
+                i++
+                if (i < s.length && (s[i] == '+' || s[i] == '-')) i++
+                if (i >= s.length || s[i] !in '0'..'9') err()
+                while (i < s.length && s[i] in '0'..'9') i++
+            }
+            if (simple) return if (neg) (if (v == 0L) -0.0 else -v.toDouble()) else v.toDouble()
+            return java.lang.Double.parseDouble(s.substring(st, i))
+        }
+
+        /** A string: cut from the text where it has no escape, else built. */
+        private fun string(): String {
+            val st = ++i
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '"') return s.substring(st, i++)
+                if (c == '\\' || c < ' ') break
+                i++
+            }
+            return escaped(st)
+        }
+
+        private fun escaped(st: Int): String {
+            val sb = StringBuilder(i - st + 16)
+            sb.append(s, st, i)
+            while (true) {
+                if (i >= s.length) err("Unterminated string in JSON at position $i")
+                val c = s[i]
+                if (c == '"') { i++; break }
+                if (c < ' ') err("Bad control character in string literal in JSON at position $i")
+                if (c == '\\') {
+                    i++
+                    if (i >= s.length) err()
+                    when (s[i]) {
+                        '"' -> sb.append('"')
+                        '\\' -> sb.append('\\')
+                        '/' -> sb.append('/')
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (i + 4 >= s.length) err()
+                            var v = 0
+                            for (j in 1..4) {
+                                val h = NumberConv.digitVal(s[i + j], 16)
+                                if (h < 0) err()
+                                v = v * 16 + h
+                            }
+                            sb.append(v.toChar())
+                            i += 4
+                        }
+                        else -> err("Bad escaped character in JSON at position $i")
+                    }
+                    i++
+                    continue
+                }
+                sb.append(c)
+                i++
+            }
+            return sb.toString()
+        }
+
+        /** An object's key as a property key, the same one for the same text met before (from the cache). */
+        private fun key(): Any {
+            val st = i + 1
+            var j = st
+            while (j < s.length) {
+                val c = s[j]
+                if (c == '"' || c == '\\' || c < ' ') break
+                j++
+            }
+            if (j < s.length && s[j] == '"') {
+                val len = j - st
+                val slot = (len * 31 + (if (len > 0) s[st].code * 7 + s[j - 1].code else 0)) and 63
+                val k = keyCache[slot]
+                if (k != null && k.length == len && s.regionMatches(st, k, 0, len)) {
+                    i = j + 1
+                    return keyValues[slot]!!
+                }
+                val str = s.substring(st, j)
+                i = j + 1
+                val pk = PK.fromString(str)
+                keyCache[slot] = str
+                keyValues[slot] = pk
+                return pk
+            }
+            return PK.fromString(string())
+        }
+
+        private fun arr(): Any {
+            i++
+            val a = JSArray(realm.arrayPrototype)
+            ws()
+            if (i < s.length && s[i] == ']') {
+                i++
+                return a
+            }
+            while (true) {
+                ws()
+                a.pushInit(value())
+                ws()
+                if (i >= s.length) err("Unexpected end of JSON input")
+                if (s[i] == ',') { i++; continue }
+                if (s[i] == ']') { i++; break }
+                err()
+            }
+            return a
+        }
+
+        private fun obj(): Any {
+            i++
+            val o = JSObject(realm.objectPrototype)
+            ws()
+            if (i < s.length && s[i] == '}') {
+                i++
+                return o
+            }
+            while (true) {
+                ws()
+                if (i >= s.length || s[i] != '"') err()
+                val k = key()
+                ws()
+                if (i >= s.length || s[i] != ':') err()
+                i++
+                ws()
+                o.createDataProperty(k, value())
+                ws()
+                if (i >= s.length) err("Unexpected end of JSON input")
+                if (s[i] == ',') { i++; continue }
+                if (s[i] == '}') { i++; break }
+                err()
+            }
+            return o
+        }
+    }
+
     /** InternalizeJSONProperty with source text context. */
     private fun internalize(realm: Realm, holder: JSObject, name: Any, reviver: JSObject, node: Node?): Any? {
         val v = holder.get(PK.fromString(PK.toStringKey(name)), holder)
@@ -288,17 +494,24 @@ internal object JSONBuiltins {
         return sb.toString()
     }
 
-    private fun serializeProperty(st: State, key: Any, holder: JSObject, sb: StringBuilder): Boolean {
+    private fun serializeProperty(st: State, key: Any, holder: JSObject, sb: StringBuilder): Boolean =
+        serializeValue(st, key, 0, holder, holder.get(key, holder), sb)
+
+    /**
+     * SerializeJSONProperty of [value0], read from [holder] at [key] (or, where [key] is null, at array index [index]:
+     * its key made only for a toJSON or replacer to see).
+     */
+    private fun serializeValue(st: State, key: Any?, index: Long, holder: JSObject, value0: Any?, sb: StringBuilder): Boolean {
         if (++st.values and 1023 == 0) {
             st.realm.agent.checkInterrupt()
             st.realm.agent.checkStringLength(sb.length.toLong())
         }
-        var value = holder.get(key, holder)
+        var value = value0
         if (value is JSObject || value is BigInteger) {
             val toJSON = Ops.getV(st.realm, value, "toJSON")
-            if (Ops.isCallable(toJSON)) value = (toJSON as JSObject).call(value, arrayOf(PK.toValue(key)))
+            if (Ops.isCallable(toJSON)) value = (toJSON as JSObject).call(value, arrayOf(PK.toValue(key ?: PK.fromIndex(index))))
         }
-        if (st.replacer != null) value = st.replacer.call(holder, arrayOf(PK.toValue(key), value))
+        if (st.replacer != null) value = st.replacer.call(holder, arrayOf(PK.toValue(key ?: PK.fromIndex(index)), value))
         if (value is JSObject) {
             when (value) {
                 is JSPrimitiveWrapper -> when (value.primitive) {
@@ -337,6 +550,19 @@ internal object JSONBuiltins {
     fun quote(v: CharSequence, sb: StringBuilder) {
         val s = v.toString()
         sb.append('"')
+        // the usual string, with nothing to escape: appended whole
+        var clean = true
+        for (j in 0 until s.length) {
+            val c = s[j]
+            if (c < ' ' || c == '"' || c == '\\' || c in '\uD800'..'\uDFFF') {
+                clean = false
+                break
+            }
+        }
+        if (clean) {
+            sb.append(s).append('"')
+            return
+        }
         var i = 0
         while (i < s.length) {
             val c = s[i]
@@ -369,11 +595,17 @@ internal object JSONBuiltins {
         st.stack.add(o)
     }
 
+    /**
+     * The enumerable string keys of ordinary object [o] in order, from its property map without descriptors
+     * (EnumCache), or null where [o]'s keys need the general steps.
+     */
+    private fun plainKeys(o: JSObject): List<Any>? = EnumCache.of(o)?.keys?.asList()
+
     private fun serializeObject(st: State, o: JSObject, sb: StringBuilder) {
         enter(st, o)
         val stepback = st.indent
-        st.indent += st.gap
-        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) }
+        if (st.gap.isNotEmpty()) st.indent += st.gap
+        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) } ?: plainKeys(o)
             ?: o.ownPropertyKeys().filter { it !is JSSymbol && (o.getOwnProperty(it)?.enumerable == true) }
         sb.append('{')
         var first = true
@@ -396,14 +628,17 @@ internal object JSONBuiltins {
     private fun serializeArray(st: State, a: JSObject, sb: StringBuilder) {
         enter(st, a)
         val stepback = st.indent
-        st.indent += st.gap
+        if (st.gap.isNotEmpty()) st.indent += st.gap
         val len = Ops.lengthOfArrayLike(a)
         sb.append('[')
         var i = 0L
         while (i < len) {
             if (i > 0) sb.append(',')
             if (st.gap.isNotEmpty()) sb.append('\n').append(st.indent)
-            if (!serializeProperty(st, PK.fromIndex(i), a, sb)) sb.append("null")
+            // an element of a dense array read directly (Get of it is unobservable); the key made only if seen
+            val v = if (a is JSArray && !a.sparse && i < a.denseLen && a.dense[i.toInt()] !== Hole) a.dense[i.toInt()]
+            else a.get(PK.fromIndex(i), a)
+            if (!serializeValue(st, null, i, a, v, sb)) sb.append("null")
             i++
         }
         if (len > 0 && st.gap.isNotEmpty()) sb.append('\n').append(stepback)
