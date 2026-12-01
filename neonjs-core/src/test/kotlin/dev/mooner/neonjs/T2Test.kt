@@ -217,6 +217,42 @@ class T2Test {
     }
 
     @Test
+    fun loopsAroundHandlersKeepTheirNumbers() {
+        // the registers a handler reads are kept in homes: read there with the kinds of what is stored in them, so the
+        // loop's counters stay numbers although the handler's values meet them at the loop's head
+        val src = """
+            function quiet(n) { var k = 0; for (var i = 0; i < n; i++) { try { k += i & 3 } catch (e) { k-- } } return k }
+            function thrown(n) { var k = 0; for (var i = 0; i < n; i++) { try { if (i & 1) throw i; k += 2 } catch (e) { k -= e } } return k }
+            function errors(n) { var s = ''; for (var i = 0; i < n; i++) { try { if (i % 3 == 0) null.x; s += i } catch (e) { s += e.name[0] } finally { s += '.' } } return s }
+            function mixed(n) { var k = 0, t = 'a'; for (var i = 0; i < n; i++) { try { if (i == 2) t = 5; if (i & 1) throw t; k++ } catch (e) { t = t + e } } return k + ':' + t }
+            function nested(n) { var k = 0; for (var i = 0; i < n; i++) { try { try { if (i & 1) throw 1; k += 1 } finally { k += 10 } } catch (e) { k += 100 } } return k }
+        """.trimIndent()
+        val names = listOf("quiet", "thrown", "errors", "mixed", "nested")
+        val warm = names.joinToString(";") { "$it(20)" }
+        val expr = names.joinToString(",") { "$it(50)" }.let { "[$it].join('|')" }
+        val expected = interpreted(src, "$warm; $expr")
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
+            .build().newContext().use { ctx ->
+                ctx.agent.config.tier2 = true
+                ctx.eval(src)
+                ctx.eval(warm)
+                for (n in names) {
+                    val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
+                    if (n == "quiet" || n == "thrown") {
+                        val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
+                        // i and k come back from their homes as numbers; the comparison of the loop is of numbers
+                        assertTrue(Regex("LoadHome :(int|num)").findAll(ir).count() >= 2, ir)
+                        assertTrue(Regex("= LT v\\d+, v\\d+ :bool").containsMatchIn(ir), ir)
+                        assertFalse(Regex("= phi [^\\n:]*\\n").containsMatchIn(ir.substringAfter("loop")), ir)
+                    }
+                    cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
+                    Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
+                }
+                assertEquals(expected, ctx.eval(expr).asString())
+            }
+    }
+
+    @Test
     fun propertiesAddedThroughTransitions() {
         // a constructor's this.x = ... adds through the transition the cache saw (AddSlot); a setter that appears on the
         // prototype for that key, or an object that is not extensible, exits before the store

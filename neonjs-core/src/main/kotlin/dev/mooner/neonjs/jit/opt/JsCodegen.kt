@@ -568,7 +568,11 @@ internal class JsCodegen(
                 return
             }
             Ir.CATCH_VALUE -> {
-                // a catch entry: the JVM's exception on the stack becomes the JS value caught (and inlined calls end)
+                // a catch entry: the JVM's exception on the stack becomes the JS value caught (and inlined calls end).
+                // Kept in a local first: a throw of this code that the handler covers jumps in after that (throwOrJump)
+                mv.visitVarInsn(ASTORE, caughtLocal())
+                mv.visitLabel(landing(i.block!!))
+                mv.visitVarInsn(ALOAD, caughtLocal())
                 frame()
                 rt("catchValue", "(Ljava/lang/Throwable;$FRAME_D)$OBJ")
                 done(i, JT.ANY)
@@ -1490,13 +1494,28 @@ internal class JsCodegen(
     }
 
     /**
-     * Throws the Throwable on the stack, or, where a handler of this code covers the throw, jumps to that handler with it
-     * (where a thrown exception would land, with the same stack): HotSpot's compiled code took ~0.5 µs to find a
-     * handler in its own method for an `athrow`, so a loop throwing and catching ran 4x slower than the baseline's.
+     * Throws the Throwable on the stack, or, where a handler of this code covers the throw, jumps into that handler with
+     * it: HotSpot's compiled code took ~0.5 µs to find a handler in its own method for an `athrow`, so a loop throwing
+     * and catching ran 4x slower than the baseline's. The jump lands past the handler's first instruction, with the
+     * Throwable in a local and the stack empty: a JVM exception handler that normal control flow also reaches is
+     * code HotSpot's C1 refuses to compile, and a loop entered there (on-stack replacement) has a value on the stack,
+     * which C2 refuses; the method then ran in the JVM's interpreter.
      */
     private fun throwOrJump(i: Inst) {
         val h = i.block?.handler
-        if (h != null && h.catchEntry) mv.visitJumpInsn(GOTO, label[h]) else mv.visitInsn(ATHROW)
+        if (h != null && h.catchEntry) {
+            mv.visitVarInsn(ASTORE, caughtLocal())
+            mv.visitJumpInsn(GOTO, landing(h))
+        } else mv.visitInsn(ATHROW)
+    }
+
+    /** Where a throw this code's handler [h] covers lands in it (see [throwOrJump]), and the local the Throwable is in. */
+    private val landings = HashMap<Block, Label>()
+    private fun landing(h: Block): Label = landings.getOrPut(h) { Label() }
+    private var caught = -1
+    private fun caughtLocal(): Int {
+        if (caught < 0) caught = temp()
+        return caught
     }
 
     override fun otherTerminator(i: Inst): Boolean {
