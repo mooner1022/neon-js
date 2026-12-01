@@ -97,7 +97,7 @@ object Iteration {
         }
         // A native next (or one bound, or behind a proxy) checks nothing, and neither do the loops consuming it (spread,
         // new Set, Promise.all, …): a matchAll or a segmenter's iterator would run them past every limit.
-        Agent.current.get()?.tick()
+        agentOf(rec)?.tick()
         val r: Any?
         try {
             r = Ops.call(rec.nextMethod, rec.iterator, EMPTY_ARGS)
@@ -107,6 +107,13 @@ object Iteration {
         }
         return resultValue(rec, r)
     }
+
+    /**
+     * The agent whose limits a step of [rec] counts against: the next method's (a function's realm's: no thread-local
+     * lookup, which costs ~37 ns a step on ART), else the current thread's.
+     */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun agentOf(rec: IteratorRecord): Agent? = (rec.nextMethod as? JSFunction)?.realm?.agent ?: Agent.current.get()
 
     /** The value of iterator result [r] of [rec] as for-of reads it, or NotFound (and [rec] done) where it is done. */
     private fun resultValue(rec: IteratorRecord, r: Any?): Any? {
@@ -135,7 +142,7 @@ object Iteration {
 
     @JvmStatic
     fun callNext(rec: IteratorRecord, v: Any?): Any? {
-        Agent.current.get()?.tick()
+        agentOf(rec)?.tick()
         try {
             return Ops.call(rec.nextMethod, rec.iterator, if (v === Undefined) EMPTY_ARGS else arrayOf(v))
         } catch (e: Throwable) {
