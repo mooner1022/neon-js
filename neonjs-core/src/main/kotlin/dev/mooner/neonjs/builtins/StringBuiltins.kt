@@ -33,8 +33,31 @@ internal object StringBuiltins {
         return false
     }
 
+    /**
+     * [convert] over [s] in pieces cut between code points. The JDK's uppercase and lowercase copy the whole result at
+     * every character whose mapping is longer than itself ("ß" to "SS", "İ" to "i̇"): 250,000 of them took 20 s. A piece
+     * bounds that copy, and each is a step for the limits; the mappings used here look at no neighbouring character.
+     */
+    private inline fun inPieces(s: String, convert: (String) -> String): String {
+        if (s.length <= 1024) return convert(s)
+        val agent = Agent.current.get()
+        val sb = StringBuilder(s.length + 16)
+        var i = 0
+        while (i < s.length) {
+            var e = minOf(i + 1024, s.length)
+            if (e < s.length && s[e - 1].isHighSurrogate()) e--
+            sb.append(convert(s.substring(i, e)))
+            i = e
+            if (agent != null) {
+                agent.tick()
+                agent.checkStringLength(sb.length.toLong())
+            }
+        }
+        return sb.toString()
+    }
+
     fun toUpperCase(s: String): String {
-        if (!mayNeedCase17(s)) return s.uppercase(java.util.Locale.ROOT)
+        if (!mayNeedCase17(s)) return inPieces(s) { it.uppercase(java.util.Locale.ROOT) }
         val sb = StringBuilder(s.length)
         var i = 0
         while (i < s.length) {
@@ -47,7 +70,7 @@ internal object StringBuiltins {
     }
 
     fun toLowerCase(s: String): String {
-        if (s.indexOf('Σ') < 0 && !mayNeedCase17(s)) return s.lowercase(java.util.Locale.ROOT)
+        if (s.indexOf('Σ') < 0 && !mayNeedCase17(s)) return inPieces(s) { it.lowercase(java.util.Locale.ROOT) }
         val sb = StringBuilder(s.length)
         var i = 0
         while (i < s.length) {
