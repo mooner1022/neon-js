@@ -38,7 +38,8 @@ class OtherThread(private val pool: java.util.concurrent.ExecutorService, privat
 }
 
 /** A base class for Java.extend whose members the policies below hide. */
-open class Guarded {
+open class Guarded @HostExport constructor() {
+    constructor(@Suppress("UNUSED_PARAMETER") tag: String) : this()
     @HostExport open fun hello() = "hello"
     protected open fun protectedSecret() = "protected"
     open fun filteredOut() = "filtered"
@@ -364,6 +365,55 @@ class SecurityTest {
             c["r"] = Runnable { }
             c["l"] = java.util.List.of(1, 2)
             assertEquals("function,undefined,undefined", c.eval("[typeof r, typeof l.size, typeof l.length].join()").asString())
+        }
+    }
+
+    /**
+     * An adapter's override is a public method of a generated class: taken for itself it passed a member filter that
+     * hides the method it overrides, and called with nothing implemented it ran the base class's. Its constructors took
+     * every public and protected one of the base class, exported and filtered or not.
+     */
+    @Test
+    fun adaptersShowAndConstructOnlyWhatThePolicyAllowsOfTheBaseClass() {
+        val name = Guarded::class.java.name
+        val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
+        val members = "var A = Java.extend(Java.type('$name')); var o = new A({});" +
+            "[typeof o.hello, typeof o.protectedSecret, typeof o.filteredOut, typeof o.notExported].join()"
+        val byString = "(() => { try { new (Java.extend(Java.type('$name')))({}, 'x'); return 'made' } catch (e) { return e.name } })()"
+        val filtered = HostAccess.builder(HostAccess.Level.ALL).allowLookup { it == name }
+            .filterMembers { it.name != "filteredOut" && !(it is java.lang.reflect.Constructor<*> && it.parameterCount == 1) }.build()
+        ctx(p, filtered).use { c ->
+            assertEquals("function,undefined,undefined,function", c.eval(members).asString())
+            assertEquals("TypeError", c.eval(byString).asString())
+            // an override JS implements is still what the host calls, and what JS calls where the method is visible
+            assertEquals("mine", c.eval("new A({ hello() { return 'mine' } }).hello()").asString())
+        }
+        val explicit = HostAccess.builder(HostAccess.Level.EXPLICIT).allowLookup { it == name }.build()
+        ctx(p, explicit).use { c ->
+            assertEquals("function,undefined,undefined,undefined", c.eval(members).asString())
+            assertEquals("TypeError", c.eval(byString).asString())
+        }
+        ctx(p, HostAccess.builder(HostAccess.Level.ALL).allowLookup { it == name }.build()).use { c -> assertEquals("made", c.eval(byString).asString()) }
+    }
+
+    /** Java.from read the elements of what the policy shows as no collection: under NONE, a view not enabled, a denied class. */
+    @Test
+    fun javaFromReadsOnlyWhatIsShownAsACollection() {
+        val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
+        val script = "(() => { try { return Java.from(xs).join() } catch (e) { return e.name } })()"
+        for (access in listOf(HostAccess.NONE, HostAccess.EXPLICIT, HostAccess.builder(HostAccess.Level.ALL).denyClass("java.util.ArrayList").build())) {
+            ctx(p, access).use { c ->
+                c["xs"] = java.util.ArrayList(listOf("secret"))
+                assertEquals("TypeError", c.eval(script).asString())
+            }
+        }
+        ctx(p, HostAccess.ALL).use { c ->
+            c["xs"] = java.util.ArrayList(listOf("a", "b"))
+            assertEquals("a,b", c.eval(script).asString())
+        }
+        ctx(p, HostAccess.builder(HostAccess.Level.NONE).allowListAccess(true).build()).use { c ->
+            c["xs"] = java.util.ArrayList(listOf("a", "b"))
+            assertEquals("a,b", c.eval(script).asString())
         }
     }
 

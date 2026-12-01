@@ -622,6 +622,9 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         }), Attr.WC)
         javaObj.defineOwn("from", NativeFunction(realm, "from", 1, { f, _, args, _ ->
             val v = args.arg(0) as? HostObject ?: throw JSException.typeError("Java.from requires a Java array or collection")
+            // only what the policy shows as a collection: an opaque object's elements (HostAccess.NONE, a class denied by
+            // name, a view not enabled) are not read through here either
+            if (!v.info.arrayLike && !v.info.iterable) throw JSException.typeError("Java.from requires a Java array or collection")
             val t = v.target
             val out = ArrayList<Any?>()
             fun add(x: Any?) {

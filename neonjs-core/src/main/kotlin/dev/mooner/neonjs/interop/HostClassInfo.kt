@@ -107,7 +107,28 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
      * resolves its types one member at a time (ART), the declared members of a class together where it resolves them
      * all at once (HotSpot), keeping those inherited from the other classes of the hierarchy.
      */
+    /**
+     * Whether the method a `Java.extend` adapter's override [m] overrides is one the policy lets JS call (public, and
+     * accessible on the base class or interface as [HostAccess.isMemberAccessible] says). The override itself is a
+     * public method of a generated class, with none of the base method's annotations or its declaring class: taken
+     * for itself it passed a member filter that hides the base method, and JS called the base implementation through
+     * an adapter that implements nothing (the fall-through to super); a protected method likewise.
+     */
+    private fun overriddenAccessible(m: Method): Boolean {
+        val sup = cls.superclass ?: Any::class.java
+        for (t in listOf(sup) + cls.interfaces) {
+            val base = try {
+                t.getMethod(m.name, *m.parameterTypes)
+            } catch (_: NoSuchMethodException) {
+                continue
+            }
+            if (access.isMemberAccessible(if (t.isInterface) base.declaringClass else t, base)) return true
+        }
+        return false
+    }
+
     private fun collect() {
+        val adapter = Adapters.isAdapter(cls)
         // a class JS may use shows its public members; one it may not (HostAccess.isInstanceAccessible) shows those of
         // the supertypes JS may use, called through them
         val direct = accessible && usable(cls)
@@ -125,6 +146,7 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
         for (m0 in publicMembers(Class<*>::getMethods, Class<*>::getDeclaredMethods)) {
             try {
                 if (Modifier.isStatic(m0.modifiers) && !accessible) continue
+                if (adapter && m0.declaringClass === cls && !overriddenAccessible(m0)) continue
                 val m: Method
                 if (direct) {
                     if (!access.isMemberAccessible(cls, m0)) continue

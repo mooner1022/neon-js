@@ -89,7 +89,11 @@ additionally requires an explicit `allowLookup` predicate. Make it an allow list
 (`setOf(...)::contains`, or a package or two), not `{ true }` or a list of what to refuse: the deny list is a list of
 known dangers, and the JDK, Android and the host's libraries have more classes than it names. `Java.extend` requires `allowImplementations` and only
 extends accessible, non-final, non-denied classes; adapters are defined in their own class loader, and under
-`EXPLICIT` their methods are visible only where they override an exported method. Host-defined modules
+`EXPLICIT` their methods are visible only where they override an exported method. At every level an adapter shows
+only overrides of methods JS could call on the base class (public, passing the member filter), and is constructed only
+through base constructors the policy allows (exported under `EXPLICIT` unless the class is abstract; passing the member
+filter; protected ones included, as a subclass calls them). `Java.from` copies only what the policy shows as an array or
+a collection. Host-defined modules
 (`defineModule`) expose exactly the values given.
 
 Members a script calls often are called by generated classes instead of reflection (`directHostCalls`, on by

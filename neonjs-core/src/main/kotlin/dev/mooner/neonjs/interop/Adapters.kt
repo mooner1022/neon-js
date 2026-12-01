@@ -389,7 +389,10 @@ class AdapterClassObject(
             impl = args.arg(0) as? JSObject ?: throw JSException.typeError("$displayName: the first argument must be an object implementing the methods")
             ctorArgs = if (args.isEmpty()) args else args.copyOfRange(1, args.size)
         }
-        val base = bridge.select(adapter.constructors.map { it.first }, ctorArgs)
+        // (an interface's adapter extends Object, whose constructor is no member of the interface's)
+        val baseClass = adapter.cls.superclass ?: Any::class.java
+        val usable = adapter.constructors.map { it.first }.filter { baseClass == Any::class.java || bridge.access.isConstructorExtendable(baseClass, it) }
+        val base = bridge.select(usable, ctorArgs)
             ?: throw JSException.typeError("No applicable constructor for $displayName with arguments (${ctorArgs.joinToString { Ops.typeOf(it) }})")
         val gen = adapter.constructors.first { it.first == base }.second
         val conv = bridge.convertArgs(base, ctorArgs)

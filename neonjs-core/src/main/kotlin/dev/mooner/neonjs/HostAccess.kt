@@ -193,6 +193,24 @@ class HostAccess private constructor(b: Builder) {
      * [isMemberAccessible] for [m] called through [declarer]: the type that declares the version of [m] JS calls, a
      * supertype of [m]'s class where [c] is a class JS may not use (see [isInstanceAccessible]).
      */
+    /**
+     * Whether a `Java.extend` adapter of [c] may be constructed through base constructor [m]: as [isMemberAccessible],
+     * but for a protected constructor too, which a subclass is what calls (the level's and the member filter's say
+     * stands: a constructor not exported, or filtered out, is not reached by extending the class instead). Under
+     * EXPLICIT an abstract class's constructors need no annotation: they construct nothing but subclasses, which is what
+     * allowing implementations of the class allows.
+     */
+    internal fun isConstructorExtendable(c: Class<*>, m: java.lang.reflect.Constructor<*>): Boolean {
+        when (level) {
+            Level.NONE -> return false
+            Level.EXPLICIT -> if (!Modifier.isAbstract(c.modifiers) && !m.isAnnotationPresent(HostExport::class.java) &&
+                !c.isAnnotationPresent(HostExport::class.java)) return false
+            Level.ALL -> {}
+        }
+        val f = memberFilter
+        return f == null || f(m)
+    }
+
     internal fun isMemberAccessible(c: Class<*>, m: Member, declarer: Class<*>): Boolean {
         if (!Modifier.isPublic(m.modifiers)) return false
         if (m is Method) {
