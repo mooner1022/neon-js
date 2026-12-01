@@ -14,7 +14,15 @@ class OrderedTable {
     private val values = ArrayList<Any?>()
     private val index = HashMap<MapKey, Int>()
     private var tombstones = 0
+    /**
+     * The cursors still going over the table (weakly: an iterator may be dropped half way), whose positions a compaction
+     * moves; a cursor knows its place here ([TableCursor.slot]) and leaves when it reaches the end. Cleared references
+     * are swept when the list has doubled since the last sweep. Sweeping at every new cursor, as before, made each
+     * iteration of a small Set or Map cost the number of iterators made since the last garbage collection: 10 µs and
+     * more for three elements, where an array took 0.1 µs.
+     */
     private val iterators = ArrayList<WeakReference<TableCursor>>()
+    private var sweepAt = 64
 
     private object Tomb
 
@@ -74,12 +82,11 @@ class OrderedTable {
             if (keys[i] !== Tomb) n++
         }
         live[keys.size] = n
-        val it = iterators.iterator()
-        while (it.hasNext()) {
-            val c = it.next().get()
-            if (c == null) { it.remove(); continue }
+        for (r in iterators) {
+            val c = r.get() ?: continue
             c.pos = live[minOf(c.pos, keys.size)]
         }
+        sweep()
         val nk = ArrayList<Any?>(n)
         val nv = ArrayList<Any?>(n)
         for (i in keys.indices) {
@@ -97,13 +104,43 @@ class OrderedTable {
 
     fun cursor(): TableCursor {
         val c = TableCursor(this)
+        c.slot = iterators.size
         iterators.add(WeakReference(c))
-        if (iterators.size > 64) iterators.removeIf { it.get() == null }
+        if (iterators.size >= sweepAt) {
+            sweep()
+            sweepAt = maxOf(64, iterators.size * 2)
+        }
         return c
+    }
+
+    /** Drops the cleared references, keeping each live cursor's [TableCursor.slot]. */
+    private fun sweep() {
+        var n = 0
+        for (i in iterators.indices) {
+            val r = iterators[i]
+            val c = r.get() ?: continue
+            c.slot = n
+            iterators[n++] = r
+        }
+        while (iterators.size > n) iterators.removeAt(iterators.size - 1)
+    }
+
+    /** [c] is at its end for good: no compaction needs to find it. */
+    private fun release(c: TableCursor) {
+        c.done = true
+        val i = c.slot
+        c.slot = -1
+        if (i < 0 || i >= iterators.size || iterators[i].get() !== c) return
+        val last = iterators.removeAt(iterators.size - 1)
+        if (i < iterators.size) {
+            iterators[i] = last
+            last.get()?.slot = i
+        }
     }
 
     /** Advances [c]; returns false when exhausted. */
     fun advance(c: TableCursor): Boolean {
+        if (c.done) return false
         while (c.pos < keys.size) {
             val i = c.pos++
             if (keys[i] !== Tomb) {
@@ -112,6 +149,7 @@ class OrderedTable {
                 return true
             }
         }
+        if (c.slot >= 0) release(c) else c.done = true
         return false
     }
 
@@ -124,6 +162,9 @@ class OrderedTable {
 
 class TableCursor(@JvmField val table: OrderedTable) {
     @JvmField var pos = 0
+    /** Where the table keeps this cursor (OrderedTable.iterators), -1 when it does not; [done]: past the end for good. */
+    @JvmField var slot = -1
+    @JvmField var done = false
     @JvmField var key: Any? = null
     @JvmField var value: Any? = null
 }

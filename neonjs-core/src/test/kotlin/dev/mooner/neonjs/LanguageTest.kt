@@ -209,4 +209,24 @@ class LanguageTest {
         both("var r = [1, 2, 3, 4].filter(function (x, i, arr) { if (i === 0) arr[1] = 20; return x % 2 === 0 }); r.join()", "20,4")
         both("var r = Array.prototype.slice.call({ length: 3, 0: 'a', 2: 'c' }); r.join() + ' ' + (1 in r) + ' ' + [1, 2].concat([3, , 5]).length", "a,,c false 5")
     }
+
+    /** Iterators of a Map or Set leave its list of cursors at their end; those still going are moved by a compaction. */
+    @Test
+    fun mapAndSetIteratorsSurviveCompactionAndManyIterations() {
+        // 200 iterators two steps in, then enough deletions to compact: each goes on at the first key left
+        both("""var s = new Set(); for (var i = 1; i <= 40; i++) s.add(i);
+            var its = []; for (var i = 0; i < 200; i++) { var it = s.values(); it.next(); it.next(); its.push(it) }
+            for (var i = 1; i <= 30; i++) s.delete(i);
+            String(its.every(function (it) { return it.next().value === 31 })) + ' ' + s.size""", "true 10")
+        // many finished iterations between (their cursors are gone from the list), with one iterator kept across them
+        both("""var m = new Map(); for (var i = 0; i < 40; i++) m.set(i, i);
+            var kept = m.keys(); kept.next(); var n = 0;
+            for (var r = 0; r < 500; r++) { for (var e of m) n += e[1]; m.forEach(function (v) { n += v }); n += [...m.values()].length }
+            for (var i = 0; i < 35; i++) m.delete(i);
+            n + ' ' + kept.next().value + ' ' + [...kept].join()""", "800000 35 36,37,38,39")
+        // an iterator at its end stays there; forEach sees what its callback adds
+        both("""var s = new Set([1]); var it = s.values(); it.next(); it.next(); s.add(2);
+            var seen = []; var m = new Map([[1, 1]]); m.forEach(function (v, k) { seen.push(k); if (k < 5) m.set(k + 1, 1) });
+            it.next().done + ' ' + seen.join()""", "true 1,2,3,4,5")
+    }
 }
