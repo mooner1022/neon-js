@@ -53,7 +53,27 @@ internal object JsDialect : Dialect {
     override fun sourceNameOf(cb: CodeUnit): String? = (cb as? dev.mooner.neonjs.compiler.CodeBlock)?.source?.name
 
     override fun canCompile(cb: CodeUnit): Boolean =
-        (cb as CodeBlock).strictPcs == null && (JvmCompiler.canCompile(cb) || T2.suspendable(cb))
+        (cb as CodeBlock).strictPcs == null && !deeplyHandled(cb) && (JvmCompiler.canCompile(cb) || T2.suspendable(cb))
+
+    /**
+     * Whether some instruction of [cb] is inside more than [MAX_HANDLER_DEPTH] handlers. Such code stays interpreted:
+     * the cost of compiling it (the kinds merged into every handler around each instruction, the JVM frames ASM computes
+     * for them) grows with the square and the cube of the depth, and 240 nested try statements, 5 KB of source, took
+     * ten seconds to a minute on the calling thread in COMPILED mode.
+     */
+    private fun deeplyHandled(cb: CodeBlock): Boolean {
+        val h = cb.handlers
+        val n = h.size / 4
+        if (n <= MAX_HANDLER_DEPTH) return false
+        for (i in 0 until n) {
+            val start = h[4 * i]
+            var depth = 0
+            for (j in 0 until n) if (h[4 * j] <= start && start < h[4 * j + 1] && ++depth > MAX_HANDLER_DEPTH) return true
+        }
+        return false
+    }
+
+    private const val MAX_HANDLER_DEPTH = 48
 
     override fun interpret(f: VmFrame): Any? = Interpreter.run(f as Frame)
 

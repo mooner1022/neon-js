@@ -201,7 +201,11 @@ object Jit {
             } else {
                 // a worker is compiling it; stay responsive to interrupts (the call then runs interpreted)
                 try {
-                    while (!t.await(20)) if (agent.interruptRequested) return null
+                    while (!t.await(20)) {
+                        if (agent.interruptRequested) return null
+                        // (the wait is the evaluation's time: a compilation that takes long ends it at the limit)
+                        agent.checkWaitLimits()
+                    }
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return null

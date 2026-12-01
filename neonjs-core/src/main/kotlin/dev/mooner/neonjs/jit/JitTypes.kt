@@ -206,7 +206,16 @@ internal class TypeAnalysis(
         return this
     }
 
+    /**
+     * What the merges have cost so far, in registers joined. Every instruction merges into each handler around it, so
+     * deeply nested handlers make the analysis cubic: 240 nested try statements, 5 KB of code, took a minute on the
+     * calling thread in COMPILED mode. Past the bound the block is compiled without unboxed values.
+     */
+    private var mergeCost = 0L
+
     private fun merge(pc: Int, regs: ByteArray, stack: ByteArray, work: ArrayDeque<Int>) {
+        mergeCost += regs.size + 8
+        if (mergeCost > MAX_MERGE_COST) throw JitBailout("type analysis too long")
         if (pc >= code.size) throw JitBailout("control flow leaves the code")
         val old = stackIn[pc]
         if (old == null) {
@@ -341,6 +350,8 @@ internal class TypeAnalysis(
     }
 
     companion object {
+        /** See [mergeCost]: a few times what the largest ordinary function costs. */
+        private const val MAX_MERGE_COST = 30_000_000L
         // permutations of the top n slots (0 = deepest of them), as pushed afterwards
         @JvmField val PERM_DUP2 = intArrayOf(0, 1, 0, 1)
         @JvmField val PERM_DUP3 = intArrayOf(0, 1, 2, 0, 1, 2)
