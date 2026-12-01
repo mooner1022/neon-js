@@ -325,4 +325,59 @@ class SecurityLimitsTest {
             assertTrue(ms < 5000, "took $ms ms")
         }
     }
+
+    @Test
+    @Timeout(180, unit = TimeUnit.SECONDS)
+    fun caseMappingsThatGrowAreLinear() {
+        // the JDK copies its whole result at each character that maps to more than one: 20 to 30 s each
+        for (code in listOf("'ß'.repeat(250000).toUpperCase()", "'İ'.repeat(250000).toLowerCase()", "'ﬃ'.repeat(250000).toUpperCase()")) {
+            assertEndsWithin(4000, code, timeLimit(60_000))
+        }
+        ctx(timeLimit(30_000)).use { c ->
+            assertEquals("STRASSE,ας ασα,6004,6003,true", c.eval("""['straße'.toUpperCase(), 'ΑΣ ΑΣΑ'.toLowerCase(),
+                ('a'.repeat(3000) + 'ß😀' + 'b'.repeat(3000)).toUpperCase().length, ('A'.repeat(1023) + '😀' + 'B'.repeat(4978)).toLowerCase().length,
+                ('x'.repeat(1023) + '𐐨' + 'y'.repeat(2000)).toUpperCase() === 'X'.repeat(1023) + '𐐀' + 'Y'.repeat(2000)].join()""").asString())
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun stackTextsAndRegularExpressionProgramsStayWithinTheLimits() {
+        val policy = SandboxPolicy.builder().maxExecutionTime(2000).maxAllocatedBytes(64L shl 20).maxStringLength(1_000_000).build()
+        ctx(policy).use { c ->
+            // 50 frames of a function's name, which is any string: 45,000,000 characters under a limit of 1,000,000
+            assertTrue(c.eval("""function f(n) { if (n) return f(n - 1); throw new Error('x') }
+                Object.defineProperty(f, 'name', { value: 'n'.repeat(900000) }); try { f(60) } catch (e) { e.stack.length }""").asInt() < 100_000)
+        }
+        // made text for the host after the evaluation: an OutOfMemoryError came out of eval
+        ctx(policy).use { c ->
+            assertThrows<NeonException> {
+                c.eval("function f(n) { if (n) return f(n - 1); throw new Error('x') } Object.defineProperty(f, 'name', { value: 'n'.repeat(900000) }); f(60)")
+            }
+        }
+        // a program's code and its sets of strings are charged as they grow (16 MB of source made 1 GB)
+        for (code in listOf(
+            "new RegExp('\\\\p{RGI_Emoji}'.repeat(8000), 'v')",
+            "new RegExp('[^\\\\W\\\\d_]'.repeat(50000), 'iu')",
+            "for (var i = 0; i < 60; i++) new RegExp('\\\\p{RGI_Emoji}'.repeat(310) + i, 'v')",
+        )) {
+            ctx(policy).use { c -> assertThrows<NeonResourceLimitException>(code) { c.eval(code) } }
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun deeplyNestedHandlersAndScopesDoNotMakeCompilingOrParsingSlow() {
+        val nested = "let n = N; let s = 'let a = 0;'; for (let i = 0; i < n; i++) s += 'try{a+=x;'; for (let i = 0; i < n; i++) s += 'CLOSE'; new Function('x', s + 'return a')(1)"
+        for (close in listOf("}catch(e){a-=1}", "}finally{a+=2}")) for (n in listOf(40, 240)) {
+            assertEndsWithin(3000, nested.replace("N", n.toString()).replace("CLOSE", close), timeLimit(60_000), ExecutionMode.COMPILED)
+        }
+        // 20,000 blocks around 900,000 references did not end in two minutes
+        ctx(timeLimit(60_000)).use { c ->
+            val start = System.nanoTime()
+            assertEquals("SyntaxError", c.eval("var s = 'var x;' + '{'.repeat(20000) + 'x;'.repeat(900000) + '}'.repeat(20000); try { (0, eval)(s); 'parsed' } catch (e) { e.name }").asString())
+            assertTrue((System.nanoTime() - start) / 1_000_000 < 5000)
+            assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
+        }
+    }
 }

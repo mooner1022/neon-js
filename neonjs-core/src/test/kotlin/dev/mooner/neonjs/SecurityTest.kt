@@ -417,6 +417,20 @@ class SecurityTest {
         }
     }
 
+    /** A HostError kept its exception under a symbol, which Object.getOwnPropertySymbols found. */
+    @Test
+    fun hostErrorsDoNotCarryTheirExceptionAsAProperty() {
+        ctx().use { c ->
+            c["thrower"] = Runnable { throw IllegalStateException("boom", RuntimeException("cause")) }
+            c["bag"] = java.util.ArrayList<Any?>()
+            assertEquals("0,message,name|boom", c.eval("""(() => { try { thrower() } catch (e) {
+                return Object.getOwnPropertySymbols(e).length + ',' + Reflect.ownKeys(e).filter(k => k !== 'stack').join() + '|' + e.message } })()""").asString())
+            // and the host still gets it as the cause
+            val ex = assertThrows<NeonException> { c.eval("thrower()") }
+            assertTrue(ex.cause is IllegalStateException)
+        }
+    }
+
     /** Java.super gave every overridable method of the base class, whatever the policy said of it. */
     @Test
     fun javaSuperCallsOnlyWhatThePolicyAllows() {
