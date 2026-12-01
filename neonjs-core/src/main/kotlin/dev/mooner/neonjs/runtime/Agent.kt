@@ -523,17 +523,41 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     }
 
     inline fun <R> enter(block: () -> R): R {
-        val prev = current.get()
-        current.set(this)
+        val ts = state.get()
+        val prev = ts.agent
+        if (prev === this) return block()
+        ts.agent = this
         try {
             return block()
         } finally {
-            current.set(prev)
+            ts.agent = prev
         }
     }
 
+    /**
+     * What a thread is running JS of: the agent ([current]) and the host's context (NeonContext.current). One
+     * thread-local for both, read once on entering a context: a thread-local access costs ~37 ns on ART, and entering
+     * took nine of them.
+     */
+    class ThreadState {
+        @JvmField var agent: Agent? = null
+        @JvmField var context: Any? = null
+    }
+
     companion object {
-        @JvmField val current = ThreadLocal<Agent>()
+        /** The calling thread's [ThreadState] (never null). */
+        @JvmField val state: ThreadLocal<ThreadState> = ThreadLocal.withInitial { ThreadState() }
+
+        /** The agent running on the calling thread: a view of [state]'s `agent`. */
+        @JvmField val current: ThreadLocal<Agent> = object : ThreadLocal<Agent>() {
+            override fun get(): Agent? = state.get().agent
+            override fun set(value: Agent?) {
+                state.get().agent = value
+            }
+            override fun remove() {
+                state.get().agent = null
+            }
+        }
 
         /** Longest uninterrupted wait for an external job ([awaitExternal]) between interrupt / deadline checks. */
         @JvmField val WAIT_SLICE_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(50)

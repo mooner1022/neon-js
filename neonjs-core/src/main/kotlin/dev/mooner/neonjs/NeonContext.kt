@@ -98,32 +98,51 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
 
     override fun <R> enter(block: () -> R): R {
         check(!closed) { "context is closed" }
+        val ts = Agent.state.get()
+        // already in this context on this thread (host code called from its JS calling back): the agent is current and
+        // the limits run; only the realm may differ (host code reached from another realm of the agent)
+        if (ts.context === this && lock.isHeldByCurrentThread) {
+            lock.lock()
+            val prevRealm = agent.currentRealm
+            agent.currentRealm = realm
+            depth++
+            try {
+                return block()
+            } finally {
+                depth--
+                agent.currentRealm = prevRealm
+                left.signalAll()
+                lock.unlock()
+            }
+        }
         acquire()
-        val outer = entered.get()
-        entered.set(this)
+        val outerContext = ts.context
+        val outerAgent = ts.agent
+        ts.context = this
+        ts.agent = agent
+        val prevRealm = agent.currentRealm
+        agent.currentRealm = realm
         try {
-            return agent.enter {
-                realm.enter {
-                    val top = depth == 0
-                    if (top) agent.startLimits()
-                    depth++
-                    try {
-                        val r = block()
-                        if (top && engine.autoRunJobs) agent.runJobs()
-                        r
-                    } catch (e: TerminationException) {
-                        if (top) terminated()
-                        throw e
-                    } catch (e: OutOfMemoryError) {
-                        if (top) terminated()
-                        throw e
-                    } finally {
-                        depth--
-                    }
-                }
+            val top = depth == 0
+            if (top) agent.startLimits()
+            depth++
+            try {
+                val r = block()
+                if (top && engine.autoRunJobs) agent.runJobs()
+                return r
+            } catch (e: TerminationException) {
+                if (top) terminated()
+                throw e
+            } catch (e: OutOfMemoryError) {
+                if (top) terminated()
+                throw e
+            } finally {
+                depth--
             }
         } finally {
-            entered.set(outer)
+            agent.currentRealm = prevRealm
+            ts.agent = outerAgent
+            ts.context = outerContext
             left.signalAll()
             lock.unlock()
         }
@@ -210,10 +229,10 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             lock.lock()
             return
         }
-        val sandboxLimit = engine.sandbox.maxExecutionMillis.takeIf { it > 0 }
-        val waitLimit = engine.contextWaitMillis.takeIf { it > 0 && engine.contextWaitAppliesTo.test(Thread.currentThread()) }
-        val limit = listOfNotNull(sandboxLimit, waitLimit).minOrNull()
-        if (limit == null) {
+        // free (the usual case): taken without computing a wait limit
+        if (lock.tryLock()) return
+        val limit = waitLimit()
+        if (limit <= 0) {
             lock.lock()
             return
         }
@@ -224,6 +243,18 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             throw NeonInterruptedException("interrupted while waiting for the context")
         }
         if (!acquired) throw NeonTimeoutException("context busy on another thread for longer than the time limit ($limit ms)")
+    }
+
+    /** The longest the calling thread waits for the context in use by another (milliseconds; 0 without a limit). */
+    private fun waitLimit(): Long {
+        val sandboxLimit = engine.sandbox.maxExecutionMillis
+        val w = engine.contextWaitMillis
+        val waitLimit = if (w > 0 && engine.contextWaitAppliesTo.test(Thread.currentThread())) w else 0L
+        return when {
+            sandboxLimit > 0 && waitLimit > 0 -> minOf(sandboxLimit, waitLimit)
+            sandboxLimit > 0 -> sandboxLimit
+            else -> waitLimit
+        }
     }
 
     /** Runs [block] translating engine exceptions into [NeonException]s. */
@@ -683,13 +714,10 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
     companion object {
         @Suppress("unused") private val keepImports = listOf(Interpreter::class, Frame::class)
 
-        /** The context each thread is running JS of, innermost first ([enter] restores the outer one). */
-        private val entered = ThreadLocal<NeonContext?>()
-
         /**
          * The context whose JS the calling thread is running, as host code called from JS sees it, or null outside
          * any: for [releasing] from host functions that don't know their context.
          */
-        @JvmStatic fun current(): NeonContext? = entered.get()
+        @JvmStatic fun current(): NeonContext? = Agent.state.get().context as NeonContext?
     }
 }
