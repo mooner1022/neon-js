@@ -1349,6 +1349,22 @@ object JvmCompiler {
                         st.push(result)
                         return
                     }
+                    if (JT.isCompare(op)) {
+                        // operands of any kind: boxed, then a helper returning the boolean, which a following jump
+                        // tests directly (the Object helper's Boolean went through `truthy`)
+                        if (st.peek(1) != JT.ANY || st.peek(0) != JT.ANY) convertTo(st.toArray().also { k ->
+                            k[k.size - 2] = JT.ANY
+                            k[k.size - 1] = JT.ANY
+                        })
+                        val name = when (op) {
+                            Op.LT -> "ltZ"; Op.GT -> "gtZ"; Op.LE -> "leZ"; Op.GE -> "geZ"
+                            Op.EQ -> "eqZ"; Op.NE -> "neZ"; Op.SEQ -> "seqZ"; else -> "sneZ"
+                        }
+                        rt(name, "($OBJ$OBJ)Z")
+                        st.pop(); st.pop()
+                        st.push(JT.BOOL)
+                        return
+                    }
                 }
                 Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> {
                     val t = st.peek(0)

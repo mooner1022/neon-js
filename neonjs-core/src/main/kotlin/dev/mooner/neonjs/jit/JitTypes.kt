@@ -165,7 +165,8 @@ internal class TypeAnalysis(
             Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.SEQ, Op.SNE -> {
                 val rb = s.pop()
                 val ra = s.pop()
-                s.push(JT.binaryResult(op, JT.binaryClass(op, ra, rb), intKind))
+                // a comparison of operands of any kind still gives a boolean (JvmCompiler: the helpers returning one)
+                s.push(if (JT.isCompare(op)) JT.BOOL else JT.binaryResult(op, JT.binaryClass(op, ra, rb), intKind))
             }
             Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> s.push(unaryResult(op, s.pop()))
             Op.TO_NUMBER -> s.push(toNumberResult(s.pop())) // unary plus: a number, or a TypeError for BigInt
