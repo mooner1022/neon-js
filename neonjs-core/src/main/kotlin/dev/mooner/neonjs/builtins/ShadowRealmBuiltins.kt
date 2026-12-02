@@ -71,11 +71,17 @@ object ShadowRealms {
         return w
     }
 
+    /** About what a new realm's built-ins take (bytes). */
+    private const val REALM_BYTES = 512L * 1024
+
     fun install(realm: Realm) {
         val proto = JSObject(realm.objectPrototype)
         val ctor = makeCtor(realm, "ShadowRealm", 0, proto) { f, _, _, nt ->
             if (nt == null) typeErr("Constructor ShadowRealm requires 'new'")
             val p = Ops.getPrototypeFromConstructor(nt) { it.intrinsics["%ShadowRealm.prototype%"]!! }
+            // a new set of built-ins: about half a megabyte and a millisecond, charged before (a loop of them was
+            // one native call per iteration, checked once per 1,024)
+            f.realm.agent.reserveAllocation(REALM_BYTES)
             JSShadowRealm(p, createShadowRealm(f.realm))
         }
         realm.intrinsics["%ShadowRealm.prototype%"] = proto
