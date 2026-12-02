@@ -432,7 +432,11 @@ object Iteration {
     fun toList(realm: Realm, iterable: Any?): ArrayList<Any?> {
         val out = ArrayList<Any?>()
         if (iterable is JSArray && !iterable.sparse && isPristineArrayIteration(realm, iterable)) {
-            for (i in 0 until iterable.intLength()) out.add(iterable.get(i, iterable))
+            val n = iterable.intLength()
+            for (i in 0 until n) {
+                realm.agent.workStep(i)
+                out.add(iterable.get(i, iterable))
+            }
             return out
         }
         val rec = getIterator(realm, iterable, false)

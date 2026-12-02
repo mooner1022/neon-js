@@ -292,12 +292,18 @@ internal object TypedArrayBuiltins {
                 if (usingIterator !== Undefined) {
                     val values = iterableToList(realm, first, usingIterator)
                     val ta = allocate(realm, t, proto, values.size.toLong())
-                    for (k in values.indices) ta.setIndex(k, values[k])
+                    for (k in values.indices) {
+                        realm.agent.workStep(k)
+                        ta.setIndex(k, values[k])
+                    }
                     ta
                 } else {
                     val len = Ops.lengthOfArrayLike(first)
                     val ta = allocate(realm, t, proto, len)
-                    for (k in 0 until len.toInt()) ta.setIndex(k, first.get(k, first))
+                    for (k in 0 until len.toInt()) {
+                        realm.agent.workStep(k)
+                        ta.setIndex(k, first.get(k, first))
+                    }
                     ta
                 }
             }
@@ -320,9 +326,12 @@ internal object TypedArrayBuiltins {
             System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
             return
         }
+        // (converted one by one: a few ns each, a loop of large copies ran seconds between two checks)
+        val agent = if (count > VmAgent.WORK_CHUNK) Agent.current.get() else null
         var si = srcIndex
         var di = dstIndex
-        repeat(count) {
+        for (k in 0 until count) {
+            agent?.workStep(k)
             BufferOps.store(dst, di, dstType, BufferOps.load(src, si, srcType))
             si += srcType.size
             di += dstType.size
@@ -369,6 +378,7 @@ internal object TypedArrayBuiltins {
                 val values = iterableToList(f.realm, source, usingIterator)
                 val target = createFromConstructor(c, arrayOf(values.size.toDouble()), true)
                 for (k in values.indices) {
+                    f.realm.agent.workStep(k)
                     val v = values[k]
                     target.setIndex(k, if (mapping) (mapfn as JSObject).call(thisArg, arrayOf(v, k.toDouble())) else v)
                 }
@@ -378,6 +388,7 @@ internal object TypedArrayBuiltins {
                 val len = Ops.lengthOfArrayLike(arrayLike)
                 val target = createFromConstructor(c, arrayOf(len.toDouble()), true)
                 for (k in 0 until len.toInt()) {
+                    f.realm.agent.workStep(k)
                     val v = arrayLike.get(k, arrayLike)
                     target.setIndex(k, if (mapping) (mapfn as JSObject).call(thisArg, arrayOf(v, k.toDouble())) else v)
                 }
@@ -932,6 +943,10 @@ internal object TypedArrayBuiltins {
         val srcLength = Ops.lengthOfArrayLike(src)
         if (targetOffset == Double.POSITIVE_INFINITY || srcLength + targetOffset > targetLength) rangeErr("offset is out of bounds")
         val off = targetOffset.toInt()
-        for (k in 0 until srcLength.toInt()) target.setIndex(off + k, src.get(k, src))
+        val agent = Agent.current.get()
+        for (k in 0 until srcLength.toInt()) {
+            agent?.workStep(k)
+            target.setIndex(off + k, src.get(k, src))
+        }
     }
 }
