@@ -37,7 +37,7 @@ class WasmMemory @JvmOverloads constructor(type: MemType, agent: VmAgent? = null
         val size = n * PAGE
         try {
             agent?.reserveAllocation(size)
-        } catch (_: dev.mooner.neonjs.runtime.ResourceLimitException) {
+        } catch (_: dev.mooner.neonjs.runtime.AllocationLimitException) {
             return -1
         }
         bytes = try {
@@ -76,7 +76,7 @@ class WasmTable(@JvmField val elemType: Int, initial: Int, @JvmField val max: Lo
         if (n > MAX_SIZE || max >= 0 && n > max) return -1
         try {
             agent?.reserveAllocation(n * REF_BYTES)
-        } catch (_: dev.mooner.neonjs.runtime.ResourceLimitException) {
+        } catch (_: dev.mooner.neonjs.runtime.AllocationLimitException) {
             return -1
         }
         val a = try {

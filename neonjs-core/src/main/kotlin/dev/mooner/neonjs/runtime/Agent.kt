@@ -583,7 +583,8 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
             for (name in listOf(
                 "dev.mooner.neonjs.runtime.JSException", "dev.mooner.neonjs.runtime.JSErrorObject", "dev.mooner.neonjs.runtime.ErrorKind",
                 "dev.mooner.neonjs.runtime.TerminationException", "dev.mooner.neonjs.runtime.ExecutionTimeoutException",
-                "dev.mooner.neonjs.runtime.ResourceLimitException", "dev.mooner.neonjs.runtime.InterruptedExecutionException",
+                "dev.mooner.neonjs.runtime.ResourceLimitException", "dev.mooner.neonjs.runtime.AllocationLimitException",
+                "dev.mooner.neonjs.runtime.InterruptedExecutionException",
                 "dev.mooner.neonjs.runtime.PropertyDescriptor", "dev.mooner.neonjs.runtime.Ops", "dev.mooner.neonjs.runtime.NumberConv",
                 "dev.mooner.neonjs.runtime.PK", "dev.mooner.neonjs.runtime.Shape", "dev.mooner.neonjs.runtime.PropCache", "dev.mooner.neonjs.runtime.GlobalCache",
                 "dev.mooner.neonjs.vm.Interpreter", "dev.mooner.neonjs.vm.Rt", "dev.mooner.neonjs.vm.Frame", "dev.mooner.neonjs.vm.DerivedResult",

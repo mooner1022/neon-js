@@ -57,14 +57,22 @@ open class VmAgent(config: VmConfig) {
     /**
      * Charges a large allocation of about [bytes] against the allocation budget *before* it happens. The budget is
      * otherwise only sampled periodically, so a few huge allocations between two checks could exhaust the heap.
+     *
+     * Filling what is reserved takes time too, so a reservation of 64 KB or more is also charged as [work] of a unit
+     * per 8 bytes, whether or not a memory limit is set: against the call budget, and through it the instruction
+     * budget. The memory limit's refusal is an [AllocationLimitException]; the other limits that [work] reaches throw
+     * their usual exceptions.
      */
     fun reserveAllocation(bytes: Long) {
-        if (bytes < 65536 || config.maxAllocatedBytes <= 0) return
+        if (bytes < 65536) return
+        // filling what is allocated takes time too: a byte is an eighth of an element's work
+        work(bytes ushr 3)
+        if (config.maxAllocatedBytes <= 0) return
         if (threadMX == null) {
             checkHeap(bytes)
             return
         }
-        if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
+        if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw AllocationLimitException()
     }
 
     /** When the heap was last collected by [checkHeap] (nanoTime). */
@@ -86,7 +94,7 @@ open class VmAgent(config: VmConfig) {
             Runtime.getRuntime().gc()
             if (!overHeap(extra)) return
         }
-        throw ResourceLimitException("Memory allocation limit exceeded")
+        throw AllocationLimitException()
     }
 
     private fun overHeap(extra: Long): Boolean {
@@ -107,13 +115,26 @@ open class VmAgent(config: VmConfig) {
         }
     }
 
+    /** Units of [work] counted since the clock was last read by it. */
+    private var workSinceClock = 0L
+
     /**
      * Counts work over about [n] elements (characters scanned or copied, array elements moved) that is about to run with
      * no check inside, as [tick] counts a call: 4,096 elements are one call, so the limits are checked at least once per
      * about four million elements, and before every operation larger than that. Without it a loop of such operations on
      * a large operand ran thousands of them (seconds each 4,096 back-edges) between two checks.
+     *
+     * Whatever the counters say, the clock and interrupts are also checked once per [CLOCK_EVERY] units, small calls
+     * added up: an element can cost far more than a back edge (a BigInt digit, a code point encoded, a cloned
+     * object), so the counters alone let some loops run seconds past the deadline. Long native loops call it as they
+     * go, a chunk at a time ([workStep]), rather than once up front for the whole operation.
      */
     fun work(n: Long) {
+        val since = workSinceClock + n
+        if (since >= CLOCK_EVERY) {
+            workSinceClock = 0
+            checkWaitLimits()
+        } else workSinceClock = since
         if (n < 4096) return
         val units = n ushr 12
         if (units >= callBudget) {
@@ -122,6 +143,17 @@ open class VmAgent(config: VmConfig) {
         } else {
             callBudget -= units.toInt()
         }
+    }
+
+    /**
+     * For the [i]th step of a native loop (from 0): charges [WORK_CHUNK] units of [work] once per that many steps, each
+     * step about an element's worth of work. Cheap enough to call on every step.
+     *
+     * A chunk is under the 4,096 units at which [work] starts to take from the call budget, so this reads the clock
+     * and checks interrupts but charges no instructions: a policy with only `maxStatements` is not met by it.
+     */
+    fun workStep(i: Int) {
+        if (i and (WORK_CHUNK - 1) == WORK_CHUNK - 1) work(WORK_CHUNK.toLong())
     }
 
     /**
@@ -200,9 +232,14 @@ open class VmAgent(config: VmConfig) {
         if (deadlineNanos != 0L && System.nanoTime() > deadlineNanos) throw ExecutionTimeoutException("Execution time limit exceeded")
     }
 
-    private companion object {
+    companion object {
+        /** Units of [work] between two readings of the clock, however the instruction counters stand. */
+        const val CLOCK_EVERY = 16384L
+        /** Steps of a native loop charged at once by [workStep] (a power of two). */
+        const val WORK_CHUNK = 1024
+
         /** HotSpot's per-thread allocation counter; none on ART, or with `-Dneonjs.allocationCounter=heap` (tests). */
-        val threadMX: com.sun.management.ThreadMXBean? = if (System.getProperty("neonjs.allocationCounter") == "heap") null else try {
+        private val threadMX: com.sun.management.ThreadMXBean? = if (System.getProperty("neonjs.allocationCounter") == "heap") null else try {
             (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)?.also {
                 if (it.isThreadAllocatedMemorySupported && !it.isThreadAllocatedMemoryEnabled) it.isThreadAllocatedMemoryEnabled = true
             }
@@ -219,5 +256,8 @@ open class VmAgent(config: VmConfig) {
 open class TerminationException(message: String) : RuntimeException(message)
 
 class ExecutionTimeoutException(message: String) : TerminationException(message)
-class ResourceLimitException(message: String) : TerminationException(message)
+open class ResourceLimitException(message: String) : TerminationException(message)
+
+/** The memory allocation limit refusing an allocation [VmAgent.reserveAllocation] was asked for before it happened. */
+class AllocationLimitException : ResourceLimitException("Memory allocation limit exceeded")
 class InterruptedExecutionException(message: String) : TerminationException(message)
