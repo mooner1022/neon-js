@@ -96,6 +96,51 @@ class SecurityLimitsTest {
 
     @Test
     @Timeout(120, unit = TimeUnit.SECONDS)
+    fun hugeBigIntsInMessagesAndComparisonsStopAtTheTimeLimit() {
+        // each hung or ran tens of seconds: the BigInt printed in a message (thrown uncaught: after the evaluation),
+        // compared with a fraction through BigDecimal, or printed in one call of BigInteger.toString
+        for (code in listOf(
+            "throw 1n << 100000000n",
+            "try { [].map(1n << 100000000n) } catch (e) {}",
+            "(1n << 100000000n) < 0.5",
+            "for (;;) (10n ** 1000000n).toString()",
+            // refused at once, as its estimate is past the deadline
+            "var b = 10n ** 3000000n; b.toString()",
+            // mid-size numbers, each conversion short but charged as a whole
+            "var b = 10n ** 30000n - 1n; for (;;) b.toString()",
+            "var b = 10n ** 30000n - 1n; for (;;) b.toLocaleString()",
+            "var b = 10n ** 30000n - 1n, s; for (;;) s = `\${b}`",
+            "var b = 10n ** 30000n - 1n; for (;;) [b, b, b, b].join()",
+            "var b = 7n ** 40000n; for (;;) b.toString(16)",
+        )) assertEndsWithin(2000, code)
+        // and against the instruction budget: on its own, it ends a loop of them after a few dozen
+        ctx(SandboxPolicy.builder().maxStatements(1_000_000).maxExecutionTime(20_000).build()).use { c ->
+            assertThrows<NeonResourceLimitException> { c.eval("var b = 10n ** 10000n - 1n, k = 0; for (;;) { b.toString(); k++ }") }
+            val k = c.eval("k").asInt()
+            assertTrue(k < 1000, "$k conversions")
+        }
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("true,false,true,false,true", c.eval("[(1n << 2000n) > 0.5, -(1n << 2000n) > -1e308, 3n > 2.5, 3n < 2.5, 2.5 < 3n].join()").asString())
+            assertEquals("<100000001-bit BigInt> is not a function", c.eval("try { [].map(1n << 100000000n) } catch (e) { e.message }").asString())
+            // the same digits as BigInteger's, whether it prints them in one call, in pieces, or (radixes that are
+            // powers of two) read off the bits
+            for (b in listOf("7n ** 20000n - 3n", "7n ** 200000n - 3n")) {
+                c.eval("var b = $b")
+                assertEquals("true,true,true,true,true,true", c.eval("""[BigInt(b.toString()) === b, BigInt((-b).toString()) === -b, BigInt('0x' + b.toString(16)) === b,
+                    BigInt('0o' + b.toString(8)) === b, BigInt('0b' + b.toString(2)) === b, (-b).toString(32) === '-' + b.toString(32)].join()""").asString(), b)
+                for (radix in listOf(7, 32, 36)) {
+                    assertEquals("true", c.eval("var r = ${radix}n, s = b.toString($radix), n = BigInt(s.length); String(s.slice(-5) === (b % r ** 5n).toString($radix).padStart(5, '0') && s.slice(0, 5) === (b / r ** (n - 5n)).toString($radix))").asString(), "$b, $radix")
+                }
+            }
+            for (digits in listOf(5000, 200000)) {
+                assertEquals("true", c.eval("var x = 10n ** ${digits}n; String(String(x) === '1' + '0'.repeat($digits) && String(-x - 1n) === '-1' + '0'.repeat(${digits - 1}) + '1')").asString(), "$digits")
+            }
+            assertEquals("ff,-1${"0".repeat(1024)}", c.eval("[255n.toString(16), (-(1n << 1024n)).toString(2)].join()").asString())
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
     fun iterationConsumersCheckTheLimitsOfNativeIterators() {
         val source = "'a'.repeat(2 ** 23).matchAll(/a/g)"
         val consumers = listOf(

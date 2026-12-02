@@ -416,13 +416,22 @@ object Ops {
             if (d != d) return null
             if (d == Double.POSITIVE_INFINITY) return true
             if (d == Double.NEGATIVE_INFINITY) return false
-            return java.math.BigDecimal(nx) < java.math.BigDecimal(d)
+            return compareBigIntToDouble(nx, d) < 0
         }
         val d = nx as Double
         if (d != d) return null
         if (d == Double.POSITIVE_INFINITY) return false
         if (d == Double.NEGATIVE_INFINITY) return true
-        return java.math.BigDecimal(d) < java.math.BigDecimal(ny as BigInteger)
+        return compareBigIntToDouble(ny as BigInteger, d) > 0
+    }
+
+    /**
+     * The sign of [b] - [d], for a finite [d]. A finite double is below 2^1024, so a longer BigInt is beyond every one:
+     * through BigDecimal, `(1n << 100000000n) < 0.5` scaled the BigInt by a power of ten, seconds with no check.
+     */
+    private fun compareBigIntToDouble(b: BigInteger, d: Double): Int {
+        if (b.bitLength() > 1024) return b.signum()
+        return java.math.BigDecimal(b).compareTo(java.math.BigDecimal(d))
     }
 
     @JvmStatic
@@ -868,9 +877,17 @@ object Ops {
         is JSArray -> "[object Array]"
         is JSObject -> if (v.isCallable) "function" else "#<${constructorNameOf(v)}>"
         is JSSymbol -> v.toString()
-        is BigInteger -> "${v}n"
+        is BigInteger -> describeBigInt(v)
         else -> toDisplayString(v)
     }
+
+    /**
+     * A BigInt as messages show it: its digits up to 1,024 bits, else its size. A message made of a huge one printed
+     * millions of digits, uncharged, sometimes after the evaluation had ended.
+     */
+    @JvmStatic
+    fun describeBigInt(v: BigInteger): String =
+        if (v.bitLength() <= 1024) "${v}n" else "${if (v.signum() < 0) "-" else ""}<${v.bitLength()}-bit BigInt>"
 
     private fun constructorNameOf(o: JSObject): String {
         return try {
