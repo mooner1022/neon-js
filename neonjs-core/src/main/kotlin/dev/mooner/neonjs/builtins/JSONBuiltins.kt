@@ -556,6 +556,8 @@ internal object JSONBuiltins {
 
     fun quote(v: CharSequence, sb: StringBuilder) {
         val s = v.toString()
+        // scanned, then copied or escaped: a string that grows each time it is stringified was quoted unchecked
+        if (s.length >= 1024) Agent.current.get()?.work(s.length * 2L)
         sb.append('"')
         // the usual string, with nothing to escape: appended whole
         var clean = true
@@ -597,6 +599,7 @@ internal object JSONBuiltins {
     }
 
     private fun enter(st: State, o: JSObject) {
+        if (st.stack.size >= 64) Agent.current.get()?.work(st.stack.size.toLong())
         for (x in st.stack) if (x === o) throw JSException.typeError("Converting circular structure to JSON")
         if (st.stack.size > 5000) throw JSException.rangeError("Maximum call stack size exceeded")
         st.stack.add(o)

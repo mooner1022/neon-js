@@ -381,10 +381,19 @@ internal object URICoding {
     private const val ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     private const val HEX = "0123456789ABCDEF"
 
+    /** Units of work charged per character coded: a scan of the unreserved set and up to 12 characters appended. */
+    private const val CHAR_WORK = 16L
+
     fun encode(s: String, extra: String): String {
         val sb = StringBuilder()
+        val agent = if (s.length > 4096) Agent.current.get() else null
+        var mark = 4096
         var k = 0
         while (k < s.length) {
+            if (k >= mark) {
+                agent?.work(4096 * CHAR_WORK)
+                mark = k + 4096
+            }
             val c = s[k]
             if (ALNUM.indexOf(c) >= 0 || extra.indexOf(c) >= 0) {
                 sb.append(c)
@@ -420,9 +429,15 @@ internal object URICoding {
 
     fun decode(s: String, reserved: String): String {
         val sb = StringBuilder()
+        val agent = if (s.length > 4096) Agent.current.get() else null
+        var mark = 4096
         var k = 0
         val n = s.length
         while (k < n) {
+            if (k >= mark) {
+                agent?.work(4096 * CHAR_WORK)
+                mark = k + 4096
+            }
             val c = s[k]
             if (c != '%') {
                 sb.append(c)
@@ -473,6 +488,7 @@ internal object URICoding {
 
     fun escape(s: String): String {
         val ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./"
+        if (s.length >= 1024) Agent.current.get()?.work(s.length * CHAR_WORK)
         val sb = StringBuilder()
         for (c in s) {
             if (ok.indexOf(c) >= 0) sb.append(c)
@@ -483,6 +499,7 @@ internal object URICoding {
     }
 
     fun unescape(s: String): String {
+        if (s.length >= 1024) Agent.current.get()?.work(s.length * CHAR_WORK)
         val sb = StringBuilder()
         var k = 0
         val n = s.length

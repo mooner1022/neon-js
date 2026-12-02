@@ -283,10 +283,15 @@ internal object StringBuiltins {
             val start = clamp(pos, s.length)
             s.lastIndexOf(search, start).toDouble()
         }
-        proto.method(realm, "localeCompare", 1) { _, t, args, _ ->
+        proto.method(realm, "localeCompare", 1) { f, t, args, _ ->
             val s = thisStr(t, "localeCompare")
             val that = Ops.toString(args.arg(0))
-            val c = collator.compare(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(that, java.text.Normalizer.Form.NFC))
+            val agent = f.realm.agent
+            val a = normalize(agent, s, java.text.Normalizer.Form.NFC)
+            val b = normalize(agent, that, java.text.Normalizer.Form.NFC)
+            // the collator runs to the end once called, 25-30 ns a character on a fast machine: charged before
+            if (a.length + b.length >= 4096) agent.chargeWork((a.length + b.length) * 25L)
+            val c = collator.compare(a, b)
             (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
         }
         for ((name, sym) in listOf("match" to JSSymbol.match, "search" to JSSymbol.search)) {
@@ -429,6 +434,8 @@ internal object StringBuiltins {
                 sb.append(s, end, pp)
                 val repl = if (fnReplace) Ops.toString((replace as JSObject).call(Undefined, arrayOf(ss, pp.toDouble(), s)))
                 else getSubstitution(f.realm, ss, s, pp, emptyList(), Undefined, rv)
+                agent.work((repl.length + pp - end).toLong())
+                if (repl.length >= 65536) agent.checkStringLength(sb.length.toLong() + repl.length)
                 sb.append(repl)
                 end = pp + ss.length
                 if (i and 1023 == 1023) {
@@ -614,8 +621,11 @@ internal object StringBuiltins {
 
     /** GetSubstitution(matched, str, position, captures, namedCaptures, replacementTemplate) */
     fun getSubstitution(realm: Realm, matched: String, str: String, position: Int, captures: List<Any?>, namedCaptures: Any?, template: String): String {
-        val sb = StringBuilder()
         val agent = realm.agent
+        // the template is scanned once per match: a long one made replaceAll quadratic with no check inside
+        agent.work(template.length.toLong())
+        if (template.indexOf('$') < 0) return template
+        val sb = StringBuilder()
         // checked before appending: the expansion of a short template can be huge ($& / $1 repeated)
         fun room(extra: Int) {
             val total = sb.length.toLong() + extra
