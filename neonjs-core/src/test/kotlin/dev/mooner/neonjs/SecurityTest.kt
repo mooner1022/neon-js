@@ -206,6 +206,18 @@ class SecurityTest {
 
     @Test
     @Timeout(30, unit = TimeUnit.SECONDS)
+    fun arrayLengthsPastIntMaxAreRangeErrors() {
+        // these made a Java list or array of 2^32 - 1 elements: an IllegalArgumentException reached the host
+        ctx(SandboxPolicy.builder().maxExecutionTime(5000).build()).use { c ->
+            for (code in listOf("new Uint8Array(a)", "Float64Array.from(a)", "[...a]", "Math.max(...a)")) {
+                assertEquals("RangeError", c.eval("var a = []; a.length = 2 ** 32 - 1; try { $code; 'no error' } catch (e) { e.name }").asString(), code)
+            }
+            assertEquals("3,0,1", c.eval("var b = [1, , 3]; [...new Uint8Array(b).reverse()].join()").asString())
+        }
+    }
+
+    @Test
+    @Timeout(30, unit = TimeUnit.SECONDS)
     fun allocationBudget() {
         val p = SandboxPolicy.builder().maxAllocatedBytes(64L * 1024 * 1024).build()
         ctx(p).use { c ->
