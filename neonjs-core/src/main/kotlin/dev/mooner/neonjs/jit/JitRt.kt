@@ -958,7 +958,7 @@ object JitRt {
         if (v !is JSObject) throw JSException.typeError(consts[k].cast<String>())
         return v
     }
-    @JvmStatic fun derivedReturn(v: Any?, thisV: Any?): Any? = DerivedResult(v, thisV)
+    @JvmStatic fun derivedReturn(v: Any?, thisV: Any?): Any? = dev.mooner.neonjs.vm.derivedReturn(v, thisV)
 
     // ------------------------------------------------------------------ calls
 

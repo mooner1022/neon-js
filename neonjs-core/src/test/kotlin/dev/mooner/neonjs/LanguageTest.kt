@@ -361,4 +361,33 @@ class LanguageTest {
             r.join(' | ')""",
             "1,2,3,4 | 1,2 | 1,proto,3 | 100001:2:far | 1,g,3 | 1,2 | 1,3/3 | 3,2,3,1,2 | 11,21 | RangeError | 5,7,,5,6,7 | 2,3 | 1,2,3,1,2,3/4 | 1,1/ret | 1,2,9 | 179948580 | string,number,object,undefined,object,object | 64,59")
     }
+
+    /** Derived constructors: the result and its checks, new.target's prototype, a parent replaced or not a constructor. */
+    @Test
+    fun derivedConstructionKeepsItsChecks() {
+        both("""var r = [], run = f => { try { return f() } catch (e) { return e.name } };
+            class A { constructor(x) { this.x = x; this.nt = new.target.name } f() { return this.x } }
+            class B extends A { constructor(x) { super(x); this.y = 1 } f() { return super.f() + this.y } }
+            class C extends B { } class D extends A { constructor() { return { own: 1 } } } class E extends A { constructor() { } }
+            class F extends A { constructor() { super(1); return 5 } } class G extends A { constructor() { super(1); super(2) } }
+            class H extends A { constructor() { var t = () => super(7); t(); this.z = this.x } }
+            class I extends A { constructor() { super(1); return undefined } } class J extends A { constructor(o) { return o } }
+            function OldBase(x) { this.x = x } OldBase.prototype.g = function () { return 'g' + this.x }; class K extends OldBase { constructor() { super(3); } }
+            class L extends Array { constructor() { super(2); this.tag = 't' } } class M extends null { constructor() { return Object.create(M.prototype) } }
+            function NT() { } NT.prototype = { nt: 1 };
+            for (var i = 0; i < 3000; i++) { new B(i); new C(i) }
+            var b = new B(4), c = new C(5);
+            r.push(b.f(), b.nt, Object.getPrototypeOf(b) === B.prototype, c.f(), c.nt, Object.getPrototypeOf(c) === C.prototype, Object.keys(c).join());
+            r.push(run(() => JSON.stringify(new D())), run(() => new E()), run(() => new F()), run(() => new G()), run(() => new H().z), run(() => new I().x), run(() => new J(7)), run(() => new J(b) === b));
+            r.push(run(() => new K().g()), run(() => { var l = new L(); return l.length + l.tag + Array.isArray(l) }), run(() => new M() instanceof M));
+            r.push(run(() => { var o = Reflect.construct(B, [9], NT); return o.nt + ':' + o.x + ':' + o.y + ':' + (Object.getPrototypeOf(o) === NT.prototype) }));
+            r.push(run(() => { var o = Reflect.construct(A, [9], B); return o.nt + ':' + (o instanceof B) + ':' + o.y }));
+            r.push(run(() => { function P() { } P.prototype = 5; var o = Reflect.construct(A, [1], P); return Object.getPrototypeOf(o) === Object.prototype }));
+            r.push(run(() => { class Q extends A { } Object.setPrototypeOf(Q, OldBase); var q = new Q(8); return q.x + ':' + q.nt + ':' + (q instanceof A) }));
+            r.push(run(() => { class R extends A { } Object.setPrototypeOf(R, null); return new R() }), run(() => { class S extends A { } Object.setPrototypeOf(S, () => 1); return new S() }));
+            r.push(run(() => { var saved = B.prototype.constructor; class T extends B { constructor() { super(1) } } T.prototype = {}; return Object.getPrototypeOf(new T()) === T.prototype }));
+            r.push(run(() => { function U() { } var o1 = new U(); U.prototype = { n: 2 }; var o2 = new U(); return (o1.n === undefined) + ':' + o2.n }));
+            r.join(' | ')""",
+            "5 | B | true | 6 | C | true | x,nt,y | {\"own\":1} | ReferenceError | TypeError | ReferenceError | 7 | 1 | TypeError | true | g3 | 2ttrue | true | NT:9:1:true | B:true:undefined | true | 8:undefined:true | TypeError | TypeError | true | true:2")
+    }
 }

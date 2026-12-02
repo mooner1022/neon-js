@@ -479,6 +479,8 @@ object Rt {
 
     @JvmStatic
     fun superCall(func: Any?, args: Array<Any?>, newTarget: Any?): Any? {
+        // a class or a function of the language: constructed directly
+        if (func is JSClosure && func.special and JSObject.CONSTRUCTOR != 0 && newTarget is JSObject) return Interpreter.constructClosure(func, args, newTarget)
         if (!Ops.isConstructor(func)) throw JSException.typeError("Super constructor ${Ops.describe(func)} is not a constructor")
         return func.cast<JSObject>().construct(args, newTarget.cast<JSObject>())
     }

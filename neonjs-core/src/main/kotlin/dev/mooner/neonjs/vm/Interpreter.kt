@@ -10,6 +10,14 @@ import dev.mooner.neonjs.runtime.*
 /** Return value of a derived constructor frame: the returned value and the final `this` binding. */
 class DerivedResult(@JvmField val value: Any?, @JvmField val thisValue: Any?)
 
+/**
+ * What a derived constructor returns for the value [v] of its `return` and its `this` [thisV] (DERIVED_RETURN): the
+ * object the construction results in (the value where it is an object, else `this` where the value is undefined and
+ * super() was called), with nothing allocated; a [DerivedResult] where it throws (Interpreter.constructClosure).
+ */
+fun derivedReturn(v: Any?, thisV: Any?): Any? =
+    if (v is JSObject) v else if (v === Undefined && thisV is JSObject) thisV else DerivedResult(v, thisV)
+
 /** Bytecode interpreter. */
 object Interpreter {
     /** Returned by [run] when the frame suspended (yield / await). */
@@ -114,29 +122,38 @@ object Interpreter {
                 Rt.initializeInstanceElements(result as JSObject, fn)
                 return result
             }
-            dev.mooner.neonjs.jit.Jit.prepare(code, realm.agent)
-            val compiled = code.compiled as dev.mooner.neonjs.jit.CompiledCode?
+            val compiled = compiledFor(code, realm)
             val frame = constructFrame(fn, code, realm, Uninitialized, args, newTarget, compiled)
-            // checks happen after the callee context is gone (errors come from the caller's realm)
-            val r = execute(frame, compiled) as DerivedResult
+            // (DERIVED_RETURN gives the object the construction results in, or, where there is none, a DerivedResult:
+            // checked here, after the callee context is gone, so that the errors come from the caller's realm)
+            val r = execute(frame, compiled)
             pool(frame, compiled)
+            if (r !is DerivedResult) return r
             val v = r.value
             if (v is JSObject) return v
             if (v !== Undefined) throw JSException.typeError("Derived constructors may only return object or undefined")
             if (r.thisValue === Uninitialized) throw tdzError("this")
             return r.thisValue
         }
-        dev.mooner.neonjs.jit.Jit.prepare(code, realm.agent)
-        val proto = if (newTarget === fn) constructorPrototype(fn) else Ops.getPrototypeFromConstructor(newTarget) { it.objectPrototype }
+        // the prototype of new.target: a closure's own `prototype`, read through its code block's slot (another
+        // closure's, a derived class constructing its parent, was looked up by name on every construction)
+        val proto = if (newTarget is JSClosure) constructorPrototype(newTarget) else Ops.getPrototypeFromConstructor(newTarget) { it.objectPrototype }
         val obj = JSObject(proto)
         if (code.flags and CodeBlock.CLASS_CTOR != 0) Rt.initializeInstanceElements(obj, fn)
         if (code.flags and CodeBlock.DEFAULT_CTOR != 0) return obj
-        val compiled = code.compiled as dev.mooner.neonjs.jit.CompiledCode?
+        val compiled = compiledFor(code, realm)
         val frame = constructFrame(fn, code, realm, obj, args, newTarget, compiled)
         var r = execute(frame, compiled)
         if (r === TAIL) r = callClosure(frame.tailFn!!, frame.tailThis, frame.tailArgs!!)
         else pool(frame, compiled)
         return r as? JSObject ?: obj
+    }
+
+    /** [code]'s compiled code for a construction: what is installed, else Jit.prepare's (as callClosure's calls). */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun compiledFor(code: CodeBlock, realm: Realm): dev.mooner.neonjs.jit.CompiledCode? {
+        val c = code.compiled
+        return if (c != null && code.childrenQueued) c as dev.mooner.neonjs.jit.CompiledCode else dev.mooner.neonjs.jit.Jit.prepare(code, realm.agent)
     }
 
     /**
@@ -1253,7 +1270,7 @@ object Interpreter {
                 Op.DERIVED_RETURN -> {
                     val thisV = s[--sp]
                     s[sp] = null
-                    s[sp - 1] = DerivedResult(s[sp - 1], thisV)
+                    s[sp - 1] = derivedReturn(s[sp - 1], thisV)
                 }
                 Op.RESOLVE_NAME -> {
                     val name = k[code[pc++]] as String
