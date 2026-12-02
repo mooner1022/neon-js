@@ -1050,6 +1050,69 @@ class T2Test {
     }
 
     @Test
+    fun derivedConstructionsAreInlined() {
+        // `new` of a derived class: its constructor's body compiled inlined, and at its super() the parent's (a class
+        // or a function; a class's default constructor has no body), the object made for new.target and the two
+        // bodies' properties added at once; new.target, a super() behind a condition, called twice or after `this`
+        // was read, a body returning an object or a primitive, an error thrown by the parent (its stack names both
+        // constructors), a class with fields, a parent replaced, a setter on the prototype, an object made not
+        // extensible, and every exit forced (the interpreter finishes the constructions, their checks included)
+        val src = """
+            var run = f => { try { return f() } catch (e) { return e.name + '@' + String(e.stack).split('\n').slice(1, 4).map(l => (l.match(/at (?:new )?([\w.<>]+)/) || [0, '?'])[1]).join('<') } };
+            var show = o => Object.keys(o).map(k => k + '=' + o[k]).join();
+            class A { constructor(x) { this.x = x } get2() { return this.x * 2 } }
+            class B extends A { constructor(x) { super(x); this.y = 1 } }
+            class C extends B { constructor(x) { super(x + 1); this.z = this.x + this.y } }
+            class F extends A { f1 = 5; constructor(x) { super(x); this.w = this.f1 + x } }
+            class PF { p = 7; q; constructor() { this.r = this.p } } class DF extends PF { constructor() { super(); this.s = this.r + 1 } }
+            class NT extends A { constructor(x) { super(x); this.nt = new.target === NT ? 'self' : new.target.name } }
+            class Cond extends A { constructor(x) { if (x > 0) super(x); else super(-x); this.sign = x > 0 } }
+            class Twice extends A { constructor(x) { super(x); if (x === 77) super(x) } }
+            class Early extends A { constructor(x) { if (x === 77) this.q = 1; super(x) } }
+            class Ret extends A { constructor(x) { super(x); if (x === 77) return { other: 1 }; if (x === 78) return 5 } }
+            class Thrower { constructor(x) { if (x === 77) throw new RangeError('boom'); this.x = x } } class DT extends Thrower { constructor(x) { super(x); this.y = 2 } }
+            function OldP(x) { this.x = x } OldP.prototype.old = true; class DO extends OldP { constructor(x) { super(x); this.y = 3 } }
+            class Grow extends A { constructor(x) { super(x); if (x % 2) this.odd = 1; this.last = x } }
+            class Swap extends A { constructor(x) { super(x); this.y = 1 } } class Other { constructor(x) { this.other = x } }
+            class DefP { } class DD extends DefP { constructor(x) { super(); this.v = x } }
+            var frozen = 0; class Fz extends A { constructor(x) { super(x); if (frozen) Object.preventExtensions(this); this.y = 1 } }
+            function mb(x) { return new B(x) } function mc(x) { return new C(x) } function mf(x) { return new F(x) } function mdf() { return new DF() }
+            function mnt(x) { return new NT(x) } function mcond(x) { return new Cond(x) } function mtw(x) { return new Twice(x) } function mea(x) { return new Early(x) }
+            function mret(x) { return new Ret(x) } function mdt(x) { return new DT(x) } function mdo(x) { return new DO(x) } function mgr(x) { return new Grow(x) }
+            function msw(x) { return new Swap(x) } function mdd(x) { return new DD(x) } function mfz(x) { return new Fz(x) }
+            function sum(n) { var s = 0; for (var i = 0; i < n; i++) s += new B(i).x + new C(i).z; return s }
+            class SA { constructor(x) { this.x = x } } class SB extends SA { constructor(x) { super(x); this.y = 1 } } function msb(x) { return new SB(x) }
+            for (var w = 1; w < 60; w++) { mb(w); mc(w); mf(w); mdf(); mnt(w); mcond(w - 30); mtw(w); mea(w); mret(w); mdt(w); mdo(w); mgr(w); msw(w); mdd(w); mfz(w); sum(3); msb(w) }
+            """.trimIndent()
+        val names = listOf("mb", "mc", "mf", "mdf", "mnt", "mcond", "mtw", "mea", "mret", "mdt", "mdo", "mgr", "msw", "mdd", "mfz", "sum", "msb", "B", "C", "NT")
+        // the derived body and its parent's at the `new` (no construction left to call), the parent's in the constructor itself
+        for (n in listOf("mb", "mdo", "msb")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL") && !ir.contains(" NEW "), "$n: $ir") }
+        // (a parent only this class extends: its property and the class's own are one addition)
+        irOf(src, "msb").let { ir -> assertTrue(Regex("AddSlots v\\d+, v\\d+, 1.0").containsMatchIn(ir), "one addition of both properties: $ir") }
+        irOf(src, "B").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "B: $ir") }
+        irOf(src, "mdd").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "mdd: $ir") }
+        val expr = "[sum(50), show(mb(4)), mb(4) instanceof B, mb(4).get2(), show(mc(4)), mc(4) instanceof C, show(mf(4)), show(mdf()), show(mnt(1)), show(Reflect.construct(NT, [1], B))," +
+            " Reflect.construct(NT, [1], B) instanceof B, show(Reflect.construct(B, [2], Other)), show(mcond(3)), show(mcond(-3)), show(mtw(5)), run(() => mtw(77)), show(mea(5)), run(() => mea(77))," +
+            " show(mret(77)), run(() => mret(78)), show(mret(1)), show(mdt(1)), run(() => mdt(77)), show(mdo(1)), mdo(1).old, show(mgr(3)), show(mgr(4)), show(mdd(9)), mdd(9) instanceof DefP," +
+            " (Object.setPrototypeOf(Swap, Other), show(msw(8))), msw(8) instanceof Swap, (Object.setPrototypeOf(Swap, A), show(msw(8)))," +
+            " (Object.defineProperty(A.prototype, 'x', { set(v) { this._x = v }, get() { return this._x }, configurable: true }), show(mb(6))), mb(6).x, show(mc(6)), (delete A.prototype.x, show(mb(6)))," +
+            " (frozen = 1, run(() => show(mfz(1)))), (frozen = 0, show(mfz(2))), sum(20), show(msb(3)), msb(3) instanceof SB].join(' | ')"
+        val expected = interpreted(src, expr)
+        for (stress in intArrayOf(0, 2)) {
+            JvmCompiler.DEOPT_STRESS = stress
+            try {
+                val inlined = T2.inlinedCalls.get()
+                val (actual, runs) = withT2(src, names, expr)
+                assertEquals(expected, actual, "stress $stress")
+                assertTrue(runs > 0)
+                assertTrue(T2.inlinedCalls.get() - inlined >= 20, "constructions inlined")
+            } finally {
+                JvmCompiler.DEOPT_STRESS = 0
+            }
+        }
+    }
+
+    @Test
     fun constructionSitesOfSeveralConstructors() {
         // a site the feedback saw construct one constructor, then another (a global, as above): compiled again, it
         // constructs the other as a construction made as one (CodeBlock.t2Failed)

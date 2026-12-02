@@ -285,8 +285,21 @@ internal class JsCodegen(
             JsIr.NEW_THIS -> {
                 // (a class's field initializers run code: the position first)
                 storePc(i)
+                for (v in i.inputs) load(v, JT.ANY)
+                if (i.inputs.size == 1) rt("newThis", "($OBJ)$OBJ") else rt("newThisFor", "($OBJ$OBJ)$OBJ")
+                done(i, JT.ANY)
+                return
+            }
+            JsIr.CHECK_UNINIT -> {
+                storePc(i)
                 load(i.inputs[0], JT.ANY)
-                rt("newThis", "($OBJ)$OBJ")
+                rt("checkUninit", "($OBJ)V")
+                return
+            }
+            JsIr.DERIVED_RESULT -> {
+                storePc(i)
+                load(i.inputs[0], JT.ANY)
+                rt("derivedResult", "($OBJ)$OBJ")
                 done(i, JT.ANY)
                 return
             }

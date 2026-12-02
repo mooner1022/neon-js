@@ -128,12 +128,7 @@ object Interpreter {
             // checked here, after the callee context is gone, so that the errors come from the caller's realm)
             val r = execute(frame, compiled)
             pool(frame, compiled)
-            if (r !is DerivedResult) return r
-            val v = r.value
-            if (v is JSObject) return v
-            if (v !== Undefined) throw JSException.typeError("Derived constructors may only return object or undefined")
-            if (r.thisValue === Uninitialized) throw tdzError("this")
-            return r.thisValue
+            return derivedResult(r)
         }
         // the prototype of new.target: a closure's own `prototype`, read through its code block's slot (another
         // closure's, a derived class constructing its parent, was looked up by name on every construction)
@@ -147,6 +142,21 @@ object Interpreter {
         if (r === TAIL) r = callClosure(frame.tailFn!!, frame.tailThis, frame.tailArgs!!)
         else pool(frame, compiled)
         return r as? JSObject ?: obj
+    }
+
+    /**
+     * What the construction of a derived class results in for [r], what its constructor's frame returned
+     * (DERIVED_RETURN's value): the object, or, for a [DerivedResult], the error of a value that is neither an object
+     * nor undefined, or of a `this` super() never initialized.
+     */
+    @JvmStatic
+    fun derivedResult(r: Any?): Any? {
+        if (r !is DerivedResult) return r
+        val v = r.value
+        if (v is JSObject) return v
+        if (v !== Undefined) throw JSException.typeError("Derived constructors may only return object or undefined")
+        if (r.thisValue === Uninitialized) throw tdzError("this")
+        return r.thisValue
     }
 
     /** [code]'s compiled code for a construction: what is installed, else Jit.prepare's (as callClosure's calls). */
@@ -993,6 +1003,10 @@ object Interpreter {
                     s[sp] = null
                     val func = s[sp - 1]
                     f.pc = opStart
+                    // (the parent constructed there: feedback for the optimizing tier's inlining, as a NEW's)
+                    if (func is JSClosure && dev.mooner.neonjs.jit.Inlining.ENABLED && realm.agent.config.executionMode == dev.mooner.neonjs.jit.Jit.MODE_ADAPTIVE) {
+                        recordCall(cb, opStart, func.code)
+                    }
                     s[sp - 1] = Rt.superCall(func, args, nt)
                 }
                 Op.SUPER_CALL_SPREAD -> {

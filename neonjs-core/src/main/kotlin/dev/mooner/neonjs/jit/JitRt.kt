@@ -391,6 +391,27 @@ object JitRt {
     }
 
     /**
+     * As [newThis] for a super() compiled inlined: the object [fn] (the parent, a base constructor) gets as `this` for
+     * [newTarget], whose prototype it has (Interpreter.constructClosure).
+     */
+    @JvmStatic fun newThisFor(fn: Any?, newTarget: Any?): Any? {
+        val c = fn as JSClosure
+        val proto = if (newTarget is JSClosure) Interpreter.constructorPrototype(newTarget)
+        else Ops.getPrototypeFromConstructor(newTarget.cast<JSObject>()) { it.objectPrototype }
+        val o = JSObject(proto)
+        if (c.code.flags and CodeBlock.CLASS_CTOR != 0) Rt.initializeInstanceElements(o, c)
+        return o
+    }
+
+    /** JsIr.CHECK_UNINIT: super() called where `this` ([old]) is initialized already (as [initThisReg] throws). */
+    @JvmStatic fun checkUninit(old: Any?) {
+        if (old !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+    }
+
+    /** JsIr.DERIVED_RESULT: what a derived constructor compiled inlined results in (Interpreter.derivedResult). */
+    @JvmStatic fun derivedResult(r: Any?): Any? = Interpreter.derivedResult(r)
+
+    /**
      * The properties of a run of additions ([run], a SlotRun) added to [o] with [values] (JsIr.ADD_SLOTS, its checks
      * made: [o]'s shape is the empty one the run starts from): an object without a map gets the map of the last shape,
      * with the values, at once; one with an (empty) map has them added one by one.

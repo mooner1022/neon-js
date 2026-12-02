@@ -107,6 +107,8 @@ internal class IrBuilder(
      */
     private fun fuseAdds(kinds: Kinds) {
         val all = KnownShapes.SHAPE or KnownShapes.EXTENSIBLE or KnownShapes.CHAIN
+        // (which inlined calls leave no record: their InlineEnter and InlineExit are nothing between two additions)
+        QuietInlines.run(g, kinds)
         for (b in g.blocks) {
             var k = 0
             while (k < b.insts.size) {
@@ -118,12 +120,23 @@ internal class IrBuilder(
                 val obj = first.inputs[0]
                 val fresh = obj is Inst && obj.op == JsIr.NEW_THIS
                 val run = arrayListOf(first)
+                var blk = b
                 var at = k
-                while (at < b.insts.size && run.size < dev.mooner.neonjs.runtime.PropertyMap.MAX_LAYOUT) {
-                    val next = b.insts[at]
+                while (at < blk.insts.size && run.size < dev.mooner.neonjs.runtime.PropertyMap.MAX_LAYOUT) {
+                    val next = blk.insts[at]
                     if (next.op == JsIr.ADD_SLOT) {
                         if (next.inputs[0] !== obj || next.known != all || next.state != null || g.data[next.a] !== g.data[run.last().b]) break
                         run.add(next)
+                    } else if (fresh && next.op == Ir.GOTO) {
+                        // on into the one block that follows (a constructor compiled inlined is blocks of its own: a
+                        // derived class's properties come after its parent's)
+                        val x = next.targets.singleOrNull() ?: break
+                        if (x.preds.size != 1 || x.phis.isNotEmpty() || x.loopHeader || x.catchEntry || x.resumeEntry || x.handler !== blk.handler) break
+                        blk = x
+                        at = 0
+                        continue
+                    } else if (fresh && (next.op == Ir.INLINE_ENTER || next.op == Ir.INLINE_EXIT) && next.callee?.quiet == true) {
+                        // nothing
                     } else if (!fresh || next.state != null || !g.ops.removable(next, kinds) || next.inputs.any { it === obj }) break
                     at++
                 }
@@ -135,13 +148,14 @@ internal class IrBuilder(
                     g.dataIndex(dev.mooner.neonjs.jit.SlotRun(layout, shapes)), first.c, first.pc, first.stmt)
                 fused.state = first.state
                 fused.known = first.known
-                fused.origin = first.origin
-                fused.block = b
+                // (its exit is the first addition's, in that one's code, wherever the run ends)
+                fused.origin = first.origin ?: (b.site?.code ?: g.code)
                 // at the last addition's place, the others gone
-                val last = b.insts.indexOf(run.last())
-                b.insts[last] = fused
-                for (r in run) if (r !== run.last()) b.insts.remove(r)
-                k = b.insts.indexOf(fused) + 1
+                val lastBlock = run.last().block!!
+                fused.block = lastBlock
+                lastBlock.insts[lastBlock.insts.indexOf(run.last())] = fused
+                for (r in run) if (r !== run.last()) r.block!!.insts.remove(r)
+                k = if (lastBlock === b) b.insts.indexOf(fused) + 1 else k - 1
             }
         }
     }
@@ -369,7 +383,11 @@ internal class IrBuilder(
                     regs[a] = pop()
                     home(a)
                 }
-                Op.LOAD_REG_TDZ -> stack.add(add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(regs[a]!!), bb, 0, 0, pc, stmt).also { it.hasResult = true }))
+                Op.LOAD_REG_TDZ -> regs[a]!!.let { v ->
+                    // (an object a construction made, a derived constructor's `this` after its super(): initialized)
+                    if (v is Inst && (v.op == JsIr.NEW_THIS || v.op == JsIr.CONSTRUCT_RESULT)) stack.add(v)
+                    else stack.add(add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(v), bb, 0, 0, pc, stmt).also { it.hasResult = true }))
+                }
                 Op.CHECK_REG_TDZ -> add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(regs[a]!!), bb, 0, 0, pc, stmt))
                 // an inlined body's `this` was bound when it was entered
                 Op.LOAD_THIS -> site.let { s -> if (s != null) stack.add(s.thisValue) else inst(op, NO_VALUES, result = true) }
@@ -478,7 +496,7 @@ internal class IrBuilder(
                 Op.RETURN -> {
                     var v = pop()
                     val s = site
-                    if (s != null && s.construct && v !== s.thisValue) {
+                    if (s != null && s.construct && !s.derived && v !== s.thisValue) {
                         // a construction gives `this` unless the body returns an object
                         v = if (v is Const && v.value !is JSObject) s.thisValue
                         else add(cur, Inst(JsIr.CONSTRUCT_RESULT, arrayOf(v, s.thisValue), 0, 0, 0, pc, stmt).also { it.hasResult = true })
@@ -581,10 +599,19 @@ internal class IrBuilder(
                     }
                 }
                 Op.INIT_THIS_REG -> {
-                    // a derived constructor's `this`, from super(): its register and the frame's (JitRt.initThisReg)
-                    regs[a] = inst(op, arrayOf(pop(), regs[a]!!), result = false).also { it.hasResult = true }
+                    // a derived constructor's `this`, from super(): its register and the frame's (JitRt.initThisReg);
+                    // compiled inlined, the register only (the frame is the caller's), after the check that it was not
+                    // initialized, which a register still holding the constant it started with needs not
+                    if (site == null) regs[a] = inst(op, arrayOf(pop(), regs[a]!!), result = false).also { it.hasResult = true }
+                    else {
+                        val v = pop()
+                        val old = regs[a]!!
+                        if (!(old is Const && old.value === dev.mooner.neonjs.runtime.Uninitialized)) add(cur, Inst(JsIr.CHECK_UNINIT, arrayOf(old), 0, 0, 0, pc, stmt))
+                        regs[a] = v
+                    }
                     home(a)
                 }
+                Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.DERIVED_RETURN, Op.SUPER_CALL, Op.INIT_INSTANCE -> if (!classOp(at)) generic(at)
                 Op.MAKE_CLASS -> {
                     // ([heritage] [name] -- proto ctor): the helper's pair, then each value of it
                     val n = (if (bb and 1 != 0) 1 else 0) + (if (bb and 2 != 0) 1 else 0)
@@ -638,16 +665,7 @@ internal class IrBuilder(
                     }
                 }
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
-                else -> {
-                    val n = arity(bc, op, pc)
-                    if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                    // arithmetic that may stay on ints (Kinds): an exit before it, its operands on the stack, where the
-                    // result is not an int32 (not where that failed before)
-                    val before = if (speculate && ints && JsIr.intArith(op) && !code.t2FailedAt(pc)) state(pc) else null
-                    val inputs = Array(n) { stack[stack.size - n + it] }
-                    repeat(n) { stack.removeAt(stack.size - 1) }
-                    inst(op, inputs, result = pushes(op)).state = before
-                }
+                else -> generic(at)
             }
             // a load whose values were only numbers: a number from here on, or an exit after the load
             if (speculate && (op == Op.GET_PROP || op == Op.GET_ELEM || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
@@ -663,6 +681,129 @@ internal class IrBuilder(
                 }
             }
             false
+        }
+
+        /** An instruction built as it is: its operands from the stack, its result pushed. */
+        private fun generic(at: At) {
+            with(at) {
+                val n = arity(bc, op, pc)
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                // arithmetic that may stay on ints (Kinds): an exit before it, its operands on the stack, where the
+                // result is not an int32 (not where that failed before)
+                val before = if (speculate && ints && JsIr.intArith(op) && !code.t2FailedAt(pc)) state(pc) else null
+                val inputs = Array(n) { stack[stack.size - n + it] }
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                inst(op, inputs, result = pushes(op)).state = before
+            }
+        }
+
+        /**
+         * What a class constructor's body does besides a function's, where the tier builds it otherwise than as the
+         * instruction (false: [generic]). In a body compiled inlined the function is the callee's closure, new.target
+         * that closure too (a derived constructor's, inlined at a `new` of it), and a derived constructor's
+         * DERIVED_RETURN is `this` where that is known to be the result (else the instruction's pair, which the
+         * construction checks once the body is left: JsIr.DERIVED_RESULT). A super() whose feedback names a base
+         * constructor is built in place ([superCall]), and the INIT_INSTANCE of a class without instance elements
+         * (CodeBlock.PLAIN_INSTANCES) is nothing.
+         */
+        private fun classOp(at: At): Boolean {
+            with(at) {
+                val s = site
+                when (op) {
+                    Op.SUPER_CALL -> return superCall(at)
+                    Op.INIT_INSTANCE -> {
+                        // (obj fn -- obj)
+                        if (jcode.flags and CodeBlock.PLAIN_INSTANCES == 0) return false
+                        pop()
+                        return true
+                    }
+                }
+                if (s == null) return false
+                when (op) {
+                    Op.LOAD_FUNCTION -> stack.add(s.fn)
+                    Op.LOAD_NEW_TARGET -> {
+                        if (!s.derived) throw JitBailout("new.target in a call compiled inlined")
+                        stack.add(s.fn)
+                    }
+                    else -> {
+                        // DERIVED_RETURN (value this -- result): `this` at once where the value is the undefined of a
+                        // body without a return and `this` the object its super() made
+                        val thisV = pop()
+                        val v = pop()
+                        if (v is Const && v.value === dev.mooner.neonjs.runtime.Undefined && thisV is Inst &&
+                            (thisV.op == JsIr.NEW_THIS || thisV.op == JsIr.CONSTRUCT_RESULT)) stack.add(thisV)
+                        else stack.add(add(cur, Inst(op, arrayOf(v, thisV), 0, 0, 0, pc, stmt).also { it.hasResult = true }))
+                    }
+                }
+                return true
+            }
+        }
+
+        /** NEW_THIS's operand for a construction of [target]: 1 where its class has instance elements to initialize. */
+        private fun elementsFlag(target: CodeBlock): Int =
+            if (target.flags and CodeBlock.CLASS_CTOR != 0 && target.flags and CodeBlock.PLAIN_INSTANCES == 0) 1 else 0
+
+        /**
+         * SUPER_CALL (func newTarget args -- result) where the feedback names the parent constructed there, a base
+         * constructor (a function, or a class that extends nothing): behind a guard on the closure (an exit before
+         * the instruction, as an inlined call's), the object is made for new.target (JsIr.NEW_THIS) and the parent's
+         * body built in place, as a construction's at a NEW; a class's default constructor has no body to build.
+         * False where it is built as the instruction.
+         */
+        private fun superCall(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc)) return false
+                val depth = site?.depth ?: 0
+                if (depth >= maxInlineDepth) return false
+                val target = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
+                val f = target.flags
+                val bodiless = f and CodeBlock.CONSTRUCTOR != 0 && f and CodeBlock.DEFAULT_CTOR != 0 && f and (CodeBlock.DERIVED or CodeBlock.NO_JIT) == 0
+                if (!bodiless && !Inlining.constructible(target, MAX_CALLEE_CODE)) return false
+                if (target === cb) return false
+                var up = site
+                while (up != null) {
+                    if (up.code === target) return false
+                    up = up.parent
+                }
+                if (!bodiless && inlined + target.code.size > INLINE_BUDGET) return false
+                val n = a + 2
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                val ops = ArrayList(stack.subList(stack.size - n, stack.size))
+                val fn = ops[0]
+                val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
+                guard.state = state(pc)
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                val callerState = state(pc)
+                val made = add(cur, Inst(JsIr.NEW_THIS, arrayOf(fn, ops[1]), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
+                if (bodiless) {
+                    stack.add(made)
+                    return true
+                }
+                inlined += target.code.size
+                T2.inlinedCalls.incrementAndGet()
+                val enter = add(cur, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
+                val env = add(cur, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+                val args = Array<Value>(a) { ops[2 + it] }
+                val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, made, args, env), SITE_CONSTRUCT)
+                enter.callee = calleeSite
+                g.dataIndex(target.constants)
+                val body = JsBody(target, calleeSite, cur.handler)
+                val end = newBlock(pc, site)
+                end.handler = cur.handler
+                body.join = end
+                val calleeRegs = Array<Value>(target.numRegs) { dead() }
+                target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < a) calleeRegs[r] = args[i] }
+                body.build(cur, calleeRegs)
+                val result: Value = when (body.returned.size) {
+                    0 -> dead() // it never returns: the block is not reached
+                    1 -> body.returned[0]
+                    else -> Phi(end).also { p -> end.phis.add(p); p.inputs.addAll(body.returned) }
+                }
+                add(end, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
+                stack.add(result)
+                cur = end
+                return true
+            }
         }
 
         /**
@@ -728,7 +869,8 @@ internal class IrBuilder(
             else fb.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target) ?: return null
             // (helpers read the strictness of the innermost call the frame records, JitRt.strict: a body that runs one is
             // not quiet, QuietInlines, and records its call)
-            if (if (construct) !Inlining.constructible(target, MAX_CALLEE_CODE) else !Inlining.eligible(target, MAX_CALLEE_CODE)) return null
+            if (if (construct) !(Inlining.constructible(target, MAX_CALLEE_CODE) || Inlining.constructibleDerived(target, MAX_CALLEE_CODE))
+                else !Inlining.eligible(target, MAX_CALLEE_CODE)) return null
             // recursion is inlined once, at the function compiled (as the baseline does): further copies only grow it
             if (depth > 0) {
                 if (target === cb) return null
@@ -787,18 +929,20 @@ internal class IrBuilder(
             // (where the caller goes on after the call: what is live at the call is)
             val callerState = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
             // a construction's `this`, made before the body is entered (as Interpreter.constructClosure makes it)
-            val made = if (!construct) null else {
-                val cls = if (target.flags and CodeBlock.CLASS_CTOR != 0) 1 else 0
-                add(start, Inst(JsIr.NEW_THIS, arrayOf(fn), cls, 0, 0, pc, stmt).also { it.hasResult = true })
+            // (a derived class's `this` is its super()'s, in a register of the body: SITE_DERIVED)
+            val derivedCtor = construct && target.flags and CodeBlock.DERIVED != 0
+            val made = if (!construct || derivedCtor) null else {
+                add(start, Inst(JsIr.NEW_THIS, arrayOf(fn), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
             }
             val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
-            val thisValue = if (made != null) made else if (readsThis(target)) {
+            val thisValue = if (made != null) made else if (!construct && readsThis(target)) {
                 val bound = if (target.flags and (CodeBlock.STRICT or CodeBlock.ARROW) != 0) 1 else 0
                 add(start, Inst(JsIr.INLINE_THIS, arrayOf(fn, ops[1]), bound, 0, 0, pc, stmt).also { it.hasResult = true })
             } else dead()
             val args = Array(argc) { ops[n - argc + it] }
-            val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, thisValue, args, env), if (construct) SITE_CONSTRUCT else 0)
+            val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, thisValue, args, env),
+                if (!construct) 0 else if (derivedCtor) SITE_CONSTRUCT or SITE_DERIVED else SITE_CONSTRUCT)
             enter.callee = calleeSite
             g.dataIndex(target.constants)
             val body = JsBody(target, calleeSite, cur.handler)
@@ -809,12 +953,17 @@ internal class IrBuilder(
             val calleeRegs = Array<Value>(target.numRegs) { dead() }
             target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < argc) calleeRegs[r] = args[i] }
             body.build(start, calleeRegs)
-            val result: Value = when (body.returned.size) {
+            var result: Value = when (body.returned.size) {
                 0 -> dead() // it never returns: the block is not reached
                 1 -> body.returned[0]
                 else -> Phi(end).also { p -> end.phis.add(p); p.inputs.addAll(body.returned) }
             }
             add(end, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
+            // a derived constructor's result, checked where the construction is, the body left (its errors are the
+            // caller's, as Interpreter.constructClosure's): not needed where every return gave the object super() made
+            if (derivedCtor && body.returned.any { !(it is Inst && (it.op == JsIr.NEW_THIS || it.op == JsIr.CONSTRUCT_RESULT)) }) {
+                result = add(end, Inst(JsIr.DERIVED_RESULT, arrayOf(result), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+            }
             if (other == null) {
                 stack.add(result)
                 return end

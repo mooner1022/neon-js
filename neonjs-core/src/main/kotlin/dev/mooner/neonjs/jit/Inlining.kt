@@ -73,7 +73,22 @@ internal object Inlining {
         return bodyEligible(callee, maxCode)
     }
 
-    private fun bodyEligible(callee: CodeBlock, maxCode: Int): Boolean {
+    /**
+     * Whether a construction of [callee], a derived class's constructor with a body, can be inlined (the optimizing
+     * tier): its body may also read the function and new.target, call super() and initialize `this` in its register
+     * ([DERIVED_ALLOWED]; a `this` kept in an environment, for an arrow function or eval, is not).
+     */
+    fun constructibleDerived(callee: CodeBlock, maxCode: Int): Boolean {
+        val f = callee.flags
+        if (f and CodeBlock.CONSTRUCTOR == 0 || f and CodeBlock.DERIVED == 0 || f and (CodeBlock.DEFAULT_CTOR or CodeBlock.NO_JIT) != 0) return false
+        return bodyEligible(callee, maxCode, DERIVED_ALLOWED)
+    }
+
+    private val DERIVED_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN)) a[op] = true
+    }
+
+    private fun bodyEligible(callee: CodeBlock, maxCode: Int, allowed: BooleanArray = ALLOWED): Boolean {
         if (callee.strictPcs != null || callee.handlers.isNotEmpty()) return false
         val code = callee.code
         if (code.size > maxCode) return false
@@ -82,7 +97,7 @@ internal object Inlining {
         var pc = 0
         while (pc < code.size) {
             val op = code[pc]
-            if (op < 0 || op >= ALLOWED.size || !ALLOWED[op]) return false
+            if (op < 0 || op >= allowed.size || !allowed[op]) return false
             pc += Op.length(code, pc)
         }
         return true

@@ -17,8 +17,9 @@ import java.util.concurrent.atomic.AtomicLong
  * frame chains and the agent's top frame hold). A call compiled inlined that is live at the exit becomes a frame of
  * its own: the innermost runs first, its result goes on its caller's operand stack and the caller continues after the
  * CALL; an exception it throws is thrown in the caller at the CALL, through the caller's handlers. A construction (at a
- * NEW) is resumed as one: the frame's `new.target` is the constructor, and the result is `this` unless the body
- * returned an object.
+ * NEW, or a parent's at a SUPER_CALL) is resumed as one: the frame's `new.target` is the constructor (at a SUPER_CALL,
+ * the caller's own), and the result is `this` unless the body returned an object (a derived constructor's: its
+ * DERIVED_RETURN's, checked).
  */
 object Deopt {
     /**
@@ -79,7 +80,9 @@ object Deopt {
         f.deoptCall = null
         val callPc = f.pc
         try {
-            val r = call(c, f.code.code[callPc] == Op.NEW)
+            // a construction's new.target: the constructor at a NEW, the frame's own at its super()
+            val op = f.code.code[callPc]
+            val r = call(c, if (op == Op.NEW) c.fn else if (op == Op.SUPER_CALL) f.newTarget else null)
             f.slots[f.sp++] = r
         } catch (t: Throwable) {
             f.pendingThrow = t
@@ -88,16 +91,20 @@ object Deopt {
         f.pc = callPc + Op.length(f.code.code, callPc)
     }
 
-    private fun call(c: Inlined, construct: Boolean): Any? {
+    /** Runs the call [c] in the interpreter: a construction for [newTarget] where there is one. */
+    private fun call(c: Inlined, newTarget: Any?): Any? {
         val fn = c.fn
-        val g = Frame(fn, fn.code, fn.realm, c.thisValue, c.args, if (construct) fn else Undefined, c.env, null)
+        val g = Frame(fn, fn.code, fn.realm, c.thisValue, c.args, newTarget ?: Undefined, c.env, null)
         VmDeopt.write(g, c.values)
         g.pc = c.pc
         // a call of its own completes once the frame is on the agent's frame chain (Interpreter.run)
         if (c.inner != null) g.deoptCall = c.inner
         val r0 = Interpreter.execute(g, null)
         val r = if (r0 === Interpreter.TAIL) Interpreter.callClosure(g.tailFn!!, g.tailThis, g.tailArgs!!) else r0
-        // (as Interpreter.constructClosure)
-        return if (construct) r as? JSObject ?: c.thisValue else r
+        // (as Interpreter.constructClosure: a derived constructor's result with its checks, else `this` unless the
+        // body returned an object)
+        return if (newTarget == null) r
+        else if (fn.code.flags and dev.mooner.neonjs.compiler.CodeBlock.DERIVED != 0) Interpreter.derivedResult(r)
+        else r as? JSObject ?: c.thisValue
     }
 }

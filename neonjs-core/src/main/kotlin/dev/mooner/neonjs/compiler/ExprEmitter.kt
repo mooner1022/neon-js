@@ -1218,6 +1218,14 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         // constructor template
         val ctorFn = cls.constructor
         val ctorCb: CodeBlock = if (ctorFn != null) compileNested(ctorFn, className) else defaultConstructor(cls, className)
+        // (a class without decorators: its instances' elements are the fields, accessors and private methods here)
+        if (cls.body.all { el ->
+                when (el) {
+                    is MethodDefinition -> el.isStatic || el.key !is PrivateIdentifier
+                    is PropertyDefinition -> el.isStatic
+                    else -> true
+                }
+            }) ctorCb.flags = ctorCb.flags or CodeBlock.PLAIN_INSTANCES
         if (ctorCb.sourceText() == null || true) {
             ctorCb.source = source
             ctorCb.srcStart = cls.srcStart

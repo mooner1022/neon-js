@@ -264,6 +264,12 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
         const val NO_JIT = CodeUnit.NO_JIT
         /** A classic script's top-level code (eval code and module bodies are TOP_LEVEL without it). */
         const val SCRIPT = 8192
+        /**
+         * A class constructor whose class has no instance field, accessor, private method or decorator: its instances
+         * have nothing to initialize but what the constructor's body does (Rt.initializeInstanceElements does nothing
+         * for its closures), which the optimizing tier's inlined constructions rely on.
+         */
+        const val PLAIN_INSTANCES = 16384
 
         const val CTX_NEW_TARGET = 1
         const val CTX_SUPER_PROP = 2

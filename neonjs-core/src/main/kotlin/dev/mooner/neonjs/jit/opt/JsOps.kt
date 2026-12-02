@@ -100,6 +100,12 @@ internal object JsOps : OpTable {
             override fun flagsOf(i: Inst) = if (i.a == 0) flags else flags or ANYTHING
         })
         def(JsIr.CONSTRUCT_RESULT, REMOVABLE or OBJECT_OPERANDS)
+        // (the function's own prototype, read for its super(): a field of a closure)
+        def(Op.GET_PROTO_OF, REMOVABLE)
+        // (a derived constructor's return: the object, or a record of what was wrong with it)
+        def(Op.DERIVED_RETURN, REMOVABLE or OBJECT_OPERANDS)
+        def(JsIr.CHECK_UNINIT, THROWS or OBJECT_OPERANDS)
+        def(JsIr.DERIVED_RESULT, THROWS or OBJECT_OPERANDS)
 
         // the builder's own: parameters, exception handlers' registers, guards, inlined calls
         def(JsIr.PARAM, LICM_BARRIER)

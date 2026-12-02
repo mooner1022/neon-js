@@ -8,7 +8,8 @@ package dev.mooner.neonjs.jit.opt
  * gives back the depth of the calls recorded, these not being), and the interpreter then makes it as a call, its depth
  * limit included. A loop's interrupt check does not depend on calls (IrCodegen counts down at every back edge).
  */
-internal object QuietInlines {
+/* (Run after a language's last pass, GraphBuilder.build; a language's pass that needs to know may run it before.) */
+object QuietInlines {
     fun run(g: Graph, kinds: Kinds) {
         val blocks = HashMap<InlineSite, ArrayList<Block>>()
         for (b in g.blocks) {

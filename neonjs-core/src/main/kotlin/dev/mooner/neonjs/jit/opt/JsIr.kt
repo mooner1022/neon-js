@@ -60,9 +60,10 @@ object JsIr {
      */
     const val LENGTH = 2013
     /**
-     * (fn) the object a construction (`new`) of fn compiled inlined gives its body as `this` (JitRt.newThis), [Inst.a]
-     * 1 for a class constructor (its fields are defined first: code runs); (value, obj) CONSTRUCT_RESULT, the result of
-     * such a body's return: the value where it is an object, else obj.
+     * (fn) the object a construction (`new`) of fn compiled inlined gives its body as `this` (JitRt.newThis); (fn,
+     * newTarget) that of a super() compiled inlined, its prototype new.target's (JitRt.newThisFor). [Inst.a] is 1 for a
+     * class constructor with instance elements (its fields are defined first: code runs); (value, obj)
+     * CONSTRUCT_RESULT, the result of such a body's return: the value where it is an object, else obj.
      */
     const val NEW_THIS = 2014
     const val CONSTRUCT_RESULT = 2015
@@ -138,6 +139,15 @@ object JsIr {
      * kind says its type is a constant.
      */
     const val TYPEOF_IS = 2030
+    /**
+     * In a derived constructor compiled inlined: (old) CHECK_UNINIT, before super()'s result becomes `this`: a
+     * ReferenceError where `this` (old) is initialized already (INIT_THIS_REG's check; the caller's frame is not
+     * written); (result) DERIVED_RESULT, after the body, the construction's result for what its DERIVED_RETURN gave:
+     * the object, else the errors Interpreter.constructClosure throws (a value neither an object nor undefined, a
+     * `this` never initialized), thrown where the construction is.
+     */
+    const val CHECK_UNINIT = 2031
+    const val DERIVED_RESULT = 2032
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -199,6 +209,8 @@ object JsIr {
         ADD_SLOTS -> "AddSlots"
         PREDICATE -> "Predicate"
         TYPEOF_IS -> "TypeofIs"
+        CHECK_UNINIT -> "CheckUninit"
+        DERIVED_RESULT -> "DerivedResult"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }
