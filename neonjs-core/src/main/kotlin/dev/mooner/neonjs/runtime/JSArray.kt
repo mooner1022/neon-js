@@ -360,9 +360,21 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         return out
     }
 
+    /**
+     * [length] for native code that makes a list or a Java array of the elements: a RangeError past Int.MAX_VALUE,
+     * which no Java array holds (the length would wrap to a negative capacity and fail as a host exception). Charges
+     * the list about to be made against the allocation budget.
+     */
+    fun intLength(): Int {
+        val n = length
+        if (n > Int.MAX_VALUE) throw JSException.rangeError("Invalid array length")
+        if (n >= 8192) Agent.current.get()?.reserveAllocation(n * 8)
+        return n.toInt()
+    }
+
     /** Snapshot of elements `[0, length)` for internal use (holes become Undefined via `[[Get]]`). */
     fun toList(): List<Any?> {
-        val n = length.toInt()
+        val n = intLength()
         val out = ArrayList<Any?>(n)
         for (i in 0 until n) out.add(get(i, this))
         return out

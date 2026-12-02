@@ -748,7 +748,7 @@ object Rt {
     @JvmStatic
     fun arraySpread(realm: Realm, arr: JSArray, v: Any?) {
         if (v is JSArray && v.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !v.sparse && Iteration.isPristineArrayIteration(realm, v)) {
-            val n = v.length.toInt()
+            val n = v.intLength()
             realm.agent.work(n.toLong())
             for (i in 0 until n) arr.pushInit(v.get(i, v))
             return
