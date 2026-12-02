@@ -801,11 +801,14 @@ internal object RegExpBuiltins {
         val n = prog.captureCount
         val m = newMatcher(realm, prog, s)
         val matches = ArrayList<IntArray>()
+        val agent = realm.agent
         if (global) {
             var li = 0L
             while (li <= s.length && guardStack { m.match(li.toInt()) }) {
                 val start = maxOf(m.start(0), li.toInt())
                 val e = m.end(0)
+                agent.tick()
+                if (matches.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(matches.size * (64L + 8L * n))
                 matches.add(capturePositions(m, n, start))
                 li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
             }
@@ -818,7 +821,8 @@ internal object RegExpBuiltins {
         val simpleTemplate = fn == null && template.indexOf('$') < 0
         val acc = StringBuilder()
         var nextSourcePosition = 0
-        for (caps in matches) {
+        for ((k, caps) in matches.withIndex()) {
+            agent.workStep(k)
             val position = caps[0]
             val matched = s.substring(position, caps[1])
             val replacement: String
