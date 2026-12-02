@@ -120,6 +120,12 @@ limit above applies to code running inside it, and `allowEval(false)` also disab
 and pins the time zone to UTC and the default locale to `en-US`. `timeZone(...)` and `defaultLocale(...)` set them
 explicitly; without either, scripts can observe the host's time zone and locale.
 
+**Engine faults.** An exception the engine did not expect of its own code ends the evaluation like a limit:
+scripts cannot catch it, what the evaluation left pending is dropped, and the host gets a `NeonEngineFaultException`
+(a `NeonTerminatedException`) with the original exception as its cause, never the raw exception. An `Error` thrown by
+a host function (a failed assertion in a callback) is the host's own: it also ends the evaluation, and reaches the
+host as it was thrown.
+
 **Robustness.** Deeply nested source code, runaway recursion and pathological regular expressions end in catchable
 `SyntaxError`/`RangeError`s or termination, never in a crashed host thread. Recursion past `maxCallDepth` is a
 catchable `RangeError`; running out of the thread's stack first (a `StackOverflowError`, from wherever in native code
