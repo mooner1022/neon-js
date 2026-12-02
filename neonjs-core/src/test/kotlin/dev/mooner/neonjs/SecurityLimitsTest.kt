@@ -306,6 +306,27 @@ class SecurityLimitsTest {
     }
 
     @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun proxyPrototypeCyclesAreCountedAsCalls() {
+        // [[Set]] through the cycle recursed in native code until the thread's stack overflowed, unchecked: a loop of
+        // them ran 23-40 s past a 500 ms limit
+        for (code in listOf(
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x = 1 } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { 'x' in p } catch (e) {} }",
+            // calling and constructing through a chain of function proxies forward the same way
+            "var f = function () { return 1 }; for (var i = 0; i < 1e5; i++) f = new Proxy(f, {}); for (;;) { try { f() } catch (e) {} }",
+            "var f = function () { this.a = 1 }; for (var i = 0; i < 1e5; i++) f = new Proxy(f, {}); for (;;) { try { new f() } catch (e) {} }",
+        )) assertEndsWithin(1500, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("RangeError", c.eval("var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); try { p.x = 1 } catch (e) { e.name }").asString())
+            assertEquals("7,true", c.eval("var q = { y: 7 }; for (var i = 0; i < 500; i++) q = new Proxy(q, {}); [q.y, 'y' in q].join()").asString())
+            assertEquals("1,1", c.eval("var f = function () { this.a = 1; return 1 }; for (var i = 0; i < 500; i++) f = new Proxy(f, {}); [f(), new f().a].join()").asString())
+            assertEquals("RangeError", c.eval("var g = function () {}; for (var i = 0; i < 1e5; i++) g = new Proxy(g, {}); try { g() } catch (e) { e.name }").asString())
+        }
+    }
+
+    @Test
     @Timeout(120, unit = TimeUnit.SECONDS)
     fun keysOfOneHashDoNotMakePropertiesOrMapsQuadratic() {
         // 2^16 strings of one String.hashCode ("Aa" and "BB" combined): 40 s as a JSON object's keys, before
