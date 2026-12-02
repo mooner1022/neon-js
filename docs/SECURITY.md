@@ -131,6 +131,19 @@ callback could otherwise make a class's first use fail there, and with it every 
 the platform and of other libraries are not covered: give threads running untrusted scripts a stack larger than the
 call depth needs (see below).
 
+**Fewer globals.** `SandboxPolicy.Builder.omitGlobals(...)` deletes globals from every realm of a context, the
+realms `new ShadowRealm()` makes included. `SandboxPolicy.OPTIONAL_GLOBALS` names the ones most untrusted scripts do
+not need: `ShadowRealm`, `SharedArrayBuffer`, `Atomics`, `WeakRef`, `FinalizationRegistry` and `Temporal`.
+`widgetProfile()` omits those and sets limits for small widgets (500 ms, call depth 1,000, 1 Mi-character strings,
+64 MB allocated per evaluation, 64 timers).
+
+**Engine faults.** An exception the engine did not expect of its own code ends the evaluation like a limit:
+scripts cannot catch it, and the host gets a `NeonEngineFaultException` (a `NeonTerminatedException`) with the
+original exception as its cause, never the raw exception.
+
+**Intl on Android.** `neonjs-intl` runs on ICU4J. Porting it to Android's built-in `android.icu` (the same API under
+another package) is future work; until then an Android app either ships ICU4J or leaves `intl(false)`.
+
 ## Host responsibilities
 
 - **Expose carefully.** Everything reachable from an exposed object is reachable from JS (subject to `HostAccess`):

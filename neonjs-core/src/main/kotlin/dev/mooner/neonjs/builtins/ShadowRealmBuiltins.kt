@@ -98,6 +98,7 @@ object ShadowRealms {
     private fun createShadowRealm(caller: Realm): Realm {
         val r = Realm(caller.agent)
         Builtins.install(r)
+        Builtins.omitGlobals(r)
         (caller.intrinsicsAny["%ModuleLoader%"] as? ModuleLoader)?.let { Modules.setLoader(r, it) }
         return r
     }
