@@ -6,6 +6,7 @@ import dev.mooner.neonjs.interop.HostBridge
 import dev.mooner.neonjs.interop.HostClassObject
 import dev.mooner.neonjs.interop.HostObject
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.parser.JSSyntaxError
 import dev.mooner.neonjs.vm.Evaluator
 import dev.mooner.neonjs.vm.HostException
 import dev.mooner.neonjs.vm.Interpreter
@@ -257,10 +258,22 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         }
     }
 
-    /** Runs [block] translating engine exceptions into [NeonException]s. */
+    /**
+     * Runs [block] translating engine exceptions into [NeonException]s. Nothing else reaches the host from the
+     * engine: an exception it did not expect of its own code (a bug) is a [NeonEngineFaultException], made inside
+     * the context so that, like a limit, it drops what the evaluation left pending.
+     */
     private inline fun <R> guarded(crossinline block: () -> R): R {
+        // (outside the translation: using a closed context is the host's error, not the engine's)
+        check(!closed) { "context is closed" }
         try {
-            return enter { block() }
+            return enter {
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    throw if (isEngineFault(e)) EngineFaultException(e) else e
+                }
+            }
         } catch (e: JSException) {
             throw toHostException(e)
         } catch (e: ExecutionTimeoutException) {
@@ -269,15 +282,29 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             throw NeonResourceLimitException(e.message ?: "resource limit")
         } catch (e: InterruptedExecutionException) {
             throw NeonInterruptedException(e.message ?: "interrupted")
+        } catch (e: EngineFaultException) {
+            throw NeonEngineFaultException(e.message ?: "internal engine error", e.cause ?: e)
+        } catch (e: TerminationException) {
+            throw NeonTerminatedException(e.message ?: "terminated", e)
         } catch (e: HostException) {
             throw NeonException("Host exception: ${e.hostCause}", e.hostCause)
+        } catch (e: JSSyntaxError) {
+            throw NeonSyntaxException(e.message, e.line, e.column, e.sourceName)
         } catch (e: StackOverflowError) {
             throw NeonException("Maximum call stack size exceeded", e)
         } catch (_: OutOfMemoryError) {
             // (as a script's catch sees it, Rt.catchValue: the evaluation ends, not the host's thread)
             throw NeonResourceLimitException("Out of memory")
+        } catch (e: Throwable) {
+            // (the jobs run after the block, outside its translation)
+            if (isEngineFault(e)) throw NeonEngineFaultException("Internal engine error: $e", e)
+            throw e
         }
     }
+
+    /** Whether [t], reaching the context's boundary, is none of the exceptions the engine raises on purpose. */
+    private fun isEngineFault(t: Throwable): Boolean = !(t is JSException || t is TerminationException || t is HostException ||
+        t is NeonException || t is JSSyntaxError || t is VirtualMachineError)
 
     internal fun toHostException(e: JSException): NeonException {
         val v = e.value
