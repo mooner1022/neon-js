@@ -52,6 +52,12 @@ internal class StructuredClone(private val realm: Realm) {
         if (++work and 1023 == 0) realm.agent.checkInterrupt()
     }
 
+    /**
+     * Charges one property or entry copied: a key, a `[[Get]]` and a definition, far more than a back edge. Primitive
+     * values are no objects and pass no [tick]: an array of a million strings was copied with no check, a second each.
+     */
+    private fun entry() = realm.agent.work(16)
+
     private fun clone(v: Any?): Any? {
         when (v) {
             null, Undefined, Null, is Boolean, is Double, is CharSequence, is java.math.BigInteger -> return v
@@ -105,6 +111,7 @@ internal class StructuredClone(private val realm: Realm) {
                 val values = ArrayList<Any?>()
                 v.table.forEachLive { k, x -> keys.add(k); values.add(x) }
                 for (i in keys.indices) {
+                    entry()
                     val k = clone(keys[i])
                     r.table.set(k, if (v.isSet) k else clone(values[i]))
                 }
@@ -142,6 +149,7 @@ internal class StructuredClone(private val realm: Realm) {
 
     private fun copyProperties(from: JSObject, to: JSObject) {
         for (k in from.ownPropertyKeys()) {
+            entry()
             if (k is JSSymbol) continue
             val d = from.getOwnProperty(k) ?: continue
             if (!d.enumerable) continue
