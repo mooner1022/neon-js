@@ -325,7 +325,8 @@ object Iteration {
         } catch (_: JSException) {
             // ignored
         } catch (_: StackOverflowError) {
-            // ignored
+            // (the end of the evaluation, as Rt.catchValue makes it, whatever completion was pending)
+            throw Rt.stackOverflow()
         }
     }
 

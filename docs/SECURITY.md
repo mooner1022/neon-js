@@ -121,7 +121,11 @@ and pins the time zone to UTC and the default locale to `en-US`. `timeZone(...)`
 explicitly; without either, scripts can observe the host's time zone and locale.
 
 **Robustness.** Deeply nested source code, runaway recursion and pathological regular expressions end in catchable
-`SyntaxError`/`RangeError`s or termination, never in a crashed host thread. A mutation fuzzer over the Test262 corpus
+`SyntaxError`/`RangeError`s or termination, never in a crashed host thread. Recursion past `maxCallDepth` is a
+catchable `RangeError`; running out of the thread's stack first (a `StackOverflowError`, from wherever in native code
+it happens) ends the evaluation with `NeonResourceLimitException("Maximum call stack size exceeded")`, which scripts
+cannot catch: the engine may have been halfway through updating its state, and on ART building the error alone can
+take a second. A mutation fuzzer over the Test262 corpus
 (`dev.mooner.neonjs.test262.FuzzKt`) checks for engine-internal exceptions, runs that escape the time limit, and
 differences between the interpreter and compiled code. Classes used on error paths are initialized eagerly so that a
 `StackOverflowError` cannot poison class initialization for the whole JVM. On ART, which (unlike HotSpot) does not
@@ -149,9 +153,16 @@ call depth needs (see below).
   swallow it; the engine re-raises the condition at the next check, but avoid catching `Throwable`/
   `RuntimeException` around callbacks into JS.
 - **Thread stack size.** The engine bounds JS recursion with `maxCallDepth`, but the JVM stack of the calling
-  thread must be large enough to reach that depth (deep recursion otherwise ends in a `RangeError` from a
-  `StackOverflowError`, which is safe but earlier than configured). The CLI uses `-Xss16m`; give embedding
-  threads a few MB of stack for the default depth.
+  thread must be large enough to reach that depth; otherwise deep recursion runs out of the thread's stack first and
+  ends the evaluation (see Robustness) earlier than configured, and with a slow `StackOverflowError` on ART. Run
+  untrusted scripts on a thread you create with an explicit stack size,
+  `Thread(null, runnable, "js", stackBytes)`, and size the two together. On HotSpot (JDK 26, interpreter mode, a
+  fresh JVM) the smallest stacks that let plain calls, getters, proxy traps and `Symbol.toPrimitive` all reach
+  `maxCallDepth` were 2 MB for a depth of 1,000, 4 MB for 3,000 (the default) and 16 MB for 10,000; give twice that.
+  ART's frames are larger and its default thread stack is 1 MB, which ran out before a depth of 1,000: measure on
+  the devices you ship to, and expect to need several times the HotSpot figure. The CLI uses `-Xss16m`. Either way,
+  check with your own scripts that deep recursion ends in the `RangeError` of `maxCallDepth`, not in the
+  termination.
 - **Allocation budget** counts the thread's allocations with HotSpot's per-thread counter
   (`com.sun.management.ThreadMXBean`). Where there is none (ART), it is the heap's growth since the evaluation started,
   sampled with the time checks and before large allocations: what other threads allocate meanwhile counts too, the

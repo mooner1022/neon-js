@@ -101,15 +101,22 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
         return NeonContext(this)
     }
 
-    /** Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException]. */
+    /**
+     * Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException], or
+     * [NeonResourceLimitException] when the source is nested too deeply for the thread's stack.
+     */
     @JvmOverloads
     fun compile(source: String, name: String = "<script>"): NeonScript {
-        val prog = try {
-            Parser.parse(source, ParseOptions(sourceName = name))
-        } catch (e: JSSyntaxError) {
-            throw NeonSyntaxException(e.message, e.line, e.column, name)
+        try {
+            val prog = try {
+                Parser.parse(source, ParseOptions(sourceName = name))
+            } catch (e: JSSyntaxError) {
+                throw NeonSyntaxException(e.message, e.line, e.column, name)
+            }
+            return NeonScript(this, Compiler.compileScript(prog, Source(name, source)), name)
+        } catch (_: StackOverflowError) {
+            throw NeonResourceLimitException("Maximum call stack size exceeded")
         }
-        return NeonScript(this, Compiler.compileScript(prog, Source(name, source)), name)
     }
 
     override fun close() {

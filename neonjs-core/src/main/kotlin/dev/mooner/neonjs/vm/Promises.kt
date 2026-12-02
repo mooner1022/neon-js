@@ -100,7 +100,7 @@ object Promises {
             } catch (e: JSException) {
                 rej.call(Undefined, arrayOf(e.value))
             } catch (_: StackOverflowError) {
-                rej.call(Undefined, arrayOf(realm.newError(ErrorKind.RANGE, "Maximum call stack size exceeded")))
+                throw Rt.stackOverflow()
             }
         }
     }
@@ -148,8 +148,7 @@ object Promises {
             ok = false
             value = e.value
         } catch (_: StackOverflowError) {
-            ok = false
-            value = realm.newError(ErrorKind.RANGE, "Maximum call stack size exceeded")
+            throw Rt.stackOverflow()
         }
         // without a capability there is nothing to settle (a failing host handler's error is dropped)
         if (cap == null) return
