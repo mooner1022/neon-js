@@ -83,16 +83,57 @@ internal object BigInts {
         return BigInteger.ONE.shiftLeft(n)
     }
 
+    /** Numbers of at most this many ints are printed by BigInteger at once: its schoolbook printing, microseconds. */
+    private const val PRINT_INTS = 64
+
     fun toString(b: BigInteger, radix: Int = 10): String {
         val n = ints(b)
-        if (n > 16) {
-            val chars = (b.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
-            Agent.current.get()?.checkStringLength(chars)
-            // BigInteger prints recursively, dividing at each level
-            val levels = maxOf(1.0, Math.log(n / 20.0) / Math.log(2.0))
-            charge(chars * 16, if (n < KARATSUBA) n.toDouble() * n * 0.25 else mulNanos(n, n) * levels)
+        if (n <= 16) return b.toString(radix)
+        val chars = (b.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
+        val agent = Agent.current.get()
+        agent?.checkStringLength(chars)
+        if (n <= PRINT_INTS || agent == null) {
+            charge(chars * 16, n.toDouble() * n * 0.25)
+            return b.toString(radix)
         }
-        return b.toString(radix)
+        charge(chars * 16, 0.0)
+        // BigInteger prints recursively too, dividing by powers of the radix, but in one call: a million digits ran
+        // past the deadline however the call was estimated. Here each division is charged before it runs.
+        val sb = StringBuilder(chars.toInt())
+        if (b.signum() < 0) sb.append('-')
+        val leafDigits = (PRINT_INTS * 16 / (Math.log(radix.toDouble()) / Math.log(2.0))).toInt()
+        val powers = arrayListOf(BigInteger.valueOf(radix.toLong()).pow(leafDigits))
+        printDigits(b.abs(), radix, sb, 0, leafDigits, powers)
+        return sb.toString()
+    }
+
+    /**
+     * Appends the digits of [x] (non-negative) to [sb], zero-padded to [pad] digits. [powers] are radix^(leafDigits
+     * * 2^i), made as needed.
+     */
+    private fun printDigits(x: BigInteger, radix: Int, sb: StringBuilder, pad: Int, leafDigits: Int, powers: ArrayList<BigInteger>) {
+        if (x.bitLength() < powers[0].bitLength() * 2L) {
+            val s = x.toString(radix)
+            for (k in s.length until pad) sb.append('0')
+            sb.append(s)
+            return
+        }
+        // the largest power at most about the square root of x (x has at least twice the first power's bits)
+        var i = 0
+        while (powers[i].bitLength().toLong() * 2 <= x.bitLength()) {
+            if (i + 1 == powers.size) {
+                val p = powers[i]
+                charge(p.bitLength() * 2L, mulNanos(ints(p), ints(p)))
+                powers.add(p.multiply(p))
+            }
+            i++
+        }
+        val d = powers[i - 1]
+        val digits = leafDigits shl (i - 1)
+        charge(0, divNanos(ints(x), ints(d)))
+        val qr = x.divideAndRemainder(d)
+        printDigits(qr[0], radix, sb, if (pad > 0) pad - digits else 0, leafDigits, powers)
+        printDigits(qr[1], radix, sb, digits, leafDigits, powers)
     }
 
     /**
