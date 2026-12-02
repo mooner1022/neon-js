@@ -245,6 +245,14 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     val isGenerator get() = flags and GENERATOR != 0
     val isAsync get() = flags and ASYNC != 0
     val isClassConstructor get() = flags and CLASS_CTOR != 0
+    /**
+     * For a derived class's default constructor: the code of the parent its constructions constructed (the interpreter
+     * notes it, Interpreter.constructClosure: the class has no super() instruction to hold the feedback), and whether
+     * they were of more than one. The optimizing tier builds such a class's `new` as its parent's.
+     */
+    @JvmField var superTarget: CodeBlock? = null
+    @JvmField var superMixed = false
+
     val isDerived get() = flags and DERIVED != 0
     val isConstructor get() = flags and CONSTRUCTOR != 0
 

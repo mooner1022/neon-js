@@ -435,6 +435,9 @@ read before the callback.
 for-of over an array iterator whose `next` is the intrinsic one steps it without its result object
 (`Iteration.stepValue` → `ArrayBuiltins.step`): the object would be fresh, so reading its `done` and `value` is
 unobservable. The iterator record keeps the `next` read when the loop started, as the specification has it.
+An array iterated by the original iterator (made without a lookup, `Iteration.getIterator`) has its record name the
+array, and the steps of for-of and of destructuring read its dense element in place (`Iteration.stepInLoop`): the loops
+of interpreted and compiled code check the limits at their back edges, so no call is counted there.
 
 ## Interop (`interop/`)
 

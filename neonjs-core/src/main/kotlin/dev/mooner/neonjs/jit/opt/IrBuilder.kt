@@ -626,7 +626,9 @@ internal class IrBuilder(
                 }
                 Op.NEW -> {
                     val target = inlineTarget(pc, construct = true)
-                    if (target == null || stack.size < a + 1) {
+                    if (target == null && newOfDefaultDerived(at)) {
+                        // (built as its parent's construction)
+                    } else if (target == null || stack.size < a + 1) {
                         val n = a + 1
                         if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                         val inputs = Array(n) { stack[stack.size - n + it] }
@@ -779,16 +781,9 @@ internal class IrBuilder(
                 val depth = site?.depth ?: 0
                 if (depth >= maxInlineDepth) return false
                 val target = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
-                val f = target.flags
-                val bodiless = f and CodeBlock.CONSTRUCTOR != 0 && f and CodeBlock.DEFAULT_CTOR != 0 && f and (CodeBlock.DERIVED or CodeBlock.NO_JIT) == 0
-                if (!bodiless && !Inlining.constructible(target, MAX_CALLEE_CODE)) return false
-                if (target === cb) return false
-                var up = site
-                while (up != null) {
-                    if (up.code === target) return false
-                    up = up.parent
-                }
-                if (!bodiless && inlined + target.code.size > INLINE_BUDGET) return false
+                val built = baseToBuild(target)
+                if (built == false) return false
+                val bodiless = built == true
                 val n = a + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val ops = ArrayList(stack.subList(stack.size - n, stack.size))
@@ -796,17 +791,46 @@ internal class IrBuilder(
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
                 guard.state = state(pc)
                 repeat(n) { stack.removeAt(stack.size - 1) }
+                constructBase(at, fn, ops[1], target, Array(a) { ops[2 + it] }, bodiless)
+                return true
+            }
+        }
+
+        /**
+         * Whether [target] is a base constructor a super() can be built as, here: one with a body to build in place
+         * (null), or a class's default one, which has none (true); false: neither, or no room left for it.
+         */
+        private fun baseToBuild(target: CodeBlock): Boolean? {
+            val f = target.flags
+            val bodiless = f and CodeBlock.CONSTRUCTOR != 0 && f and CodeBlock.DEFAULT_CTOR != 0 && f and (CodeBlock.DERIVED or CodeBlock.NO_JIT) == 0
+            if (!bodiless && !Inlining.constructible(target, MAX_CALLEE_CODE)) return false
+            if (target === cb) return false
+            var up = site
+            while (up != null) {
+                if (up.code === target) return false
+                up = up.parent
+            }
+            if (!bodiless && inlined + target.code.size > INLINE_BUDGET) return false
+            return if (bodiless) true else null
+        }
+
+        /**
+         * The construction of base constructor [target] (closure [fn], checked) for [newTarget] with [args], the
+         * instruction's operands off the stack: the object made for new.target (JsIr.NEW_THIS), then [target]'s body in
+         * place as a construction's (none where [bodiless]); its result is pushed.
+         */
+        private fun constructBase(at: At, fn: Value, newTarget: Value, target: CodeBlock, args: Array<Value>, bodiless: Boolean) {
+            with(at) {
                 val callerState = state(pc)
-                val made = add(cur, Inst(JsIr.NEW_THIS, arrayOf(fn, ops[1]), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
+                val made = add(cur, Inst(JsIr.NEW_THIS, arrayOf(fn, newTarget), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
                 if (bodiless) {
                     stack.add(made)
-                    return true
+                    return
                 }
                 inlined += target.code.size
                 T2.inlinedCalls.incrementAndGet()
                 val enter = add(cur, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
                 val env = add(cur, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
-                val args = Array<Value>(a) { ops[2 + it] }
                 val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, made, args, env), SITE_CONSTRUCT)
                 enter.callee = calleeSite
                 g.dataIndex(target.constants)
@@ -815,7 +839,7 @@ internal class IrBuilder(
                 end.handler = cur.handler
                 body.join = end
                 val calleeRegs = Array<Value>(target.numRegs) { dead() }
-                target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < a) calleeRegs[r] = args[i] }
+                target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < args.size) calleeRegs[r] = args[i] }
                 body.build(cur, calleeRegs)
                 val result: Value = when (body.returned.size) {
                     0 -> dead() // it never returns: the block is not reached
@@ -825,6 +849,35 @@ internal class IrBuilder(
                 add(end, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
                 stack.add(result)
                 cur = end
+            }
+        }
+
+        /**
+         * NEW (fn args -- result) of a derived class without a constructor of its own, nor instance elements
+         * (CodeBlock.PLAIN_INSTANCES: its construction is its parent's, for it as new.target), where its constructions
+         * always constructed the same base constructor (CodeBlock.superTarget): behind guards on the class and on its
+         * parent (the function's prototype), exits before the instruction, the parent's construction is built in
+         * place ([constructBase]). False where it is built as the instruction.
+         */
+        private fun newOfDefaultDerived(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < a + 1) return false
+                if ((site?.depth ?: 0) >= maxInlineDepth) return false
+                val cls = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
+                val want = CodeBlock.CONSTRUCTOR or CodeBlock.DERIVED or CodeBlock.DEFAULT_CTOR or CodeBlock.PLAIN_INSTANCES
+                if (cls.flags and (want or CodeBlock.NO_JIT) != want || cls.superMixed) return false
+                val parent = cls.superTarget ?: return false
+                val built = baseToBuild(parent)
+                if (built == false) return false
+                val bodiless = built == true
+                val n = a + 1
+                val ops = ArrayList(stack.subList(stack.size - n, stack.size))
+                val fn = ops[0]
+                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(cls), 0, 0, pc, stmt)).state = state(pc)
+                val proto = add(cur, Inst(Op.GET_PROTO_OF, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(proto), g.dataIndex(parent), 0, 0, pc, stmt)).state = state(pc)
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                constructBase(at, proto, fn, parent, Array(a) { ops[1 + it] }, bodiless)
                 return true
             }
         }

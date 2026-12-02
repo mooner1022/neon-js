@@ -1113,6 +1113,45 @@ class T2Test {
     }
 
     @Test
+    fun classesWithoutConstructorsAreConstructedAsTheirParents() {
+        // `new` of a derived class with neither a constructor nor instance elements: its parent's construction built
+        // in place for it as new.target (the parent the interpreter saw, behind guards on the class and its parent):
+        // a parent with or without a body, a function, a body that throws or returns another object, a parent
+        // replaced or removed, a setter on the class's prototype; a class with a field, or one whose parent is a
+        // derived class, is constructed as before
+        val src = """
+            var run = f => { try { return f() } catch (e) { return e.name } }, show = o => Object.keys(o).map(k => k + '=' + o[k]).join();
+            class A { constructor(x, y) { this.x = x; this.y = y === undefined ? 'none' : y } m() { return this.x } }
+            class D extends A { m2() { return this.x + 1 } } class E extends D { } class NoBody { } class DN extends NoBody { tag() { return 't' } }
+            class WF { w = 5 } class DW extends WF { } class DF extends A { f = 9 } function Old(x) { this.o = x } class DO extends Old { }
+            class Sw extends A { } class Other { constructor() { this.other = 1 } } class Thr { constructor(x) { if (x === 77) throw new RangeError('boom'); this.t = x } } class DT extends Thr { }
+            class RetO { constructor(x) { if (x === 77) return { repl: 1 }; this.k = x } } class DR extends RetO { }
+            function md(x, y) { return new D(x, y) } function me(x) { return new E(x) } function mdn() { return new DN() } function mdw() { return new DW() } function mdf(x) { return new DF(x) }
+            function mdo(x) { return new DO(x) } function msw(x) { return new Sw(x) } function mdt(x) { return new DT(x) } function mdr(x) { return new DR(x) }
+            function sum(n) { var s = 0; for (var i = 0; i < n; i++) s += new D(i, 1).x; return s }
+            for (var w = 1; w < 60; w++) { md(w, w); me(w); mdn(); mdw(); mdf(w); mdo(w); msw(w); mdt(w); mdr(w); sum(3) }
+            """.trimIndent()
+        val names = listOf("md", "me", "mdn", "mdw", "mdf", "mdo", "msw", "mdt", "mdr", "sum")
+        for (n in listOf("md", "mdn", "mdw", "mdo", "sum")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains(" NEW "), "$n: $ir") }
+        for (n in listOf("me", "mdf")) irOf(src, n).let { ir -> assertTrue(ir.contains(" NEW "), "$n: $ir") }
+        val expr = "[sum(40), show(md(1, 2)), md(1) instanceof D, md(3).m2(), show(md(4)), show(me(5)), me(5) instanceof E, show(mdn()), mdn().tag(), mdn() instanceof NoBody, show(mdw()), show(mdf(1))," +
+            " show(mdo(2)), mdo(2) instanceof Old, show(mdt(1)), run(() => mdt(77)), show(mdr(1)), show(mdr(77)), mdr(77) instanceof DR, show(Reflect.construct(D, [7], Other))," +
+            " (Object.setPrototypeOf(Sw, Other), show(msw(8))), msw(8) instanceof Sw, (Object.setPrototypeOf(Sw, null), run(() => msw(1))), (Object.setPrototypeOf(Sw, A), show(msw(8)))," +
+            " (Object.defineProperty(D.prototype, 'x', { set(v) { this._x = v }, configurable: true }), show(md(6))), sum(3), (delete D.prototype.x, show(md(6))), sum(3)].join(' | ')"
+        val expected = interpreted(src, expr)
+        for (stress in intArrayOf(0, 2)) {
+            JvmCompiler.DEOPT_STRESS = stress
+            try {
+                val (actual, runs) = withT2(src, names, expr)
+                assertEquals(expected, actual, "stress $stress")
+                assertTrue(runs > 0)
+            } finally {
+                JvmCompiler.DEOPT_STRESS = 0
+            }
+        }
+    }
+
+    @Test
     fun superPropertiesAreReadThroughTheirCache() {
         // `super.name` is read from the slot its site's cache saw on the home object's prototype (a method of the
         // parent: the call after it compiled inlined), in a method compiled inlined too (its home is its closure's):

@@ -118,6 +118,11 @@ object Interpreter {
             if (code.flags and CodeBlock.DEFAULT_CTOR != 0) {
                 val parent = fn.getPrototypeOf()
                 if (!Ops.isConstructor(parent)) throw JSException.typeError("Super constructor ${Ops.describe(parent)} of anonymous class is not a constructor")
+                if (parent is JSClosure) {
+                    // (feedback: CodeBlock.superTarget)
+                    val seen = code.superTarget
+                    if (seen == null) code.superTarget = parent.code else if (seen !== parent.code && !code.superMixed) code.superMixed = true
+                }
                 val result = (parent as JSObject).construct(args, newTarget)
                 Rt.initializeInstanceElements(result as JSObject, fn)
                 return result

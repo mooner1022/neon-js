@@ -506,6 +506,36 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     For an object the code just made, instructions between them that only compute stay before the run. HotSpot:
     `new F(a, b, c, d)` 71 -> 26 ns (a literal of the same properties: 14). Classes with fields, derived classes and
     base constructors that derived classes run too (their sites see several shapes) are not covered.
+  - more builtins and tests in place: `Math.imul` is an intrinsic whose result is an int (`Math v, v :int`);
+    `Array.isArray` and `Object.is` are `Predicate`s, booleans behind the same guard (a class test, with Ops.isArray
+    for a proxy; ints or doubles compared as such); and `typeof v === "name"` (either order, `==` too, negated) is
+    one `TypeofIs` of the value's class, a constant where the value's kind says it. HotSpot: `Object.is(i, i)`
+    20.6 -> 1.1 ns, a loop of `Math.imul` 18.9 -> 1.0.
+  - for-of over arrays: the step is in the code (`ITER_STEP`: the dense element of the array the record names, read
+    in place; the helper for anything else), the end of the iteration an identity test, and the interpreter
+    profiles the values the steps give: where they were all numbers, a number check at the head of the body (its
+    exit before the body's first instruction) so the body's arithmetic is not boxed. HotSpot: 5.0 -> 3.1 ns an
+    element (20 before the runtime read elements in place, Iteration.stepInLoop).
+  - derived classes: a `new` of a class with a constructor is its body in place (Inlining.constructibleDerived:
+    it may read the function and new.target, call super() and initialize `this` in its register; `this` is no
+    frame's field then), and a super() whose feedback names a base constructor is that constructor's construction
+    in place (IrBuilder.superCall: the object made for new.target, `NewThis fn, newTarget`; the parent's body as a
+    construction's; a class's default constructor has no body). A class without a constructor nor instance elements
+    is constructed as its parent for it as new.target (IrBuilder.newOfDefaultDerived, the parent from
+    CodeBlock.superTarget, which the interpreter notes). The result's checks (`DerivedResult`) come after the body
+    and are not made where every return gives the object super() made. With CodeBlock.PLAIN_INSTANCES (a class
+    without fields, accessors, private methods or decorators: nothing to initialize), the function's prototype read
+    as a load, and fuseAdds going on through the blocks of inlined bodies (past the entries and exits of calls that
+    leave no record), the parent's properties and the class's are one `AddSlots`. An exit in such a body resumes
+    as any inlined construction (Deopt: the parent's frame gets the caller's new.target at a SUPER_CALL, a derived
+    constructor's result its checks). HotSpot: `new Derived(x)` 145 -> 16 ns (`new Base(x)`: 13), a class without a
+    constructor 54 -> 26. Not covered: a parent that is itself a derived class (its super() is a call), classes
+    with fields and no constructor, and base constructors several classes extend, whose sites see several shapes
+    (PUT_PROP then, not an addition through a transition).
+  - `super.name`: GET_SUPER_PROP's site (all tiers read through it) gives the tier the slot the key was read from
+    on the home object's prototype (`LoadSlot` of the base behind the shapes' checks), so `super.f()` inlines the
+    parent's method; a method that reads `super.name` is compiled inlined too (`ClosureHome`: the home object is
+    its closure's). HotSpot: a method returning `super.f() + this.y` 47 -> 2.0 ns a call.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has
