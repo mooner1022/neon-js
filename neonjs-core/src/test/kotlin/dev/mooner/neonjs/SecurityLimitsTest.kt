@@ -380,4 +380,20 @@ class SecurityLimitsTest {
             assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
         }
     }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun proxyPrototypeCyclesAreCountedAsCalls() {
+        // [[Set]] through the cycle recursed in native code until the thread's stack overflowed, unchecked: a loop of
+        // them ran 23-40 s past a 500 ms limit
+        for (code in listOf(
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x = 1 } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { 'x' in p } catch (e) {} }",
+        )) assertEndsWithin(1500, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("RangeError", c.eval("var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); try { p.x = 1 } catch (e) { e.name }").asString())
+            assertEquals("7,true", c.eval("var q = { y: 7 }; for (var i = 0; i < 500; i++) q = new Proxy(q, {}); [q.y, 'y' in q].join()").asString())
+        }
+    }
 }
