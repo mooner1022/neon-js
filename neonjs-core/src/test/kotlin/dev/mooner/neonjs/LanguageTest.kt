@@ -333,4 +333,32 @@ class LanguageTest {
             r.join(' | ')""",
             "x=1,y=two,z=undefined,w=-1.5,n=null,t=true | x=9,z=undefined,w=-1.5,n=null,t=true,extra=1 | x=1,y=two,z=undefined,w=-1.5,n=null,t=true | a=5,b=2,c=1,d1=fn:d1,e=fn:e | 5 | x=1,y=3 | 2 | true | false | 4 | x=over,y=two,z=undefined,w=-1.5,n=null,t=true,q=11 | g=2,k=1,f=1 | true | f=1,g=2 | TypeError | ok | TypeError | def f,def g | 3 | e | 3 | len,tag | TypeError | v=1 | v=1,m=2 | true | k=7,j=8 | k=7,j=8 | false")
     }
+
+    /** A for-of or a destructuring of an array reads its dense elements in place: changes of the array during the loop, holes, a replaced next or an added return are seen as before. */
+    @Test
+    fun arrayIterationReadsElementsInPlace() {
+        both("""var r = [], run = f => { try { return f() } catch (e) { return e.name } };
+            r.push(run(() => { var a = [1, 2, 3], o = []; for (var x of a) { o.push(x); if (x === 1) a.push(4) } return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3, 4], o = []; for (var x of a) { o.push(x); if (x === 2) a.length = 2 } return o.join() }));
+            r.push(run(() => { var a = [1, , 3], o = []; Array.prototype[1] = 'proto'; try { for (var x of a) o.push(x) } finally { delete Array.prototype[1] } return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3], o = []; for (var x of a) { o.push(x); if (x === 1) a[100000] = 'far' } return o.length + ':' + o[1] + ':' + o[o.length - 1] }));
+            r.push(run(() => { var a = [1, 2, 3], o = []; for (var x of a) { o.push(x); if (x === 1) Object.defineProperty(a, 1, { get() { return 'g' } }) } return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3], o = []; for (var x of a) { o.push(x); if (x === 2) a.splice(0, 1) } return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3], o = []; for (var x of a) { o.push(x); a.shift() } return o.join() + '/' + a.join() }));
+            r.push(run(() => { var a = [3, 1, 2], o = []; for (var x of a) { if (x === 1) continue; o.push(x); if (x === 2) break } for (var y of a) o.push(y); return o.join() }));
+            r.push(run(() => { var a = [1, 2], o = []; outer: for (var x of a) for (var y of a) { if (y === 2) continue outer; o.push(x + '' + y) } return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3]; for (var x of a) if (x === 2) throw new RangeError('x') }));
+            r.push(run(() => { var a = [5, 6, 7], [p, , q, z] = a, [h, ...t] = a; return [p, q, z, h, t.join()].join() }));
+            r.push(run(() => { var a = [1, 2, 3], it = a[Symbol.iterator](), o = []; it.next(); for (var x of it) o.push(x); return o.join() }));
+            r.push(run(() => { var a = [1, 2, 3], o = [], n = Object.getPrototypeOf([][Symbol.iterator]()).next, c = 0; try { Object.getPrototypeOf([][Symbol.iterator]()).next = function () { c++; return n.call(this) };
+              for (var x of a) o.push(x) } finally { Object.getPrototypeOf([][Symbol.iterator]()).next = n } for (var y of a) o.push(y); return o.join() + '/' + c }));
+            r.push(run(() => { var a = [1, 2, 3], o = [], log = []; var proto = Object.getPrototypeOf([][Symbol.iterator]()); proto.return = function () { log.push('ret'); return {} };
+              try { for (var x of a) { o.push(x); break } } finally { delete proto.return } for (var y of a) { o.push(y); break } return o.join() + '/' + log.join() }));
+            r.push(run(() => { class S extends Array {} var a = S.of(1, 2), o = []; for (var x of a) o.push(x); a[Symbol.iterator] = function* () { yield 9 }; for (var x of a) o.push(x); return o.join() }));
+            r.push(run(() => { var s = 0, a = []; for (var i = 0; i < 3000; i++) a.push(i % 7 ? i : i + 0.5); for (var k = 0; k < 40; k++) for (var x of a) s += x; return s }));
+            r.push(run(() => { var o = [], a = ['a', 1, null, undefined, {}, [2]]; for (var k = 0; k < 2000; k++) for (var x of a) if (k === 1999) o.push(typeof x); return o.join() }));
+            r.push(run(() => new Set([1, 2, 2, 3]).size + [...[1, , 3]].length + Array.from([4, 5]).join() + Math.max(...[1, 9, 3])));
+            r.join(' | ')""",
+            "1,2,3,4 | 1,2 | 1,proto,3 | 100001:2:far | 1,g,3 | 1,2 | 1,3/3 | 3,2,3,1,2 | 11,21 | RangeError | 5,7,,5,6,7 | 2,3 | 1,2,3,1,2,3/4 | 1,1/ret | 1,2,9 | 179948580 | string,number,object,undefined,object,object | 64,59")
+    }
 }

@@ -1144,12 +1144,12 @@ object JitRt {
 
     @JvmStatic fun getIterator(v: Any?, f: Frame): Any? = Iteration.getIterator(f.realm, v, false)
     /** Returns the next value, or NotFound when done. */
-    @JvmStatic fun iterStep(rec: Any?): Any? = Iteration.stepValue(rec.cast<IteratorRecord>())
+    @JvmStatic fun iterStep(rec: Any?): Any? = Iteration.stepInLoop(rec.cast<IteratorRecord>())
     @JvmStatic fun isNotFound(v: Any?): Boolean = v === NotFound
     @JvmStatic fun iterStepU(rec: Any?): Any? {
         val r = rec.cast<IteratorRecord>()
         if (r.done) return Undefined
-        val v = Iteration.stepValue(r)
+        val v = Iteration.stepInLoop(r)
         return if (v === NotFound) Undefined else v
     }
     @JvmStatic fun iterRest(rec: Any?, f: Frame): Any? = Iteration.rest(f.realm, rec.cast<IteratorRecord>())

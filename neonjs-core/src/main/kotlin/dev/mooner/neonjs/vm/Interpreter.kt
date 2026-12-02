@@ -640,7 +640,7 @@ object Interpreter {
                         Op.ITER_STEP -> {
                             val rec = s[code[pc++]] as IteratorRecord
                             val t = code[pc++]
-                            val v = Iteration.stepValue(rec)
+                            val v = Iteration.stepInLoop(rec)
                             if (v === NotFound) {
                                 pc = t
                                 if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
@@ -1108,7 +1108,7 @@ object Interpreter {
                     val rec = s[code[pc++]] as IteratorRecord
                     if (rec.done) s[sp++] = Undefined
                     else {
-                        val v = Iteration.stepValue(rec)
+                        val v = Iteration.stepInLoop(rec)
                         s[sp++] = if (v === NotFound) Undefined else v
                     }
                 }

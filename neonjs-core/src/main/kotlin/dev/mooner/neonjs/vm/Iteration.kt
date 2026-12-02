@@ -5,7 +5,14 @@ import dev.mooner.neonjs.builtins.ArrayIteratorObject
 import dev.mooner.neonjs.runtime.*
 
 /** Iterator Record. */
-class IteratorRecord(@JvmField val iterator: JSObject, @JvmField val nextMethod: Any?, @JvmField var done: Boolean = false)
+class IteratorRecord(@JvmField val iterator: JSObject, @JvmField val nextMethod: Any?, @JvmField var done: Boolean = false) {
+    /**
+     * For an array iterated by the original iterator and next method ([Iteration.getIterator]'s direct case, whose
+     * [iterator] is an ArrayIteratorObject of its values): the array, whose dense elements a step reads in place
+     * ([Iteration.stepInLoop]).
+     */
+    @JvmField var array: JSArray? = null
+}
 
 /** for-in key enumeration (EnumerateObjectProperties). */
 class ForInIterator(start: JSObject) {
@@ -75,7 +82,7 @@ object Iteration {
         // call), as destructuring (`const [a, b] = arr`), spread and for-of start
         if (!async && obj is JSArray && obj.javaClass === JSArray::class.java && obj.proto === realm.arrayPrototype &&
             (obj.props?.find(JSSymbol.iterator) ?: -1) < 0 && arrayIterationIntact(realm)) {
-            return IteratorRecord(ArrayIteratorObject(realm.arrayIteratorPrototype, obj, 1), realm.arrayIteratorNext)
+            return IteratorRecord(ArrayIteratorObject(realm.arrayIteratorPrototype, obj, 1), realm.arrayIteratorNext).also { it.array = obj }
         }
         if (async) {
             val m = Ops.getMethod(obj, JSSymbol.asyncIterator)
@@ -100,6 +107,28 @@ object Iteration {
         return IteratorRecord(it, next)
     }
 
+    /**
+     * [stepValue] for the loops of interpreted and compiled code (for-of, destructuring), whose back edges check the
+     * limits: an array's dense element (IteratorRecord.array) is read in place, with no check counted and none of the
+     * steps that find out what is iterated; anything else is [stepValue]'s. A for-of over an array took 20 ns an element.
+     */
+    @JvmStatic
+    fun stepInLoop(rec: IteratorRecord): Any? {
+        val a = rec.array
+        if (a != null) {
+            val it = rec.iterator as ArrayIteratorObject
+            val i = it.index
+            if (!a.sparse && i < a.denseLen) {
+                val v = a.dense[i.toInt()]
+                if (v !== Hole) {
+                    it.index = i + 1
+                    return v
+                }
+            }
+        }
+        return stepValue(rec)
+    }
+
     /** IteratorStepValue: returns the next value or [NotFound] when done. */
     @JvmStatic
     fun stepValue(rec: IteratorRecord): Any? {
@@ -115,7 +144,10 @@ object Iteration {
                 rec.done = true
                 throw e
             }
-            if (v === NotFound) rec.done = true
+            if (v === NotFound) {
+                rec.done = true
+                rec.array = null
+            }
             return v
         }
         if (it is JSGenerator && nm is NativeFunction && nm === nm.realm.generatorNext && nm.realm.agent.currentRealm === nm.realm) {

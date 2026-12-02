@@ -774,6 +774,14 @@ internal object ArrayBuiltins {
     fun step(realm: Realm, it: ArrayIteratorObject): Any? {
         val o = it.iterated ?: return NotFound
         val idx = it.index
+        // an array's dense element, of a values iterator: what the steps below read (JSArray.getIndexFast)
+        if (o is JSArray && it.kind == 1 && !o.sparse && idx < o.denseLen) {
+            val v = o.dense[idx.toInt()]
+            if (v !== Hole) {
+                it.index = idx + 1
+                return v
+            }
+        }
         if (o.special and JSObject.FOREIGN_ARRAY != 0 && o is ForeignArray) {
             // a host List or array: its length and elements read directly
             if (idx >= o.foreignLength()) {
