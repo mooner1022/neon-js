@@ -23,9 +23,29 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
         return if (t === Undefined) null else t as JSObject
     }
 
+    /**
+     * An operation forwarded to the target for want of a trap, counted as a call: against the call depth, and
+     * [VmAgent.tick] for the limits. A proxy in its target's prototype chain (`Object.setPrototypeOf(t, new
+     * Proxy(t, {}))`) or a long chain of proxies otherwise recursed in native code until the thread's stack
+     * overflowed, with no check of the limits on the way: seconds per access.
+     */
+    private inline fun <R> forward(block: () -> R): R {
+        val a = Agent.current.get() ?: return block()
+        if (++a.depth > a.maxDepth) {
+            a.depth--
+            throw JSException.rangeError("Maximum call stack size exceeded")
+        }
+        try {
+            a.tick()
+            return block()
+        } finally {
+            a.depth--
+        }
+    }
+
     override fun getPrototypeOf(): JSObject? {
         val (t, h) = check()
-        val tr = trap(h, "getPrototypeOf") ?: return t.getPrototypeOf()
+        val tr = trap(h, "getPrototypeOf") ?: return forward { t.getPrototypeOf() }
         val p = tr.call(h, arrayOf(t))
         if (p !is JSObject && p !== Null) throw JSException.typeError("'getPrototypeOf' on proxy: trap returned neither object nor null")
         val proto = p as? JSObject
@@ -37,7 +57,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun setPrototypeOf(p: JSObject?): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "setPrototypeOf") ?: return t.setPrototypeOf(p)
+        val tr = trap(h, "setPrototypeOf") ?: return forward { t.setPrototypeOf(p) }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t, p ?: Null)))
         if (!r) return false
         if (t.isExtensible()) return true
@@ -47,7 +67,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun isExtensible(): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "isExtensible") ?: return t.isExtensible()
+        val tr = trap(h, "isExtensible") ?: return forward { t.isExtensible() }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t)))
         if (r != t.isExtensible()) throw JSException.typeError("'isExtensible' on proxy: trap result does not reflect extensibility of proxy target")
         return r
@@ -55,7 +75,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun preventExtensions(): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "preventExtensions") ?: return t.preventExtensions()
+        val tr = trap(h, "preventExtensions") ?: return forward { t.preventExtensions() }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t)))
         if (r && t.isExtensible()) throw JSException.typeError("'preventExtensions' on proxy: trap returned truish but the proxy target is extensible")
         return r
@@ -63,7 +83,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun getOwnProperty(key: Any): PropertyDescriptor? {
         val (t, h) = check()
-        val tr = trap(h, "getOwnPropertyDescriptor") ?: return t.getOwnProperty(key)
+        val tr = trap(h, "getOwnPropertyDescriptor") ?: return forward { t.getOwnProperty(key) }
         val res = tr.call(h, arrayOf(t, PK.toValue(key)))
         if (res !is JSObject && res !== Undefined) throw JSException.typeError("'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '${Ops.describeKey(key)}'")
         val targetDesc = t.getOwnProperty(key)
@@ -96,7 +116,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun defineOwnProperty(key: Any, desc: PropertyDescriptor): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "defineProperty") ?: return t.defineOwnProperty(key, desc)
+        val tr = trap(h, "defineProperty") ?: return forward { t.defineOwnProperty(key, desc) }
         val descObj = Ops.fromPropertyDescriptor(Agent.currentRealm(), desc)
         val r = Ops.toBoolean(tr.call(h, arrayOf(t, PK.toValue(key), descObj)))
         if (!r) return false
@@ -118,7 +138,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun hasProperty(key: Any): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "has") ?: return t.hasProperty(key)
+        val tr = trap(h, "has") ?: return forward { t.hasProperty(key) }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t, PK.toValue(key))))
         if (!r) {
             val td = t.getOwnProperty(key)
@@ -132,7 +152,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun get(key: Any, receiver: Any?): Any? {
         val (t, h) = check()
-        val tr = trap(h, "get") ?: return t.get(key, receiver)
+        val tr = trap(h, "get") ?: return forward { t.get(key, receiver) }
         val v = tr.call(h, arrayOf(t, PK.toValue(key), receiver))
         val td = t.getOwnProperty(key)
         if (td != null && !td.configurable) {
@@ -144,7 +164,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun set(key: Any, value: Any?, receiver: Any?): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "set") ?: return t.set(key, value, receiver)
+        val tr = trap(h, "set") ?: return forward { t.set(key, value, receiver) }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t, PK.toValue(key), value, receiver)))
         if (!r) return false
         val td = t.getOwnProperty(key)
@@ -157,7 +177,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun delete(key: Any): Boolean {
         val (t, h) = check()
-        val tr = trap(h, "deleteProperty") ?: return t.delete(key)
+        val tr = trap(h, "deleteProperty") ?: return forward { t.delete(key) }
         val r = Ops.toBoolean(tr.call(h, arrayOf(t, PK.toValue(key))))
         if (!r) return false
         val td = t.getOwnProperty(key) ?: return true
@@ -168,7 +188,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
 
     override fun ownPropertyKeys(): MutableList<Any> {
         val (t, h) = check()
-        val tr = trap(h, "ownKeys") ?: return t.ownPropertyKeys()
+        val tr = trap(h, "ownKeys") ?: return forward { t.ownPropertyKeys() }
         val arr = tr.call(h, arrayOf(t))
         if (arr !is JSObject) throw JSException.typeError("CreateListFromArrayLike called on non-object")
         val raw = Ops.createListFromArrayLike(arr, onlyPropertyKeys = true)
