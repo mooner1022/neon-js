@@ -664,6 +664,44 @@ class T2Test {
     }
 
     @Test
+    fun forOfStepsReadArrayElementsInPlace() {
+        // a for-of's step reads an array's dense element in the code, and the element is a number where the steps
+        // only gave numbers (an exit, before the body, for anything else): arrays that change in the loop, holes,
+        // other iterables, and a value that is not a number after all
+        val src = """
+            function sum(a) { var s = 0; for (var x of a) s += x; return s }
+            function sumInts(a) { var s = 0; for (var x of a) s = (s + x * 3) | 0; return s }
+            function grow(a) { var s = 0, n = 0; for (var x of a) { s += x; if (n++ < 3) a.push(n) } return s + ':' + a.length }
+            function shrink(a) { var o = []; for (var x of a) { o.push(x); if (x === 2) a.length = 2 } return o.join() }
+            function first(a, k) { for (var x of a) if (x > k) return x; return -1 }
+            function nested(a) { var s = 0; for (var x of a) for (var y of a) s += x * y; return s }
+            function throws(a) { var s = 0; try { for (var x of a) { if (x === 3) throw new RangeError('three'); s += x } } catch (e) { return e.message + s } return s }
+            var holes = [1, , 3], gen = function* () { yield 1; yield 2.5 }, far = [1, 2, 3];
+            """.trimIndent()
+        val warm = "for (var w = 0; w < 30; w++) { sum([w, 1.5, 2]); sumInts([w, 2, 3]); grow([1, 2]); shrink([1, 2, 3, 4]); first([w, 50, 9], 10); nested([1, w]); throws([1, 2, w % 5]) }"
+        val expr = "[sum([1, 2, 3.5]), sum([]), sumInts([1, 2, 2 ** 31 - 1]), grow([10, 20]), shrink([1, 2, 3, 4]), first([1, 2, 30], 5), first([1], 5), nested([1, 2, 3]), throws([1, 2, 3, 4])," +
+            " throws([1, 2]), sum(holes), sum(gen()), sum(new Set([1, 2, 2, 5])), sum('12'), sum([1, 'a', 2]), sum([1, 2, 3]), sumInts([1, 2.5, 3]), sumInts([1, {}, 3]), sumInts([4, 5])," +
+            " (far[100000] = 5, first(far, 4)), (Array.prototype[1] = 7, sum(holes)), (delete Array.prototype[1], sum([1, undefined, 3]))].join('|')"
+        val expected = interpreted(src, "$warm; $expr")
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
+            .build().newContext().use { ctx ->
+                ctx.agent.config.tier2 = true
+                ctx.eval(src)
+                ctx.eval(warm)
+                for (n in listOf("sum", "sumInts", "grow", "shrink", "first", "nested", "throws")) {
+                    val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
+                    val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
+                    assertTrue(Regex("Check(Number|Int32) v\\d+ \\[pc").containsMatchIn(ir.substringAfter("ITER_STEP")), "$n: $ir")
+                    cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
+                    Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
+                }
+                val exits = dev.mooner.neonjs.jit.Deopt.count.get()
+                assertEquals(expected, ctx.eval(expr).asString())
+                assertTrue(dev.mooner.neonjs.jit.Deopt.count.get() - exits >= 3, "the elements that were not numbers exited")
+            }
+    }
+
+    @Test
     fun sumsThatOverflowGiveWay() {
         // an int sum overflows in each call: the exit leaves the loop to the interpreter, whose on-stack replacement
         // the tier's code declines (the sum is a double there) and the baseline takes; after a few such exits the block

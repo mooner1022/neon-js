@@ -348,6 +348,7 @@ internal class IrBuilder(
         override fun nameAt(pc: Int): String = Op.names[bc[pc]]
 
         override fun buildOp(at: At): Boolean = with(at) {
+            if (speculate && pc == b.pc && cur === b) stepNumber(at)
             when (op) {
                 Op.NOP -> {}
                 Op.PUSH_UNDEF -> stack.add(dead())
@@ -636,21 +637,7 @@ internal class IrBuilder(
                         cur = inline(cur, target, pc, a, stmt, regs, stack)
                     }
                 }
-                Op.SEQ, Op.SNE, Op.EQ, Op.NE -> {
-                    // `typeof v === "name"` (either order; == is === of two strings): one test of v, the TYPEOF left
-                    // without a use
-                    if (stack.size < 2) throw JitBailout("operand stack underflow at $pc")
-                    val l = stack[stack.size - 2]
-                    val r = stack[stack.size - 1]
-                    val t = (l as? Inst)?.takeIf { it.op == Op.TYPEOF && r is Const && r.value is String }
-                        ?: (r as? Inst)?.takeIf { it.op == Op.TYPEOF && l is Const && l.value is String }
-                    val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
-                    repeat(2) { stack.removeAt(stack.size - 1) }
-                    if (type >= 0) {
-                        val neg = if (op == Op.SNE || op == Op.NE) 1 else 0
-                        stack.add(add(cur, Inst(JsIr.TYPEOF_IS, arrayOf(t!!.inputs[0]), type, neg, 0, pc, stmt).also { it.hasResult = true }))
-                    } else inst(op, arrayOf(l, r), result = true)
-                }
+                Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
                 else -> {
                     val n = arity(bc, op, pc)
                     if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -676,6 +663,45 @@ internal class IrBuilder(
                 }
             }
             false
+        }
+
+        /**
+         * At the start of a block: the value an ITER_STEP left on the stack for the block that goes on (a for-of's
+         * element) is, where the steps there only gave numbers, a number from here on, or an exit before the block's
+         * first instruction. (A method of its own, as [equality]: [buildOp] stays under the size the JVM compiles.)
+         */
+        private fun stepNumber(at: At) {
+            with(at) {
+                val top = stack.lastOrNull()
+                if (top is Inst && top.op == Op.ITER_STEP && top.block?.site == site && top.pc + Op.length(bc, top.pc) == pc && !code.t2FailedAt(top.pc)) {
+                    numberCheck(jcode.profile?.values?.get(top.pc)?.toInt()?.and(0xFF) ?: 0)?.let { check ->
+                        val i = Inst(check, arrayOf(top), 0, 0, 0, top.pc, stmt)
+                        i.state = state(pc)
+                        i.hasResult = true
+                        add(cur, i)
+                        stack[stack.size - 1] = i
+                    }
+                }
+            }
+        }
+
+        /** SEQ, SNE, EQ, NE. */
+        private fun equality(at: At) {
+            with(at) {
+                // `typeof v === "name"` (either order; == is === of two strings): one test of v, the TYPEOF left
+                // without a use
+                if (stack.size < 2) throw JitBailout("operand stack underflow at $pc")
+                val l = stack[stack.size - 2]
+                val r = stack[stack.size - 1]
+                val t = (l as? Inst)?.takeIf { it.op == Op.TYPEOF && r is Const && r.value is String }
+                    ?: (r as? Inst)?.takeIf { it.op == Op.TYPEOF && l is Const && l.value is String }
+                val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
+                repeat(2) { stack.removeAt(stack.size - 1) }
+                if (type >= 0) {
+                    val neg = if (op == Op.SNE || op == Op.NE) 1 else 0
+                    stack.add(add(cur, Inst(JsIr.TYPEOF_IS, arrayOf(t!!.inputs[0]), type, neg, 0, pc, stmt).also { it.hasResult = true }))
+                } else inst(op, arrayOf(l, r), result = true)
+            }
         }
 
         // -------------------------------------------------------------- inlined calls

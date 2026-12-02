@@ -661,7 +661,10 @@ object Interpreter {
                             if (v === NotFound) {
                                 pc = t
                                 if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
-                            } else s[sp++] = v
+                            } else {
+                                s[sp++] = v
+                                prof?.record(opStart, v)
+                            }
                         }
                         Op.FOR_IN_NEXT -> {
                             val it = s[code[pc++]] as ForInIterator

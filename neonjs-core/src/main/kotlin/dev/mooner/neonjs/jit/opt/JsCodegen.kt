@@ -18,6 +18,9 @@ private const val HOST_OBJECT = "dev/mooner/neonjs/interop/HostObject"
 private const val HOST_BRIDGE = "dev/mooner/neonjs/interop/HostBridge"
 private const val JITRT = "dev/mooner/neonjs/jit/JitRt"
 private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
+private const val NOT_FOUND = "dev/mooner/neonjs/runtime/NotFound"
+private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
+private const val ARRAY_ITER = "dev/mooner/neonjs/builtins/ArrayIteratorObject"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val PMAP_D = "L$PMAP;"
@@ -565,10 +568,14 @@ internal class JsCodegen(
                 done(i, if (l == null) JT.ANY else k)
                 return
             }
-            Op.ITER_STEP, Op.ITER_STEP_U -> {
+            Op.ITER_STEP -> {
+                iterStep(i)
+                return
+            }
+            Op.ITER_STEP_U -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
-                rt(if (op == Op.ITER_STEP) "iterStep" else "iterStepU", "($OBJ)$OBJ")
+                rt("iterStepU", "($OBJ)$OBJ")
                 done(i, JT.ANY)
                 return
             }
@@ -1012,6 +1019,67 @@ internal class JsCodegen(
         for (v in i.inputs) load(v, JT.ANY)
         if (!emitHelper(op, i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
         if (i.hasResult) done(i, JT.ANY)
+    }
+
+    /**
+     * ITER_STEP (a for-of's step): the dense element of an array iterated by the original iterator read in place
+     * (Iteration.stepInLoop's case: the record's array, its iterator's index), anything else through the helper. The
+     * loop's back edge checks the limits.
+     */
+    private fun iterStep(i: Inst) {
+        storePc(i)
+        val rec = temp()
+        val arr = temp()
+        val it = temp()
+        val slow = Label()
+        val hole = Label()
+        val end = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ITER_RECORD)
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, rec)
+        mv.visitFieldInsn(GETFIELD, ITER_RECORD, "array", "L$ARRAY;")
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, arr)
+        mv.visitJumpInsn(IFNULL, slow)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "sparse", "Z")
+        mv.visitJumpInsn(IFNE, slow)
+        mv.visitVarInsn(ALOAD, rec)
+        mv.visitFieldInsn(GETFIELD, ITER_RECORD, "iterator", "Ldev/mooner/neonjs/runtime/JSObject;")
+        mv.visitTypeInsn(CHECKCAST, ARRAY_ITER)
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, it)
+        // index < denseLen (the index is a long: an array iterator's may pass 2^31 on an array-like)
+        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+        mv.visitInsn(I2L)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFGE, slow)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+        mv.visitVarInsn(ALOAD, it)
+        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
+        mv.visitInsn(L2I)
+        mv.visitInsn(AALOAD)
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+        mv.visitJumpInsn(IF_ACMPEQ, hole)
+        mv.visitVarInsn(ALOAD, it)
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
+        mv.visitInsn(LCONST_1)
+        mv.visitInsn(LADD)
+        mv.visitFieldInsn(PUTFIELD, ARRAY_ITER, "index", "J")
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(hole)
+        mv.visitInsn(POP)
+        mv.visitLabel(slow)
+        mv.visitVarInsn(ALOAD, rec)
+        rt("iterStep", "($OBJ)$OBJ")
+        mv.visitLabel(end)
+        done(i, JT.ANY)
     }
 
     /** JsIr.PREDICATE: Array.isArray or Object.is in place. (Methods of their own: [inst] stays under the size the JVM compiles.) */
@@ -1581,8 +1649,8 @@ internal class JsCodegen(
             // the next value of an iteration: NotFound or null when it is done
             Op.ITER_STEP -> {
                 load(cond, JT.ANY)
-                rt("isNotFound", "($OBJ)Z")
-                IFNE
+                mv.visitFieldInsn(GETSTATIC, NOT_FOUND, "INSTANCE", "L$NOT_FOUND;")
+                IF_ACMPEQ
             }
             Op.FOR_IN_NEXT -> {
                 load(cond, JT.ANY)
