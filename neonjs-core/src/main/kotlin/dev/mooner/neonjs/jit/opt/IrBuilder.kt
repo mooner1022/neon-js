@@ -620,6 +620,8 @@ internal class IrBuilder(
                         repeat(n) { stack.removeAt(stack.size - 1) }
                         val r = if (intrinsic == dev.mooner.neonjs.runtime.MathIntrinsic.CHAR_CODE_AT) {
                             Inst(JsIr.CHAR_CODE, arrayOf(thisV, args[0]), intrinsic, 0, 0, pc, stmt)
+                        } else if (dev.mooner.neonjs.runtime.MathIntrinsic.isPredicate(intrinsic)) {
+                            Inst(JsIr.PREDICATE, args, intrinsic, 0, 0, pc, stmt)
                         } else Inst(JsIr.MATH, args, intrinsic, 0, 0, pc, stmt)
                         stack.add(add(cur, r.also { it.hasResult = true }))
                     } else if (target == null || stack.size < a + 2) {
@@ -633,6 +635,21 @@ internal class IrBuilder(
                     } else {
                         cur = inline(cur, target, pc, a, stmt, regs, stack)
                     }
+                }
+                Op.SEQ, Op.SNE, Op.EQ, Op.NE -> {
+                    // `typeof v === "name"` (either order; == is === of two strings): one test of v, the TYPEOF left
+                    // without a use
+                    if (stack.size < 2) throw JitBailout("operand stack underflow at $pc")
+                    val l = stack[stack.size - 2]
+                    val r = stack[stack.size - 1]
+                    val t = (l as? Inst)?.takeIf { it.op == Op.TYPEOF && r is Const && r.value is String }
+                        ?: (r as? Inst)?.takeIf { it.op == Op.TYPEOF && l is Const && l.value is String }
+                    val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
+                    repeat(2) { stack.removeAt(stack.size - 1) }
+                    if (type >= 0) {
+                        val neg = if (op == Op.SNE || op == Op.NE) 1 else 0
+                        stack.add(add(cur, Inst(JsIr.TYPEOF_IS, arrayOf(t!!.inputs[0]), type, neg, 0, pc, stmt).also { it.hasResult = true }))
+                    } else inst(op, arrayOf(l, r), result = true)
                 }
                 else -> {
                     val n = arity(bc, op, pc)

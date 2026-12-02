@@ -147,7 +147,7 @@ internal object ArrayBuiltins {
         realm.global("Array", ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
         realm.arraySpeciesGetter = ctor.props?.let { pm -> (pm.values[pm.find(JSSymbol.species)] as? Accessor)?.getter }
-        ctor.method(realm, "isArray", 1) { _, _, args, _ -> Ops.isArray(args.arg(0)) }
+        ctor.method(realm, "isArray", 1) { _, _, args, _ -> Ops.isArray(args.arg(0)) }.intrinsic = MathIntrinsic.IS_ARRAY
         ctor.method(realm, "of", 0) { f, t, args, _ ->
             val a: JSObject = if (Ops.isConstructor(t)) (t as JSObject).construct(arrayOf(args.size.toDouble()), t) as JSObject
             else arrayCreate(f.realm, args.size.toLong())

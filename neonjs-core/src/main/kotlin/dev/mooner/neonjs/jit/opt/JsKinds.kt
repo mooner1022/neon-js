@@ -51,7 +51,9 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             Op.NOT, Op.RESUME_DISPATCH, JsIr.YSTAR_DONE, JsIr.DISPOSE_MORE -> JT.BOOL
             JsIr.CHECK_NUMBER -> JT.NUM
             Ir.IS_CLOSURE -> JT.BOOL
-            JsIr.MATH, JsIr.CHAR_CODE -> JT.NUM
+            JsIr.MATH -> if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IMUL) intKind else JT.NUM
+            JsIr.CHAR_CODE -> JT.NUM
+            JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
             JsIr.LENGTH -> intKind
             JsIr.CHECK_INT32 -> JT.INT
             Op.PUT_ELEM -> {

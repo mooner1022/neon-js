@@ -126,12 +126,45 @@ object JsIr {
      * one. [Inst.b] indexes the run's SlotRun (the last shape's layout, each addition's shape) in the graph's data.
      */
     const val ADD_SLOTS = 2028
+    /**
+     * (args) a builtin that gives a boolean, computed in place behind CHECK_INTRINSIC ([Inst.a]: MathIntrinsic.IS_ARRAY,
+     * Array.isArray: an array at once, a proxy through Ops.isArray, which throws for a revoked one;
+     * MathIntrinsic.OBJECT_IS, Object.is: ints and numbers compared as such).
+     */
+    const val PREDICATE = 2029
+    /**
+     * (value) `typeof value === "name"` as one test (the builder's, of a TYPEOF compared with a string constant by ===,
+     * !==, == or !=): [Inst.a] is the type ([JsIr.typeCode]), [Inst.b] 1 where the comparison is negated. A value whose
+     * kind says its type is a constant.
+     */
+    const val TYPEOF_IS = 2030
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
      * before the instruction, where the result is not an int32 (or is -0).
      */
     fun intArith(op: Int) = op == Op.ADD || op == Op.SUB || op == Op.MUL || op == Op.MOD || op == Op.INC || op == Op.DEC || op == Op.NEG
+
+    /** The types typeof names, as [TYPEOF_IS]'s operand; -1 for another string (no value has it). */
+    const val T_UNDEFINED = 0
+    const val T_OBJECT = 1
+    const val T_BOOLEAN = 2
+    const val T_NUMBER = 3
+    const val T_STRING = 4
+    const val T_SYMBOL = 5
+    const val T_BIGINT = 6
+    const val T_FUNCTION = 7
+    fun typeCode(name: String): Int = when (name) {
+        "undefined" -> T_UNDEFINED
+        "object" -> T_OBJECT
+        "boolean" -> T_BOOLEAN
+        "number" -> T_NUMBER
+        "string" -> T_STRING
+        "symbol" -> T_SYMBOL
+        "bigint" -> T_BIGINT
+        "function" -> T_FUNCTION
+        else -> -1
+    }
 
     /** The name of a JavaScript operation: the bytecode's, the builder's, or the core's. */
     fun name(op: Int): String = when (op) {
@@ -164,6 +197,8 @@ object JsIr {
         HOST_CALL -> "HostCall"
         HOST_GET -> "HostGet"
         ADD_SLOTS -> "AddSlots"
+        PREDICATE -> "Predicate"
+        TYPEOF_IS -> "TypeofIs"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }

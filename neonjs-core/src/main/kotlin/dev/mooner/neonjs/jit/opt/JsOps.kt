@@ -44,7 +44,8 @@ internal object JsOps : OpTable {
 
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE -> " ${i.a}"
+        i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         else -> ""
     }
 
@@ -72,8 +73,12 @@ internal object JsOps : OpTable {
         for (op in moved) def(op, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC_NO_EXIT)
         for (op in intArrayOf(Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.INC, Op.DEC)) def(op, ANYTHING or NUMERIC_PURE)
         def(JsIr.MATH, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC)
+        // Object.is only computes; Array.isArray throws for a revoked proxy
+        def(JsIr.PREDICATE, object : OpInfo(JsIr.name(JsIr.PREDICATE), REMOVABLE) {
+            override fun flagsOf(i: Inst) = if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IS_ARRAY) THROWS else flags
+        })
 
-        for (op in intArrayOf(Op.SEQ, Op.SNE, Op.NOT)) def(op, REMOVABLE)
+        for (op in intArrayOf(Op.SEQ, Op.SNE, Op.NOT, Op.TYPEOF, JsIr.TYPEOF_IS)) def(op, REMOVABLE)
         def(Op.LOAD_ENV, REMOVABLE, HOIST_ENV_LOAD)
         // a TDZ check throws
         def(Op.LOAD_ENV_TDZ, THROWS)

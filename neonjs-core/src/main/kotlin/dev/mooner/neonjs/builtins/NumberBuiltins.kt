@@ -181,7 +181,7 @@ internal object MathBuiltins {
                 }
             }
         }
-        m.method(realm, "imul", 2) { _, _, args, _ -> (Ops.toInt32(args.arg(0)) * Ops.toInt32(args.arg(1))).toDouble() }
+        m.method(realm, "imul", 2) { _, _, args, _ -> (Ops.toInt32(args.arg(0)) * Ops.toInt32(args.arg(1))).toDouble() }.intrinsic = MathIntrinsic.IMUL
         m.method(realm, "max", 2) { _, _, args, _ ->
             // (two arguments: Math.max, which the optimizing tier calls in place)
             if (args.size == 2) return@method Math.max(Ops.toNumber(args[0]), Ops.toNumber(args[1]))

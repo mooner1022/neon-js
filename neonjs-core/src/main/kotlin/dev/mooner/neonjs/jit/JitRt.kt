@@ -20,6 +20,18 @@ class SlotRun(@JvmField val layout: dev.mooner.neonjs.runtime.PropertyMap.Layout
  * generated code needs no casts.
  */
 @Suppress("unused")
+/** The types of JsIr.TYPEOF_IS (dev.mooner.neonjs.jit.opt.JsIr.typeCode's codes) for [JitRt.typeofIs]. */
+internal object JsIrTypes {
+    const val UNDEFINED = 0
+    const val OBJECT = 1
+    const val BOOLEAN = 2
+    const val NUMBER = 3
+    const val STRING = 4
+    const val SYMBOL = 5
+    const val BIGINT = 6
+    const val FUNCTION = 7
+}
+
 object JitRt {
     /** [VmRt.NO_OSR] (the code T1 generates reads it here). */
     @JvmField val NO_OSR: Any = VmRt.NO_OSR
@@ -705,6 +717,23 @@ object JitRt {
     @JvmStatic fun toNumberD(a: Any?): Double = if (a is Double) a else Ops.toNumber(a)
     @JvmStatic fun powDD(a: Double, b: Double): Double = Ops.pow(a, b)
     @JvmStatic fun toInt32D(a: Double): Int = Ops.toInt32(a)
+    /** The optimizing tier's builtins computed in place (JsIr.MATH's Math.imul, JsIr.PREDICATE, JsIr.TYPEOF_IS). */
+    @JvmStatic fun toInt32O(a: Any?): Int = Ops.toInt32(a)
+    @JvmStatic fun isArraySlow(a: Any?): Boolean = Ops.isArray(a)
+    @JvmStatic fun sameValue(a: Any?, b: Any?): Boolean = Ops.sameValue(a, b)
+    @JvmStatic fun sameValueD(a: Double, b: Double): Boolean = if (a != a) b != b else if (a == 0.0 && b == 0.0) (1.0 / a) == (1.0 / b) else a == b
+    /** Whether `typeof v` is the type [type] (JsIr.typeCode), as Ops.typeOf names it. */
+    @JvmStatic fun typeofIs(v: Any?, type: Int): Boolean = when (type) {
+        JsIrTypes.UNDEFINED -> v === Undefined || v == null || (v is JSObject && v.special and JSObject.HTMLDDA != 0)
+        JsIrTypes.OBJECT -> v === Null || (v is JSObject && v.special and (JSObject.HTMLDDA or JSObject.CALLABLE) == 0) ||
+            (v != null && v !== Undefined && v !is Boolean && v !is Double && v !is CharSequence && v !is JSSymbol && v !is java.math.BigInteger && v !is JSObject)
+        JsIrTypes.BOOLEAN -> v is Boolean
+        JsIrTypes.NUMBER -> v is Double
+        JsIrTypes.STRING -> v is CharSequence
+        JsIrTypes.SYMBOL -> v is JSSymbol
+        JsIrTypes.BIGINT -> v is java.math.BigInteger
+        else -> v is JSObject && v.special and (JSObject.HTMLDDA or JSObject.CALLABLE) == JSObject.CALLABLE
+    }
     // the bitwise operators on two doubles, as compiled without INT (-Dneonjs.jit.int32=false)
     @JvmStatic fun bnotD(a: Double): Double = Ops.toInt32(a).inv().toDouble()
     @JvmStatic fun bandDD(a: Double, b: Double): Double = (Ops.toInt32(a) and Ops.toInt32(b)).toDouble()

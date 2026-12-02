@@ -57,8 +57,17 @@ object MathIntrinsic {
     const val MIN = 16
     const val MAX = 17
 
+    /** Math.imul: the int32 product of its arguments as int32s (an int where the tier has ints). */
+    const val IMUL = 18
+    /** Array.isArray and Object.is (JsIr.PREDICATE: a boolean computed in place, no call). */
+    const val IS_ARRAY = 19
+    const val OBJECT_IS = 20
+
     /** The number of arguments of intrinsic [id]. */
-    fun arity(id: Int) = if (id == ATAN2 || id == POW || id == MIN || id == MAX) 2 else 1
+    fun arity(id: Int) = if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS) 2 else 1
+
+    /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
+    fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS
 }
 
 /** Builtin function implemented in Kotlin. */

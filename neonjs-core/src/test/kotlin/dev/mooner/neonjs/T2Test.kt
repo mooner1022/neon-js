@@ -618,6 +618,52 @@ class T2Test {
     }
 
     @Test
+    fun cheapBuiltinsAndTypeofTestsAreComputedInPlace() {
+        // Math.imul (an int), Array.isArray and Object.is (booleans) behind the guard on the function, and
+        // `typeof v === "name"` as one test: the builtins' results for every kind of value, conversions in order, a
+        // revoked proxy's TypeError, and the replaced functions called
+        val src = """
+            var log = [], vo = n => ({ valueOf() { log.push(n); return n } });
+            function imul(a, b) { return Math.imul(a, b) }
+            function sumImul(n) { var s = 0; for (var i = 0; i < n; i++) s = (s + Math.imul(i, 0x10001)) | 0; return s }
+            function isArr(v) { return Array.isArray(v) }
+            function same(a, b) { return Object.is(a, b) }
+            function sameNum(n) { var c = 0; for (var i = 0; i < n; i++) { if (Object.is(i * 0.5, i / 2)) c++; if (Object.is(i - i, -0)) c += 100; if (Object.is(i % 3 ? i : NaN, NaN)) c += 10000 } return c }
+            function ty(v) { return [typeof v === 'number', typeof v !== 'string', 'boolean' === typeof v, typeof v == 'object', typeof v != 'undefined',
+                typeof v === 'function', typeof v === 'symbol', typeof v === 'bigint', typeof v === 'nope', typeof v === typeof v].map(Number).join('') }
+            function tn(n) { var c = 0; for (var i = 0; i < n; i++) { var d = i * 0.5, b = i > 3; if (typeof i === 'number') c++; if (typeof d !== 'number') c += 1000;
+                if (typeof b === 'boolean') c += 10; if (typeof b === 'object') c += 1e6; if (typeof undeclaredVar === 'undefined') c += 100 } return c }
+            var px = new Proxy([], {}), rv = Proxy.revocable([], {}); rv.revoke();
+            var types = [1, 1.5, 'str', true, null, undefined, {}, [], function () {}, class {}, Symbol(), 10n, () => 1, NaN, new Proxy(function () {}, {}), new Proxy({}, {})];
+            var run = f => { try { return f() } catch (e) { return e.name } };
+            """.trimIndent()
+        val warm = "for (var w = 0; w < 30; w++) { imul(w, 3); sumImul(5); isArr(w & 1 ? [] : w); same(w, w); sameNum(5); ty(types[w % types.length]); tn(5) }"
+        val expr = "[imul(7, 6), imul(0x7fffffff, 2), imul(-5, 1.9), imul(2 ** 32 + 3, 5), imul(NaN, 5), imul('4', '5'), imul(vo(3), vo(4)), log.join(), imul(Infinity, 2), imul(true, 9)," +
+            " sumImul(1000), run(() => imul(1n, 2)), Math.imul(5), 1 / imul(-1, 0)," +
+            " isArr([]), isArr(px), isArr({ length: 0 }), isArr(new Uint8Array(1)), isArr('a'), isArr(1.5), isArr(null), isArr(undefined), run(() => isArr(rv.proxy))," +
+            " same(NaN, NaN), same(0, -0), same(-0, -0), same(1, 1.0), same(1, 1.5), same('a', 'a'), same('a', 'b'), same(px, px), same({}, {}), same(null, undefined)," +
+            " same(1n, 1n), same(true, 1), same(2 ** 31, 2 ** 31), same(5, '5'), sameNum(300), types.map(ty).join(), tn(100)," +
+            " (Math.imul = (a, b) => 'mine' + a + b, Array.isArray = v => 'arr?' + typeof v, Object.is = () => 'is!', imul(2, 3)), isArr([]), same(1, 1), sumImul(3)].join('|')"
+        val expected = interpreted(src, "$warm; $expr")
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
+            .build().newContext().use { ctx ->
+                ctx.agent.config.tier2 = true
+                ctx.eval(src)
+                ctx.eval(warm)
+                for ((n, op) in listOf("imul" to "Math v", "sumImul" to "Math v", "isArr" to "Predicate 19", "same" to "Predicate 20", "sameNum" to "Predicate 20",
+                    "ty" to "TypeofIs 3 0", "tn" to "TypeofIs 2 0")) {
+                    val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
+                    val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
+                    assertTrue(ir.contains(op), "$n: $ir")
+                    if (n == "imul" || n == "sumImul") assertTrue(Regex("Math v\\d+, \\S+ :int").containsMatchIn(ir), "$n: $ir")
+                    cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
+                    Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
+                }
+                assertEquals(expected, ctx.eval(expr).asString())
+            }
+    }
+
+    @Test
     fun sumsThatOverflowGiveWay() {
         // an int sum overflows in each call: the exit leaves the loop to the interpreter, whose on-stack replacement
         // the tier's code declines (the sum is a double there) and the baseline takes; after a few such exits the block

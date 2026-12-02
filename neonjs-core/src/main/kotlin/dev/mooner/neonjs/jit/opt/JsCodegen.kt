@@ -232,7 +232,19 @@ internal class JsCodegen(
                 exits.add(specExit(l, i))
                 return
             }
+            JsIr.PREDICATE -> {
+                predicate(i)
+                return
+            }
+            JsIr.TYPEOF_IS -> {
+                typeofIs(i)
+                return
+            }
             JsIr.MATH -> {
+                if (i.a == MathIntrinsic.IMUL) {
+                    imul(i)
+                    return
+                }
                 // the arguments as numbers (ToNumber may run valueOf: the position first), then the builtin's Java method
                 for (v in i.inputs) {
                     val k = kindOf(v)
@@ -1000,6 +1012,95 @@ internal class JsCodegen(
         for (v in i.inputs) load(v, JT.ANY)
         if (!emitHelper(op, i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
         if (i.hasResult) done(i, JT.ANY)
+    }
+
+    /** JsIr.PREDICATE: Array.isArray or Object.is in place. (Methods of their own: [inst] stays under the size the JVM compiles.) */
+    private fun predicate(i: Inst) {
+        if (i.a == MathIntrinsic.IS_ARRAY) {
+            val v = i.inputs[0]
+            if (kindOf(v) != JT.ANY) {
+                mv.visitInsn(ICONST_0) // a number or a boolean
+            } else {
+                // an array at once; else Ops.isArray (a proxy's target; it throws for a revoked one: the position first)
+                val yes = Label()
+                val end = Label()
+                storePc(i)
+                load(v, JT.ANY)
+                mv.visitInsn(DUP)
+                mv.visitTypeInsn(INSTANCEOF, ARRAY)
+                mv.visitJumpInsn(IFNE, yes)
+                rt("isArraySlow", "($OBJ)Z")
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(yes)
+                mv.visitInsn(POP)
+                mv.visitInsn(ICONST_1)
+                mv.visitLabel(end)
+            }
+        } else {
+            // Object.is: two ints as ints, two numbers as doubles (NaN is NaN, +0 is not -0), else SameValue
+            val l = i.inputs[0]
+            val r = i.inputs[1]
+            val kl = kindOf(l)
+            val kr = kindOf(r)
+            if (kl == JT.INT && kr == JT.INT) {
+                load(l, JT.INT)
+                load(r, JT.INT)
+                compareInts(Op.SEQ)
+            } else if (JT.isNum(kl) && JT.isNum(kr)) {
+                load(l, JT.NUM)
+                load(r, JT.NUM)
+                rt("sameValueD", "(DD)Z")
+            } else {
+                load(l, JT.ANY)
+                load(r, JT.ANY)
+                rt("sameValue", "($OBJ$OBJ)Z")
+            }
+        }
+        done(i, JT.BOOL)
+    }
+
+    /** JsIr.TYPEOF_IS. */
+    private fun typeofIs(i: Inst) {
+        // a value of a known kind: a constant; else the test of its class (JitRt.typeofIs)
+        val v = i.inputs[0]
+        val k = kindOf(v)
+        if (k != JT.ANY) {
+            val type = if (k == JT.BOOL) JsIr.T_BOOLEAN else JsIr.T_NUMBER
+            iconst(if ((i.a == type) != (i.b == 1)) 1 else 0)
+        } else {
+            load(v, JT.ANY)
+            if (i.a == JsIr.T_NUMBER) mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+            else if (i.a == JsIr.T_BOOLEAN) mv.visitTypeInsn(INSTANCEOF, "java/lang/Boolean")
+            else {
+                iconst(i.a)
+                rt("typeofIs", "(${OBJ}I)Z")
+            }
+            if (i.b == 1) {
+                mv.visitInsn(ICONST_1)
+                mv.visitInsn(IXOR)
+            }
+        }
+        done(i, JT.BOOL)
+    }
+
+    /** JsIr.MATH of MathIntrinsic.IMUL. */
+    private fun imul(i: Inst) {
+        // Math.imul: each argument as an int32 (ToInt32 of an Object may run valueOf: the position first),
+        // in order; the product wraps as the JVM's does
+        for (v in i.inputs) {
+            val k = kindOf(v)
+            if (JT.isNum(k)) {
+                load(v, k)
+                toInt32(k)
+            } else {
+                storePc(i)
+                load(v, JT.ANY)
+                rt("toInt32O", "($OBJ)I")
+            }
+        }
+        mv.visitInsn(IMUL)
+        if (!ints) mv.visitInsn(I2D)
+        done(i, intKind)
     }
 
     /**

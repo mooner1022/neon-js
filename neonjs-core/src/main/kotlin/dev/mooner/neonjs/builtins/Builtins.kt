@@ -295,7 +295,7 @@ internal object ObjectBuiltins {
             val o = Ops.toObject(args.arg(0))
             o.hasOwnProperty(Ops.toPropertyKey(args.arg(1)))
         }
-        ctor.method(realm, "is", 2) { _, _, args, _ -> Ops.sameValue(args.arg(0), args.arg(1)) }
+        ctor.method(realm, "is", 2) { _, _, args, _ -> Ops.sameValue(args.arg(0), args.arg(1)) }.intrinsic = MathIntrinsic.OBJECT_IS
         ctor.method(realm, "isExtensible", 1) { _, _, args, _ -> val o = args.arg(0); o is JSObject && o.isExtensible() }
         ctor.method(realm, "isFrozen", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, true) }
         ctor.method(realm, "isSealed", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, false) }
