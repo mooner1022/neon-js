@@ -275,7 +275,7 @@ object Rt {
     fun privateFieldAdd(o: JSObject, pn: PrivateName, value: Any?) {
         var m = o.privateElements
         if (m == null) {
-            m = java.util.IdentityHashMap()
+            m = java.util.IdentityHashMap(4)
             o.privateElements = m
         }
         if (m.containsKey(pn)) throw JSException.typeError("Cannot initialize ${pn.description} twice on the same object")
@@ -287,7 +287,7 @@ object Rt {
     fun privateMethodAdd(o: JSObject, el: PrivateElement) {
         var m = o.privateElements
         if (m == null) {
-            m = java.util.IdentityHashMap()
+            m = java.util.IdentityHashMap(4)
             o.privateElements = m
         }
         if (m.containsKey(el.key)) throw JSException.typeError("Cannot initialize private methods of class twice on the same object")
@@ -329,7 +329,7 @@ object Rt {
     fun staticPrivateMethod(obj: JSObject, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
         var m = obj.privateElements
         if (m == null) {
-            m = java.util.IdentityHashMap()
+            m = java.util.IdentityHashMap(4)
             obj.privateElements = m
         }
         val existing = m[pn]
@@ -351,19 +351,130 @@ object Rt {
         if (pm != null) for (e in pm) privateMethodAdd(o, e)
         val extra = ctor.extraInitializers
         if (extra != null) for (init in extra) init.call(o, EMPTY_ARGS)
-        val fields = ctor.fields
-        if (fields != null) for (fr in fields) defineField(o, fr)
+        val fields = ctor.fields ?: return
+        // the constant public fields the class starts with, on a new object without properties: its map at once (FieldPlan)
+        var plan = ctor.fieldPlan
+        if (plan == null || plan.total != fields.size) {
+            plan = fieldPlan(fields)
+            ctor.fieldPlan = plan
+        }
+        var from = 0
+        if (plan.count > 0 && o.props == null && o.special and JSObject.SPECIAL_ALL == 0 && o.extensible) {
+            val root = Shape.emptyShapeOf(o)
+            var l = plan.layout
+            if (l == null || l.root !== root) {
+                l = PropertyMap.layoutOf(root, plan.keys)
+                if (l != null) plan.layout = l
+            }
+            if (l != null) {
+                o.props = PropertyMap.withLayout(l, plan.values.clone())
+                from = plan.count
+            }
+        }
+        for (i in from until fields.size) defineField(o, fields[i])
+    }
+
+    /**
+     * The [FieldPlan] of [fields]: the public fields of distinct keys and constant values they start with (up to the
+     * first private or decorated field, or initializer to call), at most as many as a layout holds.
+     */
+    private fun fieldPlan(fields: ArrayList<FieldRecord>): FieldPlan {
+        val keys = ArrayList<Any>()
+        val values = ArrayList<Any?>()
+        for (fr in fields) {
+            val key = fr.key
+            if (keys.size == PropertyMap.MAX_LAYOUT || key is PrivateName || fr.decoratorInitializers != null || fr.extraInitializers != null) break
+            if (fieldMode(fr) != FieldRecord.CONST || keys.contains(key)) break
+            keys.add(key)
+            values.add(fr.constant)
+        }
+        return FieldPlan(keys.toTypedArray(), values.toTypedArray(), fields.size)
+    }
+
+    /**
+     * [FieldRecord.mode] of [fr], looked at once: an initializer that is a literal (one push and a return) is not
+     * called, and only one whose code reads its argument is given the key. A field without an initializer is undefined.
+     */
+    private fun fieldMode(fr: FieldRecord): Int {
+        val m = fr.mode
+        if (m != 0) return m
+        val init = fr.initializer
+        var mode = FieldRecord.CALL_KEY
+        if (init !is JSObject) {
+            fr.constant = Undefined
+            mode = FieldRecord.CONST
+        } else if (init is JSClosure && init.code.kind == FunctionKind.CLASS_FIELD_INIT) {
+            val cb = init.code
+            val code = cb.code
+            val n = code.size
+            val c: Any? = when {
+                n == 2 && code[1] == Op.RETURN -> when (code[0]) {
+                    Op.PUSH_UNDEF -> Undefined
+                    Op.PUSH_NULL -> Null
+                    Op.PUSH_TRUE -> true
+                    Op.PUSH_FALSE -> false
+                    else -> NotFound
+                }
+                n == 3 && code[2] == Op.RETURN && code[0] == Op.PUSH_INT -> Ops.num(code[1])
+                n == 3 && code[2] == Op.RETURN && code[0] == Op.PUSH_CONST -> cb.constants[code[1]].let { if (it is String || it is Double) it else NotFound }
+                else -> NotFound
+            }
+            if (c !== NotFound) {
+                fr.constant = c
+                mode = FieldRecord.CONST
+            } else {
+                mode = FieldRecord.CALL
+                var pc = 0
+                while (pc < n) {
+                    if (code[pc] == Op.LOAD_ARG || code[pc] == Op.CREATE_ARGUMENTS || code[pc] == Op.CREATE_REST) { mode = FieldRecord.CALL_KEY; break }
+                    pc += Op.length(code, pc)
+                }
+                if (cb.flags and CodeBlock.HAS_EVAL != 0) mode = FieldRecord.CALL_KEY
+            }
+        }
+        fr.mode = mode
+        return mode
     }
 
     @JvmStatic
     fun defineField(o: JSObject, fr: FieldRecord) {
-        val init = fr.initializer
         val key = fr.key
-        var v = if (init is JSObject) init.call(o, arrayOf(if (key is PrivateName) key.description else PK.toValue(key))) else Undefined
+        var v = when (fieldMode(fr)) {
+            FieldRecord.CONST -> fr.constant
+            FieldRecord.CALL -> (fr.initializer as JSObject).call(o, EMPTY_ARGS)
+            else -> (fr.initializer as JSObject).call(o, arrayOf(if (key is PrivateName) key.description else PK.toValue(key)))
+        }
         fr.decoratorInitializers?.let { inits -> for (i in inits) v = i.call(o, arrayOf(v)) }
         if (key is PrivateName) privateFieldAdd(o, key, v)
-        else o.createDataPropertyOrThrow(key, v)
+        else defineFieldValue(o, fr, key, v)
         fr.extraInitializers?.let { inits -> for (i in inits) i.call(o, EMPTY_ARGS) }
+    }
+
+    /**
+     * CreateDataPropertyOrThrow of a field: where the object has the shape the field's last definition started from
+     * ([FieldRecord.step]), the property is added through that transition (no lookup of the key, none of the
+     * transition); else as any definition, the transition noted where it added the key to a shared shape.
+     */
+    private fun defineFieldValue(o: JSObject, fr: FieldRecord, key: Any, v: Any?) {
+        if (o.special and JSObject.SPECIAL_ALL == 0 && o.extensible) {
+            val pm = o.props
+            val cur = if (pm != null) pm.shape else Shape.emptyShapeOf(o)
+            if (cur != null && cur.shared) {
+                val step = fr.step
+                if (step != null && step.before === cur) {
+                    o.ensureProps().addTransition(step.after, v)
+                    return
+                }
+                if (pm == null || pm.find(key) < 0) {
+                    val m = o.ensureProps()
+                    m.add(key, v, Attr.ALL)
+                    val next = m.shape
+                    if (next.shared) fr.step = FieldStep(cur, next)
+                    return
+                }
+            }
+        }
+        o.createDataPropertyOrThrow(key, v)
     }
 
     @JvmStatic

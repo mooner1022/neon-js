@@ -200,6 +200,8 @@ class JSClosure(realm: Realm, @JvmField val code: CodeBlock, @JvmField val env: 
     @JvmField var privateMethods: ArrayList<PrivateElement>? = null
     /** Initializers added by decorators of instance methods / accessors: run before fields are initialized. */
     @JvmField var extraInitializers: ArrayList<JSObject>? = null
+    /** The constant public fields the class's instance fields start with, made at the first construction (Rt.initializeInstanceElements). */
+    @JvmField var fieldPlan: FieldPlan? = null
 
     init {
         special = special or CALLABLE
@@ -220,6 +222,38 @@ class FieldRecord(@JvmField val key: Any, @JvmField val initializer: Any?) {
     @JvmField var decoratorInitializers: List<JSObject>? = null
     /** Functions registered with context.addInitializer by field decorators: run after the field is defined. */
     @JvmField var extraInitializers: List<JSObject>? = null
+    /**
+     * How the initializer gives the value (Rt.fieldValue): 0 until looked at; [CONST], [constant] without a call (a
+     * literal: its code is one push and a return); [CALL], called with no arguments; [CALL_KEY], called with the key
+     * (the code reads it: an anonymous function of a computed key is named after it).
+     */
+    @JvmField var mode = 0
+    @JvmField var constant: Any? = null
+    /**
+     * The transition the field's definition last made on an object (an object of shape `before` without the key gets
+     * shape `after`), a [FieldStep]: instances of a class get their fields in the same order from the same start.
+     */
+    @JvmField var step: FieldStep? = null
+
+    companion object {
+        const val CONST = 1
+        const val CALL = 2
+        const val CALL_KEY = 3
+    }
+}
+
+/** A field's definition as a transition between two shared shapes ([FieldRecord.step]): an immutable pair. */
+class FieldStep(@JvmField val before: dev.mooner.neonjs.runtime.Shape, @JvmField val after: dev.mooner.neonjs.runtime.Shape)
+
+/**
+ * The public fields of distinct keys and constant values that a class's instance fields start with
+ * ([JSClosure.fieldPlan]; [count] of them, possibly none): a new object without properties gets them at once, as an
+ * object literal's (the layout of the last root it was made for is kept, a record replaced with one write). [total] is
+ * the number of field records it was made from.
+ */
+class FieldPlan(@JvmField val keys: Array<Any>, @JvmField val values: Array<Any?>, @JvmField val total: Int) {
+    @JvmField val count = keys.size
+    @JvmField var layout: dev.mooner.neonjs.runtime.PropertyMap.Layout? = null
 }
 
 /** Private name (unique per class evaluation). */

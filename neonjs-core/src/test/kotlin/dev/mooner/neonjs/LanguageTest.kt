@@ -307,4 +307,30 @@ class LanguageTest {
             r.join(' | ')""",
             "x=7,y=2,z=3,q=1 | x=1,y=2,z=3 | 0=a,1=b,x=1,y=2,z=3,Symbol(s)=2 | x=1,z=3 | x=1,z=3,w=9 | TypeError | true | 0 | y=1 | x=1,z=3,P1.x=5 | TypeError | g=7,x=1")
     }
+
+    /** Class fields: constants installed at once, the others one by one through the transitions noted, on whatever object the parent returned. */
+    @Test
+    fun classFieldsAreDefinedInOrder() {
+        both("""var show = o => Reflect.ownKeys(o).map(k => String(k) + '=' + (typeof o[k] === 'function' ? 'fn:' + o[k].name : o[k]) + (Object.getOwnPropertyDescriptor(o, k).writable ? '' : '!')).join(), r = [], log = [];
+            class A { x = 1; y = 'two'; z; w = -1.5; n = null; t = true }
+            class B { a = 1; b = this.a + 1; c = [this.b].length; ['d' + 1] = function () {}; e = () => this.a; a = 5 }
+            class P { x = 1; #p = 2; y = 3; static s = 4; getP() { return this.#p } static has(o) { return #p in o } }
+            class D extends A { q = this.x + 10; x = 'over' }
+            class R { constructor(o) { return o } } class S extends R { f = 1; g = 2 }
+            class E extends Array { len = this.length; tag = 'e' }
+            var a1 = new A(), a2 = new A(); a2.x = 9; a2.extra = 1; delete a2.y; var b = new B(), p = new P(), d = new D();
+            r.push(show(a1), show(a2), show(new A()), show(b), b.e(), show(p), p.getP(), P.has(p), P.has({}), P.s, show(d));
+            var given = { g: 0, k: 1 }; r.push(show(new S(given)), given === new S(given), show(new S({})));
+            try { new S(Object.freeze({})) } catch (e) { r.push(e.name) }
+            try { new S(Object.preventExtensions({ f: 0, g: 0 })); r.push('ok') } catch (e) { r.push(e.name) }
+            var ro = {}; Object.defineProperty(ro, 'f', { value: 0, configurable: false }); try { new S(ro) } catch (e) { r.push(e.name) }
+            var px = new Proxy({}, { defineProperty(t, k, d) { log.push('def ' + String(k)); return Reflect.defineProperty(t, k, d) } }); new S(px); r.push(log.join());
+            var e1 = new E(3); r.push(e1.len, e1.tag, e1.length, Object.keys(e1).join());
+            class Pv { #a = 1; static twice(o) { return new (class extends R { #z = 1 })(o) } } class T2 extends R { #k = 1; static add(o) { new T2(o); try { new T2(o) } catch (e) { return e.name } } }
+            r.push(T2.add({}));
+            class O1 { v = 1 } class O2 extends O1 { } class O3 extends O1 { m = 2 } r.push(show(new O2()), show(new O3()), Object.getPrototypeOf(new O2()) === O2.prototype);
+            function mk() { return class { k = 7; j = 8 } } var M1 = mk(), M2 = mk(); r.push(show(new M1()), show(new M2()), new M1() instanceof M2);
+            r.join(' | ')""",
+            "x=1,y=two,z=undefined,w=-1.5,n=null,t=true | x=9,z=undefined,w=-1.5,n=null,t=true,extra=1 | x=1,y=two,z=undefined,w=-1.5,n=null,t=true | a=5,b=2,c=1,d1=fn:d1,e=fn:e | 5 | x=1,y=3 | 2 | true | false | 4 | x=over,y=two,z=undefined,w=-1.5,n=null,t=true,q=11 | g=2,k=1,f=1 | true | f=1,g=2 | TypeError | ok | TypeError | def f,def g | 3 | e | 3 | len,tag | TypeError | v=1 | v=1,m=2 | true | k=7,j=8 | k=7,j=8 | false")
+    }
 }
