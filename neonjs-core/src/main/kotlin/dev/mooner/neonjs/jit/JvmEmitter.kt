@@ -276,6 +276,7 @@ internal interface JsEmit : Emit {
             Op.GET_SUPER -> { frame(); rt("getSuper", "($OBJ$OBJ$OBJ$FRAME_D)$OBJ") }
             Op.PUT_SUPER -> { frame(); rt("putSuper", "($OBJ$OBJ$OBJ$OBJ$FRAME_D)$OBJ") }
             Op.GET_SUPER_BASE -> rt("superBase", "($OBJ)$OBJ")
+            Op.GET_SUPER_PROP -> { constant(a); frame(); rt("getSuperProp", "($OBJ$OBJ$OBJ$FRAME_D)$OBJ") }
             Op.GET_PRIVATE -> rt("getPrivate", "($OBJ$OBJ)$OBJ")
             Op.PUT_PRIVATE -> rt("putPrivate", "($OBJ$OBJ$OBJ)$OBJ")
             Op.HAS_PRIVATE -> rt("hasPrivate", "($OBJ$OBJ)$OBJ")

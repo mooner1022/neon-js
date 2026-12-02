@@ -122,7 +122,7 @@ internal abstract class EmitterBase(
         // distinct site: load and store caches are filled under different conditions (a store hit writes the slot
         // without re-checking writability), so a site must never be shared between a load and a store.
         code[pc++] = when (op) {
-            Op.GET_PROP, Op.PUT_PROP -> {
+            Op.GET_PROP, Op.PUT_PROP, Op.GET_SUPER_PROP -> {
                 constants.add(dev.mooner.neonjs.runtime.PropSite(constants[a]!!))
                 constants.size - 1
             }

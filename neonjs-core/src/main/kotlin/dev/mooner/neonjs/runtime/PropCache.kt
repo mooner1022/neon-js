@@ -165,6 +165,40 @@ object PropCache {
         }
     }
 
+    /**
+     * `super.key`: [[Get]] of [site]'s key on [base] (the home object's prototype) with [receiver] as `this` of a getter.
+     * As [get], whose cache of how the key resolves on an object of a shape does not depend on the receiver: a method
+     * of the parent class is read from its slot (the lookup by name took most of the 50 ns of a `super.f()`).
+     */
+    @JvmStatic
+    fun getSuper(base: JSObject, site: PropSite, receiver: Any?): Any? {
+        val pm = base.props
+        val sh = pm?.shape ?: Shape.emptyShapeOf(base)
+        var e = site.entry
+        while (e != null) {
+            if (e.shape === sh) {
+                val c = e.chain
+                if (c == null) {
+                    val v = pm!!.values[e.slot]
+                    return if (e.kind == DATA) v else callGetter(v, receiver)
+                }
+                val h = walk(base, c)
+                if (h != null) {
+                    if (e.kind == ABSENT) return Undefined
+                    val v = h.props!!.values[e.slot]
+                    return if (e.kind == DATA) v else callGetter(v, receiver)
+                }
+            }
+            e = e.link
+        }
+        val key = site.key
+        if (sh != null && sh.cacheable && site.fills < MAX_FILLS && !(base is JSArray && key == "length")) {
+            site.fills++
+            buildGet(base, key, sh)?.let { install(site, it) }
+        }
+        return base.get(key, receiver)
+    }
+
     private fun callGetter(acc: Any?, receiver: Any?): Any? {
         val g = acc.cast<Accessor>().getter
         return if (g is JSObject) g.call(receiver, EMPTY_ARGS) else Undefined

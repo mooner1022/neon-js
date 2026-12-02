@@ -309,7 +309,7 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
             sb.append(String.format("%5d  %-20s", pc, Op.names[op]))
             val len = Op.length(code, pc)
             for (i in 1 until len) sb.append(' ').append(code[pc + i])
-            if (op == Op.PUSH_CONST || op == Op.GET_PROP || op == Op.PUT_PROP || op == Op.LOAD_GLOBAL || op == Op.STORE_GLOBAL || op == Op.LOAD_NAME) {
+            if (op == Op.PUSH_CONST || op == Op.GET_PROP || op == Op.PUT_PROP || op == Op.GET_SUPER_PROP || op == Op.LOAD_GLOBAL || op == Op.STORE_GLOBAL || op == Op.LOAD_NAME) {
                 val c = constants[code[pc + 1]]
                 sb.append("   ; ").append(if (c is CodeBlock) "<fn ${c.name}>" else c.toString().take(40))
             }

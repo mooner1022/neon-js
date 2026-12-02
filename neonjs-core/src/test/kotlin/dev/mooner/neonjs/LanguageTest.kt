@@ -390,4 +390,26 @@ class LanguageTest {
             r.join(' | ')""",
             "5 | B | true | 6 | C | true | x,nt,y | {\"own\":1} | ReferenceError | TypeError | ReferenceError | 7 | 1 | TypeError | true | g3 | 2ttrue | true | NT:9:1:true | B:true:undefined | true | 8:undefined:true | TypeError | TypeError | true | true:2")
     }
+
+    /** super.name read through its site's cache: getters get this, methods and prototypes replaced, missing keys, a proxy as the prototype. */
+    @Test
+    fun superPropertiesKeepTheirReceiver() {
+        both("""var r = [], log = [], run = f => { try { return f() } catch (e) { return e.name } };
+            class A { constructor(x) { this.x = x } f() { return this.x } get g() { return 'A.g:' + this.x } static s() { return 'A.s:' + this.name } set v(q) { log.push('A.v=' + q + '@' + this.x) } }
+            class B extends A { f() { return super.f() + 1 } get g() { return 'B>' + super.g } static s() { return 'B>' + super.s() } h() { return super.missing } k() { return typeof super.f }
+              m() { super.v = 5; return super.x } c(n) { return super[n]() } t() { var a = () => super.f() * 10; return a() } }
+            class C extends B { f() { return super.f() + 100 } }
+            var o = { __proto__: { p() { return 'proto.p:' + this.tag } }, tag: 'o', p() { return 'o>' + super.p() } };
+            var b = new B(1), c = new C(2), s = 0;
+            for (var i = 0; i < 4000; i++) { s += b.f() + c.f(); b.g; B.s(); o.p(); b.t() }
+            r.push(s, b.f(), c.f(), b.g, c.g, B.s(), C.s(), b.h(), b.k(), b.m(), log.join(), b.c('f'), b.t(), o.p());
+            var of = A.prototype.f; A.prototype.f = function () { return this.x * 1000 }; r.push(b.f(), c.f()); A.prototype.f = of; r.push(b.f());
+            Object.setPrototypeOf(B.prototype, { f() { return 'other' }, get g() { return 'og' } }); r.push(b.f(), b.g, c.f()); Object.setPrototypeOf(B.prototype, A.prototype); r.push(b.f(), c.f());
+            Object.defineProperty(A.prototype, 'f', { get() { return () => 'getter:' + this.x }, configurable: true }); r.push(b.f(), c.f());
+            delete A.prototype.f; r.push(run(() => b.f())); A.prototype.f = of; r.push(b.f());
+            Object.setPrototypeOf(o, null); r.push(run(() => o.p()));
+            var m2 = { __proto__: new Proxy({}, { get(t, k, rc) { return () => String(k) + ':' + (rc === m2) } }), q() { return super.zz() } }; r.push(m2.q());
+            r.join(' | ')""",
+            "420000 | 2 | 103 | B>A.g:1 | B>A.g:2 | B>A.s:B | B>A.s:C |  | function |  | A.v=5@1 | 1 | 10 | o>proto.p:o | 1001 | 2101 | 2 | other1 | B>og | other1100 | 2 | 103 | getter:11 | getter:21100 | TypeError | 2 | TypeError | zz:true")
+    }
 }

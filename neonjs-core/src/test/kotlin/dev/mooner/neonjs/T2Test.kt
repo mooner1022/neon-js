@@ -1113,6 +1113,54 @@ class T2Test {
     }
 
     @Test
+    fun superPropertiesAreReadThroughTheirCache() {
+        // `super.name` is read from the slot its site's cache saw on the home object's prototype (a method of the
+        // parent: the call after it compiled inlined), in a method compiled inlined too (its home is its closure's):
+        // a getter gets `this`, a method replaced, a prototype replaced, a key that became an accessor or went away
+        val src = """
+            var log = [], run = f => { try { return f() } catch (e) { return e.name } };
+            class A { constructor(x) { this.x = x } f() { return this.x } get g() { return 'A.g:' + this.x } static s() { return 'A.s:' + this.name } set v(q) { log.push('A.v=' + q + '@' + this.x) } }
+            class B extends A { f() { return super.f() + 1 } get g() { return 'B>' + super.g } static s() { return 'B>' + super.s() } h() { return super.missing } k() { return typeof super.f }
+              m() { super.v = 5; return super.x } c(n) { return super[n]() } }
+            class C extends B { f() { return super.f() + 100 } }
+            var o = { __proto__: { p() { return 'proto.p:' + this.tag } }, tag: 'o', p() { return 'o>' + super.p() } };
+            var b = new B(1), c = new C(2);
+            function callF(q) { return q.f() } function sumF(n) { var s = 0; for (var i = 0; i < n; i++) s += b.f() + c.f(); return s }
+            function getG(q) { return q.g } function statS(K) { return K.s() } function callP() { return o.p() } function misc(q) { return [q.h(), q.k(), q.m(), q.c('f')].join() }
+            for (var w = 0; w < 60; w++) { callF(b); callF(c); sumF(3); getG(b); statS(B); callP(); misc(b) }
+            """.trimIndent()
+        val names = listOf("callF", "sumF", "getG", "statS", "callP", "misc")
+        // B.prototype.f itself: the parent's method from its slot, its body in place; and in sumF, both levels in the loop
+        NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).console(null).build().newContext().use { ctx ->
+            ctx.eval(src)
+            val f = IrPrinter(ctx, "B.prototype.f")
+            assertTrue(Regex("GET_SUPER_BASE v\\d+\\n\\s+v\\d+ = LoadSlot").containsMatchIn(f) && !f.contains("GET_SUPER_PROP") && !f.contains(" CALL "), f)
+            val sum = IrPrinter(ctx, "sumF")
+            assertTrue(sum.contains("ClosureHome") && !sum.contains(" CALL ") && !sum.contains("GET_SUPER_PROP"), sum)
+        }
+        val expr = "[callF(b), callF(c), sumF(10), getG(b), getG(c), statS(B), statS(C), callP(), misc(b), log.join()," +
+            " (A.prototype.f = function () { return this.x * 1000 }, callF(b)), callF(c), sumF(2), (A.prototype.f = function () { return this.x }, callF(b))," +
+            " (Object.setPrototypeOf(B.prototype, { f() { return 'other' }, get g() { return 'og' } }), callF(b)), getG(b), callF(c), (Object.setPrototypeOf(B.prototype, A.prototype), callF(b)), sumF(2)," +
+            " (Object.defineProperty(A.prototype, 'f', { get() { return () => 'getter:' + this.x }, configurable: true }), callF(b)), callF(c)," +
+            " (delete A.prototype.f, run(() => callF(b))), run(() => sumF(1)), (Object.setPrototypeOf(o, null), run(callP))].join(' | ')"
+        val expected = interpreted(src, expr)
+        for (stress in intArrayOf(0, 2)) {
+            JvmCompiler.DEOPT_STRESS = stress
+            try {
+                val (actual, runs) = withT2(src, names, expr)
+                assertEquals(expected, actual, "stress $stress")
+                assertTrue(runs > 0)
+            } finally {
+                JvmCompiler.DEOPT_STRESS = 0
+            }
+        }
+    }
+
+    /** The IR of the function [expr] evaluates to in [ctx]. */
+    private fun IrPrinter(ctx: NeonContext, expr: String): String =
+        dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder((ctx.eval(expr).raw as JSClosure).code, ints = true, elems = true).build())
+
+    @Test
     fun constructionSitesOfSeveralConstructors() {
         // a site the feedback saw construct one constructor, then another (a global, as above): compiled again, it
         // constructs the other as a construction made as one (CodeBlock.t2Failed)

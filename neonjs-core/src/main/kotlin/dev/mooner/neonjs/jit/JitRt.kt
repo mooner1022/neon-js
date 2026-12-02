@@ -321,6 +321,8 @@ object JitRt {
 
     @JvmStatic fun loadFunction(f: Frame): Any? = f.fn ?: Undefined
     @JvmStatic fun loadHome(f: Frame): Any? = f.fn?.homeObject ?: f.homeObject ?: Undefined
+    /** JsIr.CLOSURE_HOME: [loadHome] of a frame of closure [fn]. */
+    @JvmStatic fun closureHome(fn: Any?): Any? = (fn as JSClosure).homeObject ?: Undefined
     @JvmStatic fun arg(f: Frame, i: Int): Any? {
         val a = f.args
         return if (i < a.size) a[i] else Undefined
@@ -677,6 +679,7 @@ object JitRt {
         return v
     }
     @JvmStatic fun superBase(home: Any?): Any? = Rt.superBase(home)
+    @JvmStatic fun getSuperProp(thisV: Any?, base: Any?, site: Any?, f: Frame): Any? = Rt.getSuperProp(f.realm, thisV, base, site as PropSite)
     @JvmStatic fun getPrivate(o: Any?, pn: Any?): Any? = Rt.privateGet(o, pn.cast<PrivateName>())
     @JvmStatic fun putPrivate(o: Any?, pn: Any?, v: Any?): Any? {
         Rt.privateSet(o, pn.cast<PrivateName>(), v)

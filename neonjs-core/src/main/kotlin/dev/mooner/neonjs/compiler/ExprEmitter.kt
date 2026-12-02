@@ -721,6 +721,15 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
 
     fun member(n: MemberExpression) {
         if (n.obj is Super) {
+            if (!n.computed) {
+                // `super.name`: (this base), read through a cache of its own (GET_SUPER_PROP)
+                thisLoad(n.ref as Node)
+                loadPseudo(n.obj, "%home")
+                emit(Op.GET_SUPER_BASE)
+                mark(n)
+                emit(Op.GET_SUPER_PROP, keyConst((n.property as Identifier).name))
+                return
+            }
             superRefPrefix(n)
             mark(n)
             emit(Op.GET_SUPER)
@@ -806,10 +815,10 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (c.obj is Super) {
                     thisLoad(c.ref as Node)
                     emit(Op.DUP)
-                    if (c.computed) expr(c.property) else emit(Op.PUSH_CONST, keyConst((c.property as Identifier).name))
+                    if (c.computed) expr(c.property)
                     loadPseudo(c.obj, "%home")
                     emit(Op.GET_SUPER_BASE)
-                    emit(Op.GET_SUPER)          // this f
+                    if (c.computed) emit(Op.GET_SUPER) else emit(Op.GET_SUPER_PROP, keyConst((c.property as Identifier).name))   // this f
                     emit(Op.SWAP)
                     return
                 }

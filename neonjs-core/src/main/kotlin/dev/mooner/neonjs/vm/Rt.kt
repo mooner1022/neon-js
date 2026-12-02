@@ -224,6 +224,11 @@ object Rt {
         return b.get(key, thisV)
     }
 
+    /** GET_SUPER_PROP: [getSuper] of [site]'s key, through the site's cache where [base] is an object. */
+    @JvmStatic
+    fun getSuperProp(realm: Realm, thisV: Any?, base: Any?, site: PropSite): Any? =
+        if (base is JSObject) PropCache.getSuper(base, site, thisV) else getSuper(realm, thisV, site.key, base)
+
     @JvmStatic
     fun putSuper(realm: Realm, thisV: Any?, key: Any, base: Any?, v: Any?, strict: Boolean) {
         if (base === Undefined || base === Null) throw JSException.typeError("Cannot set properties of ${Ops.toDisplayString(base)} (setting '${Ops.describeKey(key)}')")

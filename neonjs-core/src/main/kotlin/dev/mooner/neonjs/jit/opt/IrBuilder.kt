@@ -612,6 +612,9 @@ internal class IrBuilder(
                     home(a)
                 }
                 Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.DERIVED_RETURN, Op.SUPER_CALL, Op.INIT_INSTANCE -> if (!classOp(at)) generic(at)
+                Op.GET_SUPER_PROP -> superProp(at)
+                // a method's home object: compiled inlined, the callee closure's
+                Op.LOAD_HOME -> site.let { s -> if (s == null) generic(at) else stack.add(add(cur, Inst(JsIr.CLOSURE_HOME, arrayOf(s.fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })) }
                 Op.MAKE_CLASS -> {
                     // ([heritage] [name] -- proto ctor): the helper's pair, then each value of it
                     val n = (if (bb and 1 != 0) 1 else 0) + (if (bb and 2 != 0) 1 else 0)
@@ -736,6 +739,26 @@ internal class IrBuilder(
                     }
                 }
                 return true
+            }
+        }
+
+        /**
+         * GET_SUPER_PROP (this base -- value): where the site's cache saw one way of reading the key from the home
+         * object's prototype, a data property (a method of the parent class), the value from that slot behind the
+         * shapes' checks (LOAD_SLOT of base: another shape leaves before the instruction), which the call that follows
+         * can be inlined on; else the instruction.
+         */
+        private fun superProp(at: At) {
+            with(at) {
+                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
+                if (ic == null || stack.size < 2) return generic(at)
+                val chain = ic.chain
+                val load = before(Inst(JsIr.LOAD_SLOT, arrayOf(stack.last()), g.dataIndex(ic.shape), ic.slot,
+                    if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
+                pop()
+                pop()
+                add(cur, load).hasResult = true
+                stack.add(load)
             }
         }
 
@@ -870,7 +893,7 @@ internal class IrBuilder(
             // (helpers read the strictness of the innermost call the frame records, JitRt.strict: a body that runs one is
             // not quiet, QuietInlines, and records its call)
             if (if (construct) !(Inlining.constructible(target, MAX_CALLEE_CODE) || Inlining.constructibleDerived(target, MAX_CALLEE_CODE))
-                else !Inlining.eligible(target, MAX_CALLEE_CODE)) return null
+                else !Inlining.eligibleInTier(target, MAX_CALLEE_CODE)) return null
             // recursion is inlined once, at the function compiled (as the baseline does): further copies only grow it
             if (depth > 0) {
                 if (target === cb) return null
@@ -1081,7 +1104,7 @@ internal class IrBuilder(
                 Op.ARRAY_HOLE, Op.GET_ITERATOR, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
                 Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
                 Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE,
-                Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.CONCAT, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH,
+                Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.CONCAT, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH, Op.GET_SUPER_PROP,
                 Op.ARRAY_SPREAD, Op.DEFINE_FIELD, Op.COPY_DATA_PROPS, Op.SET_PROTO, Op.DYNAMIC_IMPORT,
                 Op.DYNAMIC_IMPORT_PHASE, Op.ADD_DISPOSABLE, Op.CLASS_DEF_NEW, Op.CLASS_DECORATE, Op.DERIVED_RETURN -> 2
                 Op.GET_SUPER, Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD, Op.SUPER_CALL_SPREAD, Op.DEFINE_FIELD_ELEM,

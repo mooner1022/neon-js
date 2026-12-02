@@ -102,6 +102,9 @@ internal object JsOps : OpTable {
         def(JsIr.CONSTRUCT_RESULT, REMOVABLE or OBJECT_OPERANDS)
         // (the function's own prototype, read for its super(): a field of a closure)
         def(Op.GET_PROTO_OF, REMOVABLE)
+        // (a method's home object, the function's for good; its prototype, the base of `super.name`)
+        def(Op.LOAD_HOME, REMOVABLE, HOIST_ALWAYS)
+        def(Op.GET_SUPER_BASE, REMOVABLE, HOIST_LOAD)
         // (a derived constructor's return: the object, or a record of what was wrong with it)
         def(Op.DERIVED_RETURN, REMOVABLE or OBJECT_OPERANDS)
         def(JsIr.CHECK_UNINIT, THROWS or OBJECT_OPERANDS)
@@ -115,6 +118,7 @@ internal object JsOps : OpTable {
         def(Ir.STRESS_EXIT, 0)
         for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or UNBOXES, HOIST_ALWAYS)
         def(JsIr.CLOSURE_ENV, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.CLOSURE_HOME, REMOVABLE, HOIST_ALWAYS)
         for (op in intArrayOf(Ir.CHECK_CLOSURE, Ir.IS_CLOSURE, JsIr.CHECK_INTRINSIC)) def(op, 0, HOIST_ALWAYS)
         // (`this` bound without allocating, a == 1, moves with its call's guard)
         def(JsIr.INLINE_THIS, object : OpInfo(JsIr.name(JsIr.INLINE_THIS), 0) {

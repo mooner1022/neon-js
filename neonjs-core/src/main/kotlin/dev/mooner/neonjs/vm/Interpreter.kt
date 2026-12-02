@@ -906,6 +906,12 @@ object Interpreter {
                     s[sp - 1] = v
                 }
                 Op.GET_SUPER_BASE -> s[sp - 1] = Rt.superBase(s[sp - 1])
+                Op.GET_SUPER_PROP -> {
+                    val baseObj = s[--sp]
+                    s[sp] = null
+                    val thisV = s[sp - 1]
+                    s[sp - 1] = Rt.getSuperProp(realm, thisV, baseObj, k[code[pc++]] as PropSite)
+                }
                 Op.GET_PRIVATE -> {
                     val pn = s[--sp]
                     s[sp] = null

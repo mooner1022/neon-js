@@ -148,6 +148,8 @@ object JsIr {
      */
     const val CHECK_UNINIT = 2031
     const val DERIVED_RESULT = 2032
+    /** (fn) the home object of closure fn (a method's, for `super`), undefined where it has none: LOAD_HOME in a call compiled inlined. */
+    const val CLOSURE_HOME = 2033
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -211,6 +213,7 @@ object JsIr {
         TYPEOF_IS -> "TypeofIs"
         CHECK_UNINIT -> "CheckUninit"
         DERIVED_RESULT -> "DerivedResult"
+        CLOSURE_HOME -> "ClosureHome"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }

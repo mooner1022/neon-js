@@ -84,6 +84,20 @@ internal object Inlining {
         return bodyEligible(callee, maxCode, DERIVED_ALLOWED)
     }
 
+    /**
+     * [eligible] for the optimizing tier, whose inlined bodies may also read `super.name` (the home object is the
+     * callee closure's: JsIr.CLOSURE_HOME).
+     */
+    fun eligibleInTier(callee: CodeBlock, maxCode: Int): Boolean {
+        val f = callee.flags
+        if (f and (CodeBlock.GENERATOR or CodeBlock.ASYNC or CodeBlock.CLASS_CTOR or CodeBlock.DERIVED or CodeBlock.NO_JIT) != 0) return false
+        return bodyEligible(callee, maxCode, TIER_ALLOWED)
+    }
+
+    private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP)) a[op] = true
+    }
+
     private val DERIVED_ALLOWED = ALLOWED.copyOf().also { a ->
         for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN)) a[op] = true
     }

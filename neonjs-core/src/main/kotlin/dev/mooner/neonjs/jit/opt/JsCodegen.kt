@@ -290,6 +290,12 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
+            JsIr.CLOSURE_HOME -> {
+                load(i.inputs[0], JT.ANY)
+                rt("closureHome", "($OBJ)$OBJ")
+                done(i, JT.ANY)
+                return
+            }
             JsIr.CHECK_UNINIT -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
