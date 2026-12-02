@@ -380,4 +380,22 @@ class SecurityLimitsTest {
             assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun typedArrayAndHoleyArrayCopiesStopAtTheTimeLimit() {
+        for (code in listOf(
+            "var f = new Float64Array(4e6), u = new Uint8Array(4e6); for (;;) f.set(u)",
+            "for (;;) new Uint8Array({length: 16e6})",
+            "var f = new Float32Array(4e6); for (;;) new Float64Array(f)",
+            "var a = Array(4e6).fill(1); var t = new Uint8Array(4e6); for (;;) t.set(a)",
+            "var a = []; a.length = 2 ** 31 - 1; [...a]",
+            "var a = []; a.length = 2 ** 31 - 1; new AggregateError(a)",
+            "var a = []; a.length = 2 ** 31 - 1; Int8Array.from(a)",
+        )) assertEndsWithin(2000, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("1,2,3,4,0,0", c.eval("var f = new Float64Array(6); f.set(new Uint8Array([1, 2, 3, 4])); [...f].join()").asString())
+            assertEquals("5000000,1,,3", c.eval("var a = [1, , 3]; var b = Array(5e6).fill(0); [[...b].length, ...a].join()").asString())
+        }
+    }
 }
