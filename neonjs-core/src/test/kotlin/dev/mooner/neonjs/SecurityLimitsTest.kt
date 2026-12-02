@@ -380,4 +380,27 @@ class SecurityLimitsTest {
             assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun hugeBigIntsInMessagesAndComparisonsStopAtTheTimeLimit() {
+        // each hung or ran tens of seconds: the BigInt printed in a message (thrown uncaught: after the evaluation),
+        // compared with a fraction through BigDecimal, or printed in one call of BigInteger.toString
+        for (code in listOf(
+            "throw 1n << 100000000n",
+            "try { [].map(1n << 100000000n) } catch (e) {}",
+            "(1n << 100000000n) < 0.5",
+            "for (;;) (10n ** 1000000n).toString()",
+        )) assertEndsWithin(2000, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("true,false,true,false,true", c.eval("[(1n << 2000n) > 0.5, -(1n << 2000n) > -1e308, 3n > 2.5, 3n < 2.5, 2.5 < 3n].join()").asString())
+            assertEquals("<100000001-bit BigInt> is not a function", c.eval("try { [].map(1n << 100000000n) } catch (e) { e.message }").asString())
+            // printed in pieces now: the same digits as before, in every radix
+            assertEquals("true,true", c.eval("var b = 7n ** 20000n - 3n; [BigInt(b.toString()) === b, BigInt('0x' + b.toString(16)) === b].join()").asString())
+            for (radix in listOf(7, 36)) {
+                assertEquals("true", c.eval("var r = ${radix}n, s = b.toString($radix), n = BigInt(s.length); String(s.slice(-5) === (b % r ** 5n).toString($radix).padStart(5, '0') && s.slice(0, 5) === (b / r ** (n - 5n)).toString($radix))").asString())
+            }
+            assertEquals("true", c.eval("var x = 10n ** 5000n; String(String(x) === '1' + '0'.repeat(5000) && String(-x - 1n) === '-1' + '0'.repeat(4999) + '1')").asString())
+        }
+    }
 }
