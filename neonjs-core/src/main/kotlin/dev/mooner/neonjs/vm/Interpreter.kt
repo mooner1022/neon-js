@@ -1016,8 +1016,8 @@ object Interpreter {
                 }
                 Op.COPY_DATA_PROPS_EXCL -> {
                     val n = code[pc++]
-                    val excl = HashSet<Any>()
-                    repeat(n) { excl.add(s[--sp]!!); s[sp] = null }
+                    val excl = arrayOfNulls<Any?>(n)
+                    repeat(n) { excl[it] = s[--sp]; s[sp] = null }
                     val src = s[--sp]
                     s[sp] = null
                     Rt.copyDataProperties(s[sp - 1] as JSObject, src, excl)

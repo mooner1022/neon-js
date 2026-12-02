@@ -1110,9 +1110,7 @@ object JitRt {
     }
     @JvmStatic fun copyDataProps(t: Any?, s: Any?): Any? { Rt.copyDataProperties(t.cast<JSObject>(), s, null); return t }
     @JvmStatic fun copyDataPropsExcl(t: Any?, s: Any?, keys: Array<Any?>): Any? {
-        val excl = HashSet<Any>()
-        for (k in keys) excl.add(k!!)
-        Rt.copyDataProperties(t.cast<JSObject>(), s, excl)
+        Rt.copyDataProperties(t.cast<JSObject>(), s, keys)
         return t
     }
     @JvmStatic fun setProto(o: Any?, v: Any?): Any? {

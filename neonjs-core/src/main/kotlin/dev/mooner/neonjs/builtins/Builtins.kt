@@ -178,7 +178,39 @@ internal object ObjectBuiltins {
                 val src = args[i]
                 if (src === Undefined || src === Null) continue
                 val from = Ops.toObject(src)
-                for (k in from.ownPropertyKeys()) {
+                // an ordinary object whose own keys are all enumerable string-keyed data properties (EnumCache): no
+                // list of keys, no descriptors, the values from their slots while the object keeps its shape (a
+                // setter of the target may change it: the rest then by the general steps, over the same keys)
+                val e = EnumCache.of(from)
+                var done = 0
+                var keys: List<Any>? = null
+                if (e != null && e.complete && !e.hasAccessor) {
+                    val ks = e.keys
+                    val p = from.props
+                    if (p != null) {
+                        val shape = p.shape
+                        if (ks.size >= 64) agent.work(ks.size.toLong() * 64)
+                        // into a new object of the same prototype and class, none of whose prototypes has a setter
+                        // or a read-only property of one of the keys: a copy of the map (as Rt.copyDataProperties)
+                        if (e.plain && to.props == null && to.special and JSObject.SPECIAL_ALL == 0 && to.extensible &&
+                            to.proto === from.proto && to.javaClass === from.javaClass && settableThrough(to.proto, ks)) {
+                            val copy = p.copyOfShared()
+                            if (copy != null) {
+                                to.props = copy
+                                continue
+                            }
+                        }
+                        while (done < ks.size && from.props === p && p.shape === shape) {
+                            to.setOrThrow(ks[done], p.values[e.slots[done]])
+                            done++
+                        }
+                    }
+                    if (done == ks.size) continue
+                    keys = ks.asList()
+                }
+                val all = keys ?: from.ownPropertyKeys()
+                for (j in done until all.size) {
+                    val k = all[j]
                     agent.tick()
                     val d = from.getOwnProperty(k)
                     if (d != null && d.enumerable) to.setOrThrow(k, from.get(k, from))
@@ -341,6 +373,25 @@ internal object ObjectBuiltins {
         }
         proto.method(realm, "__lookupGetter__", 1) { _, t, args, _ -> lookupAccessor(Ops.toObject(t), Ops.toPropertyKey(args.arg(0)), true) }
         proto.method(realm, "__lookupSetter__", 1) { _, t, args, _ -> lookupAccessor(Ops.toObject(t), Ops.toPropertyKey(args.arg(0)), false) }
+    }
+
+    /**
+     * Whether a [[Set]] of each of [keys] on an object without them, of prototype [proto], adds a data property: no
+     * object up the chain has a setter or a read-only property of the key (or its own [[Set]]).
+     */
+    private fun settableThrough(proto: JSObject?, keys: Array<String>): Boolean {
+        var o = proto
+        var depth = 0
+        while (o != null) {
+            if (o.special and JSObject.SPECIAL_ALL != 0 || ++depth > 16) return false
+            val p = o.props
+            if (p != null) for (k in keys) {
+                val i = p.find(k)
+                if (i >= 0 && p.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return false
+            }
+            o = o.proto
+        }
+        return true
     }
 
     private fun lookupAccessor(o0: JSObject, key: Any, getter: Boolean): Any? {

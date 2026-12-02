@@ -7,13 +7,19 @@ package dev.mooner.neonjs.runtime
  * chain's (non-enumerable) properties the same way.
  */
 object EnumCache {
-    /** The keys in order, the slot of each in the property map, and whether one of them is an accessor. */
-    class Entry(@JvmField val keys: Array<String>, @JvmField val slots: IntArray, @JvmField val hasAccessor: Boolean)
+    /**
+     * The keys in order, the slot of each in the property map, and whether one of them is an accessor. [complete]: the
+     * object has no other key (no symbol, nothing that is not enumerable), so that copying these copies the object
+     * (spread, Object.assign); [plain]: complete, and every one a data property with all attributes, as copying defines
+     * them (a copy of the same prototype and class then has the same shape).
+     */
+    class Entry(@JvmField val keys: Array<String>, @JvmField val slots: IntArray, @JvmField val hasAccessor: Boolean,
+                @JvmField val complete: Boolean, @JvmField val plain: Boolean)
 
     /** Cached for shapes whose objects need the general steps. */
     @JvmField val NONE = Any()
 
-    private val EMPTY = Entry(arrayOf(), IntArray(0), false)
+    private val EMPTY = Entry(arrayOf(), IntArray(0), false, true, true)
 
     /**
      * The enumerable own string keys of [o] in property order, or null where they need the general steps: an exotic
@@ -37,19 +43,25 @@ object EnumCache {
         if (p.hasIndexKeys) return null
         var n = 0
         var accessor = false
+        var complete = true
+        var plain = true
         for (i in 0 until p.used) {
             if (!p.isLive(i)) continue
             val k = p.keys[i]
             if (k !is String) {
-                if (k is JSSymbol) continue
+                if (k is JSSymbol) {
+                    complete = false
+                    continue
+                }
                 return null
             }
             if (k.length == 10 && PK.arrayIndex(k) >= 0) return null
             val f = p.flags[i]
+            if (f != Attr.ALL) plain = false
             if (f and Attr.ENUMERABLE != 0) {
                 n++
                 if (f and Attr.ACCESSOR != 0) accessor = true
-            }
+            } else complete = false
         }
         val keys = arrayOfNulls<String>(n)
         val slots = IntArray(n)
@@ -64,7 +76,7 @@ object EnumCache {
             }
         }
         @Suppress("UNCHECKED_CAST")
-        return Entry(keys as Array<String>, slots, accessor)
+        return Entry(keys as Array<String>, slots, accessor, complete, complete && plain)
     }
 
     /**

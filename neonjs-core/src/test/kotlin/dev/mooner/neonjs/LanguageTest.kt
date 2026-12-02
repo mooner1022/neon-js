@@ -277,4 +277,34 @@ class LanguageTest {
             "0,1,length,callee,Symbol(Symbol.iterator) | 2 | 2 | true | true | {\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true} | 1,2 | 7 | 9 | [object Arguments] | " +
             "TypeError | 1,5,length,callee,Symbol(Symbol.iterator)")
     }
+
+    /** Object spread, rest and Object.assign copy a plain object's map or slots: the same keys, order, attributes and setter calls. */
+    @Test
+    fun spreadRestAndAssignCopyPlainObjects() {
+        both("""var sym = Symbol('s'), show = o => Reflect.ownKeys(o).map(k => String(k) + '=' + o[k] + (Object.getOwnPropertyDescriptor(o, k).enumerable ? '' : '!')).join(),
+              a = { x: 1, y: 2, z: 3 }, b = { x: 1, [sym]: 2 }, c = { x: 1 }, d = { get g() { return 7 }, x: 1 }, r = [];
+            Object.defineProperty(c, 'h', { value: 5, enumerable: false }); Object.defineProperty(c, 'ro', { value: 6, enumerable: true });
+            var cp = { ...a }; cp.x = 100; cp.n = 5; delete cp.y; var c2 = { ...c }; c2.ro = 8;
+            class K { constructor() { this.p = 1 } m() {} } var k = { ...new K() }; var { x, ...rest } = a; var { [sym]: sv, ...r2 } = b;
+            var big = {}; for (var i = 0; i < 40; i++) big['k' + i] = i; var bc = { ...big }; bc.k0 = -1; var del = { x: 1, y: 2, z: 3 }; delete del.y;
+            r.push(show({ ...a }), show({ w: 0, x: 9, ...a, v: 4 }), show(a), show(cp), show({ ...b }), show(c2), show({ ...d }), show({ ...{ b: 1, 2: 'two', a: 3, 1: 'one' } }),
+              show(k), Object.getPrototypeOf(k) === Object.prototype, show(rest), sv + show(r2), big.k0 + '/' + bc.k39 + '/' + Object.keys(bc).length, show({ ...del }),
+              show({ ...[1, 2] }), show({ ...'ab' }), show({ ...null }), show({ ...new Proxy({ p: 1 }, {}) }), Object.isFrozen({ ...Object.freeze({ q: 1 }) }));
+            r.join(' | ')""",
+            "x=1,y=2,z=3 | w=0,x=1,y=2,z=3,v=4 | x=1,y=2,z=3 | x=100,z=3,n=5 | x=1,Symbol(s)=2 | x=1,ro=8 | g=7,x=1 | 1=one,2=two,b=1,a=3 | p=1 | true | y=2,z=3 | " +
+            "2x=1 | 0/39/40 | x=1,z=3 | 0=1,1=2 | 0=a,1=b |  | p=1 | false")
+        both("""var sym = Symbol('s'), show = o => Reflect.ownKeys(o).map(k => String(k) + '=' + o[k]).join(), a = { x: 1, y: 2, z: 3 }, r = [], log = [];
+            var as = Object.assign({}, a); as.q = 1; as.x = 7; r.push(show(as), show(a), show(Object.assign({ x: 0 }, a, { x: 1, [sym]: 2 }, null, 'ab')));
+            var src = { x: 1, y: 2, z: 3 }, t = { set x(v) { log.push('x=' + v); delete src.y; src.w = 9 }, set z(v) { log.push('z=' + v) } };
+            Object.assign(t, src); r.push(log.join(), show(src));
+            var ro = {}; Object.defineProperty(ro, 'x', { value: 1 }); try { Object.assign(ro, a) } catch (e) { r.push(e.name) }
+            var pr = Object.assign({}, { ['__proto__']: Array.prototype }); r.push(pr instanceof Array, Object.keys(pr).length);
+            var P1 = { set x(v) { log.push('P1.x=' + v) } }, o1 = Object.create(P1); o1.y = 1; Object.defineProperty(o1, 'x', { value: 5, writable: true, enumerable: true, configurable: true });
+            r.push(show(Object.assign(Object.create(P1), o1)), log.join());
+            var P2 = {}; Object.defineProperty(P2, 'x', { value: 0 }); var o2 = Object.create(P2); Object.defineProperty(o2, 'x', { value: 5, writable: true, enumerable: true, configurable: true });
+            try { Object.assign(Object.create(P2), o2); r.push('no throw') } catch (e) { r.push(e.name) }
+            r.push(show(Object.assign({}, { get g() { return 7 }, x: 1 })));
+            r.join(' | ')""",
+            "x=7,y=2,z=3,q=1 | x=1,y=2,z=3 | 0=a,1=b,x=1,y=2,z=3,Symbol(s)=2 | x=1,z=3 | x=1,z=3,w=9 | TypeError | true | 0 | y=1 | x=1,z=3,P1.x=5 | TypeError | g=7,x=1")
+    }
 }

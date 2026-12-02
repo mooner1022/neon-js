@@ -564,20 +564,67 @@ object Rt {
 
     // ------------------------------------------------------------------ objects
 
+    /**
+     * CopyDataProperties: [src]'s enumerable own properties defined on [target], but for the keys [excluded] (an object
+     * rest pattern's: property keys).
+     */
     @JvmStatic
-    fun copyDataProperties(target: JSObject, src: Any?, excluded: Set<Any>?) {
+    fun copyDataProperties(target: JSObject, src: Any?, excluded: Array<Any?>?) {
         if (src === Undefined || src === Null) return
+        val ex = if (excluded != null && excluded.size > 8) Excluded(null, HashSet<Any?>(excluded.asList())) else if (excluded != null) Excluded(excluded, null) else null
+        if (src is JSObject && copyPlain(target, src, excluded, ex)) return
         val from = Ops.toObject(src)
         val keys = from.ownPropertyKeys()
         val agent = if (keys.size >= 64) Agent.current.get() else null
         for (k in keys) {
             agent?.tick()
-            if (excluded != null && (excluded.contains(k))) continue
+            if (ex != null && ex.has(k)) continue
             val d = from.getOwnProperty(k)
             if (d != null && d.enumerable) {
                 target.createDataPropertyOrThrow(k, from.get(k, from))
             }
         }
+    }
+
+    /** The keys a rest pattern leaves out: the few as they are, many in a set. */
+    private class Excluded(private val few: Array<Any?>?, private val many: HashSet<Any?>?) {
+        fun has(k: Any): Boolean {
+            if (many != null) return many.contains(k)
+            for (x in few!!) if (x === k || x == k) return true
+            return false
+        }
+    }
+
+    /**
+     * CopyDataProperties from an ordinary object whose own keys are all enumerable string-keyed data properties
+     * (EnumCache: nothing runs code, so the values are read from their slots, with no list of keys and no descriptors):
+     * into a new object of the same prototype and class as a copy of its map, otherwise defined one by one. False where
+     * the general steps are needed. `{...o}` took 160-200 ns for three properties.
+     */
+    private fun copyPlain(target: JSObject, from: JSObject, excluded: Array<Any?>?, ex: Excluded?): Boolean {
+        val e = EnumCache.of(from) ?: return false
+        if (!e.complete || e.hasAccessor || target.special and JSObject.SPECIAL_ALL != 0) return false
+        val keys = e.keys
+        val n = keys.size
+        if (n == 0) return true
+        if (n >= 64) Agent.current.get()?.work(n.toLong() * 64)
+        val p = from.props!!
+        if (excluded == null && e.plain && target.props == null && target.extensible && target.proto === from.proto &&
+            target.javaClass === from.javaClass) {
+            val copy = p.copyOfShared()
+            if (copy != null) {
+                target.props = copy
+                return true
+            }
+        }
+        val values = p.values
+        val slots = e.slots
+        for (i in 0 until n) {
+            val k = keys[i]
+            if (ex != null && ex.has(k)) continue
+            target.createDataPropertyOrThrow(k, values[slots[i]])
+        }
+        return true
     }
 
     @JvmStatic

@@ -167,6 +167,23 @@ class PropertyMap private constructor(
         return i
     }
 
+    /**
+     * A map with this one's keys, attributes and values, of the same shape: for an object of the same prototype and
+     * class as the owner (Shape's invariant), as an object spread of a plain object into a new one makes (`{...o}`: the
+     * properties defined one by one took the keys' list, a descriptor each and a transition each). Null where the shape
+     * is not a shared one (a map with deleted entries, or too large: the general steps).
+     */
+    fun copyOfShared(): PropertyMap? {
+        val s = shape
+        if (!s.shared || used != s.size || count != used) return null
+        val m = if (layoutShared) PropertyMap(s, keys, values.copyOf(maxOf(4, used)), flags, hashes, used, true)
+        else PropertyMap(s, keys.copyOf(), values.copyOf(), flags.copyOf(), hashes.copyOf(), used, false)
+        m.index = index?.copyOf()
+        m.seeded = seeded
+        m.hasIndexKeys = hasIndexKeys
+        return m
+    }
+
     /** Copies a shared layout before it is changed. */
     private fun ownLayout() {
         if (!layoutShared) return
