@@ -398,9 +398,13 @@ object WebGlobals {
 
     /** UTF-8 encoding of [s], unpaired surrogates encoded as U+FFFD. */
     internal fun utf8(s: String): ByteArray {
+        if (s.length >= 4096) Agent.current.get()?.reserveAllocation(s.length * 3L)
+        val agent = if (s.length > VmAgent.WORK_CHUNK) Agent.current.get() else null
         val out = java.io.ByteArrayOutputStream(s.length + 16)
         var i = 0
+        var step = 0
         while (i < s.length) {
+            agent?.workStep(step++)
             val cp = codePointOrReplacement(s, i)
             i += if (cp >= 0x10000) 2 else 1
             writeUtf8(out, cp)
@@ -454,7 +458,9 @@ object WebGlobals {
             val data = dest.buffer.data
             var read = 0
             var written = 0
+            val agent = f.realm.agent
             while (read < s.length) {
+                agent.workStep(read)
                 val cp = codePointOrReplacement(s, read)
                 val n = utf8Length(cp)
                 if (written + n > cap) break
@@ -532,7 +538,9 @@ object WebGlobals {
             emit(0xFFFD)
         }
         var i = 0
+        val agent = realm.agent
         while (i < bytes.size) {
+            agent.workStep(i)
             val b = bytes[i].toInt() and 0xFF
             if (d.bytesNeeded == 0) {
                 when (b) {

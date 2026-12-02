@@ -380,4 +380,26 @@ class SecurityLimitsTest {
             assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
         }
     }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun stringCodingAndReplacingStopAtTheTimeLimit() {
+        val capped = SandboxPolicy.builder().maxExecutionTime(500).maxStringLength(1 shl 20).build()
+        for (code in listOf(
+            "var s = '%'.repeat(1e6); for (;;) encodeURIComponent(s)",
+            "var s = '%41'.repeat(3e5); for (;;) decodeURIComponent(s)",
+            "var s = '\"'; for (;;) { try { s = JSON.stringify(s) } catch (e) {} }",
+            "'x'.repeat(10000).replaceAll('x', 'y'.repeat(100000))",
+            "var re = /a*?/g, s = 'a'.repeat(1e6); for (;;) s.replace(re, 'b')",
+            "var a = 'a'.repeat(1e6), b = 'a'.repeat(1e6 - 1) + 'b'; for (;;) a.localeCompare(b)",
+            "var s = 'é'.repeat(1e6); for (;;) new TextEncoder().encode(s)",
+            "var b = new TextEncoder().encode('é'.repeat(5e5)); for (;;) new TextDecoder().decode(b)",
+            "var s = 'é'.repeat(1e6); for (;;) escape(s)",
+        )) assertEndsWithin(2000, code, capped, web = true)
+        ctx(timeLimit(10_000), web = true).use { c ->
+            val r = c.eval("""[encodeURIComponent('a b%é'), decodeURIComponent('%41%20%C3%A9'), 'xax'.replaceAll('x', '[$&]'), 'xax'.replaceAll('x', 'yy'),
+                'aaa'.replace(/a*?/g, '-'), JSON.stringify('q"\\'), 'a'.localeCompare('b'), new TextDecoder().decode(new TextEncoder().encode('é€😀')).length].join('|')""").asString()
+            assertEquals("a%20b%25%C3%A9|A é|[x]a[x]|yyayy|-a-a-a-|\"q\\\"\\\\\"|-1|4", r)
+        }
+    }
 }
