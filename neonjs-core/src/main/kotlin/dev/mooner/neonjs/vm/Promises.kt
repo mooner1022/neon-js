@@ -99,6 +99,9 @@ object Promises {
                 (then as JSObject).call(resolution, arrayOf(res, rej))
             } catch (e: JSException) {
                 rej.call(Undefined, arrayOf(e.value))
+            } catch (e: HostException) {
+                // (as a catch clause sees it: an error of the script's, not an exception out of the job)
+                rej.call(Undefined, arrayOf(realm.agent.hostExceptionToJS(e, realm)))
             } catch (_: StackOverflowError) {
                 throw Rt.stackOverflow()
             }
@@ -147,6 +150,9 @@ object Promises {
         } catch (e: JSException) {
             ok = false
             value = e.value
+        } catch (e: HostException) {
+            ok = false
+            value = realm.agent.hostExceptionToJS(e, realm)
         } catch (_: StackOverflowError) {
             throw Rt.stackOverflow()
         }

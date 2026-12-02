@@ -63,6 +63,13 @@ class NeonTimeoutException(message: String) : NeonTerminatedException(message)
 class NeonResourceLimitException(message: String) : NeonTerminatedException(message)
 class NeonInterruptedException(message: String) : NeonTerminatedException(message)
 
+/**
+ * The engine failed in a way it did not expect: a bug of NeonJS, its [cause] the exception of its own code. The
+ * evaluation was stopped there (scripts cannot catch it); the context remains usable, but what the evaluation was
+ * doing may be half done. Report it with the script that caused it.
+ */
+class NeonEngineFaultException(message: String, cause: Throwable) : NeonTerminatedException(message, cause)
+
 /** A script compiled once and runnable in any context of the same engine. */
 class NeonScript internal constructor(val engine: NeonEngine, internal val code: CodeBlock, val name: String)
 
@@ -102,20 +109,24 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
     }
 
     /**
-     * Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException], or
-     * [NeonResourceLimitException] when the source is nested too deeply for the thread's stack.
+     * Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException],
+     * [NeonResourceLimitException] when the source is nested too deeply for the thread's stack, or
+     * [NeonEngineFaultException] when the parser or compiler fails in a way it did not expect.
      */
     @JvmOverloads
     fun compile(source: String, name: String = "<script>"): NeonScript {
         try {
-            val prog = try {
-                Parser.parse(source, ParseOptions(sourceName = name))
-            } catch (e: JSSyntaxError) {
-                throw NeonSyntaxException(e.message, e.line, e.column, name)
-            }
+            val prog = Parser.parse(source, ParseOptions(sourceName = name))
             return NeonScript(this, Compiler.compileScript(prog, Source(name, source)), name)
+        } catch (e: JSSyntaxError) {
+            throw NeonSyntaxException(e.message, e.line, e.column, name)
         } catch (_: StackOverflowError) {
+            // (ahead of VirtualMachineError, of which it is one)
             throw NeonResourceLimitException("Maximum call stack size exceeded")
+        } catch (e: VirtualMachineError) {
+            throw e
+        } catch (e: Throwable) {
+            throw NeonEngineFaultException("Internal engine error: $e", e)
         }
     }
 

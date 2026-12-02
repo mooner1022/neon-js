@@ -985,7 +985,9 @@ object Rt {
             is InterruptedException -> throw InterruptedExecutionException("interrupted")
             else -> {
                 if (realm.agent.config.propagateInternalErrors) throw t
-                return realm.newError(ErrorKind.ERROR, "Internal error: $t").also { it.defineOwn("name", "InternalError", Attr.WC) }
+                // a bug of the engine: the end of the evaluation, not an error the script catches and goes on after
+                // (its message showed the engine's class names to the script, too)
+                throw EngineFaultException(t)
             }
         }
     }
@@ -1161,3 +1163,9 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
 
 /** Thrown by host (interop) code; converted to a JS error when caught by JS. */
 class HostException(val hostCause: Throwable) : RuntimeException(hostCause.toString(), hostCause)
+
+/**
+ * An [Error] (not a [VirtualMachineError]) thrown by a host function, such as a failed assertion in a callback. It is
+ * the host's, not a fault of the engine: it ends the evaluation, and the context's guard rethrows [error] itself.
+ */
+class HostError(val error: Error) : TerminationException(error.toString(), error)

@@ -251,6 +251,48 @@ class SecurityTest {
 
     @Test
     @Timeout(30, unit = TimeUnit.SECONDS)
+    fun anEngineBugEndsTheEvaluationAsAnEngineFault() {
+        // `bug()` stands for a bug of the engine's own code: an exception it does not expect, as the
+        // IllegalArgumentException of `new Uint8Array(a)` with a length of 2^32 - 1 was
+        val bug = NeonExtension { realm ->
+            realm.globalObject.defineOwn("bug", dev.mooner.neonjs.runtime.NativeFunction(realm, "bug", 0, { _, _, _, _ ->
+                throw IndexOutOfBoundsException("Index 3 out of bounds for length 2")
+            }), dev.mooner.neonjs.runtime.Attr.WC)
+        }
+        NeonEngine.builder().hostAccess(HostAccess.ALL).console(null).extension(bug).build().newContext().use { c ->
+            for (code in listOf(
+                "bug()",
+                "try { bug() } catch (e) { 'caught' } finally { 'finally' }",
+                // in a job, after the block: it drops what is pending, as a fault in the block does
+                "Promise.resolve().then(() => bug()); Promise.resolve().then(() => { globalThis.ran = true }); 'queued'",
+                // through a ShadowRealm's wrapped functions, which make only what a script could catch a TypeError
+                "var w = new ShadowRealm().evaluate('(f) => f()'); try { w(bug) } catch (e) { String(e) }",
+            )) {
+                val e = assertThrows<NeonEngineFaultException>(code) { c.eval(code) }
+                assertTrue(e.cause is IndexOutOfBoundsException, code)
+                assertTrue(e.isTermination)
+            }
+            c.eval("1")
+            assertEquals("undefined", c.eval("String(globalThis.ran)").asString())
+            assertEquals(2, c.eval("1 + 1").asInt())
+            // a host function failing in a promise reaction rejects its promise, as it throws in a catch clause
+            c.setFunction("read") { throw java.io.IOException("no file") }
+            c.eval("globalThis.r = 'pending'; Promise.resolve().then(() => read()).catch(e => { r = String(e) })")
+            assertEquals("java.io.IOException: no file", c.eval("r").asString())
+            // an Error of the host's own function (a failed assertion in a callback) is not an engine fault: the host
+            // gets it as it was thrown
+            val failed = AssertionError("expected 1")
+            c.setFunction("check") { throw failed }
+            for (code in listOf("check()", "try { check() } catch (e) { 'caught' }", "Promise.resolve().then(() => check()); 'queued'")) {
+                assertSame(failed, assertThrows<AssertionError>(code) { c.eval(code) }, code)
+            }
+            assertEquals("TypeError: Wrapped function threw an exception",
+                c.eval("var w = new ShadowRealm().evaluate('(f) => f()'); try { w(() => { throw 1 }) } catch (e) { String(e) }").asString())
+        }
+    }
+
+    @Test
+    @Timeout(30, unit = TimeUnit.SECONDS)
     fun hugeAllocationsAreRejected() {
         val p = SandboxPolicy.builder().maxStringLength(10_000_000).maxExecutionTime(5000).build()
         ctx(p).use { c ->
@@ -585,7 +627,7 @@ class SecurityTest {
         val harmless = setOf(
             "HostExport", "HostName", "HostFunction", "UncaughtErrorHandler", "NeonExtension", "NeonConsole", "NeonModuleLoader", "ExecutionMode", "NeonException",
             "NeonSyntaxException", "NeonTerminatedException", "NeonTimeoutException", "NeonResourceLimitException",
-            "NeonInterruptedException", "TargetMappingPrecedence",
+            "NeonInterruptedException", "NeonEngineFaultException", "TargetMappingPrecedence",
         )
         val names = engineClassNames()
         val loader = NeonEngine::class.java.classLoader

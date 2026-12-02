@@ -6,7 +6,9 @@ import dev.mooner.neonjs.interop.HostBridge
 import dev.mooner.neonjs.interop.HostClassObject
 import dev.mooner.neonjs.interop.HostObject
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.parser.JSSyntaxError
 import dev.mooner.neonjs.vm.Evaluator
+import dev.mooner.neonjs.vm.HostError
 import dev.mooner.neonjs.vm.HostException
 import dev.mooner.neonjs.vm.Interpreter
 import dev.mooner.neonjs.vm.Frame
@@ -128,7 +130,14 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             depth++
             try {
                 val r = block()
-                if (top && engine.autoRunJobs) agent.runJobs()
+                if (top && engine.autoRunJobs) {
+                    try {
+                        agent.runJobs()
+                    } catch (e: Throwable) {
+                        // (a fault in a job ends the evaluation as one in the block does, dropping what is pending)
+                        throw if (isEngineFault(e)) EngineFaultException(e) else e
+                    }
+                }
                 return r
             } catch (e: TerminationException) {
                 if (top) terminated()
@@ -261,10 +270,22 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         }
     }
 
-    /** Runs [block] translating engine exceptions into [NeonException]s. */
+    /**
+     * Runs [block] translating engine exceptions into [NeonException]s. Nothing else reaches the host from the
+     * engine: an exception it did not expect of its own code (a bug) is a [NeonEngineFaultException], made inside
+     * the context so that, like a limit, it drops what the evaluation left pending.
+     */
     private inline fun <R> guarded(crossinline block: () -> R): R {
+        // (outside the translation: using a closed context is the host's error, not the engine's)
+        check(!closed) { "context is closed" }
         try {
-            return enter { block() }
+            return enter {
+                try {
+                    block()
+                } catch (e: Throwable) {
+                    throw if (isEngineFault(e)) EngineFaultException(e) else e
+                }
+            }
         } catch (e: JSException) {
             throw toHostException(e)
         } catch (e: ExecutionTimeoutException) {
@@ -273,16 +294,32 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             throw NeonResourceLimitException(e.message ?: "resource limit")
         } catch (e: InterruptedExecutionException) {
             throw NeonInterruptedException(e.message ?: "interrupted")
+        } catch (e: HostError) {
+            throw e.error
+        } catch (e: EngineFaultException) {
+            throw NeonEngineFaultException(e.message ?: "internal engine error", e.cause ?: e)
+        } catch (e: TerminationException) {
+            throw NeonTerminatedException(e.message ?: "terminated", e)
         } catch (e: HostException) {
             throw NeonException("Host exception: ${e.hostCause}", e.hostCause)
+        } catch (e: JSSyntaxError) {
+            throw NeonSyntaxException(e.message, e.line, e.column, e.sourceName)
         } catch (_: StackOverflowError) {
             // (as a script's catch sees it, Rt.stackOverflow: the evaluation ends)
             throw NeonResourceLimitException("Maximum call stack size exceeded")
         } catch (_: OutOfMemoryError) {
             // (as a script's catch sees it, Rt.catchValue: the evaluation ends, not the host's thread)
             throw NeonResourceLimitException("Out of memory")
+        } catch (e: Throwable) {
+            // (raised while entering, outside the block and the jobs)
+            if (isEngineFault(e)) throw NeonEngineFaultException("Internal engine error: $e", e)
+            throw e
         }
     }
+
+    /** Whether [t], reaching the context's boundary, is none of the exceptions the engine raises on purpose. */
+    private fun isEngineFault(t: Throwable): Boolean = !(t is JSException || t is TerminationException || t is HostException ||
+        t is NeonException || t is JSSyntaxError || t is VirtualMachineError)
 
     internal fun toHostException(e: JSException): NeonException {
         val v = e.value
@@ -467,6 +504,12 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
                 // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an
                 // internal one
                 throw HostException(e)
+            } catch (e: VirtualMachineError) {
+                throw e
+            } catch (e: Error) {
+                // the host's own Error (a failed assertion in a callback): not an engine fault; it ends the
+                // evaluation and reaches the host as it was thrown
+                throw HostError(e)
             }
         })
         NeonValue(this, f)
