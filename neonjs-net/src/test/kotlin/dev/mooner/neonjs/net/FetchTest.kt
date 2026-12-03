@@ -3,9 +3,16 @@ package dev.mooner.neonjs.net
 import dev.mooner.neonjs.NeonContext
 import dev.mooner.neonjs.NeonEngine
 import dev.mooner.neonjs.SandboxPolicy
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
 import okio.GzipSink
 import okio.buffer
 import org.junit.jupiter.api.AfterEach
@@ -13,6 +20,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** fetch over OkHttp against a local server, within the policy. */
@@ -126,6 +134,45 @@ class FetchTest {
                 })()
             """).await(10_000).asString()
             assertEquals("too many fetches in flight (limit 1),slow,next", r)
+        }
+    }
+
+    @Test
+    fun aResponseBodyReadFailureIsReported() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = if (chain.request().url.encodedPath == "/read-error") {
+                object : ResponseBody() {
+                    private val content = object : ForwardingSource(Buffer()) {
+                        override fun read(sink: Buffer, byteCount: Long): Long = throw IOException("body read failed")
+                    }.buffer()
+
+                    override fun contentLength() = -1L
+                    override fun contentType(): MediaType? = null
+                    override fun source(): BufferedSource = content
+                }
+            } else {
+                "control".toResponseBody()
+            }
+            okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(body)
+                .build()
+        }.build()
+        val options = local().client(client).build()
+
+        ctx(options).use { c ->
+            val result = c.eval("""
+                (async () => {
+                    const control = await (await fetch('${url("/control")}')).text();
+                    const failure = await fetch('${url("/read-error")}').then(
+                        () => 'unexpected response', (e) => e.cause.message);
+                    return [control, failure].join(',');
+                })()
+            """).await(10_000).asString()
+            assertEquals("control,body read failed", result)
         }
     }
 
