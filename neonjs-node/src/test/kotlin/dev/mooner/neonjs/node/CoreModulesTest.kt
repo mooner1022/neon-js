@@ -181,12 +181,14 @@ class CoreModulesTest {
     @Test
     fun timersAreNodes() {
         ctx().use { c ->
+            // the immediate is set before the interval: set after it, it ran after the interval's first step whenever
+            // the two calls came 2 ms apart (on a busy machine)
             c.eval("""
                 var log = [];
                 const t = setTimeout(() => log.push('cancelled'), 5);
                 clearTimeout(+t);
-                const n = setInterval(() => { log.push('i'); if (log.filter((x) => x === 'i').length === 3) clearInterval(n) }, 2);
                 setImmediate((a) => log.push('immediate' + a), 1);
+                const n = setInterval(() => { log.push('i'); if (log.filter((x) => x === 'i').length === 3) clearInterval(n) }, 2);
                 const kept = setTimeout(() => log.push('refreshed'), 30);
                 setTimeout(() => kept.refresh(), 15);
                 var types = [typeof t, typeof t.ref, t.hasRef(), t.unref().hasRef(), setTimeout === require('timers').setTimeout].join();
