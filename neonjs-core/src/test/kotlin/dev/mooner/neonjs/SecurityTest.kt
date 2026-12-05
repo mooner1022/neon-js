@@ -192,6 +192,38 @@ class SecurityTest {
     }
 
     @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun runningOutOfTheThreadsStackEndsTheEvaluation() {
+        // the thread's stack runs out before maxCallDepth: no RangeError for the script to catch, but the end of the
+        // evaluation, from wherever in native code it ran out; the context stays usable
+        val deep = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
+        val results = ArrayList<String>()
+        val t = Thread(null, {
+            ctx(deep).use { c ->
+                for (code in listOf(
+                    "function f() { return f() + 1 } try { f() } catch (e) { 'caught' }",
+                    "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught' } finally { 'finally' }",
+                    "var a = []; for (var i = 0; i < 1e6; i++) a = [a]; try { a.join() } catch (e) { 'caught' }",
+                    "async function g() { return g() } g().catch(e => globalThis.r = 'caught'); 'returned'",
+                )) {
+                    results += try { "returned " + c.eval(code).asString() } catch (e: NeonResourceLimitException) { e.message!! } catch (e: NeonException) { "other: " + e }
+                }
+                results += c.eval("String(1 + 1)").asString()
+            }
+            results += try {
+                NeonEngine.builder().build().compile("(".repeat(1_000_000) + "1" + ")".repeat(1_000_000))
+                "compiled"
+            } catch (e: NeonResourceLimitException) {
+                e.message!!
+            }
+        }, "small-stack", 512L * 1024)
+        t.start()
+        t.join()
+        val overflow = "Maximum call stack size exceeded"
+        assertEquals(listOf(overflow, overflow, overflow, overflow, "2", overflow), results)
+    }
+
+    @Test
     @Timeout(30, unit = TimeUnit.SECONDS)
     fun hugeAllocationsAreRejected() {
         val p = SandboxPolicy.builder().maxStringLength(10_000_000).maxExecutionTime(5000).build()
