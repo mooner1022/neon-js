@@ -975,7 +975,9 @@ object Rt {
             is InterruptedException -> throw InterruptedExecutionException("interrupted")
             else -> {
                 if (realm.agent.config.propagateInternalErrors) throw t
-                return realm.newError(ErrorKind.ERROR, "Internal error: $t").also { it.defineOwn("name", "InternalError", Attr.WC) }
+                // a bug of the engine: the end of the evaluation, not an error the script catches and goes on after
+                // (its message showed the engine's class names to the script, too)
+                throw EngineFaultException(t)
             }
         }
     }
