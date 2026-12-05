@@ -102,6 +102,12 @@ object Builtins {
         }
     }
 
+    /** Deletes the globals the configuration omits ([RuntimeConfig.omittedGlobals]) from [realm], once it is set up. */
+    @JvmStatic
+    fun omitGlobals(realm: Realm) {
+        for (name in realm.agent.config.omittedGlobals) realm.globalObject.delete(name)
+    }
+
     /** Additional installers (RegExp, Date, TypedArrays, Intl, ...) registered by other modules. */
     @JvmStatic
     val extensions = ArrayList<(Realm) -> Unit>()

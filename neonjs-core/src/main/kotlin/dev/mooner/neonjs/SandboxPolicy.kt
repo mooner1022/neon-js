@@ -62,6 +62,12 @@ class SandboxPolicy private constructor(b: Builder) {
      * scripts serving events for a long time; the call's timeout or `NeonContext.interrupt` then bounds the loop.
      */
     val limitsPerTask: Boolean = b.limitsPerTask
+    /**
+     * Globals removed from every realm of a context (its own and those `new ShadowRealm()` makes) once everything is
+     * installed, as if `delete globalThis[name]` ran first. For APIs untrusted code does not need and a host would
+     * rather not audit: [OPTIONAL_GLOBALS] is a set of those.
+     */
+    val omittedGlobals: Set<String> = b.omittedGlobals.toSet()
 
     class Builder {
         var maxExecutionMillis = 0L
@@ -80,6 +86,7 @@ class SandboxPolicy private constructor(b: Builder) {
         var maxTimers = 10_000
         var limitsPerTask = false
         var cancelPendingOnTermination = true
+        var omittedGlobals = LinkedHashSet<String>()
 
         fun maxExecutionTime(millis: Long) = apply { maxExecutionMillis = millis }
         fun maxStatements(n: Long) = apply { maxStatements = n }
@@ -103,6 +110,23 @@ class SandboxPolicy private constructor(b: Builder) {
         fun limitsPerTask(b: Boolean) = apply { limitsPerTask = b }
         /** See [SandboxPolicy.cancelPendingOnTermination]; default true. */
         fun cancelPendingOnTermination(b: Boolean) = apply { cancelPendingOnTermination = b }
+        /** See [SandboxPolicy.omittedGlobals]. */
+        fun omitGlobals(vararg names: String) = apply { omittedGlobals.addAll(names) }
+        /** See [SandboxPolicy.omittedGlobals]. */
+        fun omitGlobals(names: Collection<String>) = apply { omittedGlobals.addAll(names) }
+        /**
+         * Limits for small untrusted widgets: 500 ms per evaluation, a call depth of 1,000, strings of up to 1 Mi
+         * characters, 64 MB allocated per evaluation, 64 timers, and the [OPTIONAL_GLOBALS] removed. Each can be
+         * changed after.
+         */
+        fun widgetProfile() = apply {
+            maxExecutionTime(500)
+            maxCallDepth(1000)
+            maxStringLength(1 shl 20)
+            maxAllocatedBytes(64L shl 20)
+            maxTimers(64)
+            omitGlobals(OPTIONAL_GLOBALS)
+        }
         fun build() = SandboxPolicy(this)
     }
 
@@ -114,5 +138,12 @@ class SandboxPolicy private constructor(b: Builder) {
         @JvmField val STRICT: SandboxPolicy = Builder().maxExecutionTime(5000).maxCallDepth(1000).allowEval(false).build()
 
         @JvmStatic fun builder() = Builder()
+
+        /**
+         * Globals most untrusted scripts never use that each widen what the engine exposes: a realm factory, shared
+         * memory and blocking waits, observable garbage collection, and Temporal's large surface.
+         */
+        @JvmField val OPTIONAL_GLOBALS: Set<String> =
+            setOf("ShadowRealm", "SharedArrayBuffer", "Atomics", "WeakRef", "FinalizationRegistry", "Temporal")
     }
 }
