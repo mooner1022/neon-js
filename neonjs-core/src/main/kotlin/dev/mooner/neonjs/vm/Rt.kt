@@ -120,7 +120,11 @@ object Rt {
     @JvmStatic
     fun putPrimitive(realm: Realm, o: Any?, key: Any, v: Any?, strict: Boolean) {
         if (o === Undefined || o === Null) throw JSException.typeError("Cannot set properties of ${Ops.toDisplayString(o)} (setting '${Ops.describeKey(key)}')")
-        if (!Ops.putV(realm, o, key, v) && strict) throw JSException.typeError("Cannot create property '${Ops.describeKey(key)}' on ${Ops.typeOf(o)} '${Ops.toDisplayString(o)}'")
+        if (!Ops.putV(realm, o, key, v) && strict) {
+            // (a string shown in part: the whole of a long one was copied into every such error, uncharged)
+            val text = Ops.toDisplayString(o).let { if (it.length > 40) it.substring(0, 40) + "..." else it }
+            throw JSException.typeError("Cannot create property '${Ops.describeKey(key)}' on ${Ops.typeOf(o)} '$text'")
+        }
     }
 
     @JvmStatic
