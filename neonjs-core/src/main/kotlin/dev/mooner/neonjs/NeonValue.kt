@@ -70,40 +70,50 @@ class NeonValue internal constructor(val context: NeonContext, @PublishedApi int
 
     // ------------------------------------------------------------------ members
 
+    /** (checked before entering the context: a wrong use by the host is its error, not the engine's) */
     private fun obj(): JSObject = raw as? JSObject ?: throw IllegalStateException("not an object: ${typeOf()}")
 
     fun getMember(key: String): NeonValue = context.call {
         NeonValue(context, Ops.getV(raw, PK.fromString(key)))
     }
 
-    fun putMember(key: String, value: Any?) = context.call {
-        obj().setOrThrow(PK.fromString(key), context.bridge.toJS(value))
+    fun putMember(key: String, value: Any?) {
+        val o = obj()
+        context.call { o.setOrThrow(PK.fromString(key), context.bridge.toJS(value)) }
     }
 
     fun hasMember(key: String): Boolean = context.call { raw is JSObject && raw.hasProperty(PK.fromString(key)) }
 
-    fun removeMember(key: String): Boolean = context.call { obj().delete(PK.fromString(key)) }
+    fun removeMember(key: String): Boolean {
+        val o = obj()
+        return context.call { o.delete(PK.fromString(key)) }
+    }
 
     /** Own enumerable string keys. */
-    fun memberKeys(): Set<String> = context.call {
+    fun memberKeys(): Set<String> {
         val o = obj()
-        val out = LinkedHashSet<String>()
-        for (k in o.ownPropertyKeys()) {
-            if (k is JSSymbol) continue
-            val d = o.getOwnProperty(k) ?: continue
-            if (d.enumerable) out.add(PK.toStringKey(k))
+        return context.call {
+            val out = LinkedHashSet<String>()
+            for (k in o.ownPropertyKeys()) {
+                if (k is JSSymbol) continue
+                val d = o.getOwnProperty(k) ?: continue
+                if (d.enumerable) out.add(PK.toStringKey(k))
+            }
+            out
         }
-        out
     }
 
-    val arraySize: Long get() = context.call { Ops.lengthOfArrayLike(obj()) }
+    val arraySize: Long get() = obj().let { o -> context.call { Ops.lengthOfArrayLike(o) } }
 
-    fun getElement(index: Long): NeonValue = context.call {
+    fun getElement(index: Long): NeonValue {
         val o = obj()
-        NeonValue(context, o.get(PK.fromIndex(index), o))
+        return context.call { NeonValue(context, o.get(PK.fromIndex(index), o)) }
     }
 
-    fun setElement(index: Long, value: Any?) = context.call { obj().setOrThrow(PK.fromIndex(index), context.bridge.toJS(value)) }
+    fun setElement(index: Long, value: Any?) {
+        val o = obj()
+        context.call { o.setOrThrow(PK.fromIndex(index), context.bridge.toJS(value)) }
+    }
 
     // ------------------------------------------------------------------ calls
 
@@ -132,14 +142,17 @@ class NeonValue internal constructor(val context: NeonContext, @PublishedApi int
      * for them; [IllegalStateException] if it is still pending after that or once nothing more can settle it.
      */
     @JvmOverloads
-    fun await(timeoutMillis: Long = Long.MAX_VALUE): NeonValue = context.call {
-        val p = raw as? JSPromise ?: return@call this
-        context.pumpUntil(timeoutMillis) { p.state != JSPromise.PENDING }
-        when (p.state) {
-            JSPromise.FULFILLED -> NeonValue(context, p.result)
-            JSPromise.REJECTED -> throw JSException(p.result)
-            else -> throw IllegalStateException("promise is still pending")
+    fun await(timeoutMillis: Long = Long.MAX_VALUE): NeonValue {
+        val p = raw as? JSPromise ?: return this
+        val settled = context.call {
+            context.pumpUntil(timeoutMillis) { p.state != JSPromise.PENDING }
+            when (p.state) {
+                JSPromise.FULFILLED -> NeonValue(context, p.result)
+                JSPromise.REJECTED -> throw JSException(p.result)
+                else -> null
+            }
         }
+        return settled ?: throw IllegalStateException("promise is still pending")
     }
 
     override fun toString(): String = try {

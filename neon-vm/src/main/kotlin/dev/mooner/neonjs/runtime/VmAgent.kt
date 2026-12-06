@@ -253,7 +253,7 @@ open class VmAgent(config: VmConfig) {
  * Thrown to terminate execution (sandbox limits, interrupts). Not catchable by the language's code: its catch/finally
  * handlers rethrow it without running.
  */
-open class TerminationException(message: String) : RuntimeException(message)
+open class TerminationException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 class ExecutionTimeoutException(message: String) : TerminationException(message)
 open class ResourceLimitException(message: String) : TerminationException(message)
@@ -261,3 +261,10 @@ open class ResourceLimitException(message: String) : TerminationException(messag
 /** The memory allocation limit refusing an allocation [VmAgent.reserveAllocation] was asked for before it happened. */
 class AllocationLimitException : ResourceLimitException("Memory allocation limit exceeded")
 class InterruptedExecutionException(message: String) : TerminationException(message)
+
+/**
+ * An exception the engine did not expect from its own code ([cause]: a bug, such as an index out of bounds): it ends
+ * the execution, as a limit does, rather than reaching the language's code as an error it could catch and go on
+ * after, in a state the failure may have left half updated.
+ */
+class EngineFaultException(cause: Throwable) : TerminationException("Internal engine error: $cause", cause)

@@ -959,6 +959,16 @@ object Rt {
     @JvmStatic
     fun notCallable(v: Any?, cb: CodeBlock, pc: Int): JSException = JSException.typeError("${calleeText(cb, pc, v)} is not a function")
 
+    /**
+     * What a StackOverflowError becomes: the end of the evaluation, as the limits' exceptions are, not a RangeError a
+     * script could catch. The thread's stack ran out somewhere in native code, maybe halfway through updating the
+     * engine's state, and on ART building the error alone takes up to a second; a script catching it and recursing
+     * again ran on in that state, a second each time. (Running out of maxCallDepth, which JS frames count, is still
+     * a RangeError: nothing native was cut short.)
+     */
+    @JvmStatic
+    fun stackOverflow(): ResourceLimitException = ResourceLimitException("Maximum call stack size exceeded")
+
     /** Converts a caught Throwable into the JS value seen by catch clauses. */
     @JvmStatic
     fun catchValue(t: Throwable, realm: Realm, f: Frame?, pc: Int): Any? {
@@ -968,14 +978,16 @@ object Rt {
                 return t.value
             }
             is TerminationException -> throw t
-            is StackOverflowError -> return realm.newError(ErrorKind.RANGE, "Maximum call stack size exceeded")
+            is StackOverflowError -> throw stackOverflow()
             is OutOfMemoryError -> throw ResourceLimitException("Out of memory")
             is dev.mooner.neonjs.parser.JSSyntaxError -> return Evaluator.syntaxErrorObject(realm, t)
             is HostException -> return realm.agent.hostExceptionToJS(t, realm)
             is InterruptedException -> throw InterruptedExecutionException("interrupted")
             else -> {
                 if (realm.agent.config.propagateInternalErrors) throw t
-                return realm.newError(ErrorKind.ERROR, "Internal error: $t").also { it.defineOwn("name", "InternalError", Attr.WC) }
+                // a bug of the engine: the end of the evaluation, not an error the script catches and goes on after
+                // (its message showed the engine's class names to the script, too)
+                throw EngineFaultException(t)
             }
         }
     }
@@ -1151,3 +1163,9 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
 
 /** Thrown by host (interop) code; converted to a JS error when caught by JS. */
 class HostException(val hostCause: Throwable) : RuntimeException(hostCause.toString(), hostCause)
+
+/**
+ * An [Error] (not a [VirtualMachineError]) thrown by a host function, such as a failed assertion in a callback. It is
+ * the host's, not a fault of the engine: it ends the evaluation, and the context's guard rethrows [error] itself.
+ */
+class HostError(val error: Error) : TerminationException(error.toString(), error)

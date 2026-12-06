@@ -10,7 +10,7 @@ class JSShadowRealm(proto: JSObject?, @JvmField val shadowRealm: Realm) : JSObje
 
 /**
  * Wrapped function exotic object: a callable from another realm. Only primitives and (wrapped) callables cross the
- * boundary; any exception becomes a TypeError of the caller's realm.
+ * boundary; an exception the script could catch becomes a TypeError of the caller's realm.
  */
 class WrappedFunction(callerRealm: Realm, @JvmField val wrappedTarget: JSObject) : JSFunction(callerRealm, callerRealm.functionPrototype) {
     override fun call(thisArg: Any?, args: Array<Any?>): Any? {
@@ -34,9 +34,13 @@ class WrappedFunction(callerRealm: Realm, @JvmField val wrappedTarget: JSObject)
 }
 
 object ShadowRealms {
-    /** Converts any non-termination failure into a TypeError of [realm]. */
+    /**
+     * Converts a failure a script could catch (a JS exception, a host exception) into a TypeError of [realm].
+     * Anything else goes on as it is: a termination, a stack overflow, out of memory, a host's Error, or an exception
+     * the engine did not expect of its own code, which must reach the context's guard as a fault.
+     */
     fun typeError(realm: Realm, t: Throwable, message: String): Throwable {
-        if (t is TerminationException || t is StackOverflowError) return t
+        if (t !is JSException && t !is HostException && t !is dev.mooner.neonjs.parser.JSSyntaxError) return t
         return JSException(realm.newError(ErrorKind.TYPE, message))
     }
 

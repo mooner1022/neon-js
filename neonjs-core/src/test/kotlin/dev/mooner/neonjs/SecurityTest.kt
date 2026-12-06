@@ -192,6 +192,106 @@ class SecurityTest {
     }
 
     @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun runningOutOfTheThreadsStackEndsTheEvaluation() {
+        // the thread's stack runs out before maxCallDepth: no RangeError for the script to catch, but the end of the
+        // evaluation, from wherever in native code it ran out; the context stays usable
+        val deep = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
+        val results = ArrayList<String>()
+        val t = Thread(null, {
+            ctx(deep).use { c ->
+                for (code in listOf(
+                    "function f() { return f() + 1 } try { f() } catch (e) { 'caught' }",
+                    "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught' } finally { 'finally' }",
+                    "var a = []; for (var i = 0; i < 1e6; i++) a = [a]; try { a.join() } catch (e) { 'caught' }",
+                    "async function g() { return g() } g().catch(e => globalThis.r = 'caught'); 'returned'",
+                )) {
+                    results += try { "returned " + c.eval(code).asString() } catch (e: NeonResourceLimitException) { e.message!! } catch (e: NeonException) { "other: " + e }
+                }
+                results += c.eval("String(1 + 1)").asString()
+            }
+            results += try {
+                NeonEngine.builder().build().compile("(".repeat(1_000_000) + "1" + ")".repeat(1_000_000))
+                "compiled"
+            } catch (e: NeonResourceLimitException) {
+                e.message!!
+            }
+        }, "small-stack", 512L * 1024)
+        t.start()
+        t.join()
+        val overflow = "Maximum call stack size exceeded"
+        assertEquals(listOf(overflow, overflow, overflow, overflow, "2", overflow), results)
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun runningOutOfTheThreadsStackDropsPendingJobs() {
+        // as other terminations do, whether the overflow passed a script's catch on its way out or not
+        val deep = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
+        val results = ArrayList<String>()
+        val t = Thread(null, {
+            ctx(deep).use { c ->
+                for (call in listOf("f()", "try { f() } catch (e) {}")) {
+                    results += try {
+                        c.eval("Promise.resolve().then(() => { globalThis.ran = true }); function f() { return f() + 1 } $call")
+                        "returned"
+                    } catch (e: NeonResourceLimitException) {
+                        e.message!!
+                    }
+                    c.eval("1")
+                    results += c.eval("String(globalThis.ran)").asString()
+                }
+            }
+        }, "small-stack", 512L * 1024)
+        t.start()
+        t.join()
+        val overflow = "Maximum call stack size exceeded"
+        assertEquals(listOf(overflow, "undefined", overflow, "undefined"), results)
+    }
+
+    @Test
+    @Timeout(30, unit = TimeUnit.SECONDS)
+    fun anEngineBugEndsTheEvaluationAsAnEngineFault() {
+        // `bug()` stands for a bug of the engine's own code: an exception it does not expect, as the
+        // IllegalArgumentException of `new Uint8Array(a)` with a length of 2^32 - 1 was
+        val bug = NeonExtension { realm ->
+            realm.globalObject.defineOwn("bug", dev.mooner.neonjs.runtime.NativeFunction(realm, "bug", 0, { _, _, _, _ ->
+                throw IndexOutOfBoundsException("Index 3 out of bounds for length 2")
+            }), dev.mooner.neonjs.runtime.Attr.WC)
+        }
+        NeonEngine.builder().hostAccess(HostAccess.ALL).console(null).extension(bug).build().newContext().use { c ->
+            for (code in listOf(
+                "bug()",
+                "try { bug() } catch (e) { 'caught' } finally { 'finally' }",
+                // in a job, after the block: it drops what is pending, as a fault in the block does
+                "Promise.resolve().then(() => bug()); Promise.resolve().then(() => { globalThis.ran = true }); 'queued'",
+                // through a ShadowRealm's wrapped functions, which make only what a script could catch a TypeError
+                "var w = new ShadowRealm().evaluate('(f) => f()'); try { w(bug) } catch (e) { String(e) }",
+            )) {
+                val e = assertThrows<NeonEngineFaultException>(code) { c.eval(code) }
+                assertTrue(e.cause is IndexOutOfBoundsException, code)
+                assertTrue(e.isTermination)
+            }
+            c.eval("1")
+            assertEquals("undefined", c.eval("String(globalThis.ran)").asString())
+            assertEquals(2, c.eval("1 + 1").asInt())
+            // a host function failing in a promise reaction rejects its promise, as it throws in a catch clause
+            c.setFunction("read") { throw java.io.IOException("no file") }
+            c.eval("globalThis.r = 'pending'; Promise.resolve().then(() => read()).catch(e => { r = String(e) })")
+            assertEquals("java.io.IOException: no file", c.eval("r").asString())
+            // an Error of the host's own function (a failed assertion in a callback) is not an engine fault: the host
+            // gets it as it was thrown
+            val failed = AssertionError("expected 1")
+            c.setFunction("check") { throw failed }
+            for (code in listOf("check()", "try { check() } catch (e) { 'caught' }", "Promise.resolve().then(() => check()); 'queued'")) {
+                assertSame(failed, assertThrows<AssertionError>(code) { c.eval(code) }, code)
+            }
+            assertEquals("TypeError: Wrapped function threw an exception",
+                c.eval("var w = new ShadowRealm().evaluate('(f) => f()'); try { w(() => { throw 1 }) } catch (e) { String(e) }").asString())
+        }
+    }
+
+    @Test
     @Timeout(30, unit = TimeUnit.SECONDS)
     fun hugeAllocationsAreRejected() {
         val p = SandboxPolicy.builder().maxStringLength(10_000_000).maxExecutionTime(5000).build()
@@ -527,7 +627,7 @@ class SecurityTest {
         val harmless = setOf(
             "HostExport", "HostName", "HostFunction", "UncaughtErrorHandler", "NeonExtension", "NeonConsole", "NeonModuleLoader", "ExecutionMode", "NeonException",
             "NeonSyntaxException", "NeonTerminatedException", "NeonTimeoutException", "NeonResourceLimitException",
-            "NeonInterruptedException", "TargetMappingPrecedence",
+            "NeonInterruptedException", "NeonEngineFaultException", "TargetMappingPrecedence",
         )
         val names = engineClassNames()
         val loader = NeonEngine::class.java.classLoader
