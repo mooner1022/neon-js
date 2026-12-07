@@ -130,8 +130,9 @@ joined or flattened, JSON text and the values it is made from, `structuredClone`
 of bound functions, iterator helpers of iterator helpers) count against `maxCallDepth` as calls do, so walking them
 ends in the `RangeError` too. And a thread whose stack ran out is held, for the next minute, to half the depth it
 ran out at (see Thread stack size below): the first recursion with no end on a thread too small for `maxCallDepth`
-ends its evaluation, the ones after it get their `RangeError`. Source text nested too deep for the parser, and
-recursion in the host's own code, still end the evaluation. A mutation fuzzer over the Test262 corpus
+ends its evaluation, the ones after it get their `RangeError` (after one more such end, where their calls take over
+twice the stack the first one's did). Source text nested too deep for the parser, and recursion in the host's own
+code, still end the evaluation. A mutation fuzzer over the Test262 corpus
 (`dev.mooner.neonjs.test262.FuzzKt`) checks for engine-internal exceptions, runs that escape the time limit, and
 differences between the interpreter and compiled code. Classes used on error paths are initialized eagerly so that a
 `StackOverflowError` cannot poison class initialization for the whole JVM. On ART, which (unlike HotSpot) does not
@@ -185,13 +186,15 @@ hands to a script stays usable.
   scripts on that thread, in any context, are refused calls past half the depth it ran out at, with the `RangeError`
   of `maxCallDepth`. Half, because calls differ in what they take of the stack (a callback of `sort` took 1.6 times
   a plain call's, a callback of `replace` 3.8 times): a recursion of a heavier kind may run out once more, and
-  halves the limit again. A minute, because the depth a stack holds is not a constant: the same 1 MB thread held 500
-  calls in a JVM just started and 2,300 once warm, so a limit kept for good would refuse, from then on, calls the
-  thread holds. After the minute the next recursion with no end measures the stack again, ending its evaluation: a
-  script that recurses without end each time it runs ends that way once a minute, where it did every time before. A
-  script can lower, for that minute, the depth of the scripts that share its thread, to no less than 32 calls and
-  only by recursing itself to the end of the stack. Overflows that say nothing of the calls are not used: ones in
-  the parser, in the regular expression compiler, in the host's own code, or under fewer than 64 calls.
+  halves the limit again. So may the same recursion while the JVM is compiling the engine's code: a 2 MB thread ran
+  out at 2,700 plain calls in a JVM just started and at 930 moments later. A minute, because the depth a stack holds
+  is not a constant: a 1 MB thread that held 500 calls early in a JVM's life held 2,300 once the JVM had compiled
+  the engine's code, so a limit kept for good would refuse, from then on, calls the thread holds. After the minute
+  the next recursion with no end measures the stack again, ending its evaluation: a script that recurses without end
+  each time it runs ends that way once a minute, where it did every time before. A script can lower, for that
+  minute, the depth of the scripts that share its thread, to no less than 32 calls and only by recursing itself to
+  the end of the stack. Overflows that say nothing of the calls are not used: ones in the parser, in the regular
+  expression compiler, in the host's own code, or under fewer than 64 calls.
 - **Allocation budget** counts the thread's allocations with HotSpot's per-thread counter
   (`com.sun.management.ThreadMXBean`). Where there is none (ART), it is the heap's growth since the evaluation started,
   sampled with the time checks and before large allocations: what other threads allocate meanwhile counts too, the

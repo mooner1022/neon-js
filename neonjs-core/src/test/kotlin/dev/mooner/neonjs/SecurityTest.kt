@@ -251,21 +251,37 @@ class SecurityTest {
         }
     }
 
+    /**
+     * Runs [code], a recursion with no end, with [run] until it ends in the RangeError its script catches, and returns
+     * that ending. The stack may run out a few times first: what a call takes of it changes as the JVM compiles the
+     * engine's code (the same recursion ran out at 2,700 calls in a JVM just started and at 930 moments later), and
+     * differs from one kind of call to another. Each time it must lower the thread's limit, or the answer says so.
+     */
+    private fun untilCaught(code: String, run: (String) -> String): String {
+        val state = dev.mooner.neonjs.runtime.Agent.state.get()
+        repeat(6) {
+            val limit = state.depthLimit
+            val end = run(code)
+            if (end != overflow) return end
+            if (state.depthLimit >= limit) return "the stack ran out and the thread's limit stayed $limit"
+        }
+        return "the stack ran out 6 times"
+    }
+
     @Test
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun aThreadWhoseStackRanOutIsHeldToADepthItHolds() {
-        // the first recursion with no end on a small thread ends its evaluation; the same again, in whatever context,
-        // ends at a depth the stack was seen to hold, with the RangeError a script catches. A recursion of another
-        // kind, whose calls take more of the stack, may run out once more: then it too ends in a RangeError.
+        // the first recursion with no end on a small thread ends its evaluation and sets the thread a limit; from
+        // then on a recursion, of whatever kind and in whatever context, ends at a depth the stack was seen to hold,
+        // with the RangeError a script catches, once the limit has come down to what its calls take (untilCaught).
         // (2 MB: a stack that ran out under fewer than 64 calls sets no limit, and 512 KB holds no more than that of the
-        // calls that take the most in a JVM just started)
+        // calls that take the most)
         val recursion = "function f() { return f() + 1 } try { f() } catch (e) { 'caught ' + e.name }"
         val caught = "returned caught RangeError"
         val results = onThread(2L shl 20) {
             val out = ArrayList<String>()
             ctx(deepPolicy).use { c -> out += ending(c, recursion) }
             out += if (dev.mooner.neonjs.runtime.Agent.state.get().depthLimit in 32 until 100_000) "fitted" else "not fitted"
-            repeat(3) { ctx(deepPolicy).use { c -> out += ending(c, recursion) } }
             for (mode in listOf(ExecutionMode.INTERPRETER, ExecutionMode.COMPILED)) for (code in listOf(
                 recursion,
                 "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught ' + e.name }",
@@ -273,15 +289,13 @@ class SecurityTest {
                 "function g() { return 'a'.replace(/a/, g) } try { g() } catch (e) { 'caught ' + e.name }",
                 "var a = []; for (var i = 0; i < 1e5; i++) a = [a]; try { a.join() } catch (e) { 'caught ' + e.name }",
             )) {
-                val first = ctx(deepPolicy, mode = mode).use { c -> ending(c, code) }
-                if (first != caught && first != overflow) out += "$mode $code: $first"
-                out += ctx(deepPolicy, mode = mode).use { c -> ending(c, code) }
+                out += untilCaught(code) { ctx(deepPolicy, mode = mode).use { c -> ending(c, it) } }
             }
             // (and calls well within it go on as before)
             ctx(deepPolicy).use { c -> out += ending(c, "function h(n) { return n ? h(n - 1) + 1 : 0 } String(h(30))") }
             out
         }
-        assertEquals(listOf(overflow, "fitted") + List(3 + 10) { caught } + "returned 30", results)
+        assertEquals(listOf(overflow, "fitted") + List(10) { caught } + "returned 30", results)
     }
 
     @Test
@@ -290,9 +304,10 @@ class SecurityTest {
         val policy = SandboxPolicy.builder().maxCallDepth(4000).maxExecutionTime(20_000).build()
         val recursion = "function f() { return f() + 1 } try { f() } catch (e) { 'caught ' + e.name }"
         val counting = "var n = 0; function f() { n++; return f() + 1 } try { f() } catch (e) { String(n) }"
+        val caught = "returned caught RangeError"
         ctx(policy).use { c ->
             // a small thread's stack runs out in the context; a thread with room then gets the policy's depth in it
-            assertEquals(listOf(overflow, "returned caught RangeError"), onThread(512L * 1024) { listOf(ending(c, recursion), ending(c, recursion)) })
+            assertEquals(listOf(overflow, caught), onThread(512L * 1024) { listOf(ending(c, recursion), untilCaught(recursion) { ending(c, it) }) })
             assertEquals("returned 3999", onThread(64L shl 20) { ending(c, counting) })
         }
         // the limit lasts Agent.depthFitNanos: once that passed, the next recursion measures the stack again
@@ -303,13 +318,13 @@ class SecurityTest {
                 val out = ArrayList<String>()
                 ctx(deepPolicy).use { c ->
                     out += ending(c, recursion)
-                    out += ending(c, recursion)
+                    out += untilCaught(recursion) { ending(c, it) }
                     agentClass.depthFitNanos = 0
                     out += ending(c, recursion)
                 }
                 out
             }
-            assertEquals(listOf(overflow, "returned caught RangeError", overflow), results)
+            assertEquals(listOf(overflow, caught, overflow), results)
         } finally {
             agentClass.depthFitNanos = saved
         }
@@ -320,7 +335,7 @@ class SecurityTest {
     fun runningOutOfStackInTheParserOrTheHostSaysNothingOfTheCallDepth() {
         // text nested too deep for the parser, the host's own recursion: the stack ran out in code that counts no
         // depth, at whatever depth the calls above it were
-        val results = onThread(512L * 1024) {
+        val results = onThread(1L shl 20) {
             val out = ArrayList<String>()
             for (code in listOf(
                 "function f(n) { return n ? f(n - 1) : eval('('.repeat(1e5) + '1' + ')'.repeat(1e5)) } f(100)",
