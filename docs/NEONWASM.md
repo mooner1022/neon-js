@@ -87,10 +87,12 @@ Not yet supported:
     adaptive (compiled after 1,000 calls or about 64,000 loop iterations, on the JIT's worker threads) or compiled
     (at the first call). `WasmContext()` is adaptive with the tier on; a context given a `VmConfig` runs as that says,
     and a `VmConfig` as made is interpreted.
-  - **Tiers.** The baseline is the tier's pipeline without speculation. With `tier2` on, the function is compiled
-    again with the passes that speculate, which for wasm means loop-invariant code motion: wasm has no types or
-    shapes to speculate on, so the two differ little. A running loop moves from the baseline to that code at its
-    header.
+  - **Tiers.** A function is compiled once. Without `tier2` its code is the tier's baseline: the pipeline without
+    the passes that speculate. With `tier2` on it is made with those passes, which for wasm means loop-invariant
+    code motion (wasm has no types or shapes to speculate on, and its code never leaves for the interpreter), and
+    that is the function's only code (`Dialect.speculates`, docs/IR_NEUTRALITY.md). It used to be compiled twice,
+    the baseline and then the tier's code over it; `-Dneonjs.jit.t2Once=false` still does, and a running loop then
+    moves from the baseline to the tier's code at its header.
   - **Values.** A reference is an `Object`, a number an `int` or a `long`. Floats are held as their bits, as in the
     interpreter's slots, and their arithmetic converts at each instruction; the core needed no `float`
     representation. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low

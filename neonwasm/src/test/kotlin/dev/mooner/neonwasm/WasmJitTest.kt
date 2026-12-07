@@ -5,6 +5,7 @@ import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.VmDeopt
 import dev.mooner.neonjs.jit.opt.T2
+import dev.mooner.neonjs.jit.opt.T2Code
 import dev.mooner.neonjs.runtime.VmConfig
 import dev.mooner.neonwasm.WasmBytes.F32
 import dev.mooner.neonwasm.WasmBytes.F64
@@ -278,6 +279,8 @@ class WasmJitTest {
         val unit = inst.module.codes[0].unit
         val base = unit.baseline as CompiledCode?
         assumeTrue(base != null) // (-Dneonwasm.executionMode=adaptive: not compiled at its first call)
+        // (a function's first code is its only code, without the stress mode or -Dneonjs.jit.t2Once=false: below)
+        assumeTrue(!(base as T2Code).whole)
         val tier = unit.compiled.takeIf { it !== base } ?: T2.compile(unit, CodeDefiners.default)
         assertTrue(tier != null, "the tier compiles the function")
         // the call starts in the baseline; the tier's code is installed while its loop runs
@@ -288,6 +291,31 @@ class WasmJitTest {
         assertTrue(VmDeopt.tierUps.get() > before, "the loop went on in the tier's code")
         assertEquals(0, inst.context.agent.depth)
         assertEquals(types(300_000, null), f.call(300_000, null)[0])
+    }
+
+    /**
+     * With the tier on, a function is compiled once: its first code is made with the tier's passes and stays (wasm's
+     * code speculates on nothing, so there is no baseline to go back to), and its loops can be entered as a
+     * baseline's can.
+     */
+    @Test
+    fun aFunctionIsCompiledOnceWithTheTiersPasses() {
+        assumeTrue(!T2.STRESS && System.getProperty("neonjs.jit.t2Once") != "false")
+        val inst = instance(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false })
+        assumeTrue(inst.context.jit) // (-Dneonwasm.executionMode=interpreter)
+        val ref = Any()
+        val f = inst.function("types")!!
+        assertEquals(types(300_000, ref), f.call(300_000, ref)[0])
+        val unit = inst.module.codes[0].unit
+        val code = unit.baseline as T2Code?
+        assumeTrue(code != null) // (-Dneonwasm.executionMode=adaptive: not compiled at its first call)
+        assertTrue(code!!.whole, "the first code is the only code")
+        assertTrue(unit.compiled === code, "nothing is installed over it")
+        assertTrue(code.osrPcs.isNotEmpty(), "its loop has an entry")
+        // the same function without the tier: its baseline, which is not the only code a tier would give it
+        val plain = instance(config(Jit.MODE_COMPILED, false).apply { backgroundJit = false })
+        assertEquals(types(300_000, ref), plain.function("types")!!.call(300_000, ref)[0])
+        assertTrue(!(plain.module.codes[0].unit.baseline as T2Code).whole, "without the tier: a baseline")
     }
 
     @Test

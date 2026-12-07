@@ -29,8 +29,9 @@ import org.objectweb.asm.Opcodes.*
 // WebAssembly as a language of the execution core's optimizing tier (docs/IR_NEUTRALITY.md): a function's code for
 // the interpreter ([Code]) is the bytecode the tier reads. Its locals are the registers, its instructions the graph's
 // (WasmBuilder), and each becomes JVM code (WasmCodegen) in a class the JIT's policy installs for the function: the
-// tier's baseline first, then, with the tier on, its code with the passes that speculate (loop-invariant code motion
-// is what they do for wasm, which has nothing to speculate on).
+// tier's baseline, or, with the tier on, that made with the passes that speculate (loop-invariant code motion is
+// what they do for wasm, which has nothing to speculate on). Either is the function's only code: it has no exits to
+// the interpreter, so nothing needs a second (WasmDialect.speculates).
 //
 // The code keeps the interpreter's calling convention, so that either calls the other: the arguments are on the
 // context's value stack at the callee's frame, where its results are left. In between, compiled code holds its locals
@@ -266,6 +267,9 @@ internal object WasmDialect : Dialect {
 
     /** Wasm's code speculates on nothing: it has no exits to its interpreter. */
     override val resumer: Resumer = Resumer { _, _, _, _ -> throw IllegalStateException("wasm code has no exits") }
+
+    /** So a function is compiled once: with the tier on, its first code is made with the tier's passes. */
+    override val speculates: Boolean get() = false
 
     override fun facts(g: Graph, kinds: Kinds): FactRules? = null
 
