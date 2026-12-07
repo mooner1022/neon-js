@@ -269,6 +269,13 @@ internal object WasmDialect : Dialect {
 
     override fun facts(g: Graph, kinds: Kinds): FactRules? = null
 
+    /** The loops' headers, which the code generator reads of the function's code (a loop no branch goes back to has none in the graph). */
+    override fun identityExtras(g: Graph, out: java.io.DataOutputStream) {
+        val t = WasmCodegen.loopHeaders(g.code.code)
+        out.writeInt(t.size)
+        for (pc in t) out.writeInt(pc)
+    }
+
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
         WasmCodegen(g, mv, kinds, cw, className)
 }
