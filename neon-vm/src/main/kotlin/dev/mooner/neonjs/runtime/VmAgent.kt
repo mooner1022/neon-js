@@ -274,7 +274,9 @@ open class VmAgent(config: VmConfig) {
          * limit so far [limit]: half that depth. The same recursion then ends in a call the next time, and so does
          * one whose calls take up to twice the stack: a call through a native (a callback of `map` or `sort`, a
          * proxy's trap, a generator) took 1.4 to 2 times a plain call's when measured, a callback of `replace` 3.8
-         * times, and such a recursion runs out once more, halving the limit again. An overflow at under
+         * times, and such a recursion runs out once more, halving the limit again. So does the same recursion while
+         * the JVM compiles the engine's code, where a call's share of the stack grew threefold for a time (a 2 MB
+         * thread ran out at 2,700 plain calls in a JVM just started and at 930 moments later). An overflow at under
          * [MIN_FITTED_DEPTH] calls says nothing of the calls (native code recursed with no call counted) and leaves
          * the limit as it is.
          */

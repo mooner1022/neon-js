@@ -592,7 +592,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
         /**
          * [depthLimit], forgotten once it is [DEPTH_FIT_NANOS] old. The depth a stack holds is not a constant of
          * the thread: calls take several times less of it once the JVM has compiled the engine's code than they did
-         * when it started (a 1 MB thread that ran out at 500 calls held 2,300 once warm), and one kind of
+         * early on (a 1 MB thread that ran out at 500 calls held 2,300 once warm), and one kind of
          * recursion takes a few times more than another. A limit kept for good refused, from then on, calls the
          * thread holds; forgotten, the next recursion with no end measures the stack again, ending its evaluation.
          */
