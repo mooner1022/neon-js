@@ -517,6 +517,15 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         lie before the arms of a switch (the edge of each way), at the end of the region of the arm before: going
         there was a region called to be told the next. A block all the jumps to it pass by has no code left, and
         a region of such blocks alone is one nothing enters.
+      - The blocks every arm ends in. Before the method is split, where the code of one way of such a loop's
+        switch jumps to a few small blocks that other ways come to as well (an interpreter's "next instruction":
+        move the counter on, test, jump back), those blocks are copied in place of the jump
+        (`MethodSplitter.unshare`): the block jumped to and the shared ones it goes on to, up to 64 bytes for a
+        jump, the blocks most jumps come to first, a tenth of the method's code at most; a conditional jump is
+        turned round and jumps past the copy. Shared, they were a region of their own between each arm and the
+        switch, entered and left on every turn. In the large program of docs/NEONWASM.md §4, 204 jumps get a
+        copy, 10 KB in all (times there). Where the copies leave a stretch that cannot be cut too large for a
+        region, the method is split without them.
       - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
         cannot be cut under the limit, as where one array literal's elements are computed with the array on the
         stack for more than 8,000 bytes.
@@ -524,7 +533,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         than N bytes into regions of about N, and ends the process where the JVM rejects a class so made;
         `-Dneonjs.jit.splitDebug` prints each split's sizes (`=regions`: each region's too); `-Dneonjs.jit.t2Stats` counts them.
         `-Dneonjs.jit.splitCalls=false` has every region left through `run`, `-Dneonjs.jit.splitArms=false`
-        cuts by size alone (both for comparison), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
+        cuts by size alone, `-Dneonjs.jit.splitUnshare=0` copies no shared block (all for comparison;
+        `splitUnshare=N` copies up to N bytes for a jump), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
         line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 

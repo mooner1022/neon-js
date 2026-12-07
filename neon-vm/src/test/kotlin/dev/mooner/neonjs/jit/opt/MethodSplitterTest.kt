@@ -165,6 +165,75 @@ class MethodSplitterTest {
         assertTrue(passed >= 8, "regions nothing enters, where every block is one: $passed")
     }
 
+    /**
+     * A loop with a switch of nine ways whose arms end in the same few blocks: the loop's counter moved on, a test,
+     * the jump back, and the test the loop starts with. The arms come to them by a jump, by a conditional jump, at
+     * the first of them and at the second, and one arm falls into them. The blocks are copied to where an arm jumps
+     * to them ([MethodSplitter.unshare]), the conditional jumps turned round, and the method gives what it gave: as
+     * it is then, and split.
+     */
+    @Test
+    fun theBlocksEveryArmEndsInAreCopiedIntoTheArms() {
+        same("shared", 10, unshare = true) { mv -> sharedEnd(mv) }
+        assertTrue(copied > 0, "no block was copied")
+    }
+
+    private fun sharedEnd(mv: MethodVisitor) {
+        val head = Label(); val end = Label(); val next = Label(); val second = Label()
+        val arms = Array(9) { Label() }
+        fun add(n: Long) {
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(n); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+        }
+        // n: 2, i: 3, acc: 4, t: 6
+        mv.visitFieldInsn(GETSTATIC, INPUT, "n", "I"); mv.visitVarInsn(ISTORE, 2)
+        mv.visitInsn(ICONST_0); mv.visitVarInsn(ISTORE, 3)
+        mv.visitInsn(LCONST_1); mv.visitVarInsn(LSTORE, 4)
+        mv.visitInsn(ICONST_0); mv.visitVarInsn(ISTORE, 6)
+        mv.visitLabel(head)
+        mv.visitVarInsn(ILOAD, 3); mv.visitVarInsn(ILOAD, 2); mv.visitJumpInsn(IF_ICMPGE, end)
+        mv.visitVarInsn(ILOAD, 3); mv.visitIntInsn(BIPUSH, 9); mv.visitInsn(IREM)
+        mv.visitTableSwitchInsn(0, 7, arms[8], *arms.copyOf(8))
+        // a jump to the shared blocks
+        mv.visitLabel(arms[0])
+        mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(31L); mv.visitInsn(LMUL); mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2L); mv.visitInsn(LADD)
+        mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        // a conditional jump to them, and a jump
+        mv.visitLabel(arms[1])
+        add(7L)
+        mv.visitVarInsn(LLOAD, 4); mv.visitInsn(L2I); mv.visitInsn(ICONST_1); mv.visitInsn(IAND); mv.visitJumpInsn(IFEQ, next)
+        add(1L); mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[2])
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2L); mv.visitInsn(LXOR); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        // a jump to the second of them
+        mv.visitLabel(arms[3])
+        mv.visitVarInsn(ILOAD, 3); mv.visitInsn(ICONST_3); mv.visitInsn(IMUL); mv.visitVarInsn(ISTORE, 6)
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 6); mv.visitInsn(I2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, second)
+        // a conditional jump to the second
+        mv.visitLabel(arms[4])
+        add(-5L)
+        mv.visitVarInsn(ILOAD, 3); mv.visitInsn(ICONST_3); mv.visitInsn(IREM); mv.visitJumpInsn(IFEQ, second)
+        mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(3L); mv.visitInsn(LMUL); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[5])
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[6])
+        mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(5L); mv.visitInsn(LMUL); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[7])
+        mv.visitIincInsn(6, 1)
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 6); mv.visitInsn(I2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+        // the last falls into them
+        mv.visitLabel(arms[8])
+        add(100L)
+        mv.visitLabel(next)
+        add(2L)
+        mv.visitLabel(second)
+        mv.visitIincInsn(3, 1)
+        mv.visitVarInsn(LLOAD, 4); mv.visitInsn(LCONST_0); mv.visitInsn(LCMP); mv.visitJumpInsn(IFGE, head)
+        mv.visitVarInsn(LLOAD, 4); mv.visitInsn(LNEG); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, head)
+        mv.visitLabel(end)
+        mv.visitVarInsn(LLOAD, 4); valueOf(mv, "J"); mv.visitLdcInsn("/"); concat(mv); mv.visitVarInsn(ILOAD, 6); valueOf(mv, "I"); concat(mv)
+        mv.visitInsn(ARETURN)
+    }
+
     private fun armsLoop(mv: MethodVisitor, between: Boolean) {
         run {
             val head = Label(); val end = Label(); val next = Label(); val shared = Label(); val inner = Label(); val innerEnd = Label()
@@ -247,10 +316,10 @@ class MethodSplitterTest {
     private fun concat(mv: MethodVisitor) = mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false)
 
     /** The method [body] writes gives the same result as it is and split into regions of each of several sizes ([most]: at least so many of the smallest). */
-    private fun same(name: String, most: Int, body: (MethodVisitor) -> Unit) {
-        val whole = define("Whole_$name", 0, body).first
-        for (budget in intArrayOf(1, 12, 40, 150)) {
-            val (split, regions) = define("Split_${name}_$budget", budget, body)
+    private fun same(name: String, most: Int, unshare: Boolean = false, body: (MethodVisitor) -> Unit) {
+        val whole = define("Whole_$name", 0, false, body).first
+        for (budget in if (unshare) intArrayOf(0, 1, 12, 40, 150) else intArrayOf(1, 12, 40, 150)) {
+            val (split, regions) = define("Split_${name}_$budget", budget, unshare, body)
             if (budget == 1) assertTrue(regions >= most, "$name in regions of $budget bytes: $regions")
             for (n in intArrayOf(0, 1, 4, 23, 400)) {
                 SplitInput.n = n
@@ -259,20 +328,29 @@ class MethodSplitterTest {
         }
     }
 
-    /** The exits that call a region, in the splits [define] has made; the most regions of one of them that nothing enters. */
+    /**
+     * The exits that call a region, in the splits [define] has made; the most regions of one of them that nothing
+     * enters; the bytes of the blocks copied into the ways of a switch.
+     */
     private var calls = 0
     private var passed = 0
+    private var copied = 0
 
     private fun run(cls: Class<*>): Any? = cls.getMethod("run", VmFrame::class.java).invoke(cls.getDeclaredConstructor().newInstance(), null)
 
-    /** The class [name] whose `run` is [body]'s code, split into regions of [budget] bytes (0: not split), and how many. */
-    private fun define(name: String, budget: Int, body: (MethodVisitor) -> Unit): Pair<Class<*>, Int> {
+    /**
+     * The class [name] whose `run` is [body]'s code, split into regions of [budget] bytes (0: not split), and how
+     * many; with [unshare], the blocks the ways of a loop's switch share are copied into the ways first, as many as
+     * there are.
+     */
+    private fun define(name: String, budget: Int, unshare: Boolean, body: (MethodVisitor) -> Unit): Pair<Class<*>, Int> {
         val owner = "dev/mooner/neonjs/jit/opt/$name"
         val run = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)Ljava/lang/Object;", null, null)
         run.visitCode()
         body(run)
         run.visitMaxs(0, 0)
         run.visitEnd()
+        if (unshare) copied += MethodSplitter.unshare(run, Int.MAX_VALUE)
         val cw = JitClassWriter()
         cw.visit(V17, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, owner, null, "java/lang/Object", null)
         val init = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null)

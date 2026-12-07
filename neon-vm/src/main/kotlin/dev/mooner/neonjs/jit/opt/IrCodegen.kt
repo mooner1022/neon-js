@@ -760,7 +760,7 @@ abstract class IrCodegen(
          */
         internal class Emitted(
             private val name: String, private val version: Int, private val source: String?,
-            private val exits: List<MethodNode>, private val run: MethodNode,
+            private val exits: List<MethodNode>, private var run: MethodNode,
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -815,6 +815,13 @@ abstract class IrCodegen(
                 }
             }
 
+            /**
+             * The bytes of the blocks copied into the ways of a loop's switch before `run` was split (-1: not yet),
+             * and `run` as it was before, where some were.
+             */
+            private var unshared = -1
+            private var uncopied: MethodNode? = null
+
             /** The bytes of `run`'s code, about ([MethodSplitter.estimate]). */
             fun estimate(): Int = MethodSplitter.estimate(run)
 
@@ -823,14 +830,26 @@ abstract class IrCodegen(
              * ([MethodSplitter]); a JitBailout where the code cannot be split so.
              */
             fun split(target: Int, limit: Int): ByteArray {
-                val splitter = MethodSplitter(name, run)
-                // (a region for each way of a large switch may be more regions than `run` has room to call, and a
-                // region's calls of other regions take more bytes than leaving through `run`: then without each)
+                // (once: the blocks the ways of a loop's switch share, copied into each way)
+                if (unshared < 0) unshared = MethodSplitter.unshare(run) {
+                    uncopied = MethodNode(ASM9, run.access, run.name, run.desc, run.signature, run.exceptions?.toTypedArray()).also { run.accept(it) }
+                }
+                var splitter = MethodSplitter(name, run)
+                // (with the copies, code that cannot be cut may be too large for a region; a region for each way of
+                // a large switch may be more regions than `run` has room to call; and a region's calls of other
+                // regions take more bytes than leaving through `run`: then without each, in that order)
                 while (true) {
                     try {
                         return split(splitter, target, limit)
                     } catch (e: JitBailout) {
-                        if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
+                        if (SPLIT_DEBUG) System.err.println("T2 split $name: ${e.message}")
+                        val before = uncopied
+                        if (before != null) {
+                            run = before
+                            uncopied = null
+                            unshared = 0
+                            splitter = MethodSplitter(name, run)
+                        } else if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
                     }
                 }
             }
@@ -867,7 +886,7 @@ abstract class IrCodegen(
                             " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
                             " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
-                            " in ${s.counts.count { it[5] > 0 }}")
+                            " in ${s.counts.count { it[5] > 0 }} shared blocks copied $unshared")
                         if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${codeLength(bytes, m.name)}" +
                             " entries ${s.counts[r][0]} reads ${s.counts[r][1]} exits ${s.counts[r][2]} writes ${s.counts[r][3]}" +
                             " copied ${s.counts[r][4]} calls ${s.counts[r][5]}")

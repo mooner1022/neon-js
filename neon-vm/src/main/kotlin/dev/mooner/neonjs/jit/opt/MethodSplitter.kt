@@ -55,7 +55,8 @@ import java.util.BitSet
  *   region that jumps to it: leaving compiled code costs no round through the arrays.
  * - A loop that fits no region (an interpreter's: a switch with an arm per instruction) is cut at the ways of its
  *   switch ([partition]), and the region it starts in calls the regions of its arms itself, not through `run`
- *   ([region]).
+ *   ([region]). Before that, the few small blocks every arm ends in are copied into each arm ([unshare]): they
+ *   would be a region between each arm and the switch, entered and left on every turn of the loop.
  *
  * Whatever it cannot split is a [JitBailout]: the function keeps the code it had.
  */
@@ -1177,6 +1178,13 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
          * before a switch (and the switch); in `run`, 61010 the arrays and 61011 the loop.
          */
         private val LINES = System.getProperty("neonjs.jit.splitLines") != null
+        /**
+         * The most bytes of the blocks copied to where one way of a loop's switch jumps to them ([unshare]); 0: none
+         * are. Only for a switch of [UNSHARE_WAYS] ways or more, and up to a part of the method's code in all.
+         */
+        private val UNSHARE = Integer.getInteger("neonjs.jit.splitUnshare", 64)
+        private const val UNSHARE_WAYS = 8
+        private const val UNSHARE_PART = 10
 
         private fun line(out: InsnList, n: Int) {
             if (!LINES) return
@@ -1190,6 +1198,146 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             var n = 0
             for (insn in m.instructions) n += sizeOf(insn)
             return n
+        }
+
+        /**
+         * Before [m] is split: where the code of one way of a loop's switch jumps to a few small blocks that other
+         * ways come to as well (what follows every arm of an interpreter's loop), a copy of those blocks is put in
+         * place of the jump. Blocks the ways share are a region of their own once the method is split, and every
+         * turn of the loop would pass through it: enter it, read its locals, write them, leave it. As part of each
+         * way's own code they cost their bytes once more for each jump to them, and the way then leaves for where the
+         * loop goes on. What is copied for one jump: the block jumped to and the shared blocks it goes on to, up to
+         * [UNSHARE] bytes together. The blocks that most jumps come to are taken first, for all their jumps or for
+         * none, and no more than [most] bytes are copied in all (a tenth of the method's code). The bytes copied;
+         * [changing] is called before the first block is, if one is: [m] is as it was until then.
+         */
+        fun unshare(m: MethodNode, most: Int = estimate(m) / UNSHARE_PART, changing: (() -> Unit)? = null): Int {
+            if (UNSHARE <= 0) return 0
+            val flow = Flow(m.instructions, m.tryCatchBlocks, emptyList())
+            val nb = flow.nb
+            val code = flow.code
+            val list = m.instructions
+            val size = IntArray(nb) { b -> var n = 0; for (i in flow.start[b] until flow.start[b + 1]) n += sizeOf(code[i]); n }
+            // the jumps to each block, and what is copied in their place (the block first)
+            val jumpsTo = LinkedHashMap<Int, ArrayList<JumpInsnNode>>()
+            val setOf = HashMap<Int, IntArray>()
+            val seen = HashSet<JumpInsnNode>()
+            val by = IntArray(nb)
+            val work = java.util.ArrayDeque<Int>()
+            for (c in 0 until nb) {
+                if (flow.succs[c].size < UNSHARE_WAYS || flow.last[c] < 0) continue
+                val sw = code[flow.last[c]]
+                if (sw !is TableSwitchInsnNode && sw !is LookupSwitchInsnNode) continue
+                // the way of the switch that alone comes to each block without passing the switch (-1 none, -2 several)
+                by.fill(-1)
+                var loops = false
+                fun mark(b: Int, way: Int) {
+                    if (b == c) {
+                        loops = true
+                        return
+                    }
+                    if (by[b] == way || by[b] == -2) return
+                    by[b] = if (by[b] == -1) way else -2
+                    work.add(b)
+                }
+                for (s0 in flow.succs[c]) mark(s0, s0)
+                while (work.isNotEmpty()) {
+                    val x = work.poll()
+                    for (y in flow.succs[x]) mark(y, by[x])
+                }
+                if (!loops) continue
+                fun small(b: Int): Boolean = by[b] == -2 && flow.handlers[b].isEmpty() && flow.last[b] >= 0
+                for (p in 0 until nb) {
+                    if (by[p] < 0 || flow.last[p] < 0 || flow.handlers[p].isNotEmpty()) continue
+                    val jump = code[flow.last[p]] as? JumpInsnNode ?: continue
+                    if (jump.opcode != GOTO && inverse(jump.opcode) < 0) continue
+                    val j = flow.blockOf[list.indexOf(jump.label)]
+                    if (!small(j) || size[j] > UNSHARE || !seen.add(jump)) continue
+                    setOf.getOrPut(j) {
+                        val set = ArrayList<Int>()
+                        set.add(j)
+                        var bytes = size[j]
+                        var i = 0
+                        while (i < set.size) {
+                            for (y in flow.succs[set[i]]) {
+                                if (y in set || !small(y) || bytes + size[y] + 3 > UNSHARE) continue
+                                set.add(y)
+                                bytes += size[y] + 3
+                            }
+                            i++
+                        }
+                        // (in the method's order after the first, so that what went on into the next block still does)
+                        intArrayOf(j) + set.drop(1).sorted()
+                    }
+                    jumpsTo.getOrPut(j) { ArrayList() }.add(jump)
+                }
+            }
+            var copied = 0
+            // the label a block starts with (one is put there if it has none)
+            val made = HashMap<Int, LabelNode>()
+            fun head(b: Int): LabelNode = code[flow.start[b]] as? LabelNode
+                ?: made.getOrPut(b) { LabelNode().also { list.insertBefore(code[flow.start[b]], it) } }
+            for ((j, jumps) in jumpsTo.entries.sortedByDescending { it.value.size }) {
+                val set = setOf[j]!!
+                var bytes = 3
+                for (b in set) bytes += size[b] + 3
+                if (copied + jumps.size * bytes > most) continue
+                if (copied == 0) changing?.invoke()
+                for (b in set) if (flow.falls[b]) head(b + 1)
+                for (jump in jumps) {
+                    val labels = object : HashMap<LabelNode, LabelNode>() {
+                        override fun get(key: LabelNode): LabelNode = super.get(key) ?: key
+                    }
+                    for (b in set) {
+                        made[b]?.let { labels[it] = LabelNode() }
+                        for (i in flow.start[b] until flow.start[b + 1]) (code[i] as? LabelNode)?.let { labels[it] = LabelNode() }
+                    }
+                    val copy = InsnList()
+                    for ((k, b) in set.withIndex()) {
+                        made[b]?.let { copy.add(labels[it]) }
+                        for (i in flow.start[b] until flow.start[b + 1]) {
+                            val insn = code[i]
+                            if (insn is org.objectweb.asm.tree.FrameNode) continue
+                            copy.add(insn.clone(labels))
+                        }
+                        // (the block goes on into the next one: its copy does, or jumps there)
+                        if (flow.falls[b] && (k + 1 == set.size || set[k + 1] != b + 1)) copy.add(JumpInsnNode(GOTO, labels[head(b + 1)]))
+                    }
+                    if (jump.opcode == GOTO) {
+                        list.insertBefore(jump, copy)
+                    } else {
+                        // a conditional jump: the other way round, past the copy
+                        val past = LabelNode()
+                        list.insertBefore(jump, JumpInsnNode(inverse(jump.opcode), past))
+                        list.insertBefore(jump, copy)
+                        list.insertBefore(jump, past)
+                    }
+                    list.remove(jump)
+                }
+                copied += jumps.size * bytes
+            }
+            return copied
+        }
+
+        /** The conditional jump that jumps where [opcode] does not (-1: none). */
+        private fun inverse(opcode: Int): Int = when (opcode) {
+            IFEQ -> IFNE
+            IFNE -> IFEQ
+            IFLT -> IFGE
+            IFGE -> IFLT
+            IFGT -> IFLE
+            IFLE -> IFGT
+            IF_ICMPEQ -> IF_ICMPNE
+            IF_ICMPNE -> IF_ICMPEQ
+            IF_ICMPLT -> IF_ICMPGE
+            IF_ICMPGE -> IF_ICMPLT
+            IF_ICMPGT -> IF_ICMPLE
+            IF_ICMPLE -> IF_ICMPGT
+            IF_ACMPEQ -> IF_ACMPNE
+            IF_ACMPNE -> IF_ACMPEQ
+            IFNULL -> IFNONNULL
+            IFNONNULL -> IFNULL
+            else -> -1
         }
 
         private fun sizeOf(insn: AbstractInsnNode): Int = when (insn) {
