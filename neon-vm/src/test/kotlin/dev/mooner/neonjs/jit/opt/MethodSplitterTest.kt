@@ -143,6 +143,73 @@ class MethodSplitterTest {
         mv.visitInsn(ARETURN)
     }
 
+    /**
+     * An interpreter's loop: a switch at its start, each way through a block of a jump alone to an arm that jumps
+     * back. One arm has a loop of its own, one goes on in the middle of another, one throws to a handler, one moves
+     * the loop's counter. Each arm is a region the loop's region calls, where they do not all fit one.
+     */
+    @Test
+    fun aLoopWithASwitchCallsItsArms() {
+        same("arms", 10) { mv ->
+            val head = Label(); val end = Label(); val next = Label(); val shared = Label(); val inner = Label(); val innerEnd = Label()
+            val from = Label(); val to = Label(); val caught = Label(); val even = Label()
+            val edges = Array(7) { Label() }
+            val arms = Array(7) { Label() }
+            mv.visitTryCatchBlock(from, to, caught, "java/lang/IllegalStateException")
+            // n: 2, i: 3, acc: 4, s: 6, k: 7, e: 8
+            mv.visitFieldInsn(GETSTATIC, INPUT, "n", "I"); mv.visitVarInsn(ISTORE, 2)
+            mv.visitInsn(ICONST_0); mv.visitVarInsn(ISTORE, 3)
+            mv.visitInsn(LCONST_1); mv.visitVarInsn(LSTORE, 4)
+            mv.visitLdcInsn(""); mv.visitVarInsn(ASTORE, 6)
+            mv.visitLabel(head)
+            mv.visitVarInsn(ILOAD, 3); mv.visitVarInsn(ILOAD, 2); mv.visitJumpInsn(IF_ICMPGE, end)
+            mv.visitVarInsn(ILOAD, 3); mv.visitIntInsn(BIPUSH, 7); mv.visitInsn(IREM)
+            mv.visitTableSwitchInsn(0, 5, edges[6], *edges.copyOf(6))
+            for (k in 0..6) { mv.visitLabel(edges[k]); mv.visitJumpInsn(GOTO, arms[k]) }
+            mv.visitLabel(arms[0])
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(31L); mv.visitInsn(LMUL); mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2L); mv.visitInsn(LADD)
+            mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(arms[1])
+            mv.visitVarInsn(ALOAD, 6); mv.visitVarInsn(ILOAD, 3); valueOf(mv, "I"); concat(mv); mv.visitVarInsn(ASTORE, 6); mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(arms[2])
+            mv.visitInsn(ICONST_0); mv.visitVarInsn(ISTORE, 7)
+            mv.visitLabel(inner)
+            mv.visitVarInsn(ILOAD, 7); mv.visitInsn(ICONST_3); mv.visitJumpInsn(IF_ICMPGE, innerEnd)
+            mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 7); mv.visitInsn(I2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+            mv.visitIincInsn(7, 1); mv.visitJumpInsn(GOTO, inner)
+            mv.visitLabel(innerEnd)
+            mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(arms[3])
+            mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2L); mv.visitInsn(LXOR); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, shared)
+            mv.visitLabel(arms[4])
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(7L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+            mv.visitLabel(shared)
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(3L); mv.visitInsn(LMUL); mv.visitVarInsn(LSTORE, 4); mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(arms[5])
+            mv.visitLabel(from)
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(100L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+            mv.visitVarInsn(ILOAD, 3); mv.visitInsn(ICONST_1); mv.visitInsn(IAND); mv.visitJumpInsn(IFEQ, even)
+            mv.visitTypeInsn(NEW, "java/lang/IllegalStateException"); mv.visitInsn(DUP)
+            mv.visitMethodInsn(INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "()V", false); mv.visitInsn(ATHROW)
+            mv.visitLabel(even)
+            mv.visitVarInsn(LLOAD, 4); mv.visitInsn(LCONST_1); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+            mv.visitLabel(to)
+            mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(arms[6])
+            mv.visitIincInsn(3, 1); mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(caught)
+            mv.visitVarInsn(ASTORE, 8)
+            mv.visitVarInsn(LLOAD, 4); mv.visitLdcInsn(5L); mv.visitInsn(LSUB); mv.visitVarInsn(LSTORE, 4)
+            mv.visitVarInsn(ALOAD, 6); mv.visitLdcInsn("!"); concat(mv); mv.visitVarInsn(ASTORE, 6); mv.visitJumpInsn(GOTO, next)
+            mv.visitLabel(next)
+            mv.visitIincInsn(3, 1); mv.visitJumpInsn(GOTO, head)
+            mv.visitLabel(end)
+            mv.visitVarInsn(ALOAD, 6); mv.visitLdcInsn("|"); concat(mv); mv.visitVarInsn(LLOAD, 4); valueOf(mv, "J"); concat(mv)
+            mv.visitInsn(ARETURN)
+        }
+        assertTrue(calls > 0, "no region of any of the splits calls another")
+    }
+
     private fun valueOf(mv: MethodVisitor, type: String) = mv.visitMethodInsn(INVOKESTATIC, "java/lang/String", "valueOf", "($type)Ljava/lang/String;", false)
     private fun concat(mv: MethodVisitor) = mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false)
 
@@ -158,6 +225,9 @@ class MethodSplitterTest {
             }
         }
     }
+
+    /** The exits that call a region, in the splits [define] has made. */
+    private var calls = 0
 
     private fun run(cls: Class<*>): Any? = cls.getMethod("run", VmFrame::class.java).invoke(cls.getDeclaredConstructor().newInstance(), null)
 
@@ -183,6 +253,7 @@ class MethodSplitterTest {
             val splitter = MethodSplitter(owner, run)
             val s = splitter.split(splitter.partition(budget))
             regions = s.regions.size
+            calls += s.counts.sumOf { it[5] }
             for (m in s.regions) m.accept(cw)
             s.run.accept(cw)
         }

@@ -499,12 +499,29 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         values on it. A handler in another region than the code it covers is entered with the exception in
         `refs[0]`. A block that ends the method and is only jumped to (an exit to the interpreter) is copied into
         the regions that jump to it, so that leaving compiled code costs no round through the arrays.
+      - A loop that fits no region: an interpreter's, with a switch of an arm per instruction. Where a switch and
+        its ways do not fit a region, each way starts one, and so do the loop around the switch and what follows
+        it (a way is where the switch's jump ends up: an edge's block of a jump alone is passed through). The
+        region of the loop's start and the switch then holds no arm, and a turn of the loop moves the locals its
+        one arm uses and no others.
+      - Regions that call regions. A region other regions jump back to (such a loop's) calls the region it
+        leaves for itself, where that is no such region, and looks at what it returns: an entry of its own is
+        where it goes on, a region it may call it calls, anything else is `run`'s to follow. The first region,
+        where nothing jumps back into it, ends in a call of the region it leaves for and returns what that
+        returns. So the method's start, its loop and each turn of it are calls between the methods concerned
+        and not rounds through `run`, and the calls are never more than three deep. A switch that leaves for
+        several regions so writes its locals before it, once. Every jump back the splitter makes has an empty
+        operand stack: HotSpot enters compiled code in a running loop only at such a jump, and the loop of such
+        a region may be all that runs.
       - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
         cannot be cut under the limit, as where one array literal's elements are computed with the array on the
         stack for more than 8,000 bytes.
       - `-Dneonjs.jit.split=false` turns it off. `-Dneonjs.jit.splitStress=N` (testing) splits every `run` of more
         than N bytes into regions of about N, and ends the process where the JVM rejects a class so made;
         `-Dneonjs.jit.splitDebug` prints each split's sizes; `-Dneonjs.jit.t2Stats` counts them.
+        `-Dneonjs.jit.splitCalls=false` has every region left through `run`, `-Dneonjs.jit.splitArms=false`
+        cuts by size alone (both for comparison), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
+        line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,

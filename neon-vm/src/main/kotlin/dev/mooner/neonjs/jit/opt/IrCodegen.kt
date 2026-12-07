@@ -823,6 +823,18 @@ abstract class IrCodegen(
              */
             fun split(target: Int, limit: Int): ByteArray {
                 val splitter = MethodSplitter(name, run)
+                // (a region for each way of a large switch may be more regions than `run` has room to call, and a
+                // region's calls of other regions take more bytes than leaving through `run`: then without each)
+                while (true) {
+                    try {
+                        return split(splitter, target, limit)
+                    } catch (e: JitBailout) {
+                        if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
+                    }
+                }
+            }
+
+            private fun split(splitter: MethodSplitter, target: Int, limit: Int): ByteArray {
                 // what moves locals between regions comes on top of the code's own bytes: regions of less than the
                 // limit, and one that comes out past it is cut in two, as often as it takes
                 var starts = splitter.partition(minOf(target, limit) * 3 / 4)
@@ -853,7 +865,8 @@ abstract class IrCodegen(
                         if (SPLIT_DEBUG) System.err.println("T2 split $name: code ${estimate()} regions ${s.regions.size}" +
                             " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
-                            " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }}")
+                            " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
+                            " in ${s.counts.count { it[5] > 0 }}")
                         if (size <= limit) {
                             regions = s.regions.size
                             largest = size

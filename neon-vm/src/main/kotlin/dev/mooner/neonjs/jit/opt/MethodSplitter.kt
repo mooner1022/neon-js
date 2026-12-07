@@ -53,13 +53,16 @@ import java.util.BitSet
  * - An exception handler in another region than the code it covers is entered through `refs[0]`, as a return is left.
  * - A block that ends the method and is only jumped to (an exit to the interpreter, a trap) is copied into each
  *   region that jumps to it: leaving compiled code costs no round through the arrays.
+ * - A loop that fits no region (an interpreter's: a switch with an arm per instruction) is cut at the ways of its
+ *   switch ([partition]), and the region it starts in calls the regions of its arms itself, not through `run`
+ *   ([region]).
  *
  * Whatever it cannot split is a [JitBailout]: the function keeps the code it had.
  */
 internal class MethodSplitter(private val owner: String, private val m: MethodNode) {
     /** The method split: the new `run`, the regions, and the sizes of the two arrays an activation allocates. */
     class Split(@JvmField val run: MethodNode, @JvmField val regions: List<MethodNode>, @JvmField val nums: Int, @JvmField val refs: Int) {
-        /** Per region: its entries, the locals they read, its exits (handlers included), the locals they write, the blocks copied into it. */
+        /** Per region: its entries, the locals they read, its exits (handlers included), the locals they write, the blocks copied into it, the exits that call a region. */
         @JvmField val counts = ArrayList<IntArray>()
     }
 
@@ -89,6 +92,10 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     private var nums = 0
     private var refs = 1
     private val counts = ArrayList<IntArray>()
+    /** Whether a region may call another ([region]); not where that made a region too large to be one. */
+    var direct = CALLS
+    /** Whether the ways of a switch too large for a region are regions each ([partition]); not where that made too many regions. */
+    var arms = ARM_REGIONS
 
     init {
         if (m.desc != "(${dev.mooner.neonjs.jit.VM_FRAME_D})Ljava/lang/Object;" || m.access and ACC_STATIC != 0) throw JitBailout("split: not a run method")
@@ -328,6 +335,38 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             inLoop[b + 1]--
         }
         for (b in 1..nb) inLoop[b] += inLoop[b - 1]
+        // A switch whose ways do not fit a region with it (an interpreter's, in its loop: an arm per instruction):
+        // each way starts a region, and so does the loop the switch is in and what follows the switch. The region
+        // of the loop's start and the switch then holds no arm and calls each (region): a turn of the loop moves
+        // the locals its one arm uses and no others, and a small arm is a method small enough for the JVM's
+        // compiler to put where it is called.
+        val forced = BooleanArray(nb + 1)
+        if (arms) for (b in 0 until nb) {
+            if (!reached(b) || tail[b] || flow.last[b] < 0) continue
+            val last = code[flow.last[b]]
+            if (last !is TableSwitchInsnNode && last !is LookupSwitchInsnNode) continue
+            // (a way of the switch is where its jump ends up: an edge's block, of a jump alone, is none)
+            var lo = b
+            var hi = b
+            var ways = 0
+            for (s in flow.succs[b]) if (!tail[s]) {
+                val t = through(s)
+                if (tail[t]) continue
+                lo = minOf(lo, t)
+                hi = maxOf(hi, t)
+                ways++
+            }
+            if (ways < ARMS || before[hi + 1] - before[lo] <= budget) continue
+            for (s in flow.succs[b]) if (!tail[s]) through(s).let { if (!tail[it] && cut[it]) forced[it] = true }
+            // what follows the switch and the blocks of its edges
+            var e = b + 1
+            while (e < nb && e in flow.succs[b] && through(e) != e) e++
+            if (e < nb && cut[e]) forced[e] = true
+            // the innermost loop around the switch: the last block before it that a block after it jumps back to
+            var head = -1
+            for (x in b until nb) if (reached(x)) for (s in flow.succs[x]) if (s <= b && s > head) head = s
+            if (head > 0 && cut[head]) forced[head] = true
+        }
         val starts = ArrayList<Int>()
         val seen = IntArray(nb) { -1 }
         var from = 0
@@ -349,6 +388,10 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     if (acc <= budget || best < 0) best = nb
                     break
                 }
+                if (forced[c] && !tail[c]) {
+                    best = c
+                    break
+                }
                 if (acc > budget && best >= 0) break
                 if (cut[c] && !tail[c] && (best < 0 || inLoop[c] <= inLoop[best])) best = c
                 if (acc > budget && best >= 0) break
@@ -358,6 +401,18 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         }
         starts.add(nb)
         return starts.toIntArray()
+    }
+
+    /** Where a jump to block [s] ends up: past the blocks that are a jump alone (an edge of the graph with nothing to copy). */
+    private fun through(s: Int): Int {
+        var t = s
+        repeat(4) {
+            val l = flow.last[t]
+            if (l < 0 || code[l].opcode != GOTO || tail[t] || !reached(t)) return t
+            for (i in flow.start[t] until l) if (code[i].opcode >= 0) return t
+            t = flow.succs[t][0]
+        }
+        return t
     }
 
     /**
@@ -414,14 +469,81 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             if (entries[r].size > 0xFFFF) throw JitBailout("split: ${entries[r].size} entries")
             for ((k, b) in entries[r].withIndex()) entryIndex[b] = k
         }
+        // A region other regions' code jumps back to (the start of a loop that fits no region) calls the regions it
+        // leaves for itself, and goes on where the one called says: see region()
+        val trunk = BooleanArray(nr)
+        if (direct) for (b in 0 until nb) {
+            if (!reached(b) || tail[b]) continue
+            for (s in flow.succs[b]) if (s <= b && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true
+        }
+        // the regions each region's code may name as its way on
+        val names = Array(nr) { BitSet() }
+        for (b in 0 until nb) {
+            if (!reached(b) || tail[b]) continue
+            val r = regionOf[b]
+            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) names[r].set(regionOf[s])
+            for (ti in flow.handlers[b]) regionOf[blockOf(m.tryCatchBlocks[ti].handler)].let { if (it != r) names[r].set(it) }
+        }
         val regions = ArrayList<MethodNode>(nr)
-        for (r in 0 until nr) regions.add(region(r, starts[r], starts[r + 1], regionOf, entries[r].toIntArray(), entryIndex))
+        for (r in 0 until nr) regions.add(region(r, starts[r], starts[r + 1], regionOf, entries[r].toIntArray(), entryIndex, trunk, names))
         return Split(dispatcher(nr), regions, nums, refs).also { it.counts.addAll(counts) }
     }
 
-    private fun region(r: Int, from: Int, to: Int, regionOf: IntArray, entries: IntArray, entryIndex: IntArray): MethodNode {
+    /**
+     * The regions a region called by [r] (one that calls regions: region) may return as the way on, and that [r]
+     * calls in its turn: those the ones it calls name, and the ones these name, as far as they may be called.
+     */
+    private fun named(r: Int, trunk: BooleanArray, names: Array<BitSet>): BitSet {
+        fun callable(k: Int) = !trunk[k] && k != 0
+        val out = BitSet()
+        val seen = BitSet()
+        val work = java.util.ArrayDeque<Int>()
+        var k = names[r].nextSetBit(0)
+        while (k >= 0) {
+            if (callable(k)) {
+                seen.set(k)
+                work.add(k)
+            }
+            k = names[r].nextSetBit(k + 1)
+        }
+        while (work.isNotEmpty()) {
+            val l = work.poll()
+            var x = names[l].nextSetBit(0)
+            while (x >= 0) {
+                if (callable(x)) {
+                    out.set(x)
+                    if (!seen.get(x)) {
+                        seen.set(x)
+                        work.add(x)
+                    }
+                }
+                x = names[l].nextSetBit(x + 1)
+            }
+        }
+        return out
+    }
+
+    /**
+     * Region [r], blocks [from] until [to], as a method.
+     *
+     * A region of [trunk] is one that other regions' code jumps back to: a loop too large for a region starts in it,
+     * and each turn of that loop would cross from it to another region and back through `run`. Such a region calls
+     * the region it leaves for itself (one that is no trunk, so that no region calls itself through another) and
+     * looks at what that one returns: an entry of its own is where its code goes on, without returning; a region
+     * it may call ([named]: a called one left for another) it calls; anything else it returns to `run` as its own
+     * way on. So a turn of the loop is a call and a return of two methods that name each other, and not two rounds
+     * through a loop that calls every region there is.
+     *
+     * The first region, where it is no trunk, is entered by `run` alone, and once (nothing jumps back into it). It
+     * calls a trunk it leaves for as the last thing it does, and returns what that returns: the method's start, its
+     * loop and what follows it are then one call of `run`'s. No other region calls a trunk, and none calls the first
+     * region: the calls are never more than three deep.
+     */
+    private fun region(
+        r: Int, from: Int, to: Int, regionOf: IntArray, entries: IntArray, entryIndex: IntArray, trunk: BooleanArray, names: Array<BitSet>,
+    ): MethodNode {
         val rm = MethodNode(ASM9, ACC_PRIVATE or ACC_FINAL, "r$$r", REGION_D, null, null)
-        val count = IntArray(5)
+        val count = IntArray(6)
         val out = rm.instructions
         val map = HashMap<LabelNode, LabelNode>()
         for (b in from until to) if (!tail[b]) for (i in flow.start[b] until flow.start[b + 1]) (code[i] as? LabelNode)?.let { map[it] = LabelNode() }
@@ -437,6 +559,53 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         var cur = -1
 
         fun exit(b: Int, t: Int): LabelNode = exits.getOrPut(b.toLong() shl 32 or t.toLong()) { LabelNode() }
+
+        /** Whether this region calls the region of block [t] (of another region) itself, and goes on as that one says. */
+        fun calls(t: Int) = trunk[r] && !trunk[regionOf[t]] && regionOf[t] != 0
+        /** Whether this region (the first) ends in a call of the region of block [t]. */
+        fun ends(t: Int) = r == 0 && !trunk[0] && trunk[regionOf[t]]
+
+        // Leaving for another region: the locals to write to their homes are those that may have been assigned since
+        // the region was entered ([dirty]) and that the block left for reads.
+        val written = java.util.TreeMap<Int, BasicValue>()
+        /** The locals of [may] live at block [t], into [into]: each with its type there, the same wherever it is written. */
+        fun toWrite(may: BitSet, t: Int, into: BitSet) {
+            val live = flow.liveIn[t]
+            val types = inLocals[t]!!
+            var k = 0
+            var v = live.nextSetBit(0)
+            while (v >= 0) {
+                if (v != 0 && may.get(v)) {
+                    val c = held(v, types[k])
+                    if (mixed.get(v) || written.put(v, c).let { it != null && it != c }) throw JitBailout("split: local $v of two types")
+                    into.set(v)
+                }
+                k++
+                v = live.nextSetBit(v + 1)
+            }
+        }
+        fun writes(set: BitSet) {
+            var v = set.nextSetBit(0)
+            while (v >= 0) {
+                store(out, v, written[v]!!)
+                count[3]++
+                v = set.nextSetBit(v + 1)
+            }
+        }
+        // A switch that leaves for several regions this one calls: what any of its ways out has to write is written
+        // before it, once, and not in the stub of each (a switch of hundreds of ways would not fit the region).
+        val early = HashMap<Int, BitSet>()
+        if (trunk[r] || r == 0) for (b in from until to) {
+            if (regionOf[b] != r || !reached(b) || flow.last[b] < 0) continue
+            val last = code[flow.last[b]]
+            if (last !is TableSwitchInsnNode && last !is LookupSwitchInsnNode) continue
+            var n = 0
+            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r && (calls(s) || ends(s))) n++
+            if (n < EARLY) continue
+            val set = BitSet()
+            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) toWrite(dirty.out[b - from]!!, s, set)
+            early[b] = set
+        }
 
         fun target(l: LabelNode): LabelNode {
             val t = blockOf(l)
@@ -460,9 +629,14 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     }
                     insn is IincInsnNode -> out.add(IincInsnNode(shift(insn.`var`), insn.incr))
                     insn is JumpInsnNode -> out.add(JumpInsnNode(insn.opcode, target(insn.label)))
-                    insn is TableSwitchInsnNode -> out.add(TableSwitchInsnNode(insn.min, insn.max, target(insn.dflt), *Array(insn.labels.size) { target(insn.labels[it]) }))
-                    insn is LookupSwitchInsnNode ->
+                    insn is TableSwitchInsnNode -> {
+                        early[b]?.let { line(out, 61006); writes(it) }
+                        out.add(TableSwitchInsnNode(insn.min, insn.max, target(insn.dflt), *Array(insn.labels.size) { target(insn.labels[it]) }))
+                    }
+                    insn is LookupSwitchInsnNode -> {
+                        early[b]?.let { line(out, 61006); writes(it) }
                         out.add(LookupSwitchInsnNode(target(insn.dflt), IntArray(insn.keys.size) { insn.keys[it] }, Array(insn.labels.size) { target(insn.labels[it]) }))
+                    }
                     insn.opcode == ARETURN -> {
                         // the result in refs[0], and -1: the method returns
                         out.add(VarInsnNode(ALOAD, L_REFS))
@@ -513,42 +687,51 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             for (i in flow.start[t] until flow.start[t + 1]) (code[i] as? LabelNode)?.let { labels[it] = if (i == flow.start[t]) l else LabelNode() }
             block(t, labels)
         }
-        // Leaving for another region: where the code goes on, then the locals to write to their homes. A block's ways
-        // out share one sequence (or a region with many would be mostly these): every local that may have been
-        // assigned since the region was entered ([dirty]) and that a block it leaves for reads. One of them that the
-        // block left for does not read is written for nothing; an entry gives each a value. Blocks that write the
-        // same locals share the sequence.
-        val written = java.util.TreeMap<Int, BasicValue>()
-        /** The locals of [may] live at block [t], into [into]: each with its type there, the same wherever it is written. */
-        fun toWrite(may: BitSet, t: Int, into: BitSet) {
-            val live = flow.liveIn[t]
-            val types = inLocals[t]!!
-            var k = 0
-            var v = live.nextSetBit(0)
-            while (v >= 0) {
-                if (v != 0 && may.get(v)) {
-                    val c = held(v, types[k])
-                    if (mixed.get(v) || written.put(v, c).let { it != null && it != c }) throw JitBailout("split: local $v of two types")
-                    into.set(v)
-                }
-                k++
-                v = live.nextSetBit(v + 1)
-            }
-        }
+        // Leaving for another region through `run`: where the code goes on, then the locals to write. A block's ways
+        // out share one sequence (or a region with many would be mostly these): what any of them has to write. One
+        // of them that the block left for does not read is written for nothing; an entry gives each a value. Blocks
+        // that write the same locals share the sequence.
         fun source(key: Long) = (key ushr 32).toInt()
         val writesOf = HashMap<Int, BitSet>()
-        for (key in exits.keys) toWrite(dirty.out[source(key) - from]!!, key.toInt(), writesOf.getOrPut(source(key)) { BitSet() })
+        for (key in exits.keys) {
+            val s = source(key)
+            if (s in early || calls(key.toInt()) || ends(key.toInt())) continue
+            toWrite(dirty.out[s - from]!!, key.toInt(), writesOf.getOrPut(s) { BitSet() })
+        }
         val catchWrites = HashMap<Int, BitSet>()
         for (h in catches.keys) toWrite(dirty.thrown[h] ?: BitSet(), h, catchWrites.getOrPut(h) { BitSet() })
         val leaves = LinkedHashMap<BitSet, LabelNode>()
+        // where a region this one called has returned, its way on where the entry was
+        val back = LabelNode()
+        var returns = false
         for ((key, l) in exits) {
-            out.add(l)
-            push(out, goOn[key.toInt()])
-            out.add(JumpInsnNode(GOTO, leaves.getOrPut(writesOf[source(key)]!!) { LabelNode() }))
+            val s = source(key)
+            val t = key.toInt()
+            out.add(l); line(out, 61003)
+            if (calls(t) || ends(t)) {
+                // the region left for, called: the locals it reads first (its own, where the block has no sequence before it)
+                if (s !in early) writes(BitSet().also { toWrite(dirty.out[s - from]!!, t, it) })
+                out.add(VarInsnNode(ALOAD, 0))
+                out.add(VarInsnNode(ALOAD, L_NUMS))
+                out.add(VarInsnNode(ALOAD, L_REFS))
+                push(out, entryIndex[t])
+                out.add(MethodInsnNode(INVOKESPECIAL, owner, "r$${regionOf[t]}", REGION_D, false))
+                if (ends(t)) out.add(InsnNode(IRETURN)) else {
+                    // (its way on where the entry was: a jump back with a value on the stack is one a JVM does not
+                    // enter compiled code at, and this region's loop may be all that runs)
+                    out.add(VarInsnNode(ISTORE, L_ENTRY))
+                    out.add(JumpInsnNode(GOTO, back))
+                    returns = true
+                }
+                count[5]++
+            } else {
+                push(out, goOn[t])
+                out.add(JumpInsnNode(GOTO, leaves.getOrPut(if (s in early) NO_LOCALS else writesOf[s]!!) { LabelNode() }))
+            }
         }
         for ((h, l) in catches) {
             // (the exception is on the stack) into refs[0]
-            out.add(l)
+            out.add(l); line(out, 61003)
             out.add(VarInsnNode(ALOAD, L_REFS))
             out.add(InsnNode(SWAP))
             out.add(InsnNode(ICONST_0))
@@ -558,25 +741,29 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             out.add(JumpInsnNode(GOTO, leaves.getOrPut(catchWrites[h]!!) { LabelNode() }))
         }
         for ((set, l) in leaves) {
-            out.add(l)
-            var v = set.nextSetBit(0)
-            while (v >= 0) {
-                store(out, v, written[v]!!)
-                count[3]++
-                v = set.nextSetBit(v + 1)
-            }
+            out.add(l); line(out, 61004)
+            writes(set)
+            out.add(InsnNode(IRETURN))
+        }
+        // (what follows a call is made once the entries are: it goes on at one of them, and reads no local)
+        val backEnd = VarInsnNode(ILOAD, L_ENTRY)
+        if (returns) {
+            out.add(back); line(out, 61005)
+            out.add(backEnd)
             out.add(InsnNode(IRETURN))
         }
         // the entries: each reads the locals the region's code reads from there on before it assigns them
         val local = Flow(out, rm.tryCatchBlocks, entries.map { entryLabel[it]!! })
         val pre = InsnList()
+        val again = LabelNode()
         val stubs = Array(entries.size) { LabelNode() }
+        pre.add(again); line(pre, 61001)
         if (entries.size > 1) {
             pre.add(VarInsnNode(ILOAD, L_ENTRY))
             pre.add(TableSwitchInsnNode(0, entries.size - 2, stubs.last(), *stubs.copyOf(entries.size - 1)))
         }
         for ((n, e) in entries.withIndex()) {
-            pre.add(stubs[n])
+            pre.add(stubs[n]); line(pre, 61002)
             val needed = local.liveIn[local.blockOf[out.indexOf(entryLabel[e]!!)]]
             val live = flow.liveIn[e]
             val types = inLocals[e]!!
@@ -624,6 +811,52 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             pre.add(JumpInsnNode(GOTO, entryLabel[e]!!))
         }
         out.insert(pre)
+        if (returns) {
+            // the way on a called region returned: an entry of this region (as `run` would enter it), a region this
+            // one calls too, or `run`'s to follow
+            val other = LabelNode()
+            val seq = InsnList()
+            seq.add(VarInsnNode(ILOAD, L_ENTRY))
+            push(seq, 16)
+            seq.add(InsnNode(IUSHR))
+            push(seq, r)
+            seq.add(JumpInsnNode(IF_ICMPNE, other))
+            seq.add(VarInsnNode(ILOAD, L_ENTRY))
+            push(seq, 0xFFFF)
+            seq.add(InsnNode(IAND))
+            seq.add(VarInsnNode(ISTORE, L_ENTRY))
+            seq.add(JumpInsnNode(GOTO, again))
+            seq.add(other)
+            val named = named(r, trunk, names)
+            if (!named.isEmpty) {
+                val keys = IntArray(named.cardinality())
+                var k = named.nextSetBit(0)
+                for (i in keys.indices) {
+                    keys[i] = k
+                    k = named.nextSetBit(k + 1)
+                }
+                val to = Array(keys.size) { LabelNode() }
+                val last = LabelNode()
+                seq.add(VarInsnNode(ILOAD, L_ENTRY))
+                push(seq, 16)
+                seq.add(InsnNode(IUSHR))
+                seq.add(LookupSwitchInsnNode(last, keys, to))
+                for (i in keys.indices) {
+                    seq.add(to[i])
+                    seq.add(VarInsnNode(ALOAD, 0))
+                    seq.add(VarInsnNode(ALOAD, L_NUMS))
+                    seq.add(VarInsnNode(ALOAD, L_REFS))
+                    seq.add(VarInsnNode(ILOAD, L_ENTRY))
+                    push(seq, 0xFFFF)
+                    seq.add(InsnNode(IAND))
+                    seq.add(MethodInsnNode(INVOKESPECIAL, owner, "r$${keys[i]}", REGION_D, false))
+                    seq.add(VarInsnNode(ISTORE, L_ENTRY))
+                    seq.add(JumpInsnNode(GOTO, back))
+                }
+                seq.add(last)
+            }
+            out.insertBefore(backEnd, seq)
+        }
         count[0] = entries.size
         count[2] = exits.size + catches.size
         count[4] = tails.size
@@ -786,6 +1019,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     private fun dispatcher(nr: Int): MethodNode {
         val run = MethodNode(ASM9, m.access, m.name, m.desc, null, null)
         val out = run.instructions
+        line(out, 61010)
         // locals: this, the frame, nums, refs, where the code goes on
         if (nums > 0) {
             push(out, nums)
@@ -806,7 +1040,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         val loop = LabelNode()
         val next = LabelNode()
         val calls = Array(nr) { LabelNode() }
-        out.add(loop)
+        out.add(loop); line(out, 61011)
         out.add(VarInsnNode(ALOAD, 0))
         out.add(VarInsnNode(ALOAD, 2))
         out.add(VarInsnNode(ALOAD, 3))
@@ -847,6 +1081,30 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         /** The most bytes of a block that is copied into the regions that jump to it. */
         private const val MAX_TAIL = 2000
         private val NO_VALUES = arrayOf<BasicValue>()
+        private val NO_LOCALS = BitSet()
+        /** The fewest regions a switch has to call for its writes to come before it (region). */
+        private const val EARLY = 3
+        /** Testing: `-Dneonjs.jit.splitCalls=false` has every region left through `run`, none calling another. */
+        private val CALLS = System.getProperty("neonjs.jit.splitCalls") != "false"
+        /** The fewest ways of a switch whose ways are regions each (partition). */
+        private const val ARMS = 4
+        /** Testing: `-Dneonjs.jit.splitArms=false` cuts regions by size alone. */
+        private val ARM_REGIONS = System.getProperty("neonjs.jit.splitArms") != "false"
+
+        /**
+         * Profiling: `-Dneonjs.jit.splitLines` gives the code the splitter adds line numbers, for a sampling profiler
+         * to tell it by: 61001 where a region is entered (the switch), 61002 an entry's reads, 61003 a way out,
+         * 61004 the writes of a way out through `run`, 61005 what follows a called region's return, 61006 the writes
+         * before a switch (and the switch); in `run`, 61010 the arrays and 61011 the loop.
+         */
+        private val LINES = System.getProperty("neonjs.jit.splitLines") != null
+
+        private fun line(out: InsnList, n: Int) {
+            if (!LINES) return
+            val l = LabelNode()
+            out.add(l)
+            out.add(LineNumberNode(n, l))
+        }
 
         /** The bytes of [m]'s code, about (never many fewer than it takes). */
         fun estimate(m: MethodNode): Int {
