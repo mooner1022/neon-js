@@ -2,9 +2,10 @@
 
 Status (2026-12-07): it has a decoder, a validator and an interpreter for WebAssembly 2.0 without SIMD, and all of the
 2.0 core spec tests it can read pass. Functions are compiled to JVM bytecode by the execution core's JIT, as a dialect
-of its optimizing tier (§2, "Compiled code"); functions too large for one JVM method stay interpreted (§5). WASI preview
-1 runs over an in-memory file system (§6), and all of the WASI testsuite's preview 1 programs pass. Module `neonwasm`,
-package `dev.mooner.neonwasm`. It depends on the execution core (`neon-vm`) only: no JavaScript.
+of its optimizing tier (§2, "Compiled code"); the core splits the code of a function too large for one JVM method into
+several. WASI preview 1 runs over an in-memory file system (§6), and all of the WASI testsuite's preview 1 programs
+pass. Module `neonwasm`, package `dev.mooner.neonwasm`. It depends on the execution core (`neon-vm`) only: no
+JavaScript.
 
 NeonWasm is the wasm runtime of docs/PYTHON_PLATFORM.md §5. C libraries and extensions are compiled ahead of time with
 wasi-sdk to `.wasm` and run on NeonWasm, on the JVM and on Android alike. The runtime runs interpreted first, then
@@ -102,9 +103,11 @@ Not yet supported:
   - **Sharing.** The code reads its instance and context from its frame, so a module's instances share it, and
     functions with the same graph share one class.
   - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
-    compile a method of more than 8,000 bytes, so functions of more than 4,096 ints are not tried
-    (`-Dneonwasm.jit.maxCode`), and those whose method comes out larger stay interpreted. Nothing splits a function
-    into several methods yet (§5).
+    compile a method of more than 8,000 bytes, and a method holds 64 KB at most. The core splits a larger one into
+    methods under 8,000 bytes (docs/OPTIMIZING_TIER.md, "code the JVM compiles"), so a function of up to 32,768 ints
+    is compiled (`-Dneonwasm.jit.maxCode`; the core's own limit is the same number). A loop that fits one of those
+    methods runs as it would unsplit. Where the code goes from one method to another, the locals both use pass
+    through two arrays the function's activation allocates.
   - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
     at loop back edges.
 - **The host's API** (not a stable API yet):
@@ -134,10 +137,12 @@ Not yet supported:
 
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
-`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`: the core's `-Dneonjs.jit.*`). All of
-the tests pass interpreted, compiled with the tier on, compiled with `t2Stress` (every function's tier code installed
-over its baseline) and adaptive with `osrStress` (every loop enters compiled code at its first check). In the compiled
-runs 8,338 functions are compiled; the 58 that are not are past the JVM's method size.
+`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`: the core's
+`-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on, compiled with `t2Stress` (every
+function's tier code installed over its baseline) and adaptive with `osrStress` (every loop enters compiled code at
+its first check). In the compiled runs all 8,399 functions are compiled; 122 of their methods are split, into 258 (a
+function's baseline and the tier's version of it are a method each). With `splitStress=200` (every method of more
+than 200 bytes split into methods of about that size) 5,564 are split into 35,449, and the tests pass the same.
 
 `WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
 value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
@@ -184,22 +189,42 @@ medians of 8 runs in one JVM):
   takes a frame object and enters the callee through a virtual call.
 - The tier's code is no faster than the baseline here: there is nothing invariant to move out of these loops.
 - **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
-  program (a Linux kernel with an aarch64 emulator, 15,328 functions), 98.9% are compiled, which is 74% of the code.
-  Every function that is not is past the JVM's method size. In the large program those few are where the time goes:
-  its emulator's main loop is one function of 31,171 ints, about 125 KB as a JVM method, where a method may have
-  64 KB. That program is no faster with the JIT: in adaptive mode its shell loop takes the same time within the
-  measurement's spread (15 to 18.5 s, 17 s interpreted), and its boot to the shell's prompt a second longer (6.2 to
-  6.6 s against 5.4 s). Why the boot is longer is not established: compiling its 133 hot functions takes 0.8 s, on
-  the JIT's worker threads.
+  program (a Linux kernel with an aarch64 emulator, 15,328 functions), all but 5 are compiled, which is 97.6% of the
+  code; 784 of their methods (baselines and the tier's versions) are split, into 3,060. The 5: three of 32,768 ints
+  or more, one past the work the builder's liveness is given, and one the core cannot split (§5). Before the core
+  split large methods 74% of the code was compiled, and the large program was no faster with the JIT: the time goes
+  to its emulator's main loop, one function of 31,171 ints, about 125 KB as a JVM method.
+- **The large program** (`UnkernelHostKt` in the test sources; adaptive mode, one to three runs each; the console's
+  output is the same in every run). Its emulator has a JIT of its own, which emits a wasm module for each hot block
+  of the guest's aarch64 code (half of them of 4,096 ints or more); the host instantiates them, and they are
+  compiled as any function is, once hot.
+
+  | | to the prompt | a shell loop of 20,000 | `seq 1 20000 \| sort -rn` | the loop again |
+  |---|---|---|---|---|
+  | the emulator's JIT off | 4.6–5.0 s | 21.7–22.6 s | 59.8–60.6 s | 21.9 s |
+  | the emulator's JIT on | 4.6–5.3 s | 28.0–28.6 s | 23.7–27.4 s | 24.0 s |
+
+  - Against the interpreter, with the emulator's JIT off: 7 times faster. A loop and a sort a tenth as long take
+    17.7 s and 34.3 s interpreted, 2.4 s and 4.9–5.1 s compiled. The prompt comes at 5.4 s interpreted.
+  - With the emulator's JIT on, the sort is 2.2 to 2.5 times faster again, and the shell loop is slower: by 24 to
+    32% the first time, by 10% the second. The run emits 180 to 250 modules, 1.5 to 2.2 MB of wasm, and HotSpot's
+    compilers work on their code through the whole run: 203 s of compiler threads' time in a run of 82 s, against
+    24 s in the run of 110 s with the emulator's JIT off. What the loop's remaining 10% is has not been established.
+  - Without splitting that code is slower than with the emulator's JIT off: with `-XX:-DontCompileHugeMethods`,
+    where HotSpot compiles large methods whole and only those past 64 KB are split, the loop took 63.5 s and the
+    sort 63.8 s (one run).
+  - A split function allocates its two arrays at each call: about 29 GB of `long[]` in a run of 60 s with the
+    emulator's JIT on, three quarters of all that is allocated (a sampling profile). The collector's pauses come to
+    0.7 s of that run. Reusing the arrays has not been tried.
+  - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
 
 ## 5. Next
 
 1. **Translation** (done: §2, "Compiled code"). What is left:
-   - **Large functions.** A function is one JVM method, so one past 8,000 bytes of JVM code (about 2,000 to 4,000
-     ints of the interpreter's code) stays interpreted. The core has no splitting of a function's code into several
-     methods; it would serve every dialect (NeonJS's large functions keep their baseline for the same reason). For
-     wasm each local and operand already has a slot on the context's value stack, which is where a value would
-     live across two methods.
+   - **Large functions** are split by the core (§2, "Size"). What stays interpreted: a function of 32,768 ints or
+     more (2 of the large program's 15,328), and one whose code has a stretch of more than 8,000 bytes with no place
+     to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into). A split
+     function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
    - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
      virtual one.
    - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.

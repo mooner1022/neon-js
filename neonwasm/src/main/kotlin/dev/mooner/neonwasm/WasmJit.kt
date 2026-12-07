@@ -59,15 +59,12 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
 
     companion object {
         /**
-         * The largest function compiled, in ints of its code (`-Dneonwasm.jit.maxCode`). The class of a larger one has
-         * a `run` past what the JVM compiles (8,000 bytes: T2.MAX_CODE), found only after its graph and its class
-         * were made; the time goes to the functions that can be compiled instead. A function's `run` has about 4
-         * bytes for an int of its code: of 15,328 functions measured (unkernel's kernel), every one of less than
-         * 1,024 ints was within the limit, 99 of the 259 of 2,048 to 4,095, and none of more. Where the JVM compiles
-         * larger methods (`-XX:-DontCompileHugeMethods` with `-Dneonjs.jit.t2MaxCode`), about 16,000 ints fit the
-         * 64 KB a method may have.
+         * The largest function compiled, in ints of its code (`-Dneonwasm.jit.maxCode`): the core's own limit
+         * (Jit.MAX_CODE_SIZE). A function's `run` has about 4 bytes for an int of its code, and the JVM compiles no
+         * method of more than 8,000 bytes (T2.MAX_CODE): the core splits the `run` of a function past some 2,000 ints
+         * into methods under that size (MethodSplitter), so a function of any size up to this limit is compiled.
          */
-        @JvmField val MAX_CODE: Int = Integer.getInteger("neonwasm.jit.maxCode", 4096)
+        @JvmField val MAX_CODE: Int = Integer.getInteger("neonwasm.jit.maxCode", 32768)
 
         /**
          * The most work the builder's liveness is given: it keeps a flag per local for every int of the code

@@ -44,7 +44,10 @@ tasks.test {
     // the suites under one execution mode, and with the JIT's testing flags (docs/NEONWASM.md §3):
     //   -Pneonwasm.executionMode=interpreter|adaptive|compiled -Pneonwasm.jitFlags=tier2,t2Stress,t2Verify,osrStress
     (findProperty("neonwasm.executionMode") as String?)?.let { systemProperty("neonwasm.executionMode", it) }
-    (findProperty("neonwasm.jitFlags") as String?)?.split(',')?.forEach { systemProperty("neonjs.jit.${it.trim()}", "true") }
+    // (a flag with a value as name=value: splitStress=200)
+    (findProperty("neonwasm.jitFlags") as String?)?.split(',')?.forEach {
+        systemProperty("neonjs.jit.${it.trim().substringBefore('=')}", if ('=' in it) it.substringAfter('=').trim() else "true")
+    }
     inputs.property("neonwasm.executionMode", findProperty("neonwasm.executionMode") ?: "")
     inputs.property("neonwasm.jitFlags", findProperty("neonwasm.jitFlags") ?: "")
 }
