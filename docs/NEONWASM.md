@@ -199,29 +199,65 @@ medians of 8 runs in one JVM):
   the builder's liveness is given, and two the core cannot split (§5). Before the core
   split large methods 74% of the code was compiled, and the large program was no faster with the JIT: the time goes
   to its emulator's main loop, one function of 31,171 ints, about 125 KB as a JVM method.
-- **The large program** (`UnkernelHostKt` in the test sources; adaptive mode, one to three runs each; the console's
-  output is the same in every run). Its emulator has a JIT of its own, which emits a wasm module for each hot block
+- **The large program** (`UnkernelHostKt` in the test sources; adaptive mode; the console's output is the same in
+  every run). Its emulator has a JIT of its own, which emits a wasm module for each hot block
   of the guest's aarch64 code (half of them of 4,096 ints or more); the host instantiates them, and they are
   compiled as any function is, once hot.
 
-  | | to the prompt | a shell loop of 20,000 | `seq 1 20000 \| sort -rn` | the loop again |
-  |---|---|---|---|---|
-  | the emulator's JIT off | 4.6–5.0 s | 21.7–22.6 s | 59.8–60.6 s | 21.9 s |
-  | the emulator's JIT on | 4.6–5.3 s | 28.0–28.6 s | 23.7–27.4 s | 24.0 s |
+  Alpine's shell on that kernel, 512 MB (`seq 100000 | sort -r | tail -1` twice, then an `ash` loop counting to
+  30,000; on 8 processors; two runs each, in turn, and one each before the changes; a run's times differ by 5 to
+  10% from the next):
 
-  - Against the interpreter, with the emulator's JIT off: 7 times faster. A loop and a sort a tenth as long take
-    17.7 s and 34.3 s interpreted, 2.4 s and 4.9–5.1 s compiled. The prompt comes at 5.4 s interpreted.
-  - With the emulator's JIT on, the sort is 2.2 to 2.5 times faster again, and the shell loop is slower: by 24 to
-    32% the first time, by 10% the second. The run emits 180 to 250 modules, 1.5 to 2.2 MB of wasm, and HotSpot's
-    compilers work on their code through the whole run: 203 s of compiler threads' time in a run of 82 s, against
-    24 s in the run of 110 s with the emulator's JIT off. What the loop's remaining 10% is has not been established.
-  - Without splitting that code is slower than with the emulator's JIT off: with `-XX:-DontCompileHugeMethods`,
-    where HotSpot compiles large methods whole and only those past 64 KB are split, the loop took 63.5 s and the
-    sort 63.8 s (one run).
-  - A split function allocates its two arrays at each call: about 29 GB of `long[]` in a run of 60 s with the
-    emulator's JIT on, three quarters of all that is allocated (a sampling profile). The collector's pauses come to
-    0.7 s of that run. Reusing the arrays has not been tried.
-  - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
+  | | the sort | the sort again | the loop |
+  |---|---|---|---|
+  | the emulator's JIT off | 39.8–41.2 s | 38.9–40.5 s | 15.5–16.6 s |
+  | the emulator's JIT on (the host's default) | 36.5–36.7 s | 32.1–32.6 s | 28.1–29.1 s |
+  | off, before the changes below | 85.7 s | 85.2 s | 33.5 s |
+  | on, before the changes below | 48.8 s | 47.9 s | 36.0 s |
+
+  - **What the changes were**, all in how the core splits a large method (docs/OPTIMIZING_TIER.md) but the second:
+    a region writes only the locals assigned on the way to the block it leaves from; functions of up to 131,072
+    ints are compiled (two of the kernel's are past the core's 32,768, one of them hot: a tenth of the time was the
+    interpreter running it); a loop whose switch is too large for a region calls the regions of the switch's ways;
+    a jump to a block that is a jump alone goes where that jump goes. With the emulator's JIT off, where all of the
+    time is that loop, the run is 2.1 times faster; with it on, by a fifth to a third.
+  - **Which of the two is faster depends on the guest's work.** The sort is a tenth to a fifth faster with the
+    emulator's JIT on, the shell loop 1.8 times slower. A run with it on emits about 410 modules, 2.6 MB of wasm,
+    half of which the emulator replaces or frees again, and every one of their functions starts in the interpreter,
+    is compiled, and is compiled again by the tier, each time as classes HotSpot has not seen. Of the kernel
+    threads' time about half is in code of HotSpot's optimizing compiler for generated classes, 15% in its first
+    compiler's, 11% in its bytecode interpreter (spread over thousands of the split methods' regions, none with
+    more than 0.1%), 5% in NeonWasm's interpreter. An earlier state's run had 203 s of compiler threads' time in
+    82 s, against 24 s in 110 s with the emulator's JIT off.
+  - **Tried and not kept**, none with a gain past what one run differs from the next by:
+    - The region of the loop's switch taking in the loop's short ways round (the ways of the most frequent
+      instructions and what they share), so that those turn without a call. Small, no change; large (26 ways, 7.4 KB),
+      12% slower. In that region HotSpot's optimizing compiler left the memory helpers as calls (by its limit on what
+      is inlined into one method, and with that lifted by its limit on nodes); whether that is the cause was not
+      established.
+    - A region going on at once where the region it called comes back to, reading only the locals that one
+      assigns: three pairs of runs, 40.4 s against 40.4 s and 16.1 s against 16.6 s.
+    - The memory helpers (46 to 48 bytes) inlined at more calls than HotSpot inlines them at by itself. Its
+      optimizing compiler inlines them at hot calls only; with `-XX:-ClipInlining -XX:MaxInlineSize=60
+      -XX:MaxTrivialSize=60` at every call (its log shows it): no change, with the emulator's JIT on or off. Its first
+      compiler never does (they are past its 35 bytes and its 10 slots of stack); with `-XX:C1MaxInlineSize=60
+      -XX:C1InlineStackLimit=40` it does at more than half of the calls, and the run with the emulator's JIT on is 30
+      to 55% slower (48.5–50.2 s, 42.8–45.2 s, 49.8–50.6 s), which speaks against making the helpers small enough for
+      it to inline (the flags let it inline other methods of that size too). Never inlined
+      (`-XX:CompileCommand=dontinline`), the run with the emulator's JIT off is 50% slower: 61.1 s, 60.7 s, 23.3 s.
+    - Eight compiler threads (`-XX:CICompilerCount=8`), with the emulator's JIT on: the sorts 4 to
+      5% faster, the loop the same.
+  - Measured at earlier states of the splitter, with a loop of 20,000 and a sort of 20,000 lines:
+    - Against the interpreter, with the emulator's JIT off: 7 times faster (a loop and a sort a tenth as long took
+      17.7 s and 34.3 s interpreted, 2.4 s and 4.9–5.1 s compiled).
+    - Without splitting, the code is slower than with the emulator's JIT off: with `-XX:-DontCompileHugeMethods`,
+      where HotSpot compiles large methods whole and only those past 64 KB are split, the loop took 63.5 s and the
+      sort 63.8 s (one run), against 28.0–28.6 s and 23.7–27.4 s split.
+    - A split function allocates its two arrays at each call: about 29 GB of `long[]` in a run of 60 s with the
+      emulator's JIT on, three quarters of all that is allocated (a sampling profile). The collector's pauses come
+      to 0.7 s of that run. Reusing the arrays has not been tried; clearing half a gigabyte a second and those
+      pauses are a few percent of the run at most.
+    - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
 
 ## 5. Next
 
