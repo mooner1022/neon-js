@@ -513,12 +513,16 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         several regions so writes its locals before it, once. Every jump back the splitter makes has an empty
         operand stack: HotSpot enters compiled code in a running loop only at such a jump, and the loop of such
         a region may be all that runs.
+      - A jump to a block of another region that is a jump alone goes where that block's jump goes. Such blocks
+        lie before the arms of a switch (the edge of each way), at the end of the region of the arm before: going
+        there was a region called to be told the next. A block all the jumps to it pass by has no code left, and
+        a region of such blocks alone is one nothing enters.
       - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
         cannot be cut under the limit, as where one array literal's elements are computed with the array on the
         stack for more than 8,000 bytes.
       - `-Dneonjs.jit.split=false` turns it off. `-Dneonjs.jit.splitStress=N` (testing) splits every `run` of more
         than N bytes into regions of about N, and ends the process where the JVM rejects a class so made;
-        `-Dneonjs.jit.splitDebug` prints each split's sizes; `-Dneonjs.jit.t2Stats` counts them.
+        `-Dneonjs.jit.splitDebug` prints each split's sizes (`=regions`: each region's too); `-Dneonjs.jit.t2Stats` counts them.
         `-Dneonjs.jit.splitCalls=false` has every region left through `run`, `-Dneonjs.jit.splitArms=false`
         cuts by size alone (both for comparison), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
         line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).

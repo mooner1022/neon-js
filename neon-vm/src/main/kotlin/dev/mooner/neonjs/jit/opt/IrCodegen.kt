@@ -738,6 +738,7 @@ abstract class IrCodegen(
 
         /** Debugging: `-Dneonjs.jit.splitDebug` prints every attempt to split a method (MethodSplitter) and its sizes. */
         private val SPLIT_DEBUG = System.getProperty("neonjs.jit.splitDebug") != null
+        private val SPLIT_REGIONS = System.getProperty("neonjs.jit.splitDebug") == "regions"
 
         /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
         internal fun emit(g: Graph, name: String, version: Int): Emitted {
@@ -867,6 +868,9 @@ abstract class IrCodegen(
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
                             " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
                             " in ${s.counts.count { it[5] > 0 }}")
+                        if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${codeLength(bytes, m.name)}" +
+                            " entries ${s.counts[r][0]} reads ${s.counts[r][1]} exits ${s.counts[r][2]} writes ${s.counts[r][3]}" +
+                            " copied ${s.counts[r][4]} calls ${s.counts[r][5]}")
                         if (size <= limit) {
                             regions = s.regions.size
                             largest = size

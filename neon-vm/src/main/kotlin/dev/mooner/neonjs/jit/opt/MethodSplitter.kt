@@ -97,6 +97,11 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     /** Whether the ways of a switch too large for a region are regions each ([partition]); not where that made too many regions. */
     var arms = ARM_REGIONS
 
+    /** The region of each block ([split]; -1: a tail's, copied where it is jumped to). */
+    private var regionOf = IntArray(0)
+    /** The blocks of a jump alone that no code reaches once the jumps of other regions pass them by ([aim]). */
+    private var dead = BooleanArray(0)
+
     init {
         if (m.desc != "(${dev.mooner.neonjs.jit.VM_FRAME_D})Ljava/lang/Object;" || m.access and ACC_STATIC != 0) throw JitBailout("split: not a run method")
         numHome = IntArray(flow.nLocals) { -1 }
@@ -407,12 +412,51 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     private fun through(s: Int): Int {
         var t = s
         repeat(4) {
-            val l = flow.last[t]
-            if (l < 0 || code[l].opcode != GOTO || tail[t] || !reached(t)) return t
-            for (i in flow.start[t] until l) if (code[i].opcode >= 0) return t
+            if (!jumpAlone(t)) return t
             t = flow.succs[t][0]
         }
         return t
+    }
+
+    /** Whether block [t] is a jump and nothing else. */
+    private fun jumpAlone(t: Int): Boolean {
+        val l = flow.last[t]
+        if (l < 0 || code[l].opcode != GOTO || tail[t] || !reached(t)) return false
+        for (i in flow.start[t] until l) if (code[i].opcode >= 0) return false
+        return true
+    }
+
+    /**
+     * Where the code of region [r] goes on when it jumps to block [s]: a block of another region that is a jump alone
+     * is passed by ([through]), or going there would be a region entered, and a call where regions call regions, for
+     * a jump. (The locals live at such a block are those live where its jump goes.) Not where its jump goes to a
+     * tail: that is copied into the block's region, once, and would be into every region that jumps to the block.
+     */
+    private fun aim(r: Int, s: Int): Int {
+        if (tail[s] || regionOf[s] == r) return s
+        var t = s
+        repeat(4) {
+            if (!jumpAlone(t)) return t
+            val n = flow.succs[t][0]
+            if (tail[n]) return t
+            t = n
+        }
+        return t
+    }
+
+    /** [aim] for the label of a jump: the label to jump to in its place. */
+    private fun aim(r: Int, label: LabelNode): LabelNode {
+        var l = label
+        var t = blockOf(l)
+        if (tail[t] || regionOf[t] == r) return l
+        repeat(4) {
+            if (!jumpAlone(t)) return l
+            val n = (code[flow.last[t]] as JumpInsnNode).label
+            if (tail[blockOf(n)]) return l
+            l = n
+            t = blockOf(l)
+        }
+        return l
     }
 
     /**
@@ -449,13 +493,34 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         if (nr > 0x7FFF) throw JitBailout("split: $nr regions")
         val regionOf = IntArray(nb) { -1 }
         for (r in 0 until nr) for (b in starts[r] until starts[r + 1]) if (!tail[b]) regionOf[b] = r
+        this.regionOf = regionOf
+        // blocks of a jump alone that only other regions' code jumped to: every such jump passes them by (aim)
+        val dead = BooleanArray(nb)
+        this.dead = dead
+        while (true) {
+            val aimed = BooleanArray(nb)
+            aimed[0] = true
+            for (b in 0 until nb) {
+                if (!reached(b) || tail[b] || dead[b]) continue
+                for (s in flow.succs[b]) aimed[aim(regionOf[b], s)] = true
+                for (ti in flow.handlers[b]) aimed[blockOf(m.tryCatchBlocks[ti].handler)] = true
+            }
+            var changed = false
+            for (b in 0 until nb) if (!aimed[b] && !dead[b] && jumpAlone(b)) {
+                dead[b] = true
+                changed = true
+            }
+            if (!changed) break
+        }
         // where each region is entered: the method's start, and every block another region's code goes on at
         val entries = Array(nr) { java.util.TreeSet<Int>() }
         entries[0].add(0)
         for (b in 0 until nb) {
-            if (!reached(b) || tail[b]) continue
+            if (!reached(b) || tail[b] || dead[b]) continue
             val r = regionOf[b]
-            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) {
+            for (s0 in flow.succs[b]) {
+                val s = aim(r, s0)
+                if (tail[s] || regionOf[s] == r) continue
                 if (inStack[s]!!.isNotEmpty()) throw JitBailout("split: a region entered with values on the stack")
                 entries[regionOf[s]].add(s)
             }
@@ -473,15 +538,15 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         // leaves for itself, and goes on where the one called says: see region()
         val trunk = BooleanArray(nr)
         if (direct) for (b in 0 until nb) {
-            if (!reached(b) || tail[b]) continue
-            for (s in flow.succs[b]) if (s <= b && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true
+            if (!reached(b) || tail[b] || dead[b]) continue
+            for (s0 in flow.succs[b]) aim(regionOf[b], s0).let { s -> if (s <= b && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true }
         }
         // the regions each region's code may name as its way on
         val names = Array(nr) { BitSet() }
         for (b in 0 until nb) {
-            if (!reached(b) || tail[b]) continue
+            if (!reached(b) || tail[b] || dead[b]) continue
             val r = regionOf[b]
-            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) names[r].set(regionOf[s])
+            for (s0 in flow.succs[b]) aim(r, s0).let { s -> if (!tail[s] && regionOf[s] != r) names[r].set(regionOf[s]) }
             for (ti in flow.handlers[b]) regionOf[blockOf(m.tryCatchBlocks[ti].handler)].let { if (it != r) names[r].set(it) }
         }
         val regions = ArrayList<MethodNode>(nr)
@@ -596,18 +661,19 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         // before it, once, and not in the stub of each (a switch of hundreds of ways would not fit the region).
         val early = HashMap<Int, BitSet>()
         if (trunk[r] || r == 0) for (b in from until to) {
-            if (regionOf[b] != r || !reached(b) || flow.last[b] < 0) continue
+            if (regionOf[b] != r || !reached(b) || dead[b] || flow.last[b] < 0) continue
             val last = code[flow.last[b]]
             if (last !is TableSwitchInsnNode && last !is LookupSwitchInsnNode) continue
             var n = 0
-            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r && (calls(s) || ends(s))) n++
+            for (s0 in flow.succs[b]) aim(r, s0).let { s -> if (!tail[s] && regionOf[s] != r && (calls(s) || ends(s))) n++ }
             if (n < EARLY) continue
             val set = BitSet()
-            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) toWrite(dirty.out[b - from]!!, s, set)
+            for (s0 in flow.succs[b]) aim(r, s0).let { s -> if (!tail[s] && regionOf[s] != r) toWrite(dirty.out[b - from]!!, s, set) }
             early[b] = set
         }
 
-        fun target(l: LabelNode): LabelNode {
+        fun target(label: LabelNode): LabelNode {
+            val l = aim(r, label)
             val t = blockOf(l)
             if (tail[t]) return tails.getOrPut(t) { LabelNode() }
             if (regionOf[t] == r) return map[l]!!
@@ -615,7 +681,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         }
 
         fun block(b: Int, labels: Map<LabelNode, LabelNode>) {
-            val live = reached(b)
+            val live = reached(b) && !dead[b]
             for (i in flow.start[b] until flow.start[b + 1]) {
                 val insn = code[i]
                 when {
@@ -663,7 +729,13 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             block(b, map)
             if (reached(b) && flow.falls[b] && b + 1 < nb && regionOf[b + 1] != r) {
                 if (tail[b + 1]) throw JitBailout("split: a tail fallen into")
-                out.add(JumpInsnNode(GOTO, exit(b, b + 1)))
+                val t = aim(r, b + 1)
+                out.add(JumpInsnNode(GOTO, if (t == b + 1) exit(b, t) else {
+                    // (the next block is a jump alone: where that goes, by the label it is jumped to at)
+                    var l = (code[flow.last[b + 1]] as JumpInsnNode).label
+                    while (blockOf(l) != t) l = (code[flow.last[blockOf(l)]] as JumpInsnNode).label
+                    if (tail[t]) tails.getOrPut(t) { LabelNode() } else if (regionOf[t] == r) map[l]!! else exit(b, t)
+                }))
             }
         }
         out.add(bodyEnd)
@@ -674,6 +746,8 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             val a = maxOf(bs, from)
             val z = minOf(be, to)
             if (a >= z || realBefore[z] == realBefore[a]) continue
+            // (and none whose blocks here are all passed by: a range has to hold an instruction)
+            if ((a until z).none { reached(it) && !dead[it] && regionOf[it] == r && realBefore[it + 1] > realBefore[it] }) continue
             val h = blockOf(t.handler)
             rm.tryCatchBlocks.add(TryCatchBlockNode(
                 if (bs >= from) map[t.start]!! else bodyStart,
@@ -758,6 +832,11 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         val again = LabelNode()
         val stubs = Array(entries.size) { LabelNode() }
         pre.add(again); line(pre, 61001)
+        if (entries.isEmpty()) {
+            // (a region of blocks that are all passed by, aim: nothing names it)
+            pre.add(InsnNode(ICONST_M1))
+            pre.add(InsnNode(IRETURN))
+        }
         if (entries.size > 1) {
             pre.add(VarInsnNode(ILOAD, L_ENTRY))
             pre.add(TableSwitchInsnNode(0, entries.size - 2, stubs.last(), *stubs.copyOf(entries.size - 1)))
@@ -876,7 +955,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     private fun dirty(r: Int, from: Int, to: Int, regionOf: IntArray): Dirty {
         val out = arrayOfNulls<BitSet>(to - from)
         for (b in from until to) {
-            if (regionOf[b] != r || !reached(b)) continue
+            if (regionOf[b] != r || !reached(b) || dead[b]) continue
             val d = BitSet()
             for (i in flow.start[b] until flow.start[b + 1]) when (val insn = code[i]) {
                 is VarInsnNode -> if (insn.opcode >= ISTORE) d.set(insn.`var`)
@@ -897,7 +976,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     t.or(o)
                     if (t.cardinality() != before) changed = true
                 }
-                for (s in flow.succs[b]) into(s)
+                for (s in flow.succs[b]) into(aim(r, s))
                 for (ti in flow.handlers[b]) into(handlerOf(ti))
             }
         }
