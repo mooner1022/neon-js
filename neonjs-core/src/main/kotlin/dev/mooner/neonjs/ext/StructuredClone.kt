@@ -62,7 +62,8 @@ internal class StructuredClone(private val realm: Realm) {
         if (++depth > 5000) throw JSException.rangeError("Maximum call stack size exceeded")
         try {
             tick()
-            return cloneObject(v)
+            // (a level of the call depth too, which a thread's stack may hold fewer of than 5,000: Agent.nested)
+            return realm.agent.nested { cloneObject(v) }
         } finally {
             depth--
         }

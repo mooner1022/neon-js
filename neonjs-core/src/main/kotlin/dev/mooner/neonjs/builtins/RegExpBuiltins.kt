@@ -414,7 +414,8 @@ internal object RegExpBuiltins {
         val mask = RegExpProgram.parseFlags(f)
         if (mask < 0) throw JSException.syntaxError("Invalid flags supplied to RegExp constructor '$f'")
         val prog = try {
-            RegExpEngine.compile(p, mask)
+            // (the pattern's compiler recurses as deep as its groups nest)
+            Agent.current().uncounted { RegExpEngine.compile(p, mask) }
         } catch (e: RegExpSyntaxError) {
             throw JSException.syntaxError("Invalid regular expression: /$p/$f: ${e.message}")
         }
@@ -430,7 +431,7 @@ internal object RegExpBuiltins {
         var prog = site.compiled as? RegExpProgram
         if (prog == null) {
             prog = try {
-                RegExpEngine.compile(site.pattern, site.flags)
+                realm.agent.uncounted { RegExpEngine.compile(site.pattern, site.flags) }
             } catch (e: RegExpSyntaxError) {
                 throw JSException.syntaxError("Invalid regular expression: /${site.pattern}/${site.flags}: ${e.message}")
             }

@@ -150,11 +150,19 @@ class BoundFunction(
         return a
     }
 
-    override fun call(thisArg: Any?, args: Array<Any?>): Any? = target.call(boundThis, allArgs(args))
+    // (the target of a bound function may be a bound function, as many times over as bind was called: a level of
+    // the call depth each, Agent.nested)
+    override fun call(thisArg: Any?, args: Array<Any?>): Any? {
+        if (target !is BoundFunction) return target.call(boundThis, allArgs(args))
+        val agent = Agent.current.get() ?: return target.call(boundThis, allArgs(args))
+        return agent.nested { target.call(boundThis, allArgs(args)) }
+    }
 
     override fun construct(args: Array<Any?>, newTarget: JSObject): Any? {
         val nt = if (newTarget === this) target else newTarget
-        return target.construct(allArgs(args), nt)
+        if (target !is BoundFunction) return target.construct(allArgs(args), nt)
+        val agent = Agent.current.get() ?: return target.construct(allArgs(args), nt)
+        return agent.nested { target.construct(allArgs(args), nt) }
     }
 }
 

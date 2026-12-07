@@ -102,6 +102,29 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
     }
 
     /**
+     * The stack size, in bytes, of a thread that holds the sandbox's call depth ([SandboxPolicy.maxCallDepth]) of this
+     * engine's scripts: what [newThread] and [threadFactory] ask for. See [stackSizeFor].
+     */
+    val threadStackSize: Long get() = stackSizeFor(sandbox.maxCallDepth)
+
+    /**
+     * A thread (not started) to run this engine's scripts on, with a stack of [threadStackSize]: deep recursion there
+     * ends at the sandbox's call depth, with the `RangeError` a script can catch. On a thread with a smaller stack (a
+     * platform's default is 512 KB to 1 MB, a fraction of what the default depth may take) the stack runs out
+     * first, which ends the evaluation with a [NeonResourceLimitException]; the engine then holds that thread's
+     * scripts to a depth its stack was seen to hold, for a minute at a time, so the next ones get their `RangeError`.
+     */
+    fun newThread(name: String, task: Runnable): Thread = Thread(null, task, name, threadStackSize)
+
+    /** A factory of daemon threads as [newThread] makes them, named [namePrefix]-1, -2, …: for an executor's threads. */
+    fun threadFactory(namePrefix: String): java.util.concurrent.ThreadFactory {
+        val count = java.util.concurrent.atomic.AtomicInteger()
+        return java.util.concurrent.ThreadFactory { task ->
+            newThread("$namePrefix-${count.incrementAndGet()}", task).also { it.isDaemon = true }
+        }
+    }
+
+    /**
      * Parses and compiles [source] for repeated execution. Throws [NeonSyntaxException], or
      * [NeonResourceLimitException] when the source is nested too deeply for the thread's stack.
      */
@@ -237,5 +260,22 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
     companion object {
         @JvmStatic fun builder() = Builder()
         @JvmStatic fun create() = Builder().build()
+
+        /** What a call is taken to need of a thread's stack, in bytes ([stackSizeFor]). */
+        private const val STACK_PER_CALL = 8192L
+        private const val STACK_BASE = 1L shl 20
+        private const val STACK_MAX = 256L shl 20
+
+        /**
+         * The stack size, in bytes, for a thread that is to hold [maxCallDepth] calls of a script: 8 KB a call and
+         * 1 MB besides, up to 256 MB (about 25 MB for the default depth of 3,000, 9 MB for 1,000). Measured on HotSpot
+         * (JDK 25), where the calls taking the most (a generator resuming a generator, a callback of `replace`, a
+         * `JSON.parse` reviver) took up to 4.7 KB each in a JVM just started and 0.7 to 2.8 KB once it had compiled
+         * the engine's code, a plain call 2.4 KB and then 0.1 to 0.7 KB. A stack is reserved address space, used only
+         * as far as calls go. ART's calls were not measured: there, see that deep recursion ends in a `RangeError`.
+         */
+        @JvmStatic
+        fun stackSizeFor(maxCallDepth: Int): Long =
+            minOf(STACK_MAX, STACK_BASE + maxOf(maxCallDepth, 0).toLong() * STACK_PER_CALL)
     }
 }

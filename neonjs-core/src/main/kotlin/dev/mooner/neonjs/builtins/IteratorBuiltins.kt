@@ -639,7 +639,8 @@ internal object IteratorBuiltins {
         h.state = 2
         val v: Any?
         try {
-            v = h.step(h)
+            // (a level of the call depth: a helper of a helper steps its underlying one, as deep as they were chained)
+            v = realm.agent.nested { h.step(h) }
         } catch (t: Throwable) {
             h.state = 3
             throw t
