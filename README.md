@@ -434,6 +434,12 @@ Limits are enforced at loop back-edges, calls, job dispatch, inside long-running
 `limitsPerTask(true)` the time, instruction and allocation limits apply to each task of the event loop rather than
 to the whole `runEventLoop` call (see [Web globals](#web-globals)).
 
+Recursion past `maxCallDepth` is a `RangeError` the script can catch, provided the thread's stack holds that many
+calls: `engine.newThread(name, runnable)` and `engine.threadFactory(namePrefix)` make threads with a stack sized for
+the policy's depth. On a thread with less, the stack runs out first, which ends the evaluation with a
+`NeonResourceLimitException`; the scripts that thread runs next are held to a depth its stack holds (see
+[docs/SECURITY.md](docs/SECURITY.md), Thread stack size).
+
 `ShadowRealm`s created by a script get fresh built-ins only — no host globals, no `Java` object, no console, no
 host-defined modules — and run under the same limits as their creator.
 

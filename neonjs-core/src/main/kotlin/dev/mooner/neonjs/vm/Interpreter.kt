@@ -738,6 +738,9 @@ object Interpreter {
                 val hi = findHandler(cb, opStart)
                 if (hi < 0) {
                     if (t is JSException) Rt.attachStack(t, f, opStart)
+                    // (the thread's stack ran out under this call, whose depth is not given back yet: here and not
+                    // in runFrame, which is copied into every call helper; with a handler, in Rt.catchValue)
+                    else if (t is StackOverflowError) realm.agent.stackRanOut()
                     f.sp = sp
                     throw t
                 }

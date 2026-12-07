@@ -191,62 +191,218 @@ class SecurityTest {
         }
     }
 
+    /** Runs [block] on a new thread with a stack of [stackBytes], and returns what it returned. */
+    private fun <R> onThread(stackBytes: Long, block: () -> R): R {
+        var result: Result<R>? = null
+        val t = Thread(null, { result = runCatching(block) }, "small-stack", stackBytes)
+        t.start()
+        t.join()
+        return result!!.getOrThrow()
+    }
+
+    /** How evaluating [code] ends: what it returned, or a resource limit's message. */
+    private fun ending(c: NeonContext, code: String): String =
+        try { "returned " + c.eval(code).asString() } catch (e: NeonResourceLimitException) { e.message!! } catch (e: NeonException) { "other: $e" }
+
+    private val overflow = "Maximum call stack size exceeded"
+    private val deepPolicy = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
+
     @Test
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun runningOutOfTheThreadsStackEndsTheEvaluation() {
         // the thread's stack runs out before maxCallDepth: no RangeError for the script to catch, but the end of the
-        // evaluation, from wherever in native code it ran out; the context stays usable
-        val deep = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
-        val results = ArrayList<String>()
-        val t = Thread(null, {
-            ctx(deep).use { c ->
-                for (code in listOf(
-                    "function f() { return f() + 1 } try { f() } catch (e) { 'caught' }",
-                    "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught' } finally { 'finally' }",
-                    "var a = []; for (var i = 0; i < 1e6; i++) a = [a]; try { a.join() } catch (e) { 'caught' }",
-                    "async function g() { return g() } g().catch(e => globalThis.r = 'caught'); 'returned'",
-                )) {
-                    results += try { "returned " + c.eval(code).asString() } catch (e: NeonResourceLimitException) { e.message!! } catch (e: NeonException) { "other: " + e }
-                }
-                results += c.eval("String(1 + 1)").asString()
+        // evaluation, from wherever in native code it ran out; the context stays usable. (A thread for each: the
+        // next deep recursion on the same thread ends at a depth its stack holds.)
+        for (code in listOf(
+            "function f() { return f() + 1 } try { f() } catch (e) { 'caught' }",
+            "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught' } finally { 'finally' }",
+            "var a = []; for (var i = 0; i < 1e6; i++) a = [a]; try { a.join() } catch (e) { 'caught' }",
+            "async function g() { return g() } g().catch(e => globalThis.r = 'caught'); 'returned'",
+        )) {
+            val results = onThread(512L * 1024) {
+                ctx(deepPolicy).use { c -> listOf(ending(c, code), c.eval("String(1 + 1)").asString()) }
             }
-            results += try {
+            assertEquals(listOf(overflow, "2"), results, code)
+        }
+        val compiled = onThread(512L * 1024) {
+            try {
                 NeonEngine.builder().build().compile("(".repeat(1_000_000) + "1" + ")".repeat(1_000_000))
                 "compiled"
             } catch (e: NeonResourceLimitException) {
                 e.message!!
             }
-        }, "small-stack", 512L * 1024)
-        t.start()
-        t.join()
-        val overflow = "Maximum call stack size exceeded"
-        assertEquals(listOf(overflow, overflow, overflow, overflow, "2", overflow), results)
+        }
+        assertEquals(overflow, compiled)
     }
 
     @Test
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun runningOutOfTheThreadsStackDropsPendingJobs() {
         // as other terminations do, whether the overflow passed a script's catch on its way out or not
-        val deep = SandboxPolicy.builder().maxCallDepth(10_000_000).maxExecutionTime(20_000).build()
-        val results = ArrayList<String>()
-        val t = Thread(null, {
-            ctx(deep).use { c ->
-                for (call in listOf("f()", "try { f() } catch (e) {}")) {
-                    results += try {
-                        c.eval("Promise.resolve().then(() => { globalThis.ran = true }); function f() { return f() + 1 } $call")
-                        "returned"
-                    } catch (e: NeonResourceLimitException) {
-                        e.message!!
-                    }
+        for (call in listOf("f()", "try { f() } catch (e) {}")) {
+            val results = onThread(512L * 1024) {
+                ctx(deepPolicy).use { c ->
+                    val first = ending(c, "Promise.resolve().then(() => { globalThis.ran = true }); function f() { return f() + 1 } $call")
                     c.eval("1")
-                    results += c.eval("String(globalThis.ran)").asString()
+                    listOf(first, c.eval("String(globalThis.ran)").asString())
                 }
             }
-        }, "small-stack", 512L * 1024)
+            assertEquals(listOf(overflow, "undefined"), results, call)
+        }
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun aThreadWhoseStackRanOutIsHeldToADepthItHolds() {
+        // the first recursion with no end on a small thread ends its evaluation; the same again, in whatever context,
+        // ends at a depth the stack was seen to hold, with the RangeError a script catches. A recursion of another
+        // kind, whose calls take more of the stack, may run out once more: then it too ends in a RangeError.
+        // (2 MB: a stack that ran out under fewer than 64 calls sets no limit, and 512 KB holds no more than that of the
+        // calls that take the most in a JVM just started)
+        val recursion = "function f() { return f() + 1 } try { f() } catch (e) { 'caught ' + e.name }"
+        val caught = "returned caught RangeError"
+        val results = onThread(2L shl 20) {
+            val out = ArrayList<String>()
+            ctx(deepPolicy).use { c -> out += ending(c, recursion) }
+            out += if (dev.mooner.neonjs.runtime.Agent.state.get().depthLimit in 32 until 100_000) "fitted" else "not fitted"
+            repeat(3) { ctx(deepPolicy).use { c -> out += ending(c, recursion) } }
+            for (mode in listOf(ExecutionMode.INTERPRETER, ExecutionMode.COMPILED)) for (code in listOf(
+                recursion,
+                "var o = { get x() { return this.x } }; try { o.x } catch (e) { 'caught ' + e.name }",
+                "var p = new Proxy({}, { get(t, k, r) { return r[k] } }); try { p.x } catch (e) { 'caught ' + e.name }",
+                "function g() { return 'a'.replace(/a/, g) } try { g() } catch (e) { 'caught ' + e.name }",
+                "var a = []; for (var i = 0; i < 1e5; i++) a = [a]; try { a.join() } catch (e) { 'caught ' + e.name }",
+            )) {
+                val first = ctx(deepPolicy, mode = mode).use { c -> ending(c, code) }
+                if (first != caught && first != overflow) out += "$mode $code: $first"
+                out += ctx(deepPolicy, mode = mode).use { c -> ending(c, code) }
+            }
+            // (and calls well within it go on as before)
+            ctx(deepPolicy).use { c -> out += ending(c, "function h(n) { return n ? h(n - 1) + 1 : 0 } String(h(30))") }
+            out
+        }
+        assertEquals(listOf(overflow, "fitted") + List(3 + 10) { caught } + "returned 30", results)
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun theDepthAThreadIsHeldToIsItsOwnAndIsForgotten() {
+        val policy = SandboxPolicy.builder().maxCallDepth(4000).maxExecutionTime(20_000).build()
+        val recursion = "function f() { return f() + 1 } try { f() } catch (e) { 'caught ' + e.name }"
+        val counting = "var n = 0; function f() { n++; return f() + 1 } try { f() } catch (e) { String(n) }"
+        ctx(policy).use { c ->
+            // a small thread's stack runs out in the context; a thread with room then gets the policy's depth in it
+            assertEquals(listOf(overflow, "returned caught RangeError"), onThread(512L * 1024) { listOf(ending(c, recursion), ending(c, recursion)) })
+            assertEquals("returned 3999", onThread(64L shl 20) { ending(c, counting) })
+        }
+        // the limit lasts Agent.depthFitNanos: once that passed, the next recursion measures the stack again
+        val agentClass = dev.mooner.neonjs.runtime.Agent
+        val saved = agentClass.depthFitNanos
+        try {
+            val results = onThread(512L * 1024) {
+                val out = ArrayList<String>()
+                ctx(deepPolicy).use { c ->
+                    out += ending(c, recursion)
+                    out += ending(c, recursion)
+                    agentClass.depthFitNanos = 0
+                    out += ending(c, recursion)
+                }
+                out
+            }
+            assertEquals(listOf(overflow, "returned caught RangeError", overflow), results)
+        } finally {
+            agentClass.depthFitNanos = saved
+        }
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun runningOutOfStackInTheParserOrTheHostSaysNothingOfTheCallDepth() {
+        // text nested too deep for the parser, the host's own recursion: the stack ran out in code that counts no
+        // depth, at whatever depth the calls above it were
+        val results = onThread(512L * 1024) {
+            val out = ArrayList<String>()
+            for (code in listOf(
+                "function f(n) { return n ? f(n - 1) : eval('('.repeat(1e5) + '1' + ')'.repeat(1e5)) } f(100)",
+                "function f(n) { return n ? f(n - 1) : new Function('return ' + '['.repeat(1e5) + ']'.repeat(1e5)) } f(100)",
+                "function f(n) { return n ? f(n - 1) : recurse() } f(100)",
+            )) {
+                ctx(deepPolicy).use { c ->
+                    c.setFunction("recurse") { hostRecursion(0) }
+                    out += ending(c, code)
+                }
+                out += if (dev.mooner.neonjs.runtime.Agent.state.get().depthLimit == Int.MAX_VALUE) "not fitted" else "fitted"
+            }
+            out
+        }
+        assertEquals(List(3) { listOf(overflow, "not fitted") }.flatten(), results)
+    }
+
+    private fun hostRecursion(n: Int): Int = if (n < 0) 0 else hostRecursion(n + 1) + 1
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun nestingInNativeCodeIsALevelOfTheCallDepth() {
+        // values nested deeper than the call depth, walked by natives with no call of a JS function on the way: a
+        // RangeError at the call depth, whatever the thread's stack holds
+        val policy = SandboxPolicy.builder().maxCallDepth(400).maxExecutionTime(20_000).allowEval(true).build()
+        val nested = "var a = [1]; for (var i = 0; i < 2000; i++) a = [a]; "
+        NeonEngine.builder().sandbox(policy).webGlobals(true).build().newContext().use { c ->
+            for (code in listOf(
+                nested + "a.join()",
+                nested + "String(a)",
+                nested + "a + ''",
+                nested + "a.toLocaleString()",
+                nested + "a.flat(Infinity)",
+                nested + "JSON.stringify(a)",
+                nested + "structuredClone(a)",
+                "var o = {}; for (var i = 0; i < 2000; i++) o = { o }; JSON.stringify(o)",
+                "JSON.parse('['.repeat(2000) + ']'.repeat(2000))",
+                "JSON.parse('{\"a\":'.repeat(2000) + '1' + '}'.repeat(2000))",
+                "JSON.parse('['.repeat(2000) + ']'.repeat(2000), (k, v) => v)",
+                "var f = function () { return 1 }; for (var i = 0; i < 2000; i++) f = f.bind(null); f()",
+                "var f = function () {}; for (var i = 0; i < 2000; i++) f = f.bind(null); new f()",
+                "var it = [1, 2].values(); for (var i = 0; i < 2000; i++) it = it.take(5); it.next()",
+                "var p = {}; for (var i = 0; i < 2000; i++) p = new Proxy(p, {}); p.x",
+            )) {
+                assertEquals("RangeError: Maximum call stack size exceeded", c.eval("try { $code; 'no error' } catch (e) { e.name + ': ' + e.message }").asString(), code)
+            }
+            // and nesting within the depth is as before
+            assertEquals("300,1", c.eval("var b = [1]; for (var i = 0; i < 300; i++) b = [b]; [JSON.parse(JSON.stringify(b)).flat(Infinity).length + 299, String(b)].join()").asString())
+        }
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun theEnginesThreadsHoldTheCallDepth() {
+        assertEquals((1L shl 20) + 3000 * 8192L, NeonEngine.create().threadStackSize)
+        assertEquals((1L shl 20) + 1000 * 8192L, NeonEngine.stackSizeFor(1000))
+        assertEquals(256L shl 20, NeonEngine.stackSizeFor(Int.MAX_VALUE))
+        val engine = NeonEngine.builder().sandbox(SandboxPolicy.builder().maxExecutionTime(20_000).build()).build()
+        val results = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val t = engine.newThread("js") {
+            for (code in listOf(
+                "function f() { n++; return f() + 1 }; f()",
+                "var o = { get x() { n++; return this.x } }; o.x",
+                "var p = new Proxy({}, { get(t, k, r) { n++; return r[k] } }); p.x",
+                "var o = { [Symbol.toPrimitive]() { n++; return +o } }; +o",
+                "function g() { n++; return 'a'.replace(/a/, g) } g()",
+                "function g() { n++; return JSON.parse('[1]', g) } g()",
+                "function* g() { n++; yield* g() } g().next()",
+            )) {
+                engine.newContext().use { c -> results += ending(c, "var n = 0; try { $code } catch (e) { e.name + ' at ' + (n >= 1500) }") }
+            }
+            results += if (dev.mooner.neonjs.runtime.Agent.state.get().depthLimit == Int.MAX_VALUE) "not fitted" else "fitted"
+        }
         t.start()
         t.join()
-        val overflow = "Maximum call stack size exceeded"
-        assertEquals(listOf(overflow, "undefined", overflow, "undefined"), results)
+        assertEquals(List(7) { "returned RangeError at true" } + "not fitted", results.toList())
+        val pooled = java.util.concurrent.Executors.newSingleThreadExecutor(engine.threadFactory("js-pool"))
+        try {
+            assertEquals("js-pool-1 true", pooled.submit<String> { Thread.currentThread().name + " " + Thread.currentThread().isDaemon }.get())
+        } finally {
+            pooled.shutdown()
+        }
     }
 
     @Test

@@ -31,15 +31,9 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
      */
     private inline fun <R> forward(block: () -> R): R {
         val a = Agent.current.get() ?: return block()
-        if (++a.depth > a.maxDepth) {
-            a.depth--
-            throw JSException.rangeError("Maximum call stack size exceeded")
-        }
-        try {
+        return a.nested {
             a.tick()
-            return block()
-        } finally {
-            a.depth--
+            block()
         }
     }
 

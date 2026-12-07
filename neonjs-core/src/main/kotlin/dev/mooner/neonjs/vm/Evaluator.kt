@@ -20,13 +20,13 @@ object Evaluator {
     }
 
     @JvmStatic
-    fun compileScript(realm: Realm, source: String, name: String): CodeBlock {
+    fun compileScript(realm: Realm, source: String, name: String): CodeBlock = realm.agent.uncounted {
         val prog = try {
             Parser.parse(source, ParseOptions(sourceName = name, annexB = realm.agent.config.annexB))
         } catch (e: JSSyntaxError) {
             throw syntaxError(realm, e)
         }
-        return Compiler.compileScript(prog, Source(name, source))
+        Compiler.compileScript(prog, Source(name, source))
     }
 
     /** ScriptEvaluation */
@@ -56,12 +56,14 @@ object Evaluator {
         if (x !is CharSequence) return x
         checkCodeGen(realm)
         val text = x.toString()
-        val prog = try {
-            Parser.parse(text, ParseOptions(sourceName = "eval"))
-        } catch (e: JSSyntaxError) {
-            throw syntaxError(realm, e)
+        val cb = realm.agent.uncounted {
+            val prog = try {
+                Parser.parse(text, ParseOptions(sourceName = "eval"))
+            } catch (e: JSSyntaxError) {
+                throw syntaxError(realm, e)
+            }
+            Compiler.compileEval(prog, Source("eval", text), direct = false)
         }
-        val cb = Compiler.compileEval(prog, Source("eval", text), direct = false)
         val ge = realm.globalEnv
         val frame = Frame(null, cb, realm, ge.thisValue, EMPTY_ARGS, Undefined, ge)
         return Interpreter.execute(frame)
@@ -85,12 +87,14 @@ object Evaluator {
             privateNames = f.code.privateNames ?: emptySet(),
             sourceName = "eval",
         )
-        val prog = try {
-            Parser.parse(text, opts)
-        } catch (e: JSSyntaxError) {
-            throw syntaxError(realm, e)
+        val cb = realm.agent.uncounted {
+            val prog = try {
+                Parser.parse(text, opts)
+            } catch (e: JSSyntaxError) {
+                throw syntaxError(realm, e)
+            }
+            Compiler.compileEval(prog, Source("eval", text), direct = true)
         }
-        val cb = Compiler.compileEval(prog, Source("eval", text), direct = true)
         cb.evalCtx = ctx
         cb.privateNames = f.code.privateNames
         val frame = Frame(f.fn, cb, realm, f.thisValue, f.args, f.newTarget, f.env)
@@ -276,15 +280,16 @@ object Evaluator {
         val bodyText = if (argCount > 0) Ops.toString(args[argCount - 1]) else ""
         val isAsync = kind == "async" || kind == "asyncGenerator"
         val isGen = kind == "generator" || kind == "asyncGenerator"
-        val (fnNode, full) = try {
-            Parser.parseDynamicFunction(sb.toString(), bodyText, isAsync, isGen)
-        } catch (e: JSSyntaxError) {
-            throw syntaxError(realm, e)
+        val (cb, full) = realm.agent.uncounted {
+            val (fnNode, text) = try {
+                Parser.parseDynamicFunction(sb.toString(), bodyText, isAsync, isGen)
+            } catch (e: JSSyntaxError) {
+                throw syntaxError(realm, e)
+            }
+            fnNode.srcStart = 0
+            fnNode.srcEnd = text.length
+            Pair(Compiler.compileFunction(fnNode, Source("anonymous", text)), text)
         }
-        val src = Source("anonymous", full)
-        fnNode.srcStart = 0
-        fnNode.srcEnd = full.length
-        val cb = Compiler.compileFunction(fnNode, src)
         cb.srcStart = 0
         cb.srcEnd = full.length
         dev.mooner.neonjs.jit.Jit.prefetch(cb, realm.agent)

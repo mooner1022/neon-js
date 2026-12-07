@@ -44,7 +44,38 @@ open class VmConfig {
 open class VmAgent(config: VmConfig) {
     open val config: VmConfig = config
     @JvmField var depth = 0
+    /**
+     * The depth at which a call is refused with the language's stack overflow error: the configuration's
+     * [VmConfig.maxCallDepth], or less where the thread running the agent is known to hold fewer calls (the host
+     * sets it on entering; NeonContext, [fitDepth]).
+     */
     @JvmField var maxDepth = config.maxCallDepth
+    /**
+     * The deepest [depth] at which the thread's stack ran out since the host last looked (0: it did not), noted by
+     * [stackRanOut]. A real StackOverflowError ends the execution, wherever in native code it was thrown; the depth it
+     * came at tells how many calls that thread's stack holds, so that the next deep recursion there ends at
+     * [maxDepth], in a call, with the error the language's code can catch. [UNCOUNTED] where it ran out in code
+     * whose own recursion no depth counts ([stackRanOutUncounted]).
+     */
+    @JvmField var overflowDepth = 0
+
+    /**
+     * Notes [depth] as one the thread's stack did not hold: called where a StackOverflowError passes a call on its
+     * way out, before the call's depth is given back. The innermost call it passes is the deepest, and what it does
+     * is little, as the stack is all but used up there.
+     */
+    fun stackRanOut() {
+        if (depth > overflowDepth) overflowDepth = depth
+    }
+
+    /**
+     * Notes that the thread's stack ran out in code that recurses with no depth counted (a parser in text nested too
+     * deep, the host's own code), where no call under that code noted its depth first: the depth of the calls above
+     * says nothing of how many the stack holds, and is not taken for it.
+     */
+    fun stackRanOutUncounted() {
+        if (overflowDepth == 0) overflowDepth = UNCOUNTED
+    }
     @Volatile @JvmField var interruptRequested = false
     /** Calls left before the next interrupt check at function entry. */
     @JvmField var callBudget = 1024
@@ -233,6 +264,24 @@ open class VmAgent(config: VmConfig) {
     }
 
     companion object {
+        /** Overflows at fewer calls than this are not taken for the stack's size ([fitDepth]). */
+        const val MIN_FITTED_DEPTH = 64
+        /** [overflowDepth] of an overflow that tells nothing of the calls ([stackRanOutUncounted]). */
+        const val UNCOUNTED = Int.MAX_VALUE
+
+        /**
+         * The depth limit for a thread whose stack ran out at [overflowDepth] calls above where it entered, given its
+         * limit so far [limit]: half that depth. The same recursion then ends in a call the next time, and so does
+         * one whose calls take up to twice the stack: a call through a native (a callback of `map` or `sort`, a
+         * proxy's trap, a generator) took 1.4 to 2 times a plain call's when measured, a callback of `replace` 3.8
+         * times, and such a recursion runs out once more, halving the limit again. An overflow at under
+         * [MIN_FITTED_DEPTH] calls says nothing of the calls (native code recursed with no call counted) and leaves
+         * the limit as it is.
+         */
+        @JvmStatic
+        fun fitDepth(limit: Int, overflowDepth: Int): Int =
+            if (overflowDepth < MIN_FITTED_DEPTH) limit else minOf(limit, overflowDepth / 2)
+
         /** Units of [work] between two readings of the clock, however the instruction counters stand. */
         const val CLOCK_EVERY = 16384L
         /** Steps of a native loop charged at once by [workStep] (a power of two). */

@@ -133,6 +133,41 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     fun nextRandom(): Double = randomSource?.nextDouble() ?: java.util.concurrent.ThreadLocalRandom.current().nextDouble()
     fun currentTimeMillis(): Double = clock?.invoke() ?: System.currentTimeMillis().toDouble()
 
+    /**
+     * Runs [block] as a level of recursion in native code that no call of a JS function counts (an array inside an
+     * array being serialized, an operation a proxy forwards to its target): a level of the call depth, so that deep
+     * nesting ends in the RangeError of [maxDepth], thrown here where nothing is half done, before the thread's
+     * stack runs out somewhere inside. Where it does run out, the depth it did so at is noted ([stackRanOut]).
+     */
+    inline fun <R> nested(block: () -> R): R {
+        if (++depth > maxDepth) {
+            depth--
+            throw JSException.rangeError("Maximum call stack size exceeded")
+        }
+        try {
+            return block()
+        } catch (e: StackOverflowError) {
+            stackRanOut()
+            throw e
+        } finally {
+            depth--
+        }
+    }
+
+    /**
+     * Runs [block], native code that recurses as deep as its input nests with no depth counted (the parser and the
+     * compiler): where the thread's stack runs out in it, that is not taken for the number of calls the stack holds
+     * ([stackRanOutUncounted]).
+     */
+    inline fun <R> uncounted(block: () -> R): R {
+        try {
+            return block()
+        } catch (e: StackOverflowError) {
+            stackRanOutUncounted()
+            throw e
+        }
+    }
+
     fun checkStringLength(len: Long) {
         if (len > config.maxStringLength) throw JSException.rangeError("Invalid string length")
         if (len > 1 shl 20) reserveAllocation(len * 2)
@@ -543,6 +578,40 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     class ThreadState {
         @JvmField var agent: Agent? = null
         @JvmField var context: Any? = null
+        /**
+         * The calls this thread's stack is taken to hold above where a context is entered: no limit until its stack
+         * ran out under one, then half the depth it ran out at ([VmAgent.fitDepth]), and less again each time it
+         * runs out under that. A thread's stack is as large as whoever made the thread asked, which
+         * nothing tells; a configured call depth it cannot hold otherwise made every deep recursion there end the
+         * evaluation, where a larger stack ends it with a RangeError.
+         */
+        @JvmField var depthLimit = Int.MAX_VALUE
+        /** System.nanoTime() when the stack last ran out and set [depthLimit]. */
+        @JvmField var depthFittedAt = 0L
+
+        /**
+         * [depthLimit], forgotten once it is [DEPTH_FIT_NANOS] old. The depth a stack holds is not a constant of
+         * the thread: calls take several times less of it once the JVM has compiled the engine's code than they did
+         * when it started (a 1 MB thread that ran out at 500 calls held 2,300 once warm), and one kind of
+         * recursion takes a few times more than another. A limit kept for good refused, from then on, calls the
+         * thread holds; forgotten, the next recursion with no end measures the stack again, ending its evaluation.
+         */
+        fun currentDepthLimit(): Int {
+            val limit = depthLimit
+            if (limit != Int.MAX_VALUE && System.nanoTime() - depthFittedAt > depthFitNanos) {
+                depthLimit = Int.MAX_VALUE
+                return Int.MAX_VALUE
+            }
+            return limit
+        }
+
+        /** The stack ran out [overflowDepth] calls above where the thread entered ([VmAgent.fitDepth]). */
+        fun stackRanOutAt(overflowDepth: Int) {
+            val fitted = VmAgent.fitDepth(depthLimit, overflowDepth)
+            if (fitted == depthLimit) return
+            depthLimit = fitted
+            depthFittedAt = System.nanoTime()
+        }
     }
 
     companion object {
@@ -558,6 +627,11 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
 
         /** The calling thread's [ThreadState] (never null). */
         @JvmField val state: ThreadLocal<ThreadState> = ThreadLocal.withInitial { ThreadState() }
+
+        /** How long a thread keeps the depth limit its stack's running out set ([ThreadState.currentDepthLimit]). */
+        const val DEPTH_FIT_NANOS = 60_000_000_000L
+        /** [DEPTH_FIT_NANOS], or what a test set. */
+        @JvmField @Volatile internal var depthFitNanos = DEPTH_FIT_NANOS
 
         /** The agent running on the calling thread: a view of [state]'s `agent`. */
         @JvmField val current: ThreadLocal<Agent> = object : ThreadLocal<Agent>() {

@@ -515,6 +515,8 @@ object JitRt {
      */
     @JvmStatic fun leaveCompiled(t: Throwable, f: Frame): Throwable {
         if (t is JSException) Rt.attachStack(t, f, f.pc)
+        // (before the calls inlined here give their depth back: VmAgent.stackRanOut)
+        else if (t is StackOverflowError) f.realm.agent.stackRanOut()
         dropInlined(f)
         return t
     }

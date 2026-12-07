@@ -984,7 +984,11 @@ object Rt {
                 return t.value
             }
             is TerminationException -> throw t
-            is StackOverflowError -> throw stackOverflow()
+            is StackOverflowError -> {
+                // (thrown in this call's own native code, with no call under it to note it)
+                realm.agent.stackRanOut()
+                throw stackOverflow()
+            }
             is OutOfMemoryError -> throw ResourceLimitException("Out of memory")
             is dev.mooner.neonjs.parser.JSSyntaxError -> return Evaluator.syntaxErrorObject(realm, t)
             is HostException -> return realm.agent.hostExceptionToJS(t, realm)
