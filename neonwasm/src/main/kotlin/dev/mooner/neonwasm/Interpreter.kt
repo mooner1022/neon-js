@@ -1,5 +1,7 @@
 package dev.mooner.neonwasm
 
+import dev.mooner.neonjs.jit.CompiledCode
+import dev.mooner.neonjs.jit.Jit
 import java.lang.Double.doubleToRawLongBits
 import java.lang.Double.longBitsToDouble
 import java.lang.Float.floatToRawIntBits
@@ -84,6 +86,9 @@ internal object Interpreter {
                 Op.LOOP -> if (--ctx.loopBudget < 0) {
                     ctx.loopBudget = WasmContext.LOOP_BUDGET
                     agent.checkInterrupt()
+                    // the loop goes on in the function's compiled code where there is some by now (its operand stack
+                    // empty: on-stack replacement), which returns the function's results as RETURN does
+                    if (ctx.jit && sp == fp + nl && WasmRt.osr(ctx, f, fp, pc - 1)) return
                 }
                 Op.RETURN -> {
                     val n = code.nResults
@@ -250,8 +255,25 @@ internal object Interpreter {
     private fun call(ctx: WasmContext, fn: WasmFunction, sp: Int): Int {
         val t = fn.type
         val base = sp - t.params.size
-        if (fn is ModuleFunction) Interpreter.run(ctx, fn, base) else ctx.callHost(fn, base, sp)
+        if (fn is ModuleFunction) enter(ctx, fn, base) else ctx.callHost(fn, base, sp)
         return base + t.results.size
+    }
+
+    /**
+     * A call of [fn], its arguments at [fp] and its results left there: in its compiled code where the JIT's policy
+     * has some for it (Jit.prepare: the context's execution mode, the call counts), interpreted otherwise.
+     */
+    @JvmStatic
+    fun enter(ctx: WasmContext, fn: ModuleFunction, fp: Int) {
+        if (ctx.jit) {
+            val unit = fn.code.unit
+            val c = unit.compiled ?: Jit.prepare(unit, ctx.agent)
+            if (c != null) {
+                WasmRt.run(ctx, fn, fp, c as CompiledCode)
+                return
+            }
+        }
+        run(ctx, fn, fp)
     }
 
     /** The effective address of an access of [size] bytes, or the trap. */
@@ -303,12 +325,44 @@ internal object Numeric {
     private const val TWO_64 = 1.8446744073709551616E19
 
     @JvmStatic
-    fun exec(op: Int, s: LongArray, sp: Int): Int = when (op) {
-        in 0x45..0x4F, in 0x67..0x78 -> i32(op, s, sp)
-        in 0x50..0x5A, in 0x79..0x8A -> i64(op, s, sp)
-        in 0x5B..0x60, in 0x8B..0x98 -> f32(op, s, sp)
-        in 0x61..0x66, in 0x99..0xA6 -> f64(op, s, sp)
-        else -> conv(op, s, sp)
+    fun exec(op: Int, s: LongArray, sp: Int): Int {
+        // (one test of the opcode's range, then the instruction's own: the interpreter's path to the i64 instructions)
+        s[sp - 2] = when (op) {
+            in 0x51..0x5A, in 0x7C..0x8A -> i64bin(op, s[sp - 2], s[sp - 1])
+            in 0x46..0x4F, in 0x6A..0x78 -> i32bin(op, s[sp - 2].toInt(), s[sp - 1].toInt())
+            in 0x5B..0x60, in 0x92..0x98 -> f32bin(op, s[sp - 2].toInt(), s[sp - 1].toInt())
+            in 0x61..0x66, in 0xA0..0xA6 -> f64bin(op, s[sp - 2], s[sp - 1])
+            else -> {
+                s[sp - 1] = if (op >= 0xA7) conv(op, s[sp - 1]) else un(op, s[sp - 1])
+                return sp
+            }
+        }
+        return sp - 1
+    }
+
+    // The instructions as functions of their operands' bits (a slot's: i32 and f32 in the low 32, the rest ignored),
+    // which the interpreter applies to its stack and compiled code calls for those it has no JVM instructions for.
+
+    /** Whether [op] takes one operand (the tests, the bit counts, the roundings, the conversions). */
+    @JvmStatic
+    fun unary(op: Int): Boolean =
+        op == 0x45 || op == 0x50 || op in 0x67..0x69 || op in 0x79..0x7B || op in 0x8B..0x91 || op in 0x99..0x9F || op >= 0xA7
+
+    @JvmStatic
+    fun un(op: Int, v: Long): Long = when (op) {
+        0x45, in 0x67..0x69 -> i32un(op, v.toInt())
+        0x50, in 0x79..0x7B -> i64un(op, v)
+        in 0x8B..0x91 -> f32un(op, v.toInt())
+        in 0x99..0x9F -> f64un(op, v)
+        else -> conv(op, v)
+    }
+
+    @JvmStatic
+    fun bin(op: Int, a: Long, x: Long): Long = when (op) {
+        in 0x46..0x4F, in 0x6A..0x78 -> i32bin(op, a.toInt(), x.toInt())
+        in 0x51..0x5A, in 0x7C..0x8A -> i64bin(op, a, x)
+        in 0x5B..0x60, in 0x92..0x98 -> f32bin(op, a.toInt(), x.toInt())
+        else -> f64bin(op, a, x)
     }
 
     private fun b(v: Boolean): Long = if (v) 1L else 0L
@@ -317,142 +371,141 @@ internal object Numeric {
     private fun d(bits: Long) = longBitsToDouble(bits)
     private fun db(v: Double) = doubleToRawLongBits(v)
 
-    @JvmStatic
-    private fun i32(op: Int, s: LongArray, sp: Int): Int {
-        if (op == 0x45 || op in 0x67..0x69) {
-            val a = s[sp - 1].toInt()
-            s[sp - 1] = when (op) {
-                0x45 -> b(a == 0)
-                0x67 -> Integer.numberOfLeadingZeros(a).toLong()
-                0x68 -> Integer.numberOfTrailingZeros(a).toLong()
-                else -> Integer.bitCount(a).toLong()
-            }
-            return sp
-        }
-        val a = s[sp - 2].toInt()
-        val x = s[sp - 1].toInt()
-        s[sp - 2] = when (op) {
-            0x46 -> b(a == x)
-            0x47 -> b(a != x)
-            0x48 -> b(a < x)
-            0x49 -> b(Integer.compareUnsigned(a, x) < 0)
-            0x4A -> b(a > x)
-            0x4B -> b(Integer.compareUnsigned(a, x) > 0)
-            0x4C -> b(a <= x)
-            0x4D -> b(Integer.compareUnsigned(a, x) <= 0)
-            0x4E -> b(a >= x)
-            0x4F -> b(Integer.compareUnsigned(a, x) >= 0)
-            0x6A -> (a + x).toLong()
-            0x6B -> (a - x).toLong()
-            0x6C -> (a * x).toLong()
-            0x6D -> {
-                if (x == 0) throw WasmTrap("integer divide by zero")
-                if (a == Int.MIN_VALUE && x == -1) throw WasmTrap("integer overflow")
-                (a / x).toLong()
-            }
-            0x6E -> {
-                if (x == 0) throw WasmTrap("integer divide by zero")
-                Integer.divideUnsigned(a, x).toLong()
-            }
-            0x6F -> {
-                if (x == 0) throw WasmTrap("integer divide by zero")
-                (a % x).toLong()
-            }
-            0x70 -> {
-                if (x == 0) throw WasmTrap("integer divide by zero")
-                Integer.remainderUnsigned(a, x).toLong()
-            }
-            0x71 -> (a and x).toLong()
-            0x72 -> (a or x).toLong()
-            0x73 -> (a xor x).toLong()
-            0x74 -> (a shl x).toLong()
-            0x75 -> (a shr x).toLong()
-            0x76 -> (a ushr x).toLong()
-            0x77 -> Integer.rotateLeft(a, x).toLong()
-            else -> Integer.rotateRight(a, x).toLong()
-        }
-        return sp - 1
+    // The divisions and remainders, which trap: compiled code calls them as they are.
+
+    @JvmStatic fun divS(a: Int, x: Int): Int {
+        if (x == 0) throw WasmTrap("integer divide by zero")
+        if (a == Int.MIN_VALUE && x == -1) throw WasmTrap("integer overflow")
+        return a / x
     }
 
-    @JvmStatic
-    private fun i64(op: Int, s: LongArray, sp: Int): Int {
-        if (op == 0x50 || op in 0x79..0x7B) {
-            val a = s[sp - 1]
-            s[sp - 1] = when (op) {
-                0x50 -> b(a == 0L)
-                0x79 -> java.lang.Long.numberOfLeadingZeros(a).toLong()
-                0x7A -> java.lang.Long.numberOfTrailingZeros(a).toLong()
-                else -> java.lang.Long.bitCount(a).toLong()
-            }
-            return sp
-        }
-        val a = s[sp - 2]
-        val x = s[sp - 1]
-        s[sp - 2] = when (op) {
-            0x51 -> b(a == x)
-            0x52 -> b(a != x)
-            0x53 -> b(a < x)
-            0x54 -> b(java.lang.Long.compareUnsigned(a, x) < 0)
-            0x55 -> b(a > x)
-            0x56 -> b(java.lang.Long.compareUnsigned(a, x) > 0)
-            0x57 -> b(a <= x)
-            0x58 -> b(java.lang.Long.compareUnsigned(a, x) <= 0)
-            0x59 -> b(a >= x)
-            0x5A -> b(java.lang.Long.compareUnsigned(a, x) >= 0)
-            0x7C -> a + x
-            0x7D -> a - x
-            0x7E -> a * x
-            0x7F -> {
-                if (x == 0L) throw WasmTrap("integer divide by zero")
-                if (a == Long.MIN_VALUE && x == -1L) throw WasmTrap("integer overflow")
-                a / x
-            }
-            0x80 -> {
-                if (x == 0L) throw WasmTrap("integer divide by zero")
-                java.lang.Long.divideUnsigned(a, x)
-            }
-            0x81 -> {
-                if (x == 0L) throw WasmTrap("integer divide by zero")
-                a % x
-            }
-            0x82 -> {
-                if (x == 0L) throw WasmTrap("integer divide by zero")
-                java.lang.Long.remainderUnsigned(a, x)
-            }
-            0x83 -> a and x
-            0x84 -> a or x
-            0x85 -> a xor x
-            0x86 -> a shl x.toInt()
-            0x87 -> a shr x.toInt()
-            0x88 -> a ushr x.toInt()
-            0x89 -> java.lang.Long.rotateLeft(a, x.toInt())
-            else -> java.lang.Long.rotateRight(a, x.toInt())
-        }
-        return sp - 1
+    @JvmStatic fun divU(a: Int, x: Int): Int {
+        if (x == 0) throw WasmTrap("integer divide by zero")
+        return Integer.divideUnsigned(a, x)
     }
 
-    @JvmStatic
-    private fun f32(op: Int, s: LongArray, sp: Int): Int {
-        if (op in 0x8B..0x91) {
-            val bits = s[sp - 1].toInt()
-            val a = intBitsToFloat(bits)
-            s[sp - 1] = when (op) {
-                0x8B -> (bits and 0x7FFFFFFF).toLong()
-                0x8C -> (bits xor Int.MIN_VALUE).toLong()
-                // (a NaN quieted: Math's roundings return it as it is)
-                else -> if (a.isNaN()) (bits or 0x00400000).toLong() else when (op) {
-                    0x8D -> fb(Math.ceil(a.toDouble()).toFloat())
-                    0x8E -> fb(Math.floor(a.toDouble()).toFloat())
-                    0x8F -> fb((if (a < 0f) Math.ceil(a.toDouble()) else Math.floor(a.toDouble())).toFloat())
-                    0x90 -> fb(Math.rint(a.toDouble()).toFloat())
-                    else -> fb(Math.sqrt(a.toDouble()).toFloat())
-                }
+    @JvmStatic fun remS(a: Int, x: Int): Int {
+        if (x == 0) throw WasmTrap("integer divide by zero")
+        // (the JVM's remainder of MIN_VALUE by -1 is 0, as wasm's)
+        return a % x
+    }
+
+    @JvmStatic fun remU(a: Int, x: Int): Int {
+        if (x == 0) throw WasmTrap("integer divide by zero")
+        return Integer.remainderUnsigned(a, x)
+    }
+
+    @JvmStatic fun divS(a: Long, x: Long): Long {
+        if (x == 0L) throw WasmTrap("integer divide by zero")
+        if (a == Long.MIN_VALUE && x == -1L) throw WasmTrap("integer overflow")
+        return a / x
+    }
+
+    @JvmStatic fun divU(a: Long, x: Long): Long {
+        if (x == 0L) throw WasmTrap("integer divide by zero")
+        return java.lang.Long.divideUnsigned(a, x)
+    }
+
+    @JvmStatic fun remS(a: Long, x: Long): Long {
+        if (x == 0L) throw WasmTrap("integer divide by zero")
+        return a % x
+    }
+
+    @JvmStatic fun remU(a: Long, x: Long): Long {
+        if (x == 0L) throw WasmTrap("integer divide by zero")
+        return java.lang.Long.remainderUnsigned(a, x)
+    }
+
+    private fun i32un(op: Int, a: Int): Long = when (op) {
+        0x45 -> b(a == 0)
+        0x67 -> Integer.numberOfLeadingZeros(a).toLong()
+        0x68 -> Integer.numberOfTrailingZeros(a).toLong()
+        else -> Integer.bitCount(a).toLong()
+    }
+
+    private fun i32bin(op: Int, a: Int, x: Int): Long = when (op) {
+        0x46 -> b(a == x)
+        0x47 -> b(a != x)
+        0x48 -> b(a < x)
+        0x49 -> b(Integer.compareUnsigned(a, x) < 0)
+        0x4A -> b(a > x)
+        0x4B -> b(Integer.compareUnsigned(a, x) > 0)
+        0x4C -> b(a <= x)
+        0x4D -> b(Integer.compareUnsigned(a, x) <= 0)
+        0x4E -> b(a >= x)
+        0x4F -> b(Integer.compareUnsigned(a, x) >= 0)
+        0x6A -> (a + x).toLong()
+        0x6B -> (a - x).toLong()
+        0x6C -> (a * x).toLong()
+        0x6D -> divS(a, x).toLong()
+        0x6E -> divU(a, x).toLong()
+        0x6F -> remS(a, x).toLong()
+        0x70 -> remU(a, x).toLong()
+        0x71 -> (a and x).toLong()
+        0x72 -> (a or x).toLong()
+        0x73 -> (a xor x).toLong()
+        0x74 -> (a shl x).toLong()
+        0x75 -> (a shr x).toLong()
+        0x76 -> (a ushr x).toLong()
+        0x77 -> Integer.rotateLeft(a, x).toLong()
+        else -> Integer.rotateRight(a, x).toLong()
+    }
+
+    private fun i64un(op: Int, a: Long): Long = when (op) {
+        0x50 -> b(a == 0L)
+        0x79 -> java.lang.Long.numberOfLeadingZeros(a).toLong()
+        0x7A -> java.lang.Long.numberOfTrailingZeros(a).toLong()
+        else -> java.lang.Long.bitCount(a).toLong()
+    }
+
+    private fun i64bin(op: Int, a: Long, x: Long): Long = when (op) {
+        0x51 -> b(a == x)
+        0x52 -> b(a != x)
+        0x53 -> b(a < x)
+        0x54 -> b(java.lang.Long.compareUnsigned(a, x) < 0)
+        0x55 -> b(a > x)
+        0x56 -> b(java.lang.Long.compareUnsigned(a, x) > 0)
+        0x57 -> b(a <= x)
+        0x58 -> b(java.lang.Long.compareUnsigned(a, x) <= 0)
+        0x59 -> b(a >= x)
+        0x5A -> b(java.lang.Long.compareUnsigned(a, x) >= 0)
+        0x7C -> a + x
+        0x7D -> a - x
+        0x7E -> a * x
+        0x7F -> divS(a, x)
+        0x80 -> divU(a, x)
+        0x81 -> remS(a, x)
+        0x82 -> remU(a, x)
+        0x83 -> a and x
+        0x84 -> a or x
+        0x85 -> a xor x
+        0x86 -> a shl x.toInt()
+        0x87 -> a shr x.toInt()
+        0x88 -> a ushr x.toInt()
+        0x89 -> java.lang.Long.rotateLeft(a, x.toInt())
+        else -> java.lang.Long.rotateRight(a, x.toInt())
+    }
+
+    private fun f32un(op: Int, bits: Int): Long {
+        val a = intBitsToFloat(bits)
+        return when (op) {
+            0x8B -> (bits and 0x7FFFFFFF).toLong()
+            0x8C -> (bits xor Int.MIN_VALUE).toLong()
+            // (a NaN quieted: Math's roundings return it as it is)
+            else -> if (a.isNaN()) (bits or 0x00400000).toLong() else when (op) {
+                0x8D -> fb(Math.ceil(a.toDouble()).toFloat())
+                0x8E -> fb(Math.floor(a.toDouble()).toFloat())
+                0x8F -> fb((if (a < 0f) Math.ceil(a.toDouble()) else Math.floor(a.toDouble())).toFloat())
+                0x90 -> fb(Math.rint(a.toDouble()).toFloat())
+                else -> fb(Math.sqrt(a.toDouble()).toFloat())
             }
-            return sp
         }
-        val a = f(s[sp - 2])
-        val x = f(s[sp - 1])
-        s[sp - 2] = when (op) {
+    }
+
+    private fun f32bin(op: Int, ab: Int, xb: Int): Long {
+        val a = intBitsToFloat(ab)
+        val x = intBitsToFloat(xb)
+        return when (op) {
             0x5B -> b(a == x)
             0x5C -> b(a != x)
             0x5D -> b(a < x)
@@ -465,32 +518,29 @@ internal object Numeric {
             0x95 -> fb(a / x)
             0x96 -> fb(if (a.isNaN() || x.isNaN()) a + x else Math.min(a, x))
             0x97 -> fb(if (a.isNaN() || x.isNaN()) a + x else Math.max(a, x))
-            else -> ((s[sp - 2].toInt() and 0x7FFFFFFF) or (s[sp - 1].toInt() and Int.MIN_VALUE)).toLong()
+            else -> ((ab and 0x7FFFFFFF) or (xb and Int.MIN_VALUE)).toLong()
         }
-        return sp - 1
     }
 
-    @JvmStatic
-    private fun f64(op: Int, s: LongArray, sp: Int): Int {
-        if (op in 0x99..0x9F) {
-            val bits = s[sp - 1]
-            val a = d(bits)
-            s[sp - 1] = when (op) {
-                0x99 -> bits and Long.MAX_VALUE
-                0x9A -> bits xor Long.MIN_VALUE
-                else -> if (a.isNaN()) bits or 0x0008000000000000L else when (op) {
-                    0x9B -> db(Math.ceil(a))
-                    0x9C -> db(Math.floor(a))
-                    0x9D -> db(if (a < 0.0) Math.ceil(a) else Math.floor(a))
-                    0x9E -> db(Math.rint(a))
-                    else -> db(Math.sqrt(a))
-                }
+    private fun f64un(op: Int, bits: Long): Long {
+        val a = d(bits)
+        return when (op) {
+            0x99 -> bits and Long.MAX_VALUE
+            0x9A -> bits xor Long.MIN_VALUE
+            else -> if (a.isNaN()) bits or 0x0008000000000000L else when (op) {
+                0x9B -> db(Math.ceil(a))
+                0x9C -> db(Math.floor(a))
+                0x9D -> db(if (a < 0.0) Math.ceil(a) else Math.floor(a))
+                0x9E -> db(Math.rint(a))
+                else -> db(Math.sqrt(a))
             }
-            return sp
         }
-        val a = d(s[sp - 2])
-        val x = d(s[sp - 1])
-        s[sp - 2] = when (op) {
+    }
+
+    private fun f64bin(op: Int, ab: Long, xb: Long): Long {
+        val a = d(ab)
+        val x = d(xb)
+        return when (op) {
             0x61 -> b(a == x)
             0x62 -> b(a != x)
             0x63 -> b(a < x)
@@ -503,52 +553,46 @@ internal object Numeric {
             0xA3 -> db(a / x)
             0xA4 -> db(if (a.isNaN() || x.isNaN()) a + x else Math.min(a, x))
             0xA5 -> db(if (a.isNaN() || x.isNaN()) a + x else Math.max(a, x))
-            else -> (s[sp - 2] and Long.MAX_VALUE) or (s[sp - 1] and Long.MIN_VALUE)
+            else -> (ab and Long.MAX_VALUE) or (xb and Long.MIN_VALUE)
         }
-        return sp - 1
     }
 
-    /** Conversions, sign extensions and the saturating truncations: all one operand. */
-    @JvmStatic
-    private fun conv(op: Int, s: LongArray, sp: Int): Int {
-        val v = s[sp - 1]
-        s[sp - 1] = when (op) {
-            0xA8 -> fb32ToI32(f(v).toDouble(), true)
-            0xA9 -> fb32ToI32(f(v).toDouble(), false)
-            0xAA -> fb32ToI32(d(v), true)
-            0xAB -> fb32ToI32(d(v), false)
-            0xAC -> v.toInt().toLong()
-            0xAD -> v and MASK
-            0xAE -> toI64(f(v).toDouble(), true)
-            0xAF -> toI64(f(v).toDouble(), false)
-            0xB0 -> toI64(d(v), true)
-            0xB1 -> toI64(d(v), false)
-            0xB2 -> fb(v.toInt().toFloat())
-            0xB3 -> fb((v and MASK).toFloat())
-            0xB4 -> fb(v.toFloat())
-            0xB5 -> fb(if (v >= 0) v.toFloat() else ((v ushr 1) or (v and 1)).toFloat() * 2f)
-            0xB6 -> fb(d(v).toFloat())
-            0xB7 -> db(v.toInt().toDouble())
-            0xB8 -> db((v and MASK).toDouble())
-            0xB9 -> db(v.toDouble())
-            0xBA -> db(if (v >= 0) v.toDouble() else ((v ushr 1) or (v and 1)).toDouble() * 2.0)
-            0xBB -> db(f(v).toDouble())
-            0xC0 -> v.toByte().toLong()
-            0xC1 -> v.toShort().toLong()
-            0xC2 -> v.toByte().toLong()
-            0xC3 -> v.toShort().toLong()
-            0xC4 -> v.toInt().toLong()
-            Op.TRUNC_SAT_BASE -> f(v).toInt().toLong()
-            Op.TRUNC_SAT_BASE + 1 -> satU32(f(v).toDouble())
-            Op.TRUNC_SAT_BASE + 2 -> d(v).toInt().toLong()
-            Op.TRUNC_SAT_BASE + 3 -> satU32(d(v))
-            Op.TRUNC_SAT_BASE + 4 -> f(v).toLong()
-            Op.TRUNC_SAT_BASE + 5 -> satU64(f(v).toDouble())
-            Op.TRUNC_SAT_BASE + 6 -> d(v).toLong()
-            Op.TRUNC_SAT_BASE + 7 -> satU64(d(v))
-            else -> throw IllegalStateException("opcode $op")
-        }
-        return sp
+    /** Conversions, sign extensions and the saturating truncations. */
+    private fun conv(op: Int, v: Long): Long = when (op) {
+        0xA8 -> fb32ToI32(f(v).toDouble(), true)
+        0xA9 -> fb32ToI32(f(v).toDouble(), false)
+        0xAA -> fb32ToI32(d(v), true)
+        0xAB -> fb32ToI32(d(v), false)
+        0xAC -> v.toInt().toLong()
+        0xAD -> v and MASK
+        0xAE -> toI64(f(v).toDouble(), true)
+        0xAF -> toI64(f(v).toDouble(), false)
+        0xB0 -> toI64(d(v), true)
+        0xB1 -> toI64(d(v), false)
+        0xB2 -> fb(v.toInt().toFloat())
+        0xB3 -> fb((v and MASK).toFloat())
+        0xB4 -> fb(v.toFloat())
+        0xB5 -> fb(if (v >= 0) v.toFloat() else ((v ushr 1) or (v and 1)).toFloat() * 2f)
+        0xB6 -> fb(d(v).toFloat())
+        0xB7 -> db(v.toInt().toDouble())
+        0xB8 -> db((v and MASK).toDouble())
+        0xB9 -> db(v.toDouble())
+        0xBA -> db(if (v >= 0) v.toDouble() else ((v ushr 1) or (v and 1)).toDouble() * 2.0)
+        0xBB -> db(f(v).toDouble())
+        0xC0 -> v.toByte().toLong()
+        0xC1 -> v.toShort().toLong()
+        0xC2 -> v.toByte().toLong()
+        0xC3 -> v.toShort().toLong()
+        0xC4 -> v.toInt().toLong()
+        Op.TRUNC_SAT_BASE -> f(v).toInt().toLong()
+        Op.TRUNC_SAT_BASE + 1 -> satU32(f(v).toDouble())
+        Op.TRUNC_SAT_BASE + 2 -> d(v).toInt().toLong()
+        Op.TRUNC_SAT_BASE + 3 -> satU32(d(v))
+        Op.TRUNC_SAT_BASE + 4 -> f(v).toLong()
+        Op.TRUNC_SAT_BASE + 5 -> satU64(f(v).toDouble())
+        Op.TRUNC_SAT_BASE + 6 -> d(v).toLong()
+        Op.TRUNC_SAT_BASE + 7 -> satU64(d(v))
+        else -> throw IllegalStateException("opcode $op")
     }
 
     /** i32.trunc_*: the trap where the value is NaN or out of range. */

@@ -1,14 +1,15 @@
 # NeonWasm: WebAssembly on the Neon execution core
 
-Status (2026-11-06): the first slice is done. It has a decoder, a validator and an interpreter for WebAssembly 2.0 without
-SIMD, and all of the 2.0 core spec tests it can read pass. WASI preview 1 runs over an in-memory file system (§6), and
-all of the WASI testsuite's preview 1 programs pass. Module `neonwasm`, package `dev.mooner.neonwasm`. It depends on
-the execution core (`neon-vm`) only: no JavaScript.
+Status (2026-12-07): it has a decoder, a validator and an interpreter for WebAssembly 2.0 without SIMD, and all of the
+2.0 core spec tests it can read pass. Functions are compiled to JVM bytecode by the execution core's JIT, as a dialect
+of its optimizing tier (§2, "Compiled code"); functions too large for one JVM method stay interpreted (§5). WASI preview
+1 runs over an in-memory file system (§6), and all of the WASI testsuite's preview 1 programs pass. Module `neonwasm`,
+package `dev.mooner.neonwasm`. It depends on the execution core (`neon-vm`) only: no JavaScript.
 
 NeonWasm is the wasm runtime of docs/PYTHON_PLATFORM.md §5. C libraries and extensions are compiled ahead of time with
-wasi-sdk to `.wasm` and run on NeonWasm, on the JVM and on Android alike. The runtime is to run interpreted first, then
-translated to JVM bytecode (dex on Android) as a dialect of the neutral core (docs/IR_NEUTRALITY.md). The same runtime
-can later give NeonJS its `WebAssembly` API.
+wasi-sdk to `.wasm` and run on NeonWasm, on the JVM and on Android alike. The runtime runs interpreted first, then
+translated to JVM bytecode as a dialect of the neutral core (docs/IR_NEUTRALITY.md). The same runtime can later give
+NeonJS its `WebAssembly` API.
 
 ## 1. The first slice
 
@@ -22,6 +23,9 @@ can later give NeonJS its `WebAssembly` API.
 | `Interpreter.kt` | the dispatch loop; the less common numeric instructions (`Numeric`) and the bulk ones (`Bulk`) |
 | `WasmRuntime.kt` | memories, tables, globals, functions (a module's or the host's), little-endian access |
 | `WasmInstance.kt` | `WasmContext` (where code runs, within the core's limits) and instantiation (§4.5.4) |
+| `WasmJit.kt` | the dialect: a function as the JIT's code unit (`WasmUnit`), its frame, the kinds of values, what the passes know of each instruction, what compiled code calls (`WasmRt`) |
+| `WasmBuilder.kt` | a function's graph from the interpreter's code |
+| `WasmCodegen.kt` | JVM code for the graph's instructions |
 
 Supported: the MVP with multi-value, bulk memory, sign extension, non-trapping float-to-int conversions and reference
 types (several tables, `funcref`/`externref`, the `table.*` instructions). This is what wasi-sdk emits by default.
@@ -72,6 +76,37 @@ Not yet supported:
     the call is a trap, "call stack exhausted" (frames of 50,000 locals 3,000 calls deep wanted 150M).
   - A function's declared locals are kept as the binary gives them, in runs of one type, never one entry per
     local: "50,000 i32s" takes a few bytes to write.
+- **Compiled code.** WebAssembly is a dialect of the execution core's optimizing tier (docs/IR_NEUTRALITY.md), the
+  first with no baseline compiler of its own: the tier's baseline is its first compiled code.
+  - **What is compiled.** The interpreter's code (`Code`) is the bytecode the tier reads: locals are its registers,
+    and each instruction becomes a graph instruction (`WasmBuilder`) and then JVM code (`WasmCodegen`). A branch is a
+    move on the builder's stack, so `local.get`, `local.set`, constants and `drop` make no code. An integer
+    comparison before a branch is tested by the branch itself.
+  - **When.** The core's policy decides (`Jit.prepare`, by the context's `VmConfig`): `executionMode` interpreter,
+    adaptive (compiled after 1,000 calls or about 64,000 loop iterations, on the JIT's worker threads) or compiled
+    (at the first call). `WasmContext()` is adaptive with the tier on; a context given a `VmConfig` runs as that says,
+    and a `VmConfig` as made is interpreted.
+  - **Tiers.** The baseline is the tier's pipeline without speculation. With `tier2` on, the function is compiled
+    again with the passes that speculate, which for wasm means loop-invariant code motion: wasm has no types or
+    shapes to speculate on, so the two differ little. A running loop moves from the baseline to that code at its
+    header.
+  - **Values.** A reference is an `Object`, a number an `int` or a `long`. Floats are held as their bits, as in the
+    interpreter's slots, and their arithmetic converts at each instruction; the core needed no `float`
+    representation. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
+    half.
+  - **Calls** keep the interpreter's convention, so that either kind of code calls the other: arguments and results
+    are on the context's value stack at the callee's frame. Between calls, compiled code holds locals and operands
+    in JVM locals.
+  - **On-stack replacement.** A loop the interpreter is running continues in compiled code once there is some: at
+    its interrupt check, every 4,096 iterations, where the operand stack is empty at the loop's header.
+  - **Sharing.** The code reads its instance and context from its frame, so a module's instances share it, and
+    functions with the same graph share one class.
+  - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
+    compile a method of more than 8,000 bytes, so functions of more than 4,096 ints are not tried
+    (`-Dneonwasm.jit.maxCode`), and those whose method comes out larger stay interpreted. Nothing splits a function
+    into several methods yet (§5).
+  - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
+    at loop back edges.
 - **The host's API** (not a stable API yet):
   - `WasmContext(config).instantiate(module, imports)`, then `instance.function(name)!!.call(args)`.
   - Values cross as `Int` (i32), `Long` (i64), `Float` (f32), `Double` (f64), and references as they are: a
@@ -96,6 +131,20 @@ Not yet supported:
   - `assert_invalid` and `assert_malformed` check that the module is rejected. Their messages are compared too, and
     mismatches are counted, not failed.
 - **Known failures:** `neonwasm/spec-known-failures.txt` (file:line). `SpecTest` reports a listed command that passes.
+
+**Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
+`./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
+`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`: the core's `-Dneonjs.jit.*`). All of
+the tests pass interpreted, compiled with the tier on, compiled with `t2Stress` (every function's tier code installed
+over its baseline) and adaptive with `osrStress` (every loop enters compiled code at its first check). In the compiled
+runs 8,338 functions are compiled; the 58 that are not are past the JVM's method size.
+
+`WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
+value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
+tier's code while it runs, and traps leaving compiled code.
+
+`JitCoverageKt` (test sources) compiles every function of the modules it is given without running them, and prints
+how many were compiled by size and why the others were not.
 
 Result:
 - 27,437 commands pass and none fail.
@@ -122,14 +171,38 @@ For comparison, the same loop is 113–127 ms in NeonPy's interpreter and 66 ms 
 (docs/PYTHON_PLATFORM.md §10.2). Translation is what makes wasm fast; the interpreter is for starting immediately and
 for code that is not hot.
 
+Compiled (`JitBenchKt` in the test sources; HotSpot 25, Ryzen 3 PRO 4350G, a slower machine than the one above;
+medians of 8 runs in one JVM):
+
+| | interpreted | compiled (baseline) | with the tier | adaptive |
+|---|---|---|---|---|
+| `fib(30)` | 79 ms | 33 ms | 37 ms | 40 ms |
+| the loop of 3M iterations | 117–212 ms | 4.7 ms | 4.7 ms | 7.1 ms |
+| a loop storing and loading 3M bytes | 251–271 ms | 4.5 ms | 4.5 ms | 4.4 ms |
+
+- Loops gain 25 to 60 times. Calls gain 2.4 times: a call still writes its arguments to the context's value stack,
+  takes a frame object and enters the callee through a virtual call.
+- The tier's code is no faster than the baseline here: there is nothing invariant to move out of these loops.
+- **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
+  program (a Linux kernel with an aarch64 emulator, 15,328 functions), 98.9% are compiled, which is 74% of the code.
+  Every function that is not is past the JVM's method size. In the large program those few are where the time goes:
+  its emulator's main loop is one function of 31,171 ints, about 125 KB as a JVM method, where a method may have
+  64 KB. That program is no faster with the JIT: in adaptive mode its shell loop takes the same time within the
+  measurement's spread (15 to 18.5 s, 17 s interpreted), and its boot to the shell's prompt a second longer (6.2 to
+  6.6 s against 5.4 s). Why the boot is longer is not established: compiling its 133 hot functions takes 0.8 s, on
+  the JIT's worker threads.
+
 ## 5. Next
 
-1. **Translation**, a dialect of the neutral core (docs/IR_NEUTRALITY.md):
-   - i32/i64/f64 map to the core's `Rep.INT`/`LONG`/`DOUBLE`. f32 needs a `Rep.FLOAT`, a change to the core on its
-     branch.
-   - Large functions are split to fit the JVM's and ART's limits.
-   - On-stack replacement from the interpreter.
-   - Classes go through `CodeDefiner`, dex on Android.
+1. **Translation** (done: §2, "Compiled code"). What is left:
+   - **Large functions.** A function is one JVM method, so one past 8,000 bytes of JVM code (about 2,000 to 4,000
+     ints of the interpreter's code) stays interpreted. The core has no splitting of a function's code into several
+     methods; it would serve every dialect (NeonJS's large functions keep their baseline for the same reason). For
+     wasm each local and operand already has a slot on the context's value stack, which is where a value would
+     live across two methods.
+   - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
+     virtual one.
+   - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.
 2. **The JS `WebAssembly` API** in NeonJS, tested by WPT `wasm/jsapi`.
 3. **3.0's features as code needs them:** exception handling (C++), tail calls. The spec tests then move to `wg-3.0`.
 4. **NeonPy's FFI** onto C libraries compiled to wasm (docs/PYTHON_PLATFORM.md W2).

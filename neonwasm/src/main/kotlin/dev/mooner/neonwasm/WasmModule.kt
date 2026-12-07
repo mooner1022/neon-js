@@ -111,6 +111,7 @@ class WasmModule internal constructor(
         fun decode(bytes: ByteArray): WasmModule {
             val m = WasmDecoder(bytes).decode()
             WasmValidator(m).validate()
+            for ((i, c) in m.codes.withIndex()) c.unit = WasmUnit(m, c, m.bodies[i])
             return m
         }
     }

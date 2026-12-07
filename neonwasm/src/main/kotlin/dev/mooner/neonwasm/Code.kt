@@ -19,6 +19,9 @@ internal class Code(
 ) {
     @JvmField val nParams = type.params.size
     @JvmField val nResults = type.results.size
+
+    /** What the execution core's JIT reads of the function (WasmUnit), set when its module is decoded. */
+    lateinit var unit: WasmUnit
 }
 
 /**
@@ -122,6 +125,19 @@ internal object Op {
     const val TABLE_GROW = 0xEF
     const val TABLE_SIZE = 0xF0
     const val TABLE_FILL = 0xF1
+
+    /** The length in ints of the instruction at [pc] of [code]: its opcode and its immediates. */
+    @JvmStatic
+    fun length(code: IntArray, pc: Int): Int = when (val op = code[pc]) {
+        BR_TABLE -> 2 + 3 * (code[pc + 1] + 1)
+        BR, BR_IF -> 4
+        CALL_INDIRECT, I64_CONST, F64_CONST, TABLE_INIT, TABLE_COPY -> 3
+        JUMP, IF, BR_IF_JUMP, CALL, I32_CONST, F32_CONST, REF_FUNC,
+        LOCAL_GET, LOCAL_SET, LOCAL_TEE, LOCAL_GET_REF, LOCAL_SET_REF, LOCAL_TEE_REF,
+        GLOBAL_GET, GLOBAL_SET, GLOBAL_GET_REF, GLOBAL_SET_REF, TABLE_GET, TABLE_SET,
+        MEMORY_INIT, DATA_DROP, ELEM_DROP, TABLE_GROW, TABLE_SIZE, TABLE_FILL -> 2
+        else -> if (op in I32_LOAD..I64_STORE32) 2 else 1
+    }
 }
 
 /** A growable IntArray. */

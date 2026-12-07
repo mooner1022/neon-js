@@ -1,0 +1,250 @@
+package dev.mooner.neonwasm
+
+import dev.mooner.neonjs.jit.CodeDefiners
+import dev.mooner.neonjs.jit.CompiledCode
+import dev.mooner.neonjs.jit.Jit
+import dev.mooner.neonjs.jit.VmDeopt
+import dev.mooner.neonjs.jit.opt.T2
+import dev.mooner.neonjs.runtime.VmConfig
+import dev.mooner.neonwasm.WasmBytes.F32
+import dev.mooner.neonwasm.WasmBytes.F64
+import dev.mooner.neonwasm.WasmBytes.I32
+import dev.mooner.neonwasm.WasmBytes.I64
+import dev.mooner.neonwasm.WasmBytes.body
+import dev.mooner.neonwasm.WasmBytes.bytes
+import dev.mooner.neonwasm.WasmBytes.code
+import dev.mooner.neonwasm.WasmBytes.export
+import dev.mooner.neonwasm.WasmBytes.exports
+import dev.mooner.neonwasm.WasmBytes.funcType
+import dev.mooner.neonwasm.WasmBytes.funcs
+import dev.mooner.neonwasm.WasmBytes.importFunc
+import dev.mooner.neonwasm.WasmBytes.imports
+import dev.mooner.neonwasm.WasmBytes.memory
+import dev.mooner.neonwasm.WasmBytes.module
+import dev.mooner.neonwasm.WasmBytes.types
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+
+/**
+ * Compiled code against the interpreter (docs/NEONWASM.md §2, "Compiled code"): the same functions in each execution
+ * mode, loops that move to compiled code while they run (on-stack replacement) and from the baseline to the tier's
+ * code, and traps that leave compiled code. The spec tests run in each mode too (`-Pneonwasm.executionMode`); these
+ * are the paths their short functions do not take.
+ */
+@Timeout(120)
+class WasmJitTest {
+    private companion object {
+        const val EXTERNREF = 0x6F
+
+        /**
+         * - `types(n, r)`: a loop over a local of every type, with a call of the host in it;
+         * - `nested(n)`: a loop in a loop, a value beneath both on the operand stack, the outer one with a result;
+         * - `table(n)`: a loop whose back edges are a `br_table`'s, with a local it reads and never uses;
+         * - `div(n)`: a loop that divides by zero in its last iteration; `load(a)`: a load at `a`;
+         * - `dead(n)`: a loop in a loop that reads, for nothing, a local the outer one writes (at the inner loop's
+         *   header the local's value is one nothing uses: what a move to the tier's code there passes for it).
+         */
+        val bytes: ByteArray = module(
+            types(
+                funcType(listOf(I32, EXTERNREF), listOf(F64)),
+                funcType(listOf(I32), listOf()),
+                funcType(listOf(I32), listOf(I32)),
+            ),
+            imports(importFunc("env", "tick", 1)),
+            funcs(0, 2, 2, 2, 2, 2),
+            memory(1),
+            exports(
+                export("types", ExternKind.FUNC, 1), export("nested", ExternKind.FUNC, 2), export("table", ExternKind.FUNC, 3),
+                export("div", ExternKind.FUNC, 4), export("load", ExternKind.FUNC, 5), export("dead", ExternKind.FUNC, 6),
+            ),
+            code(
+                // locals: n r | i a:i64 x:f32 y:f64 q:externref
+                body(listOf(1 to I32, 1 to I64, 1 to F32, 1 to F64, 1 to EXTERNREF), bytes(
+                    0x03, 0x40,
+                    0x20, 3, 0x42, 31, 0x7E, 0x20, 2, 0xAD, 0x7C, 0x21, 3, // a = a * 31 + u64(i)
+                    0x20, 4, 0x43, 0, 0, 0, 0x3F, 0x92, 0x21, 4, // x += 0.5
+                    0x20, 5, 0x20, 4, 0xBB, 0x44, 0, 0, 0, 0, 0, 0, 0xD0, 0x3F, 0xA2, 0xA0, 0x21, 5, // y += f64(x) * 0.25
+                    0x20, 1, 0x21, 6, // q = r
+                    0x20, 2, 0x10, 0, // tick(i)
+                    0x20, 2, 0x20, 6, 0xD1, 0x41, 1, 0x6A, 0x6A, 0x22, 2, // i += ref.is_null(q) + 1
+                    0x20, 0, 0x48, 0x0D, 0, // while (i < n)
+                    0x0B,
+                    0x20, 5, 0x20, 3, 0xB9, 0xA0, // y + f64(a)
+                    0x0B,
+                )),
+                // locals: n | i j s
+                body(listOf(3 to I32), bytes(
+                    0x41, 0xE8, 0x07, // 1000, beneath the loops
+                    0x03, 0x7F,
+                    0x41, 0, 0x21, 2, // j = 0
+                    0x03, 0x40,
+                    0x20, 3, 0x20, 1, 0x20, 2, 0x73, 0x6A, 0x21, 3, // s += i ^ j
+                    0x20, 2, 0x41, 1, 0x6A, 0x22, 2, 0x41, 0xE4, 0x00, 0x48, 0x0D, 0, // while (++j < 100)
+                    0x0B,
+                    0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x48, 0x0D, 0, // while (++i < n)
+                    0x20, 3,
+                    0x0B,
+                    0x6A,
+                    0x0B,
+                )),
+                // locals: n | i s d
+                body(listOf(3 to I32), bytes(
+                    0x02, 0x40, 0x03, 0x40,
+                    0x20, 3, 0x1A, 0x20, 1, 0x21, 3, // d read and dropped, then d = i
+                    0x20, 2, 0x20, 1, 0x41, 3, 0x71, 0x6A, 0x21, 2, // s += i & 3
+                    0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x4E, 0x0D, 1, // if (++i >= n) break
+                    0x20, 1, 0x41, 1, 0x71, 0x0E, 2, 0, 0, 1, // br_table (i & 1): the loop, the loop, else out
+                    0x0B, 0x0B,
+                    0x20, 2,
+                    0x0B,
+                )),
+                // locals: n | i s
+                body(listOf(2 to I32), bytes(
+                    0x03, 0x40,
+                    0x20, 2, 0x41, 0xE8, 0x07, 0x20, 0, 0x20, 1, 0x6B, 0x6D, 0x6A, 0x21, 2, // s += 1000 / (n - i)
+                    0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x4C, 0x0D, 0, // while (++i <= n)
+                    0x0B,
+                    0x20, 2,
+                    0x0B,
+                )),
+                body(listOf(), bytes(0x20, 0, 0x28, 2, 0, 0x0B)),
+                // locals: n | i j s d
+                body(listOf(4 to I32), bytes(
+                    0x03, 0x40,
+                    0x41, 0, 0x21, 2, // j = 0
+                    0x03, 0x40,
+                    0x20, 4, 0x1A, // d read and dropped
+                    0x20, 3, 0x20, 2, 0x6A, 0x21, 3, // s += j
+                    0x20, 2, 0x41, 1, 0x6A, 0x22, 2, 0x41, 0x32, 0x48, 0x0D, 0, // while (++j < 50)
+                    0x0B,
+                    0x20, 1, 0x21, 4, // d = i
+                    0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x48, 0x0D, 0, // while (++i < n)
+                    0x0B,
+                    0x20, 3,
+                    0x0B,
+                )),
+            ),
+        )
+
+        fun types(n: Int, r: Any?): Double {
+            var i = 0
+            var a = 0L
+            var x = 0f
+            var y = 0.0
+            do {
+                a = a * 31 + i
+                x += 0.5f
+                y += x.toDouble() * 0.25
+                i += if (r == null) 2 else 1
+            } while (i < n)
+            return y + a.toDouble()
+        }
+
+        fun nested(n: Int): Int {
+            var s = 0
+            var i = 0
+            do {
+                for (j in 0 until 100) s += i xor j
+            } while (++i < n)
+            return 1000 + s
+        }
+
+        fun table(n: Int): Int {
+            var s = 0
+            var i = 0
+            do {
+                s += i and 3
+            } while (++i < n)
+            return s
+        }
+    }
+
+    private fun config(mode: Int, tier: Boolean) = VmConfig().apply {
+        executionMode = mode
+        tier2 = tier
+    }
+
+    /** The modes: interpreted, compiled at the first call, that with the tier's code, and compiled once hot. */
+    private val modes = listOf(
+        "interpreter" to { config(Jit.MODE_INTERPRETER, false) },
+        "compiled" to { config(Jit.MODE_COMPILED, false) },
+        "compiled, tier" to { config(Jit.MODE_COMPILED, true) },
+        "adaptive, tier" to { config(Jit.MODE_ADAPTIVE, true) },
+        "adaptive, tier, compiling on the calling thread" to { config(Jit.MODE_ADAPTIVE, true).apply { backgroundJit = false } },
+    )
+
+    private fun instance(config: VmConfig, tick: (Int) -> Unit = {}): WasmInstance {
+        val host = HostFunction(FuncType(intArrayOf(I32), intArrayOf())) { a ->
+            tick(a[0] as Int)
+            null
+        }
+        // (a module's functions keep their code: each instance its own module)
+        return WasmContext(config).instantiate(WasmModule.decode(bytes)) { _, _ -> host }
+    }
+
+    @Test
+    fun everyModeGivesTheSameResults() {
+        val ref = Any()
+        for ((name, config) in modes) {
+            val inst = instance(config())
+            // (long enough for a loop to be compiled while it runs, and again for calls of compiled code)
+            repeat(2) {
+                assertEquals(types(300_000, ref), inst.function("types")!!.call(300_000, ref)[0], "types, $name")
+                assertEquals(types(300_000, null), inst.function("types")!!.call(300_000, null)[0], "types of null, $name")
+                assertEquals(nested(4000), inst.function("nested")!!.call(4000)[0], "nested, $name")
+                assertEquals(table(400_000), inst.function("table")!!.call(400_000)[0], "table, $name")
+                assertEquals(6000 * 1225, inst.function("dead")!!.call(6000)[0], "dead, $name")
+            }
+            assertEquals(0, inst.context.agent.depth, name)
+            // (a function the JIT gives up on runs interpreted, with the same results: these are compiled)
+            if (inst.context.config.executionMode == Jit.MODE_COMPILED) {
+                for ((k, f) in listOf(0 to "types", 1 to "nested", 2 to "table", 5 to "dead")) {
+                    assertTrue(inst.module.codes[k].unit.baseline != null, "$f is compiled ($name)")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLoopMovesFromTheBaselineToTheTiersCodeAtItsHeader() {
+        var install: () -> Unit = {}
+        val inst = instance(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false }) { i -> if (i == 5000) install() }
+        assumeTrue(inst.context.jit) // (-Dneonwasm.executionMode=interpreter)
+        val ref = Any()
+        val f = inst.function("types")!!
+        f.call(10, ref)
+        val unit = inst.module.codes[0].unit
+        val base = unit.baseline as CompiledCode?
+        assumeTrue(base != null) // (-Dneonwasm.executionMode=adaptive: not compiled at its first call)
+        val tier = unit.compiled.takeIf { it !== base } ?: T2.compile(unit, CodeDefiners.default)
+        assertTrue(tier != null, "the tier compiles the function")
+        // the call starts in the baseline; the tier's code is installed while its loop runs
+        unit.compiled = base
+        install = { Jit.install(unit, tier as CompiledCode) }
+        val before = VmDeopt.tierUps.get()
+        assertEquals(types(300_000, ref), f.call(300_000, ref)[0])
+        assertTrue(VmDeopt.tierUps.get() > before, "the loop went on in the tier's code")
+        assertEquals(0, inst.context.agent.depth)
+        assertEquals(types(300_000, null), f.call(300_000, null)[0])
+    }
+
+    @Test
+    fun aTrapLeavesCompiledCodeAndTheContextGoesOn() {
+        for ((name, config) in modes) {
+            val inst = instance(config())
+            repeat(3) {
+                val e = assertThrows(WasmTrap::class.java, { inst.function("div")!!.call(100_000) }, name)
+                assertEquals("integer divide by zero", e.message, name)
+                assertEquals(0, inst.context.agent.depth, name)
+                assertEquals(nested(50), inst.function("nested")!!.call(50)[0], name)
+                val oob = assertThrows(WasmTrap::class.java, { inst.function("load")!!.call(65534) }, name)
+                assertEquals("out of bounds memory access", oob.message, name)
+                assertEquals(0, inst.function("load")!!.call(65532)[0], name)
+            }
+        }
+    }
+}

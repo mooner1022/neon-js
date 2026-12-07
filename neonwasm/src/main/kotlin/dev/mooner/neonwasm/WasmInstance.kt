@@ -1,5 +1,6 @@
 package dev.mooner.neonwasm
 
+import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.runtime.VmAgent
 import dev.mooner.neonjs.runtime.VmConfig
 
@@ -17,8 +18,22 @@ fun interface WasmImports {
  * execution core's [VmAgent]: time, instructions counted at loops and calls, memory, interrupts, call depth). Not
  * thread-safe; instances of one context may import one another's exports.
  */
-class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
+class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
     @JvmField val agent = VmAgent(config)
+
+    /**
+     * Whether functions are compiled ([config]'s execution mode is not the interpreter's): calls then ask the JIT's
+     * policy for a function's code (Interpreter.enter), and loops go on in it (WasmRt.osr).
+     */
+    internal @JvmField val jit: Boolean
+
+    init {
+        MODE?.let { config.executionMode = it }
+        jit = config.executionMode != Jit.MODE_INTERPRETER
+    }
+
+    /** The frames compiled code runs, by call depth: an activation's is its own until it returns (WasmRt.frame). */
+    internal @JvmField var frames = arrayOfNulls<WasmFrame>(64)
 
     // the value stack all of this context's activations share: numbers' bits, and references in the slot beside them
     internal @JvmField var stack = LongArray(1024)
@@ -73,7 +88,7 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
             if (ValType.isRef(t.params[i])) refs[fp + i] = args[i] else stack[fp + i] = args[i] as Long
         }
         try {
-            Interpreter.run(this, f, fp)
+            Interpreter.enter(this, f, fp)
         } catch (_: StackOverflowError) {
             throw WasmTrap("call stack exhausted")
         } catch (_: OutOfMemoryError) {
@@ -105,11 +120,35 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
         }
     }
 
-    internal companion object {
-        const val LOOP_BUDGET = 4096
+    companion object {
+        /** Loop iterations between interrupt checks, where a loop may also move to compiled code (one with `-Dneonjs.jit.osrStress`). */
+        @JvmField internal val LOOP_BUDGET = if (Jit.OSR_STRESS) 1 else 4096
         /** Most slots of the value stack (16 bytes each: a number's bits and a reference). */
-        const val MAX_STACK = 1 shl 23
-        const val SLOT_BYTES = 16L
+        internal const val MAX_STACK = 1 shl 23
+        internal const val SLOT_BYTES = 16L
+
+        /**
+         * `-Dneonwasm.executionMode=interpreter|adaptive|compiled`: the execution mode of every context, whatever its
+         * configuration says (testing: the same suites in each mode).
+         */
+        private val MODE: Int? = when (val m = System.getProperty("neonwasm.executionMode")) {
+            null, "" -> null
+            "interpreter" -> Jit.MODE_INTERPRETER
+            "compiled" -> Jit.MODE_COMPILED
+            "adaptive" -> Jit.MODE_ADAPTIVE
+            else -> throw IllegalArgumentException("neonwasm.executionMode=$m")
+        }
+
+        /**
+         * The configuration of a context given none: functions are interpreted first and compiled once hot (the
+         * execution core's adaptive mode, as NeonJS's engines), the optimizing tier's code over the baseline's.
+         * A context given a configuration runs as it says: a [VmConfig] as made is interpreted.
+         */
+        @JvmStatic
+        fun defaultConfig(): VmConfig = VmConfig().apply {
+            executionMode = Jit.MODE_ADAPTIVE
+            tier2 = true
+        }
     }
 }
 
