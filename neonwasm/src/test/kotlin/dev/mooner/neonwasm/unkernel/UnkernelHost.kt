@@ -31,10 +31,11 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * An experiment: a host for unkernel's kernel bundle (`unkernel.wasm`: Linux compiled to one wasm module, with the
  * aarch64 CPU of its user space linked in; https://github.com/pithings/unkernel) on NeonWasm. A port
- * of the part of unkernel's JavaScript host (js/core/kernel.ts, wasi.ts, block.ts) that a boot to a shell needs: one
- * CPU, the console, the bundled initramfs, and read-only disks ([disks]: a distro image, which the initramfs mounts
- * under an overlay kept in memory); no other device. The emulator's JIT is answered: the wasm modules it compiles
- * hot guest code to are instantiated here too (jitCompile).
+ * of the part of unkernel's JavaScript host (js/core/kernel.ts, wasi.ts, block.ts, net.ts) that a boot to a shell
+ * needs: one CPU, the console, the bundled initramfs, disks (a distro image, which the initramfs mounts under an
+ * overlay; a data disk for what the guest changes, or the guest's memory without one) and a network ([UserNet]); no
+ * other device. The emulator's JIT is answered: the wasm modules it compiles hot guest code to are instantiated here
+ * too (jitCompile).
  *
  * The kernel runs each task on a wasm stack of its own and switches between them through the import
  * `wasm_switch_to`, which unkernel's host answers with JSPI (the calling stack is suspended on a promise). NeonWasm
@@ -57,10 +58,13 @@ class UnkernelHost(
     /** Where each module the emulator compiles is written (block-NNNNN.wasm), or null. */
     private val guestJitDump: java.io.File? = null,
     /**
-     * The guest's disks, read-only (/dev/wda, wdb, ...): the first is where the bundled initramfs looks for a distro
-     * image (an erofs or ext4 file system labelled `kwroot`).
+     * The guest's disks (/dev/wda, wdb, ...). The bundled initramfs finds a distro image by its label (an erofs or
+     * ext4 file system labelled `kwroot`), and a data disk by its (`kwdata`), on which the distro keeps what the guest
+     * changes.
      */
-    disks: List<java.io.File> = emptyList(),
+    disks: List<UnkernelDisk> = emptyList(),
+    /** Whether the guest has a network ([UserNet]: the host's sockets behind a network of its own). */
+    network: Boolean = false,
 ) {
     /** What ended the kernel: its exit code, or 254 for a trap. */
     @Volatile var exitCode = -1
@@ -292,7 +296,7 @@ class UnkernelHost(
         var deadline = Long.MAX_VALUE
         for (s in subs) if (s.tag == EVENTTYPE_CLOCK) deadline = minOf(deadline, System.nanoTime() + (s.deadline - clockNs(s.clock)))
         synchronized(inputLock) {
-            while (!exited && input.isEmpty()) {
+            while (!exited && input.isEmpty() && pendingIrqs.get() == 0) {
                 val left = if (deadline == Long.MAX_VALUE) 60_000_000_000L else deadline - System.nanoTime()
                 if (left <= 0) break
                 inputLock.wait(left / 1_000_000, (left % 1_000_000).toInt())
@@ -300,6 +304,7 @@ class UnkernelHost(
             }
         }
         if (exited) throw StackDropped()
+        deliverIrqs()
         writeEvents(out, nevents, ready(subs))
         return 0
     }
@@ -611,29 +616,40 @@ class UnkernelHost(
 
     // ---------------------------------------------------------------- disks (unkernel's js/core/block.ts)
 
-    private class Disk(file: java.io.File) {
-        val channel: java.nio.channels.FileChannel = java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.READ)
-        val size = channel.size()
+    private class Disk(spec: UnkernelDisk) {
+        val name: String = spec.file.name
+        val readOnly = spec.readOnly
+        val channel: java.nio.channels.FileChannel = java.nio.channels.FileChannel.open(
+            spec.file.toPath(),
+            *(if (readOnly) arrayOf(java.nio.file.StandardOpenOption.READ)
+            else arrayOf(java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)),
+        )
+        /** In whole sectors. */
+        val size = channel.size() / 512 * 512
     }
 
     private val disks = disks.map { Disk(it) }
     val diskReads = AtomicLong()
     val diskBytesRead = AtomicLong()
+    val diskWrites = AtomicLong()
+    val diskBytesWritten = AtomicLong()
+    val diskFlushes = AtomicLong()
 
     /** kwblk's probe of disk [dev]: its size, flags and block size at [info], or -ENODEV past the last one. */
     private fun blockInfo(dev: Int, info: Int): Int {
         val d = disks.getOrNull(dev) ?: return -ENODEV
         val b = buf()
         b.putLong(info, d.size)
-        b.putInt(info + 8, BLK_F_RO)
+        b.putInt(info + 8, if (d.readOnly) BLK_F_RO else BLK_F_FLUSH)
         b.putInt(info + 12, 512)
         return 0
     }
 
     /**
      * One request of kwblk's at [req]: {dev u32, op u32, sector u64, bytes u64, nseg u32, status i32, nseg x {address
-     * u64, length u64}}. A read is done before this returns (0: done; unkernel's host answers 1 for one it finishes
-     * later, and the driver then reaps it), into the guest's pages as the request lists them.
+     * u64, length u64}}. It is done before this returns (0: done; unkernel's host answers 1 for one it finishes
+     * later, and the driver then reaps it), from or into the guest's pages as the request lists them. A flush reaches
+     * the host's disk (the file's data is forced).
      */
     private fun blockSubmit(req: Int): Int {
         val b = buf()
@@ -642,24 +658,85 @@ class UnkernelHost(
         val off = b.getLong(req + 8) * 512
         val bytes = b.getLong(req + 16)
         val nseg = b.getInt(req + 24)
-        if (op == BLK_FLUSH) return 0
-        if (off < 0 || bytes < 0 || off + bytes > d.size) return -EIO
-        if (op == BLK_WRITE) return -EROFS
-        if (op != BLK_READ) return -EOPNOTSUPP
-        var at = off
-        for (i in 0 until nseg) {
-            val a = b.getLong(req + BLK_SEGS + 16 * i)
-            val l = b.getLong(req + BLK_SEGS + 16 * i + 8)
-            if (a < 0 || l < 0 || a + l > memory.bytes.size || at + l > off + bytes) return -EIO
-            val into = ByteBuffer.wrap(memory.bytes, a.toInt(), l.toInt())
-            while (into.hasRemaining()) {
-                if (d.channel.read(into, at + into.position() - a.toInt()) < 0) return -EIO
+        try {
+            if (op == BLK_FLUSH) {
+                if (!d.readOnly) d.channel.force(false)
+                diskFlushes.incrementAndGet()
+                return 0
             }
-            at += l
+            if (off < 0 || bytes < 0 || off + bytes > d.size) return -EIO
+            if (op == BLK_WRITE && d.readOnly) return -EROFS
+            if (op != BLK_READ && op != BLK_WRITE) return -EOPNOTSUPP
+            var at = off
+            for (i in 0 until nseg) {
+                val a = b.getLong(req + BLK_SEGS + 16 * i)
+                val l = b.getLong(req + BLK_SEGS + 16 * i + 8)
+                if (a < 0 || l < 0 || a + l > memory.bytes.size || at + l > off + bytes) return -EIO
+                val pages = ByteBuffer.wrap(memory.bytes, a.toInt(), l.toInt())
+                while (pages.hasRemaining()) {
+                    val filePos = at + pages.position() - a.toInt()
+                    if (op == BLK_READ) {
+                        if (d.channel.read(pages, filePos) < 0) return -EIO
+                    } else d.channel.write(pages, filePos)
+                }
+                at += l
+            }
+        } catch (e: java.io.IOException) {
+            log.println("[host] disk ${d.name}: op $op at $off, $bytes bytes: $e")
+            return -EIO
         }
-        diskReads.incrementAndGet()
-        diskBytesRead.addAndGet(bytes)
+        if (op == BLK_READ) {
+            diskReads.incrementAndGet()
+            diskBytesRead.addAndGet(bytes)
+        } else {
+            diskWrites.incrementAndGet()
+            diskBytesWritten.addAndGet(bytes)
+        }
         return 0
+    }
+
+    // ---------------------------------------------------------------- interrupts and the network (kernel.ts, net.ts)
+
+    /**
+     * What other threads ask the kernel's attention for (the bits of its `wasm_host_irqs` word): they never write the
+     * guest's memory. The thread that runs the kernel moves them into the word where it enters the host
+     * ([deliverIrqs]), and an idle kernel wakes for them ([pollOneoff]).
+     */
+    private val pendingIrqs = java.util.concurrent.atomic.AtomicInteger()
+    private var irqAddr = -1
+
+    private fun raiseIrq(bits: Int) {
+        pendingIrqs.getAndUpdate { it or bits }
+        synchronized(inputLock) { inputLock.notifyAll() }
+    }
+
+    /** On the thread that runs the kernel only. */
+    private fun deliverIrqs() {
+        if (irqAddr < 0) return
+        val bits = pendingIrqs.getAndSet(0)
+        if (bits == 0) return
+        val b = buf()
+        b.putInt(irqAddr, b.getInt(irqAddr) or bits)
+    }
+
+    /** Frames for the guest, until its driver takes them (wasm_driver_net_recv). */
+    private val netRx = java.util.concurrent.ConcurrentLinkedDeque<ByteArray>()
+    internal val net: UserNet? = if (network) UserNet({ log.println(it) }) { frame ->
+        netRx.addLast(frame)
+        raiseIrq(IRQ_NET)
+    } else null
+
+    /** Ends what the host holds for the guest: its disks are forced and closed, its sockets closed. */
+    fun close() {
+        net?.close()
+        for (d in disks) {
+            try {
+                if (!d.readOnly) d.channel.force(true)
+                d.channel.close()
+            } catch (e: java.io.IOException) {
+                log.println("[host] disk ${d.name}: $e")
+            }
+        }
     }
 
     /** The devices that are not there: each probe's answer for "not there" is the one its host gives in unkernel's js/core. */
@@ -673,7 +750,27 @@ class UnkernelHost(
         "wasm_driver_block_info" -> { a -> blockInfo(u32(a[0]), ptr(a[1])) }
         "wasm_driver_block_submit" -> { a -> blockSubmit(ptr(a[0])) }
         "wasm_driver_virtio_init" -> { _ -> 0 }
-        "wasm_driver_net_init" -> { _ -> -1L }
+        "wasm_driver_net_init" -> { a ->
+            val n = net
+            if (n == null) -1L else {
+                n.mac.copyInto(memory.bytes, ptr(a[0]))
+                0L
+            }
+        }
+        "wasm_driver_net_send" -> { a ->
+            val at = ptr(a[0])
+            net?.send(memory.bytes.copyOfRange(at, at + ptr(a[1])))
+            a[1]
+        }
+        "wasm_driver_net_rx_len" -> { _ -> (netRx.peekFirst()?.size ?: 0).toLong() }
+        "wasm_driver_net_recv" -> { a ->
+            val f = netRx.pollFirst()
+            if (f == null) 0L else {
+                val at = ptr(a[0])
+                if (at != 0) f.copyInto(memory.bytes, at, 0, minOf(f.size, ptr(a[1])))
+                f.size.toLong()
+            }
+        }
         "wasm_driver_block_reap" -> { _ -> 0L }
         "kw_host_jit_caps" -> { _ -> jitCaps() }
         "kw_host_jit_compile" -> { a -> jitCompile(a[0] as Long, a[1] as Long, u32(a[2]), u32(a[3])) }
@@ -685,39 +782,11 @@ class UnkernelHost(
 
     private lateinit var args: List<ByteArray>
 
-    /** The bundle's custom sections by name (the kernel's initramfs and command line are two of them). */
-    private fun customSections(): Map<String, ByteArray> {
-        val out = HashMap<String, ByteArray>()
-        var p = 8
-        fun leb(): Int {
-            var r = 0
-            var shift = 0
-            while (true) {
-                val b = wasm[p++].toInt()
-                r = r or ((b and 0x7F) shl shift)
-                if (b and 0x80 == 0) return r
-                shift += 7
-            }
-        }
-        while (p < wasm.size) {
-            val id = wasm[p++].toInt()
-            val size = leb()
-            val end = p + size
-            if (id == 0) {
-                val n = leb()
-                val name = String(wasm, p, n, Charsets.UTF_8)
-                out[name] = wasm.copyOfRange(p + n, end)
-            }
-            p = end
-        }
-        return out
-    }
-
     fun boot(cmdlineOverride: String?) {
         var t = System.nanoTime()
         module = WasmModule.decode(wasm)
         log.printf("[host] decoded and validated %d bytes in %d ms%n", wasm.size, (System.nanoTime() - t) / 1_000_000)
-        val sections = customSections()
+        val sections = customSections(wasm)
         initrd = sections["unkernel.initrd"] ?: ByteArray(0)
         cmdline = cmdlineOverride ?: sections["unkernel.cmdline"]?.toString(Charsets.UTF_8) ?: ""
         log.println("[host] cmdline \"$cmdline\", initrd ${initrd.size} bytes, memory $memoryMiB MiB")
@@ -749,6 +818,7 @@ class UnkernelHost(
             imports[key] = HostFunction(type) { a ->
                 hostCalls.incrementAndGet()
                 lastImport = imp.name
+                if (pendingIrqs.get() != 0) deliverIrqs()
                 val r = f(a)
                 if (type.results.isEmpty()) null else arrayOf(r)
             }
@@ -766,6 +836,7 @@ class UnkernelHost(
             String(memory.bytes, at, e - at, Charsets.UTF_8).trim()
         }
         log.println("[host] $banner")
+        irqAddr = (instance.global("wasm_host_irqs")!!.value as Long).toInt()
         table = instance.table("__indirect_function_table")
         retFromFork = instance.function("ret_from_fork") as ModuleFunction
         startStack("boot", instance.function("_start") as ModuleFunction, arrayOfNulls(0))
@@ -785,6 +856,8 @@ class UnkernelHost(
         const val BLK_WRITE = 1
         const val BLK_FLUSH = 2
         const val BLK_F_RO = 1
+        const val BLK_F_FLUSH = 2
+        const val IRQ_NET = 4
         const val BLK_SEGS = 32
         const val AGAIN = 6
         const val BADF = 8
@@ -806,15 +879,92 @@ class UnkernelHost(
     }
 }
 
+/** The bundle's custom sections by name (the kernel's initramfs and command line are two of them). */
+private fun customSections(wasm: ByteArray): Map<String, ByteArray> {
+    val out = HashMap<String, ByteArray>()
+    var p = 8
+    fun leb(): Int {
+        var r = 0
+        var shift = 0
+        while (true) {
+            val b = wasm[p++].toInt()
+            r = r or ((b and 0x7F) shl shift)
+            if (b and 0x80 == 0) return r
+            shift += 7
+        }
+    }
+    while (p < wasm.size) {
+        val id = wasm[p++].toInt()
+        val size = leb()
+        val end = p + size
+        if (id == 0) {
+            val n = leb()
+            val name = String(wasm, p, n, Charsets.UTF_8)
+            out[name] = wasm.copyOfRange(p + n, end)
+        }
+        p = end
+    }
+    return out
+}
+
+/** A disk of the guest's: an image file, read-only or written through to. */
+class UnkernelDisk(val file: java.io.File, val readOnly: Boolean)
+
+/**
+ * A new data disk at [file], from the template the bundle carries (its `unkernel.datadisk` section: unkernel's sparse
+ * image format, gzipped: "KWSPARS1", the image's size, a block size and the indices of the blocks that follow). An
+ * ext4 file system labelled `kwdata`, empty. Written beside [file] and moved there whole.
+ */
+fun createDataDisk(wasm: ByteArray, file: java.io.File) {
+    var img = customSections(wasm)["unkernel.datadisk"] ?: throw IllegalStateException("the bundle carries no data disk template")
+    if (img.size >= 2 && img[0] == 0x1f.toByte() && img[1] == 0x8b.toByte()) {
+        img = java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(img)).use { it.readBytes() }
+    }
+    val b = ByteBuffer.wrap(img).order(ByteOrder.LITTLE_ENDIAN)
+    if (img.size < 24 || String(img, 0, 8, Charsets.ISO_8859_1) != "KWSPARS1") throw IllegalStateException("the data disk template is not a kwsparse image")
+    val size = b.getLong(8)
+    val blockSize = b.getInt(16)
+    val n = b.getInt(20)
+    val dataAt = 24 + 8L * n
+    if (size <= 0 || blockSize < 512 || n < 0 || img.size.toLong() != dataAt + n.toLong() * blockSize) {
+        throw IllegalStateException("the data disk template: $size bytes, $n blocks of $blockSize in ${img.size} bytes")
+    }
+    val tmp = java.io.File(file.path + ".tmp")
+    java.io.RandomAccessFile(tmp, "rw").use { f ->
+        f.setLength(0)
+        f.setLength(size)
+        for (i in 0 until n) {
+            val index = b.getLong(24 + 8 * i)
+            if (index < 0 || (index + 1) * blockSize > size) throw IllegalStateException("the data disk template: block $index")
+            f.seek(index * blockSize)
+            f.write(img, (dataAt + i.toLong() * blockSize).toInt(), blockSize)
+        }
+        f.fd.sync()
+    }
+    Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+}
+
 /**
  * Boots the bundle: `UnkernelHostKt <unkernel.wasm> [--mem MiB] [--timeout seconds] [--append cmdline]
  * [--script lines] [--prompt text] [--stdin] [--jit adaptive|compiled|interpreter] [--guest-jit on|off]
- * [--guest-jit-dump DIR] [--distro IMAGE]`. `--distro` is a distro image of unkernel's release (debian.erofs,
- * alpine.erofs), read-only: what the guest changes is kept in its memory, so give it more of that (`--mem 1024`).
+ * [--guest-jit-dump DIR] [--distro IMAGE] [--data IMAGE] [--net]`.
+ * - `--distro` is a distro image of unkernel's release (debian.erofs, alpine.erofs), read-only. What the guest
+ *   changes is kept in its memory (give it more of that: `--mem 1024`), unless there is a data disk.
+ * - `--data` is a data disk, written through to: the guest's /data, where each distro keeps what changes of its root
+ *   file system. A file that is not there is made from the bundle's template ([createDataDisk]).
+ * - `--net` gives the guest a network ([UserNet]): what it connects to, the host connects to.
+ *
  * The console goes to stdout, the host's notes to stderr with
  * the seconds since the start. A script's lines are typed one at a time, each when the kernel is idle and the
  * console's last output ends with the prompt.
  */
+private fun imageFile(path: String, option: String): java.io.File {
+    val f = java.io.File(path)
+    // (an image file only: never a device of the host's)
+    if (!Files.isRegularFile(f.toPath())) throw IllegalArgumentException("$option $path: not a regular file")
+    return f
+}
+
 fun main(argv: Array<String>) {
     fun opt(name: String): String? = argv.indexOf("--$name").let { if (it >= 0 && it + 1 < argv.size) argv[it + 1] else null }
     val wasm = Files.readAllBytes(Paths.get(argv[0]))
@@ -843,10 +993,20 @@ fun main(argv: Array<String>) {
         }
         override fun flush() = System.out.flush()
     }
+    val disks = ArrayList<UnkernelDisk>()
+    opt("distro")?.let { disks.add(UnkernelDisk(imageFile(it, "--distro"), readOnly = true)) }
+    opt("data")?.let {
+        val f = java.io.File(it)
+        if (!f.exists()) {
+            createDataDisk(wasm, f)
+            log.println("[host] made the data disk $f (${f.length() shr 20} MiB, sparse)")
+        }
+        disks.add(UnkernelDisk(imageFile(it, "--data"), readOnly = false))
+    }
     host = UnkernelHost(
         wasm, (opt("mem") ?: "256").toInt(), console, log, opt("jit") ?: "adaptive",
         guestJit = opt("guest-jit") != "off", guestJitDump = opt("guest-jit-dump")?.let { java.io.File(it).apply { mkdirs() } },
-        disks = listOfNotNull(opt("distro")?.let { java.io.File(it) }),
+        disks = disks, network = argv.contains("--net"),
     )
     host.onIdle = {
         if (script.isNotEmpty() && tail.endsWith(prompt)) {
@@ -880,7 +1040,15 @@ fun main(argv: Array<String>) {
     System.out.flush()
     if (!ended) log.printf("[host %.1fs] timeout: the kernel is still running%n", host.seconds())
     log.println("[host] guest jit: " + host.guestJitSummary())
-    if (host.diskReads.get() > 0) log.println("[host] disks: ${host.diskReads.get()} reads, ${host.diskBytesRead.get()} bytes")
+    host.close()
+    if (host.diskReads.get() > 0) {
+        log.println("[host] disks: ${host.diskReads.get()} reads, ${host.diskBytesRead.get()} bytes; ${host.diskWrites.get()} writes, " +
+            "${host.diskBytesWritten.get()} bytes; ${host.diskFlushes.get()} flushes")
+    }
+    host.net?.let { n ->
+        log.println("[host] net: ${n.framesFromGuest.get()} frames from the guest, ${n.framesToGuest.get()} to it; ${n.tcpOpened.get()} TCP " +
+            "connections, ${n.udpOpened.get()} UDP flows, ${n.dnsQueries.get()} DNS queries; ${n.bytesToHost.get()} bytes out, ${n.bytesFromHost.get()} in")
+    }
     log.printf("[host] jit: %d functions compiled, %d not %s; the tier's version of %d, not of %d %s; %d loops continued compiled%n",
         T2.baselines.get(), T2.baselinesFailed.get(), T2.baselineReasons, T2.compiledCount.get(), T2.failedCount.get(), T2.failureReasons,
         Jit.osrEntered.get())
