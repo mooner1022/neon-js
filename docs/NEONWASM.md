@@ -152,7 +152,9 @@ tier's code while it runs, traps leaving compiled code, and a function past the 
 `br_table` of 64 ways, 33,621 ints).
 
 `JitCoverageKt` (test sources) compiles every function of the modules it is given without running them, and prints
-how many were compiled by size and why the others were not.
+how many were compiled by size and why the others were not. With `-Dneonwasm.jit.opLines=true` compiled code has
+each instruction's opcode as its line number (and the core's `-Dneonjs.jit.splitLines` numbers what it adds where it
+splits a method): a sampling profiler's lines then say which instructions a function's time is in.
 
 Result:
 - 27,437 commands pass and none fail.

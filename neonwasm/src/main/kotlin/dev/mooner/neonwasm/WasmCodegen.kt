@@ -43,6 +43,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     override val frameClass: String get() = FRAME
 
     override fun entry() {
+        opLine(59999)
         mv.visitVarInsn(ALOAD, L_FRAME)
         mv.visitTypeInsn(CHECKCAST, FRAME)
         mv.visitVarInsn(ASTORE, L_FRAME)
@@ -149,7 +150,19 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
     private fun mem() = mv.visitVarInsn(ALOAD, lMem)
 
+    /**
+     * With `-Dneonwasm.jit.opLines`, an instruction's code has its opcode (and one more) as its line number, and the
+     * function's entry 60000: a profiler's samples of the code then say which instructions the time is in.
+     */
+    private fun opLine(op: Int) {
+        if (!OP_LINES) return
+        val l = Label()
+        mv.visitLabel(l)
+        mv.visitLineNumber(minOf(op + 1, 65535), l)
+    }
+
     override fun inst(i: Inst) {
+        opLine(i.op)
         val a = i.inputs
         when (val op = i.op) {
             WasmIr.ENTER -> {
@@ -574,12 +587,16 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
     /** A branch tests the comparison it was built from ([Inst.a]) or its input against zero; [Inst.b] 1 negates it. */
     override fun branch(i: Inst): Int {
+        opLine(if (i.a != 0) 3000 + i.a else Ir.BRANCH)
         if (i.a != 0) return compare(i.a, i.inputs, negate = i.b == 1)
         load(i.inputs[0], I32)
         return if (i.b == 1) IFEQ else IFNE
     }
 
-    override fun switchIndex(i: Inst) = load(i.inputs[0], I32)
+    override fun switchIndex(i: Inst) {
+        opLine(Ir.SWITCH)
+        load(i.inputs[0], I32)
+    }
 
     override fun otherTerminator(i: Inst): Boolean {
         if (i.op != Ir.THROW_ERROR) return false
@@ -659,6 +676,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val I32 = WasmKinds.I32
         private const val I64 = WasmKinds.I64
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")
+        private val OP_LINES = java.lang.Boolean.getBoolean("neonwasm.jit.opLines")
 
         /** The positions of the LOOPs of [code], sorted: every backward branch goes to one. */
         fun loopHeaders(code: IntArray): IntArray {
