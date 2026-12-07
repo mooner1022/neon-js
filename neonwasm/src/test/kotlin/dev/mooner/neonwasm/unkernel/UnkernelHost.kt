@@ -31,9 +31,10 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * An experiment: a host for unkernel's kernel bundle (`unkernel.wasm`: Linux compiled to one wasm module, with the
  * aarch64 CPU of its user space linked in; https://github.com/pithings/unkernel) on NeonWasm. A port
- * of the part of unkernel's JavaScript host (js/core/kernel.ts, wasi.ts) that a boot to the base shell needs: one
- * CPU, the console, the bundled initramfs, no devices. The emulator's JIT is answered: the wasm modules it
- * compiles hot guest code to are instantiated here too (jitCompile).
+ * of the part of unkernel's JavaScript host (js/core/kernel.ts, wasi.ts, block.ts) that a boot to a shell needs: one
+ * CPU, the console, the bundled initramfs, and read-only disks ([disks]: a distro image, which the initramfs mounts
+ * under an overlay kept in memory); no other device. The emulator's JIT is answered: the wasm modules it compiles
+ * hot guest code to are instantiated here too (jitCompile).
  *
  * The kernel runs each task on a wasm stack of its own and switches between them through the import
  * `wasm_switch_to`, which unkernel's host answers with JSPI (the calling stack is suspended on a promise). NeonWasm
@@ -55,6 +56,11 @@ class UnkernelHost(
     private val guestJit: Boolean = true,
     /** Where each module the emulator compiles is written (block-NNNNN.wasm), or null. */
     private val guestJitDump: java.io.File? = null,
+    /**
+     * The guest's disks, read-only (/dev/wda, wdb, ...): the first is where the bundled initramfs looks for a distro
+     * image (an erofs or ext4 file system labelled `kwroot`).
+     */
+    disks: List<java.io.File> = emptyList(),
 ) {
     /** What ended the kernel: its exit code, or 254 for a trap. */
     @Volatile var exitCode = -1
@@ -603,14 +609,69 @@ class UnkernelHost(
             "$sizes; too large $blocksTooLarge, not hot enough $blocksNotHot; $blockInts ints in all"
     }
 
-    /** No devices: each probe's answer for "not there" is the one its host gives in unkernel's js/core. */
+    // ---------------------------------------------------------------- disks (unkernel's js/core/block.ts)
+
+    private class Disk(file: java.io.File) {
+        val channel: java.nio.channels.FileChannel = java.nio.channels.FileChannel.open(file.toPath(), java.nio.file.StandardOpenOption.READ)
+        val size = channel.size()
+    }
+
+    private val disks = disks.map { Disk(it) }
+    val diskReads = AtomicLong()
+    val diskBytesRead = AtomicLong()
+
+    /** kwblk's probe of disk [dev]: its size, flags and block size at [info], or -ENODEV past the last one. */
+    private fun blockInfo(dev: Int, info: Int): Int {
+        val d = disks.getOrNull(dev) ?: return -ENODEV
+        val b = buf()
+        b.putLong(info, d.size)
+        b.putInt(info + 8, BLK_F_RO)
+        b.putInt(info + 12, 512)
+        return 0
+    }
+
+    /**
+     * One request of kwblk's at [req]: {dev u32, op u32, sector u64, bytes u64, nseg u32, status i32, nseg x {address
+     * u64, length u64}}. A read is done before this returns (0: done; unkernel's host answers 1 for one it finishes
+     * later, and the driver then reaps it), into the guest's pages as the request lists them.
+     */
+    private fun blockSubmit(req: Int): Int {
+        val b = buf()
+        val d = disks.getOrNull(b.getInt(req)) ?: return -ENODEV
+        val op = b.getInt(req + 4)
+        val off = b.getLong(req + 8) * 512
+        val bytes = b.getLong(req + 16)
+        val nseg = b.getInt(req + 24)
+        if (op == BLK_FLUSH) return 0
+        if (off < 0 || bytes < 0 || off + bytes > d.size) return -EIO
+        if (op == BLK_WRITE) return -EROFS
+        if (op != BLK_READ) return -EOPNOTSUPP
+        var at = off
+        for (i in 0 until nseg) {
+            val a = b.getLong(req + BLK_SEGS + 16 * i)
+            val l = b.getLong(req + BLK_SEGS + 16 * i + 8)
+            if (a < 0 || l < 0 || a + l > memory.bytes.size || at + l > off + bytes) return -EIO
+            val into = ByteBuffer.wrap(memory.bytes, a.toInt(), l.toInt())
+            while (into.hasRemaining()) {
+                if (d.channel.read(into, at + into.position() - a.toInt()) < 0) return -EIO
+            }
+            at += l
+        }
+        diskReads.incrementAndGet()
+        diskBytesRead.addAndGet(bytes)
+        return 0
+    }
+
+    /** The devices that are not there: each probe's answer for "not there" is the one its host gives in unkernel's js/core. */
     private fun unkernel(name: String): ((Array<Any?>) -> Any?)? = when (name) {
         "wasm_switch_to" -> { a -> switchTo(a[0] as Long, a[1] as Long, u32(a[2]) != 0, u32(a[3]) != 0) }
         "wasm_dump_stacktrace" -> { a -> memory.bytes[ptr(a[0])] = 0; null }
         "wasm_driver_console_size" -> { _ -> 0 }
         "wasm_driver_fb_init", "wasm_driver_input_init", "wasm_driver_sound_init", "wasm_driver_camera_init" -> { _ -> -ENODEV.toLong() }
-        "wasm_driver_serial_init", "wasm_driver_usb_init", "wasm_driver_bt_init", "wasm_driver_shm_init", "wasm_driver_vsock_init",
-        "wasm_driver_block_info" -> { _ -> -ENODEV }
+        "wasm_driver_serial_init", "wasm_driver_usb_init", "wasm_driver_bt_init", "wasm_driver_shm_init",
+        "wasm_driver_vsock_init" -> { _ -> -ENODEV }
+        "wasm_driver_block_info" -> { a -> blockInfo(u32(a[0]), ptr(a[1])) }
+        "wasm_driver_block_submit" -> { a -> blockSubmit(ptr(a[0])) }
         "wasm_driver_virtio_init" -> { _ -> 0 }
         "wasm_driver_net_init" -> { _ -> -1L }
         "wasm_driver_block_reap" -> { _ -> 0L }
@@ -717,6 +778,14 @@ class UnkernelHost(
         /** A task thread's JVM stack: a wasm call is two JVM calls of the interpreter. */
         const val STACK_BYTES = 64L shl 20
         const val ENODEV = 19
+        const val EIO = 5
+        const val EROFS = 30
+        const val EOPNOTSUPP = 95
+        const val BLK_READ = 0
+        const val BLK_WRITE = 1
+        const val BLK_FLUSH = 2
+        const val BLK_F_RO = 1
+        const val BLK_SEGS = 32
         const val AGAIN = 6
         const val BADF = 8
         const val INVAL = 28
@@ -740,7 +809,9 @@ class UnkernelHost(
 /**
  * Boots the bundle: `UnkernelHostKt <unkernel.wasm> [--mem MiB] [--timeout seconds] [--append cmdline]
  * [--script lines] [--prompt text] [--stdin] [--jit adaptive|compiled|interpreter] [--guest-jit on|off]
- * [--guest-jit-dump DIR]`. The console goes to stdout, the host's notes to stderr with
+ * [--guest-jit-dump DIR] [--distro IMAGE]`. `--distro` is a distro image of unkernel's release (debian.erofs,
+ * alpine.erofs), read-only: what the guest changes is kept in its memory, so give it more of that (`--mem 1024`).
+ * The console goes to stdout, the host's notes to stderr with
  * the seconds since the start. A script's lines are typed one at a time, each when the kernel is idle and the
  * console's last output ends with the prompt.
  */
@@ -775,6 +846,7 @@ fun main(argv: Array<String>) {
     host = UnkernelHost(
         wasm, (opt("mem") ?: "256").toInt(), console, log, opt("jit") ?: "adaptive",
         guestJit = opt("guest-jit") != "off", guestJitDump = opt("guest-jit-dump")?.let { java.io.File(it).apply { mkdirs() } },
+        disks = listOfNotNull(opt("distro")?.let { java.io.File(it) }),
     )
     host.onIdle = {
         if (script.isNotEmpty() && tail.endsWith(prompt)) {
@@ -808,6 +880,7 @@ fun main(argv: Array<String>) {
     System.out.flush()
     if (!ended) log.printf("[host %.1fs] timeout: the kernel is still running%n", host.seconds())
     log.println("[host] guest jit: " + host.guestJitSummary())
+    if (host.diskReads.get() > 0) log.println("[host] disks: ${host.diskReads.get()} reads, ${host.diskBytesRead.get()} bytes")
     log.printf("[host] jit: %d functions compiled, %d not %s; the tier's version of %d, not of %d %s; %d loops continued compiled%n",
         T2.baselines.get(), T2.baselinesFailed.get(), T2.baselineReasons, T2.compiledCount.get(), T2.failedCount.get(), T2.failureReasons,
         Jit.osrEntered.get())
