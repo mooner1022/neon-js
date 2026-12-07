@@ -485,9 +485,12 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         calls the region the last one named (`region << 16 | entry`), until one returns -1 with the result in
         `refs[0]`.
       - Locals. A region keeps the method's locals as its own JVM locals. Leaving for another region, it writes
-        those it may have assigned and some region it leaves for reads into the two arrays (numbers as their bits,
-        references); an entry reads the ones the region's code uses from there on before assigning them. A loop
-        that fits a region never touches the arrays, and the cuts are placed where the fewest such loops are cut.
+        into the two arrays (numbers as their bits, references) the locals its code may have assigned between its
+        entry and the block it leaves from, and that a block that block leaves for reads; an entry reads the ones
+        the region's code uses from there on before assigning them. A loop that fits a region never touches the
+        arrays, and the cuts are placed where the fewest such loops are cut. (The sets are per block: with one set
+        for a whole region, a function whose loop is larger than a region, an interpreter's say, wrote some 26
+        locals at each of its crossings, and a tenth of its run went there.)
       - What it reads from the bytecode. It needs nothing from the dialect: the basic blocks and the live locals
         (`Flow`), and the type of each live local at each block as the JVM's verifier has it, so that a reference
         read back from `refs` is cast to it (ASM's frames run over the blocks, keeping the live locals of each
