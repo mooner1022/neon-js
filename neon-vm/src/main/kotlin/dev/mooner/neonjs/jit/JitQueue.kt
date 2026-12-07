@@ -135,6 +135,7 @@ object JitQueue {
                 cb.baseline = code
                 cb.compiled = code
                 // the optimizing tier's code over the baseline: at once for its stress mode, else in the background
+                // (not where the baseline is the block's only code, made with the tier's passes: T2Code.whole)
                 val definer = (t.backend as? ClassBackend)?.definer
                 if (definer != null) {
                     if (dev.mooner.neonjs.jit.opt.T2.STRESS) dev.mooner.neonjs.jit.opt.T2.compileOver(cb, definer)

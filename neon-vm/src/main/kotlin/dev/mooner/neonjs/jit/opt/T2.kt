@@ -263,9 +263,10 @@ object T2 {
     /**
      * Whether a block of a language whose code does not speculate is compiled once, with the tier's passes, where the
      * tier is on ([Dialect.speculates]). `-Dneonjs.jit.t2Once=false`: its baseline without them first and the tier's
-     * code over it, as for the others (and as in the stress mode, which is there to run both).
+     * code over it, as for the others (and as in the stress mode, which is there to run both). A test of the move
+     * between the two sets it.
      */
-    private val ONCE = System.getProperty("neonjs.jit.t2Once") != "false"
+    @JvmField @Volatile var ONCE: Boolean = System.getProperty("neonjs.jit.t2Once") != "false"
 
     /** A baseline's class and its code's entries at loop headers, by the identity of its graph. */
     private class BaselineClass(@JvmField val cls: java.lang.ref.WeakReference<Class<*>>, @JvmField val osrPcs: IntArray)

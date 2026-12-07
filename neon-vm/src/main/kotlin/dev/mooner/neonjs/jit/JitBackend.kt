@@ -20,7 +20,9 @@ interface JitBackend {
 /**
  * The JVM bytecode backend: each block's language compiles its baselines (`Dialect.compileBaselines`: JavaScript's T1,
  * the optimizing tier's pipeline for the others), [definer] defines the classes, a batch at a time. With [tierUp] (the
- * optimizing tier on), the code's loops move to the tier's code once it is installed (JitInput.tierUp).
+ * optimizing tier on), the code's loops move to the tier's code once it is installed (JitInput.tierUp); a language
+ * whose code does not speculate has its blocks compiled once, with the tier's passes, and nothing to move to
+ * (Dialect.speculates).
  */
 class ClassBackend(val definer: CodeDefiner, val tierUp: Boolean = false) : JitBackend {
     override fun compile(blocks: List<CodeUnit>): List<CompiledCode?> {

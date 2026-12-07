@@ -24,7 +24,8 @@ open class VmConfig {
     /**
      * Whether the optimizing tier is on (docs/OPTIMIZING_TIER.md; NeonEngine.Builder.optimizingTier, or
      * `-Dneonjs.jit.tier2=true`): an interpreter may record value profiles in adaptive mode, and each block whose
-     * baseline is installed is compiled again by the tier in the background (JitQueue).
+     * baseline is installed is compiled again by the tier in the background (JitQueue). A block of a language whose
+     * code does not speculate is compiled once, with the tier's passes (Dialect.speculates).
      */
     @JvmField var tier2 = java.lang.Boolean.getBoolean("neonjs.jit.tier2")
     /** Whether code is compiled by background threads (dev.mooner.neonjs.jit.JitQueue) rather than the calling thread. */

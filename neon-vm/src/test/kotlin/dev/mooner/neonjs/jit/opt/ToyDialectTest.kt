@@ -74,7 +74,7 @@ class ToyDialectTest {
 
     @Test
     fun aLanguageThatDoesNotSpeculateIsCompiledOnce() {
-        assumeTrue(!T2.STRESS && System.getProperty("neonjs.jit.t2Once") != "false")
+        assumeTrue(!T2.STRESS && T2.ONCE)
         // with the tier on, its baseline is made with the tier's passes and is the block's only code
         val cb = sumLoop(constants = true).also { it.dialect = ToyOnce }
         val code = T2.compileBaselines(listOf(cb), CodeDefiners.default, tierUp = true).single()
