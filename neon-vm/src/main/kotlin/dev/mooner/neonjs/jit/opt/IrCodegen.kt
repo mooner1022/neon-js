@@ -555,7 +555,11 @@ abstract class IrCodegen(
         mv.visitMethodInsn(INVOKESTATIC, VM_RT, "canTierUp", "(${VM_FRAME_D}${OBJ}I)Z", false)
         mv.visitJumpInsn(IFEQ, ok)
         val l = Label()
-        exits.add(Exit(l, FrameState(s.pc, edgeRegs(b, s, s.entryRegs!!), null), counted = false, tierUp = true))
+        // (a phi without a local was removed, nothing reading it: the register is dead at the header, where the
+        // bytecode reads it only for something unused, and any value does, as at an entry)
+        val regs = edgeRegs(b, s, s.entryRegs!!)
+        for (r in regs.indices) regs[r].let { v -> if (v is Phi && local[v] == null) regs[r] = Const(deadValue) }
+        exits.add(Exit(l, FrameState(s.pc, regs, null), counted = false, tierUp = true))
         mv.visitJumpInsn(GOTO, l)
         mv.visitLabel(ok)
     }

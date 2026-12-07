@@ -92,7 +92,7 @@ object T2 {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
                 " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} reasons=$failureReasons")
             System.err.println("T2 baselines=$baselines shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
-                " not compiled=$baselinesFailed ms: build=${buildNanos.get() / 1000000}" +
+                " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
                 " codegen=${codegenNanos.get() / 1000000} name=${nameNanos.get() / 1000000} define=${defineNanos.get() / 1000000}")
         })
     }
