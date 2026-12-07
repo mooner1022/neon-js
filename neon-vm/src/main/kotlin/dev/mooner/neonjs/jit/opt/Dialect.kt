@@ -43,6 +43,13 @@ interface Dialect {
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
 
+    /**
+     * The most instructions of a block that is compiled (Jit.canCompile): the core's own limit (Jit.MAX_CODE_SIZE),
+     * unless the language sets one for its code. A larger block takes longer to compile, with no check inside, on
+     * the calling thread where the block is compiled there: the limit is what bounds that time.
+     */
+    val maxCodeSize: Int get() = dev.mooner.neonjs.jit.Jit.MAX_CODE_SIZE
+
     /** The source line of the statement at [pc] of [cb], for the line numbers of generated code (profilers); -1 if unknown. */
     fun lineAt(cb: CodeUnit, pc: Int): Int = -1
 
