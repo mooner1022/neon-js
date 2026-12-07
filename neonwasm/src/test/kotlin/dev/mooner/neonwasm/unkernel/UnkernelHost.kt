@@ -944,20 +944,6 @@ fun createDataDisk(wasm: ByteArray, file: java.io.File) {
     Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
 }
 
-/**
- * Boots the bundle: `UnkernelHostKt <unkernel.wasm> [--mem MiB] [--timeout seconds] [--append cmdline]
- * [--script lines] [--prompt text] [--stdin] [--jit adaptive|compiled|interpreter] [--guest-jit on|off]
- * [--guest-jit-dump DIR] [--distro IMAGE] [--data IMAGE] [--net]`.
- * - `--distro` is a distro image of unkernel's release (debian.erofs, alpine.erofs), read-only. What the guest
- *   changes is kept in its memory (give it more of that: `--mem 1024`), unless there is a data disk.
- * - `--data` is a data disk, written through to: the guest's /data, where each distro keeps what changes of its root
- *   file system. A file that is not there is made from the bundle's template ([createDataDisk]).
- * - `--net` gives the guest a network ([UserNet]): what it connects to, the host connects to.
- *
- * The console goes to stdout, the host's notes to stderr with
- * the seconds since the start. A script's lines are typed one at a time, each when the kernel is idle and the
- * console's last output ends with the prompt.
- */
 private fun imageFile(path: String, option: String): java.io.File {
     val f = java.io.File(path)
     // (an image file only: never a device of the host's)
@@ -965,6 +951,30 @@ private fun imageFile(path: String, option: String): java.io.File {
     return f
 }
 
+/** A terminal is asked where its cursor is with this (ESC [ 6 n), and answers on its input. */
+private val CURSOR_QUERY = byteArrayOf(0x1b, '['.code.toByte(), '6'.code.toByte(), 'n'.code.toByte())
+
+/**
+ * Boots the bundle: `UnkernelHostKt <unkernel.wasm> [--mem MiB] [--timeout seconds] [--append cmdline]
+ * [--script lines] [--prompt text] [--stdin [--local-echo]] [--jit adaptive|compiled|interpreter] [--guest-jit on|off]
+ * [--guest-jit-dump DIR] [--distro IMAGE] [--data IMAGE] [--net]`.
+ * - `--distro` is a distro image of unkernel's release (debian.erofs, alpine.erofs), read-only. What the guest
+ *   changes is kept in its memory (give it more of that: `--mem 1024`), unless there is a data disk.
+ * - `--data` is a data disk, written through to: the guest's /data, where each distro keeps what changes of its root
+ *   file system. A file that is not there is made from the bundle's template ([createDataDisk]).
+ * - `--net` gives the guest a network ([UserNet]): what it connects to, the host connects to.
+ *
+ * - `--stdin` gives the guest's console what is read from stdin, as it is. `--local-echo` with it is for a terminal
+ *   that shows what is typed itself and sends it a line at a time (one in line mode, which is what there is under
+ *   gradle: a process it starts has no terminal whose mode it could set): the guest's echo of a typed line is not
+ *   shown a second time, and the guest's question where the cursor is does not reach the terminal, whose answer
+ *   would show as if typed. Not for input through a pipe, where the guest's echo is the only one.
+ *
+ * The console goes to stdout, the host's notes to stderr with the seconds since the start: each line of the console
+ * again and the kernel's state every ten seconds too, but not with `--stdin`, where they would land in what is being
+ * typed. A script's lines are typed one at a time, each when the kernel is idle and the console's last output ends
+ * with the prompt.
+ */
 fun main(argv: Array<String>) {
     fun opt(name: String): String? = argv.indexOf("--$name").let { if (it >= 0 && it + 1 < argv.size) argv[it + 1] else null }
     val wasm = Files.readAllBytes(Paths.get(argv[0]))
@@ -972,22 +982,53 @@ fun main(argv: Array<String>) {
     val prompt = opt("prompt") ?: "# "
     val script = ArrayDeque((opt("script") ?: "").split('\n').filter { it.isNotBlank() })
     val log = System.err
+    // Somebody is at the console: the notes that come while the kernel runs (each console line again with its time,
+    // the state every ten seconds) would land in what they are typing, where stderr is the same terminal.
+    val stdin = argv.contains("--stdin")
+    // What was typed that the terminal has shown already (--local-echo): the guest's echo of it is not shown again.
+    val localEcho = argv.contains("--local-echo")
+    val shown = java.util.ArrayDeque<Byte>()
 
     // the console, raw to stdout; its tail kept for the script, and each line's time noted for the log
     val tail = StringBuilder()
-    val line = StringBuilder()
+    val line = java.io.ByteArrayOutputStream()
     lateinit var host: UnkernelHost
     val console = object : OutputStream() {
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
         override fun write(b: ByteArray, off: Int, len: Int) {
-            System.out.write(b, off, len)
-            for (i in off until off + len) {
-                val c = (b[i].toInt() and 0xFF).toChar()
-                tail.append(c)
-                if (c == '\n') {
-                    log.printf("[console %.1fs] %s%n", host.seconds(), line.toString().trimEnd())
-                    line.setLength(0)
-                } else line.append(c)
+            if (!localEcho) return show(b, off, off + len)
+            var from = off
+            synchronized(shown) {
+                // (the echo is what comes next, a byte for a byte; anything else, and what is left of it is shown)
+                while (from < off + len && shown.isNotEmpty()) {
+                    if (shown.peekFirst() == b[from]) { shown.removeFirst(); from++ } else shown.clear()
+                }
+            }
+            // The question where the cursor is (busybox's shell asks it at each prompt) is not passed on: a terminal
+            // in line mode shows its answer as if it were typed, and sends it with the next line.
+            val kept = java.io.ByteArrayOutputStream(off + len - from)
+            for (i in from until off + len) {
+                if (b[i] == CURSOR_QUERY[asked]) {
+                    if (++asked == CURSOR_QUERY.size) asked = 0
+                    continue
+                }
+                kept.write(CURSOR_QUERY, 0, asked)   // (not that question: what was held of it is shown)
+                asked = 0
+                if (b[i] == CURSOR_QUERY[0]) asked = 1 else kept.write(b[i].toInt())
+            }
+            show(kept.toByteArray(), 0, kept.size())
+        }
+        private var asked = 0
+        private fun show(b: ByteArray, from: Int, end: Int) {
+            if (from == end) return
+            System.out.write(b, from, end - from)
+            for (i in from until end) {
+                tail.append((b[i].toInt() and 0xFF).toChar())
+                if (stdin) continue
+                if (b[i] == '\n'.code.toByte()) {
+                    log.printf("[console %.1fs] %s%n", host.seconds(), line.toString(Charsets.UTF_8).trimEnd())
+                    line.reset()
+                } else line.write(b[i].toInt())
             }
             if (tail.length > 256) tail.delete(0, tail.length - 256)
         }
@@ -1016,17 +1057,24 @@ fun main(argv: Array<String>) {
             host.sendInput((next + "\n").toByteArray())
         }
     }
-    if (argv.contains("--stdin")) {
+    if (stdin) {
         Thread({
             val b = ByteArray(256)
             while (true) {
                 val n = System.`in`.read(b)
                 if (n < 0) break
+                if (localEcho) synchronized(shown) {
+                    // (a line's end is echoed as CR LF)
+                    for (i in 0 until n) {
+                        if (b[i] == '\n'.code.toByte()) shown.addLast('\r'.code.toByte())
+                        shown.addLast(b[i])
+                    }
+                }
                 host.sendInput(b.copyOf(n))
             }
         }, "stdin").apply { isDaemon = true }.start()
     }
-    Thread({
+    if (!stdin) Thread({
         while (true) {
             Thread.sleep(10_000)
             log.printf("[host %.1fs] switches %d, tasks started %d, threads %d, idles %d, host calls %d (last %s), console %d bytes%n",

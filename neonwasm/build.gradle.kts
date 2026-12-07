@@ -17,7 +17,9 @@ dependencies {
 
 // An experiment: boots unkernel's kernel bundle (Linux as one wasm module; not part of this repository), each kernel
 // task a thread (UnkernelHost.kt in the test sources). Compiled once hot by default; --jit interpreter|compiled otherwise:
-//   ./gradlew :neonwasm:unkernel --console=plain -Punkernel.wasm=/path/to/unkernel.wasm [-Punkernel.args="--mem 512 --stdin"]
+//   ./gradlew :neonwasm:unkernel --console=plain -q -Punkernel.wasm=/path/to/unkernel.wasm [-Punkernel.args="--mem 512"]
+// To type at its console from the terminal gradle runs on (a line at a time: the terminal stays in line mode, so no
+// Tab or arrow keys, and Ctrl-C ends the host): -Punkernel.args="--stdin --local-echo"; through a pipe: "--stdin"
 // A distro image of unkernel's release (debian.erofs, alpine.erofs) as its read-only disk: --distro FILE --mem 1024;
 // a data disk for what the guest changes (made if the file is not there): --data FILE; a network: --net
 tasks.register<JavaExec>("unkernel") {
