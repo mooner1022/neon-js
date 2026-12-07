@@ -131,6 +131,14 @@ callback could otherwise make a class's first use fail there, and with it every 
 the platform and of other libraries are not covered: give threads running untrusted scripts a stack larger than the
 call depth needs (see below).
 
+**Fewer globals.** `SandboxPolicy.Builder.omitGlobals(...)` deletes globals from every realm of a context, the
+realms `new ShadowRealm()` makes included. `SandboxPolicy.OPTIONAL_GLOBALS` names the ones most untrusted scripts do
+not need: `ShadowRealm`, `SharedArrayBuffer`, `Atomics`, `WeakRef`, `FinalizationRegistry` and `Temporal`.
+`widgetProfile()` omits those and sets limits for small widgets (500 ms, call depth 1,000, 1 Mi-character strings,
+64 MB allocated per evaluation, 64 timers). Omitting `Temporal` also removes `Date.prototype.toTemporalInstant`.
+Otherwise only the global's name goes: an object of that kind that the host, or another global it didn't omit,
+hands to a script stays usable.
+
 ## Host responsibilities
 
 - **Expose carefully.** Everything reachable from an exposed object is reachable from JS (subject to `HostAccess`):

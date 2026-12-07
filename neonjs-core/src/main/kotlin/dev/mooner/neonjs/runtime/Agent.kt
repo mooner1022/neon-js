@@ -23,6 +23,8 @@ class RuntimeConfig : VmConfig() {
     @JvmField var allowCodeGeneration = true
     /** Most timers, Atomics.waitAsync waiters and other pending sources of tasks together (SandboxPolicy.maxTimers). */
     @JvmField var maxTimers = 10_000
+    /** Globals deleted from every realm once it is set up (SandboxPolicy.omittedGlobals). */
+    @JvmField var omittedGlobals: Set<String> = emptySet()
 }
 
 /** Module loader hooks used by import() and import.meta. */

@@ -60,6 +60,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         cfg.maxAllocatedBytes = p.maxAllocatedBytes
         cfg.limitsPerTask = p.limitsPerTask
         cfg.maxTimers = p.maxTimers
+        cfg.omittedGlobals = p.omittedGlobals
         cfg.allowCodeGeneration = p.allowEval
         cfg.timeZone = p.timeZone
         cfg.defaultLocale = p.defaultLocale
@@ -87,6 +88,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             if (p.exposePrint) realm.enter { installPrint(realm) }
             if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
             for (e in engine.extensions) realm.enter { e.install(realm) }
+            Builtins.omitGlobals(realm)
         }
         realm = r!!
         bridge = br!!

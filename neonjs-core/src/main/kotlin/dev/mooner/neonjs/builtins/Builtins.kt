@@ -102,6 +102,17 @@ object Builtins {
         }
     }
 
+    /**
+     * Deletes the globals the configuration omits ([RuntimeConfig.omittedGlobals]) from [realm], once it is set up.
+     * With `Temporal`, `Date.prototype.toTemporalInstant` goes too, which reached all of Temporal from any Date.
+     */
+    @JvmStatic
+    fun omitGlobals(realm: Realm) {
+        val omitted = realm.agent.config.omittedGlobals
+        for (name in omitted) realm.globalObject.delete(name)
+        if ("Temporal" in omitted) realm.intrinsics["%Date.prototype%"]?.delete("toTemporalInstant")
+    }
+
     /** Additional installers (RegExp, Date, TypedArrays, Intl, ...) registered by other modules. */
     @JvmStatic
     val extensions = ArrayList<(Realm) -> Unit>()
