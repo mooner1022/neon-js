@@ -263,6 +263,17 @@ Left, not tied to JavaScript, and done since (step 8):
 - **Tier-up from pipeline baselines**: a baseline compiled with the tier on (`Graph.tierUp`) checks at a loop back edge
   whose budget ran out whether the tier's code with an entry at that header is installed, and goes on there
   (`Deopt.tierUp`), as T1's code does (`BaselineTierUpTest`).
+- **A language that does not speculate is compiled once** (`Dialect.speculates` false: WebAssembly). A baseline is
+  what speculating code goes back to; code with no exits needs none. With the tier on, such a language's baseline is
+  built with the tier's passes (`T2.compileBaselines`), is marked as the block's only code (`T2Code.whole`), has no
+  checks for later code at its loops, and the queue does not hand the block to the tier again. Compiled twice, a
+  block was two classes for the JVM to load, interpret, and compile, the second right after the first: in the large
+  program of docs/NEONWASM.md §4, 750 functions and 490 splits of large methods where half do. A pass can leave a
+  loop header without an entry for on-stack replacement (a value it moved cannot be made again from the frame's
+  registers); with one code an activation interpreted in that loop would stay interpreted, so such a block is
+  compiled as before, baseline and then the tier's code (none in the 37,180 functions of NeonWasm's test programs).
+  The class is shared by its graph's identity as any baseline's. `-Dneonjs.jit.t2Once=false` compiles twice, as
+  the stress mode (`t2Stress`) always does, to run both kinds of code.
 - **`await using`**: DISPOSE_STEP's two values are two instructions (`JsIr.DISPOSE_MORE`, `DISPOSE_AWAIT_VALUE`).
 - **Generators' protocol**: for-of steps a generator whose next is the intrinsic one without its iterator result
   objects (`JSGenerator.step`, as for array iterators): a for-of over a generator that only yields 208–242 → 105–114 ms,

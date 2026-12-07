@@ -138,7 +138,10 @@ object JitQueue {
                 val definer = (t.backend as? ClassBackend)?.definer
                 if (definer != null) {
                     if (dev.mooner.neonjs.jit.opt.T2.STRESS) dev.mooner.neonjs.jit.opt.T2.compileOver(cb, definer)
-                    else t.owner?.config?.let { c -> if (c.tier2) dev.mooner.neonjs.jit.opt.T2.submit(cb, definer, c.backgroundJit) }
+                    // (not where the baseline is the block's only code: made with the tier's passes, T2Code.whole)
+                    else if ((code as? dev.mooner.neonjs.jit.opt.T2Code)?.whole != true) {
+                        t.owner?.config?.let { c -> if (c.tier2) dev.mooner.neonjs.jit.opt.T2.submit(cb, definer, c.backgroundJit) }
+                    }
                 }
             }
         } else if (cb.baseline == null) cb.jitFailed = true

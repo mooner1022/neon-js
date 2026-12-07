@@ -92,6 +92,12 @@ object T2 {
     @JvmField val baselines = AtomicLong()
     @JvmField val baselinesFailed = AtomicLong()
     /**
+     * Baselines made with the tier's passes, the only code of their blocks ([ONCE]), and those made without after
+     * all, for an entry at a loop header the passes took.
+     */
+    @JvmField val baselinesWhole = AtomicLong()
+    @JvmField val baselinesNotWhole = AtomicLong()
+    /**
      * Baselines whose class another block's code had defined already, those found by their graph's identity (not
      * generated again), and those whose class a graph of the same identity did not have (`-Dneonjs.jit.baselineCheck`).
      */
@@ -128,7 +134,8 @@ object T2 {
         if (System.getProperty("neonjs.jit.t2Stats") != null) Runtime.getRuntime().addShutdownHook(Thread {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
                 " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} reasons=$failureReasons")
-            System.err.println("T2 baselines=$baselines shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
+            System.err.println("T2 baselines=$baselines the only code=$baselinesWhole (not, for an entry: $baselinesNotWhole)" +
+                " shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
                 " codegen=${codegenNanos.get() / 1000000} name=${nameNanos.get() / 1000000} define=${defineNanos.get() / 1000000}")
             System.err.println("T2 split=$splits regions=$splitRegions not split=$splitsFailed $splitReasons")
@@ -166,25 +173,43 @@ object T2 {
         val graphs = ArrayList<Graph>()
         val ids = ArrayList<String>()
         val classes = ArrayList<dev.mooner.neonjs.jit.GeneratedClass>()
+        val whole = BooleanArray(blocks.size)
         val byGraph = baselineGraphs(definer)
         for ((i, cb) in blocks.withIndex()) {
             (cb.baseline as CompiledCode?)?.let { out[i] = it; continue }
             try {
-                val g = timedBuild(cb, unswitch = true, baseline = true)
-                g.tierUp = tierUp
+                // With the tier on, the block of a language whose code does not speculate gets the tier's passes
+                // here, and this is its only code: a second, made right after, is a class more for the JVM to load,
+                // run slowly at first and compile, for what the passes change.
+                var once = tierUp && ONCE && !STRESS && !Dialects.of(cb).speculates
+                var g = timedBuild(cb, unswitch = true, baseline = !once)
+                g.tierUp = tierUp && !once
                 // a graph of the same identity as one compiled before: its class (GraphIdentity), not generated again
-                val id = GraphIdentity.of(g, definer.classFileVersion)
+                var id = GraphIdentity.of(g, definer.classFileVersion)
                 val known = byGraph[id]
                 val cls = known?.cls?.get()
                 if (cls != null && !BASELINE_CHECK) {
                     g.osrPcs = known.osrPcs
-                    out[i] = instantiate(cls, g, cb, definer)
+                    out[i] = instantiate(cls, g, cb, definer).also { it.whole = once }
                     baselines.incrementAndGet()
                     baselinesShared.incrementAndGet()
                     baselinesByGraph.incrementAndGet()
+                    if (once) baselinesWhole.incrementAndGet()
                     continue
                 }
-                val c = generateClass(g, cb, definer, BASELINE_NAME, baseline = true) { g }
+                var c = generateClass(g, cb, definer, BASELINE_NAME, baseline = true) { g }
+                if (once && g.osrDeclined > 0) {
+                    // a loop that would have no entry: an activation interpreted in it would stay so, with no other
+                    // code to come. The block as before: its baseline, and the tier's code over it.
+                    once = false
+                    baselinesNotWhole.incrementAndGet()
+                    g = timedBuild(cb, unswitch = true, baseline = true)
+                    g.tierUp = tierUp
+                    id = GraphIdentity.of(g, definer.classFileVersion)
+                    val plain = g
+                    c = generateClass(g, cb, definer, BASELINE_NAME, baseline = true) { plain }
+                }
+                whole[i] = once
                 // (a hidden class's name ends with /its address)
                 if (cls != null && cls.name.substringBefore('/') != c.name) {
                     baselineMismatches.incrementAndGet()
@@ -225,14 +250,22 @@ object T2 {
             if (c.name !in fresh || !first.add(c.name)) baselinesShared.incrementAndGet()
             byGraph[ids[k]] = BaselineClass(java.lang.ref.WeakReference(cls), graphs[k].osrPcs)
             try {
-                out[i] = instantiate(cls, graphs[k], blocks[i], definer)
+                out[i] = instantiate(cls, graphs[k], blocks[i], definer).also { it.whole = whole[i] }
                 baselines.incrementAndGet()
+                if (whole[i]) baselinesWhole.incrementAndGet()
             } catch (e: Throwable) {
                 baselineFailed(defineFailed(c.name, e))
             }
         }
         return out.asList()
     }
+
+    /**
+     * Whether a block of a language whose code does not speculate is compiled once, with the tier's passes, where the
+     * tier is on ([Dialect.speculates]). `-Dneonjs.jit.t2Once=false`: its baseline without them first and the tier's
+     * code over it, as for the others (and as in the stress mode, which is there to run both).
+     */
+    private val ONCE = System.getProperty("neonjs.jit.t2Once") != "false"
 
     /** A baseline's class and its code's entries at loop headers, by the identity of its graph. */
     private class BaselineClass(@JvmField val cls: java.lang.ref.WeakReference<Class<*>>, @JvmField val osrPcs: IntArray)

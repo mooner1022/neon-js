@@ -26,6 +26,14 @@ interface Dialect {
     val resumer: Resumer
 
     /**
+     * Whether the tier's code of this language speculates: assumes what the interpreter saw and leaves for it where
+     * that no longer holds, which is what a block keeps a baseline for. A language whose code does not (WebAssembly:
+     * its types are in its code) has one code for a block where the tier is on, its baseline made with the tier's
+     * passes, and the tier does not compile the block again ([T2.compileBaselines]).
+     */
+    val speculates: Boolean get() = true
+
+    /**
      * What a baseline's code depends on besides its graph (GraphIdentity): the language's settings, what its code
      * generator reads of the block (JavaScript: its loop headers).
      */

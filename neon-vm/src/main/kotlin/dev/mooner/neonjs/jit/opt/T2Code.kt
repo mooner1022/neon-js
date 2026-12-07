@@ -19,6 +19,11 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     @JvmField var definer: dev.mooner.neonjs.jit.CodeDefiner? = null
     /** How an exit continues in the interpreter (the block's language's: T2.compile sets it). */
     @JvmField var resumer: Resumer = Resumer.NONE
+    /**
+     * Whether the code is its block's only code: a baseline made with the tier's passes, of a language whose code
+     * does not speculate (T2.compileBaselines). The tier does not compile the block again.
+     */
+    @JvmField var whole = false
     /** The loop headers the code can be entered at by on-stack replacement, sorted. */
     @JvmField var osrPcs: IntArray = IntArray(0)
 

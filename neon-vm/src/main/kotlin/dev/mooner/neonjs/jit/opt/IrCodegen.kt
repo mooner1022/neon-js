@@ -359,6 +359,7 @@ abstract class IrCodegen(
             }
             return live[b]!!.all { ok(it) } && more.all { ok(it) }
         }
+        var declined = 0
         // (a loop copied on a closure test, Unswitch: entered at its header, which tests first, the copy's header not)
         val entries = g.blocks.filter { b ->
             val regs = b.entryRegs
@@ -368,11 +369,15 @@ abstract class IrCodegen(
             // start interpreted is the start)
             if (resumes.any { it.pc == b.pc } || (start && b.pc == 0)) return@filter false
             val out = around(b)
-            if (tw == null) return@filter enterable(b, regs, out + listOfNotNull(b.loopEntry))
-            val test = b.dispatch!!
-            tw.entryRegs != null && enterable(b, regs, out + test + listOfNotNull(b.loopEntry), test.term.inputs.toList()) &&
-                enterable(tw, tw.entryRegs!!, out + test + listOfNotNull(tw.loopEntry))
+            val can = if (tw == null) enterable(b, regs, out + listOfNotNull(b.loopEntry)) else {
+                val test = b.dispatch!!
+                tw.entryRegs != null && enterable(b, regs, out + test + listOfNotNull(b.loopEntry), test.term.inputs.toList()) &&
+                    enterable(tw, tw.entryRegs!!, out + test + listOfNotNull(tw.loopEntry))
+            }
+            if (!can) declined++
+            can
         }.sortedBy { it.pc }
+        g.osrDeclined = declined
         g.osrPcs = entries.map { it.pc }.distinct().toIntArray()
         val normal = Label()
         val none = Label()
