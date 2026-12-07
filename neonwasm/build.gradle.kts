@@ -15,6 +15,22 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// An experiment: boots unkernel's kernel bundle (Linux as one wasm module; not part of this repository), each kernel
+// task a thread (UnkernelHost.kt in the test sources). Compiled once hot by default; --jit interpreter|compiled otherwise:
+//   ./gradlew :neonwasm:unkernel --console=plain -Punkernel.wasm=/path/to/unkernel.wasm [-Punkernel.args="--mem 512 --stdin"]
+tasks.register<JavaExec>("unkernel") {
+    group = "verification"
+    description = "Boots unkernel's kernel bundle (-Punkernel.wasm=FILE) on NeonWasm (an experiment)"
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.mooner.neonwasm.unkernel.UnkernelHostKt")
+    maxHeapSize = "4g"
+    standardInput = System.`in`
+    argumentProviders.add(CommandLineArgumentProvider {
+        val wasm = providers.gradleProperty("unkernel.wasm").orNull ?: throw GradleException("-Punkernel.wasm=/path/to/unkernel.wasm")
+        listOf(wasm) + (providers.gradleProperty("unkernel.args").orNull?.split(' ')?.filter { it.isNotEmpty() } ?: emptyList())
+    })
+}
+
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "2g"
