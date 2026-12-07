@@ -141,7 +141,8 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
 
         /**
          * The configuration of a context given none: functions are interpreted first and compiled once hot (the
-         * execution core's adaptive mode, as NeonJS's engines), the optimizing tier's code over the baseline's.
+         * execution core's adaptive mode, as NeonJS's engines) with the optimizing tier's passes: the tier is on,
+         * and a function's first compiled code is its only one (WasmDialect.speculates).
          * A context given a configuration runs as it says: a [VmConfig] as made is interpreted.
          */
         @JvmStatic

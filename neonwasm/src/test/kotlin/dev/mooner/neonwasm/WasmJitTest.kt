@@ -270,27 +270,33 @@ class WasmJitTest {
 
     @Test
     fun aLoopMovesFromTheBaselineToTheTiersCodeAtItsHeader() {
-        var install: () -> Unit = {}
-        val inst = instance(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false }) { i -> if (i == 5000) install() }
-        assumeTrue(inst.context.jit) // (-Dneonwasm.executionMode=interpreter)
-        val ref = Any()
-        val f = inst.function("types")!!
-        f.call(10, ref)
-        val unit = inst.module.codes[0].unit
-        val base = unit.baseline as CompiledCode?
-        assumeTrue(base != null) // (-Dneonwasm.executionMode=adaptive: not compiled at its first call)
-        // (a function's first code is its only code, without the stress mode or -Dneonjs.jit.t2Once=false: below)
-        assumeTrue(!(base as T2Code).whole)
-        val tier = unit.compiled.takeIf { it !== base } ?: T2.compile(unit, CodeDefiners.default)
-        assertTrue(tier != null, "the tier compiles the function")
-        // the call starts in the baseline; the tier's code is installed while its loop runs
-        unit.compiled = base
-        install = { Jit.install(unit, tier as CompiledCode) }
-        val before = VmDeopt.tierUps.get()
-        assertEquals(types(300_000, ref), f.call(300_000, ref)[0])
-        assertTrue(VmDeopt.tierUps.get() > before, "the loop went on in the tier's code")
-        assertEquals(0, inst.context.agent.depth)
-        assertEquals(types(300_000, null), f.call(300_000, null)[0])
+        // (a function's first code is its only code otherwise: the test below. Tests run one at a time)
+        val once = T2.ONCE
+        T2.ONCE = false
+        try {
+            var install: () -> Unit = {}
+            val inst = instance(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false }) { i -> if (i == 5000) install() }
+            assumeTrue(inst.context.jit) // (-Dneonwasm.executionMode=interpreter)
+            val ref = Any()
+            val f = inst.function("types")!!
+            f.call(10, ref)
+            val unit = inst.module.codes[0].unit
+            val base = unit.baseline as CompiledCode?
+            assumeTrue(base != null) // (-Dneonwasm.executionMode=adaptive: not compiled at its first call)
+            assertTrue(!(base as T2Code).whole, "a baseline the tier's code goes over")
+            val tier = unit.compiled.takeIf { it !== base } ?: T2.compile(unit, CodeDefiners.default)
+            assertTrue(tier != null, "the tier compiles the function")
+            // the call starts in the baseline; the tier's code is installed while its loop runs
+            unit.compiled = base
+            install = { Jit.install(unit, tier as CompiledCode) }
+            val before = VmDeopt.tierUps.get()
+            assertEquals(types(300_000, ref), f.call(300_000, ref)[0])
+            assertTrue(VmDeopt.tierUps.get() > before, "the loop went on in the tier's code")
+            assertEquals(0, inst.context.agent.depth)
+            assertEquals(types(300_000, null), f.call(300_000, null)[0])
+        } finally {
+            T2.ONCE = once
+        }
     }
 
     /**
@@ -300,7 +306,7 @@ class WasmJitTest {
      */
     @Test
     fun aFunctionIsCompiledOnceWithTheTiersPasses() {
-        assumeTrue(!T2.STRESS && System.getProperty("neonjs.jit.t2Once") != "false")
+        assumeTrue(!T2.STRESS && T2.ONCE)
         val inst = instance(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false })
         assumeTrue(inst.context.jit) // (-Dneonwasm.executionMode=interpreter)
         val ref = Any()

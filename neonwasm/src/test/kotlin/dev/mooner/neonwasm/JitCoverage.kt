@@ -9,8 +9,8 @@ import java.io.File
  * What the JIT compiles of modules, without running them: `JitCoverageKt [--tierUp] [--tier] FILE|DIR...` compiles the baseline
  * of every function of every module given (a directory: its `.wasm` files, those that validate) and prints, by the
  * size of the functions' code, how many were compiled, and why the others were not. `--tier` compiles the tier's
- * speculating version of each as well, `--tierUp` makes the baselines those of a context with the tier on (they move
- * to its code at loop headers). The sizes are those of `-Dneonwasm.jit.maxCode` and the core's own limits.
+ * version of each as well, `--tierUp` makes the baselines those of a context with the tier on (made with the tier's
+ * passes, the only code of their functions). The sizes are those of `-Dneonwasm.jit.maxCode` and the core's own limits.
  */
 fun main(argv: Array<String>) {
     val tier = "--tier" in argv

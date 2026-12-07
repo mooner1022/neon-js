@@ -142,11 +142,13 @@ Not yet supported:
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
 `-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`: the core's
-`-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on, compiled with `t2Stress` (every
-function's tier code installed over its baseline) and adaptive with `osrStress` (every loop enters compiled code at
-its first check). In the compiled runs all 8,399 functions are compiled; 122 of their methods are split, into 258 (a
-function's baseline and the tier's version of it are a method each). With `splitStress=200` (every method of more
-than 200 bytes split into methods of about that size) 5,564 are split into 35,449, and the tests pass the same.
+`-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on (a function compiled once, §2),
+compiled with `t2Stress` (every function's baseline made without the tier's passes, and its tier code installed
+over that) and adaptive with `osrStress` (every loop enters compiled code at its first check). In a compiled run
+some 8,400 functions are compiled and one is interpreted (`br_table.0.wasm`'s function 15 of the spec tests, which
+the core cannot split, §5); 62 methods are split, into 195, and with `t2Stress`, where a function's baseline and
+the tier's version of it are a method each, 129 into 720. With `splitStress=200` (every method of more than 200
+bytes split into methods of about that size) 2,562 are split into 17,282, and the tests pass the same.
 
 `WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
 value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
@@ -194,7 +196,8 @@ medians of 8 runs in one JVM):
 
 - Loops gain 25 to 60 times. Calls gain 2.4 times: a call still writes its arguments to the context's value stack,
   takes a frame object and enters the callee through a virtual call.
-- The tier's code is no faster than the baseline here: there is nothing invariant to move out of these loops.
+- Code made with the tier's passes is no faster than code made without here: there is nothing invariant to move
+  out of these loops.
 - **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
   program (a Linux kernel with an aarch64 emulator, 15,328 functions), all but 3 are compiled, which is 99.2% of the
   code; 384 of their methods are split, into 4,496. The 3: one past the work
@@ -247,7 +250,7 @@ medians of 8 runs in one JVM):
       emulator's main loop first, with 11% of all cycles.
     - An emitted function loads the guest's registers into locals, then turns a loop with a `br_table` over the
       guest's basic blocks, one arm a block, and stores the registers at its end. That is the shape the splitter
-      gives a region to each arm of. In a run the tier's versions of them were called 83 million times, and a call
+      gives a region to each arm of. In a run their compiled code was called 83 million times, and a call
       entered 9.7 regions and moved 234 locals through the arrays: 25 read on the way into an arm, 19 written on
       the way out. `run` and the first region of the generated classes have 17% of all cycles.
     - An earlier state's run had 203 s of compiler threads' time in 82 s, against 24 s in 110 s with the
