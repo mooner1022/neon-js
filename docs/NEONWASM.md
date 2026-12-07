@@ -104,8 +104,10 @@ Not yet supported:
     functions with the same graph share one class.
   - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
     compile a method of more than 8,000 bytes, and a method holds 64 KB at most. The core splits a larger one into
-    methods under 8,000 bytes (docs/OPTIMIZING_TIER.md, "code the JVM compiles"), so a function of up to 32,768 ints
-    is compiled (`-Dneonwasm.jit.maxCode`; the core's own limit is the same number). A loop that fits one of those
+    methods under 8,000 bytes (docs/OPTIMIZING_TIER.md, "code the JVM compiles"), so a function of up to 131,072
+    ints is compiled (`-Dneonwasm.jit.maxCode`; the core's own limit, JavaScript's, is a quarter of that). The limit
+    bounds what compiling a function takes: 0.6 to 1.6 s for one of 90,000 to 105,000 ints, 2.8 s for one of 114,000
+    the core then fails to split; in compiled mode that is the caller's time. A loop that fits one of those
     methods runs as it would unsplit. Where the code goes from one method to another, the locals both use pass
     through two arrays the function's activation allocates.
   - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
@@ -146,7 +148,8 @@ than 200 bytes split into methods of about that size) 5,564 are split into 35,44
 
 `WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
 value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
-tier's code while it runs, and traps leaving compiled code.
+tier's code while it runs, traps leaving compiled code, and a function past the core's size limit (a loop over a
+`br_table` of 64 ways, 33,621 ints).
 
 `JitCoverageKt` (test sources) compiles every function of the modules it is given without running them, and prints
 how many were compiled by size and why the others were not.
@@ -189,9 +192,9 @@ medians of 8 runs in one JVM):
   takes a frame object and enters the callee through a virtual call.
 - The tier's code is no faster than the baseline here: there is nothing invariant to move out of these loops.
 - **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
-  program (a Linux kernel with an aarch64 emulator, 15,328 functions), all but 5 are compiled, which is 97.6% of the
-  code; 784 of their methods (baselines and the tier's versions) are split, into 3,060. The 5: three of 32,768 ints
-  or more, one past the work the builder's liveness is given, and one the core cannot split (§5). Before the core
+  program (a Linux kernel with an aarch64 emulator, 15,328 functions), all but 3 are compiled, which is 99.2% of the
+  code; 957 of their methods (baselines and the tier's versions) are split, into 12,997. The 3: one past the work
+  the builder's liveness is given, and two the core cannot split (§5). Before the core
   split large methods 74% of the code was compiled, and the large program was no faster with the JIT: the time goes
   to its emulator's main loop, one function of 31,171 ints, about 125 KB as a JVM method.
 - **The large program** (`UnkernelHostKt` in the test sources; adaptive mode, one to three runs each; the console's
@@ -221,9 +224,10 @@ medians of 8 runs in one JVM):
 ## 5. Next
 
 1. **Translation** (done: §2, "Compiled code"). What is left:
-   - **Large functions** are split by the core (§2, "Size"). What stays interpreted: a function of 32,768 ints or
-     more (2 of the large program's 15,328), and one whose code has a stretch of more than 8,000 bytes with no place
-     to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into). A split
+   - **Large functions** are split by the core (§2, "Size"). What stays interpreted: a function of more than
+     131,072 ints (none of the large program's 15,328), and one whose code has a stretch of more than 8,000 bytes
+     with no place to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into.
+     A spec test's `br_table` of 16,000 ways is another). A split
      function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
    - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
      virtual one.

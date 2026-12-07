@@ -163,6 +163,45 @@ class WasmJitTest {
         }
     }
 
+    /**
+     * `big(n)`: a loop of `n` iterations over a `br_table` of [arms] ways, each of [steps] steps that mix the counter
+     * into a sum: the shape of an interpreter's main loop, and of whatever size it is asked to be.
+     */
+    private fun big(arms: Int, steps: Int): ByteArray {
+        val o = java.io.ByteArrayOutputStream()
+        o.write(bytes(0x03, 0x40, 0x02, 0x40)) // loop, block (out)
+        repeat(arms) { o.write(bytes(0x02, 0x40)) }
+        o.write(bytes(0x20, 1)); o.write(bytes(0x41)); o.write(WasmBytes.s32(arms)); o.write(bytes(0x70)) // i % arms
+        o.write(bytes(0x0E)); o.write(WasmBytes.u32(arms - 1))
+        for (j in 0 until arms) o.write(WasmBytes.u32(j))
+        for (j in 0 until arms) {
+            o.write(bytes(0x0B))
+            for (m in 0 until steps) {
+                // s = rotl(s, 5) ^ (i + c)
+                o.write(bytes(0x20, 2, 0x41, 5, 0x77, 0x20, 1, 0x41)); o.write(WasmBytes.s32(j * 131 + m)); o.write(bytes(0x6A, 0x73, 0x21, 2))
+            }
+            if (j < arms - 1) { o.write(bytes(0x0C)); o.write(WasmBytes.u32(arms - 1 - j)) }
+        }
+        o.write(bytes(0x0B))
+        o.write(bytes(0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x48, 0x0D, 0, 0x0B, 0x20, 2, 0x0B)) // while (++i < n); s
+        return module(
+            types(funcType(listOf(I32), listOf(I32))),
+            funcs(0),
+            exports(export("big", ExternKind.FUNC, 0)),
+            code(body(listOf(2 to I32), o.toByteArray())),
+        )
+    }
+
+    private fun big(n: Int, arms: Int, steps: Int): Int {
+        var s = 0
+        var i = 0
+        do {
+            val j = Integer.remainderUnsigned(i, arms)
+            for (m in 0 until steps) s = Integer.rotateLeft(s, 5) xor (i + (j * 131 + m))
+        } while (++i < n)
+        return s
+    }
+
     private fun config(mode: Int, tier: Boolean) = VmConfig().apply {
         executionMode = mode
         tier2 = tier
@@ -205,6 +244,25 @@ class WasmJitTest {
                 for ((k, f) in listOf(0 to "types", 1 to "nested", 2 to "table", 5 to "dead")) {
                     assertTrue(inst.module.codes[k].unit.baseline != null, "$f is compiled ($name)")
                 }
+            }
+        }
+    }
+
+    @Test
+    fun aFunctionPastTheCoresSizeLimitIsCompiled() {
+        // (the core compiles no block of more than Jit.MAX_CODE_SIZE instructions; wasm's functions have a limit of
+        // their own, WasmUnit.MAX_CODE, and the core splits their code into methods the JVM compiles)
+        val module = big(64, 40)
+        val size = WasmModule.decode(module).codes[0].code.size
+        assertTrue(size > Jit.MAX_CODE_SIZE, "the function is past the core's limit: $size ints")
+        assumeTrue(size <= WasmUnit.MAX_CODE) // (-Dneonwasm.jit.maxCode)
+        for ((name, config) in modes) {
+            val inst = WasmContext(config()).instantiate(WasmModule.decode(module))
+            // (long enough for the loop to be compiled while it runs, and again for a call of compiled code)
+            repeat(2) { assertEquals(big(100_000, 64, 40), inst.function("big")!!.call(100_000)[0], name) }
+            assertEquals(big(1, 64, 40), inst.function("big")!!.call(0)[0], name)
+            if (inst.context.config.executionMode == Jit.MODE_COMPILED) {
+                assertTrue(inst.module.codes[0].unit.baseline != null, "compiled ($name)")
             }
         }
     }

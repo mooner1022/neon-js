@@ -59,12 +59,16 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
 
     companion object {
         /**
-         * The largest function compiled, in ints of its code (`-Dneonwasm.jit.maxCode`): the core's own limit
-         * (Jit.MAX_CODE_SIZE). A function's `run` has about 4 bytes for an int of its code, and the JVM compiles no
-         * method of more than 8,000 bytes (T2.MAX_CODE): the core splits the `run` of a function past some 2,000 ints
-         * into methods under that size (MethodSplitter), so a function of any size up to this limit is compiled.
+         * The largest function compiled, in ints of its code (`-Dneonwasm.jit.maxCode`), in place of the core's
+         * limit (Jit.MAX_CODE_SIZE, a quarter of it). A function's `run` has about 4 bytes for an int of its code, and
+         * the JVM compiles no method of more than 8,000 bytes (T2.MAX_CODE): the core splits the `run` of a function
+         * past some 2,000 ints into methods under that size (MethodSplitter), so a function of any size up to this
+         * limit is compiled. The limit bounds what compiling one takes, which in compiled mode is the caller's time:
+         * 1.6 s for a function of 88,808 ints (the largest of a Linux kernel's 15,328; a class of 1.3 MB), 0.6 to
+         * 1.4 s, baseline and the tier's version, for a loop over a `br_table` of 105,000 ints, and 2.8 s for one of
+         * 114,000 ints the core then fails to split (its `br_table` has 2,000 ways).
          */
-        @JvmField val MAX_CODE: Int = Integer.getInteger("neonwasm.jit.maxCode", 32768)
+        @JvmField val MAX_CODE: Int = Integer.getInteger("neonwasm.jit.maxCode", 131072)
 
         /**
          * The most work the builder's liveness is given: it keeps a flag per local for every int of the code
@@ -257,6 +261,8 @@ internal object WasmOps : OpTable {
 internal object WasmDialect : Dialect {
     override fun build(cb: CodeUnit, stressExits: Boolean, unswitch: Boolean, baseline: Boolean): Graph =
         WasmBuilder(cb as WasmUnit, speculate = !baseline).build()
+
+    override val maxCodeSize: Int get() = WasmUnit.MAX_CODE
 
     /** Wasm's code speculates on nothing: it has no exits to its interpreter. */
     override val resumer: Resumer = Resumer { _, _, _, _ -> throw IllegalStateException("wasm code has no exits") }
