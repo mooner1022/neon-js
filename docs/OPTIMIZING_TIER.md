@@ -478,8 +478,30 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     - Code still past 8,000 bytes is generated again without loop copies, and past that the code definer decides
       (`CodeDefiner.compilesMethod`): HotSpot compiles larger methods only with `-XX:-DontCompileHugeMethods`; on
       Android the dex the class becomes must stay within ART's 10,000 code units (dx optimizes large methods, so JVM
-      code of 12-16 KB often fits). Otherwise the block keeps its baseline. `-Dneonjs.jit.t2MaxCode` sets a fixed limit
-      instead.
+      code of 12-16 KB often fits). `-Dneonjs.jit.t2MaxCode` sets a fixed limit instead.
+    - A `run` still past the limit is split (`MethodSplitter`): the block no longer keeps its baseline for its size.
+      - What it makes. The method's basic blocks, in their order, are cut into regions, each a private method of
+        the class, `int r$k(long[] nums, Object[] refs, int entry)`, under the limit. `run` becomes a loop that
+        calls the region the last one named (`region << 16 | entry`), until one returns -1 with the result in
+        `refs[0]`.
+      - Locals. A region keeps the method's locals as its own JVM locals. Leaving for another region, it writes
+        those it may have assigned and some region it leaves for reads into the two arrays (numbers as their bits,
+        references); an entry reads the ones the region's code uses from there on before assigning them. A loop
+        that fits a region never touches the arrays, and the cuts are placed where the fewest such loops are cut.
+      - What it reads from the bytecode. It needs nothing from the dialect: the basic blocks and the live locals
+        (`Flow`), and the type of each live local at each block as the JVM's verifier has it, so that a reference
+        read back from `refs` is cast to it (ASM's frames run over the blocks, keeping the live locals of each
+        only: a `run` of 100 KB has thousands of locals and a few dozen live at a time).
+      - Where it cuts. Only where the operand stack is empty, and not between the ends of a jump that carries
+        values on it. A handler in another region than the code it covers is entered with the exception in
+        `refs[0]`. A block that ends the method and is only jumped to (an exit to the interpreter) is copied into
+        the regions that jump to it, so that leaving compiled code costs no round through the arrays.
+      - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
+        cannot be cut under the limit, as where one array literal's elements are computed with the array on the
+        stack for more than 8,000 bytes.
+      - `-Dneonjs.jit.split=false` turns it off. `-Dneonjs.jit.splitStress=N` (testing) splits every `run` of more
+        than N bytes into regions of about N, and ends the process where the JVM rejects a class so made;
+        `-Dneonjs.jit.splitDebug` prints each split's sizes; `-Dneonjs.jit.t2Stats` counts them.
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,

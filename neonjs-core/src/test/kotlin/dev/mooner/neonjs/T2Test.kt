@@ -1494,11 +1494,18 @@ class T2Test {
     }
 
     @Test
-    fun codePastWhatTheJvmCompilesKeepsTheBaseline() {
+    fun codePastWhatTheJvmCompilesIsSplit() {
         // a method of more than 8,000 bytes would run in the JVM's bytecode interpreter (HotSpot's
-        // DontCompileHugeMethods): the tier declines it, and the block keeps its baseline
+        // DontCompileHugeMethods): the tier splits `run` into methods under that size (MethodSplitter); with
+        // -Dneonjs.jit.split=false it declines the block, which keeps its baseline
         val body = (0 until 400).joinToString("\n") { k -> "  s = s * 1.0001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
         val src = "function huge(a, i) { var s = 0;\n$body\n  return s }"
+        val splits = T2.splits.get()
+        if (T2.SPLIT) {
+            same(src, listOf("huge"), "[huge([1, 2, 3, 4, 5, 6, 7], 3), huge([1e7, 2, 3, 4, 5, 6, 7], 0), huge(['a', 2, 3, 4, 5, 6, 7], 1)].join('|')")
+            if (T2.MAX_CODE <= 8000) assertTrue(T2.splits.get() > splits, "not split")
+            return
+        }
         NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).backgroundCompilation(false).console(null)
             .build().newContext().use { ctx ->
                 ctx.eval(src)

@@ -1,0 +1,1022 @@
+package dev.mooner.neonjs.jit.opt
+
+import dev.mooner.neonjs.jit.JitBailout
+import org.objectweb.asm.Opcodes.*
+import org.objectweb.asm.Type
+import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.IincInsnNode
+import org.objectweb.asm.tree.InsnList
+import org.objectweb.asm.tree.InsnNode
+import org.objectweb.asm.tree.IntInsnNode
+import org.objectweb.asm.tree.InvokeDynamicInsnNode
+import org.objectweb.asm.tree.JumpInsnNode
+import org.objectweb.asm.tree.LabelNode
+import org.objectweb.asm.tree.LdcInsnNode
+import org.objectweb.asm.tree.LineNumberNode
+import org.objectweb.asm.tree.LookupSwitchInsnNode
+import org.objectweb.asm.tree.MethodInsnNode
+import org.objectweb.asm.tree.MethodNode
+import org.objectweb.asm.tree.MultiANewArrayInsnNode
+import org.objectweb.asm.tree.TableSwitchInsnNode
+import org.objectweb.asm.tree.TryCatchBlockNode
+import org.objectweb.asm.tree.TypeInsnNode
+import org.objectweb.asm.tree.VarInsnNode
+import org.objectweb.asm.tree.analysis.BasicInterpreter
+import org.objectweb.asm.tree.analysis.BasicValue
+import org.objectweb.asm.tree.analysis.Frame
+import java.util.BitSet
+
+/**
+ * Splits the `run` method of a class the tier generated into methods a JVM compiles. A JVM method holds 64 KB of code
+ * at most, and HotSpot compiles none of more than 8,000 bytes (T2.MAX_CODE): a function whose code is past that would
+ * not be compiled at all, whatever its language.
+ *
+ * The code is cut into regions, each a run of consecutive basic blocks and a private method of the same class,
+ * `int r$k(long[] nums, Object[] refs, int entry)`. `run` becomes a loop that calls the region the last one named:
+ * a region returns `region << 16 | entry` for where the code goes on, or -1 once the function's result is in
+ * `refs[0]`. A region keeps the method's locals as its own JVM locals. Leaving for another region, it writes into the
+ * two arrays (the home of each such local: numbers as their bits in `nums`, references in `refs`) every local it may
+ * have assigned that some region it leaves for reads; an entry reads from them what the region's code uses from there
+ * on before assigning it. So a loop that fits a region runs in it without touching the arrays, which is what the cuts
+ * are chosen for.
+ *
+ * Why the arrays hold the right values: where the code crosses to a block, the home of every local live there is
+ * current. A local the region assigned is written on the way out; one it did not assign, and that is live at the
+ * target, was live where the region was entered, with nothing between to change it.
+ *
+ * It works on the bytecode alone, for any dialect's code: what it has to know of the method it finds out itself.
+ * - [Flow]: the basic blocks and the locals live at each.
+ * - [analyze]: the type of each live local where each block starts, as the JVM's verifier has it (a reference read
+ *   back from `refs` is cast to it, and the verifier accepts the region as it did the method), and the height of the
+ *   operand stack there. Only a block that starts with an empty stack starts a region; a jump that carries values on
+ *   the stack keeps its source and target in one region.
+ * - An exception handler in another region than the code it covers is entered through `refs[0]`, as a return is left.
+ * - A block that ends the method and is only jumped to (an exit to the interpreter, a trap) is copied into each
+ *   region that jumps to it: leaving compiled code costs no round through the arrays.
+ *
+ * Whatever it cannot split is a [JitBailout]: the function keeps the code it had.
+ */
+internal class MethodSplitter(private val owner: String, private val m: MethodNode) {
+    /** The method split: the new `run`, the regions, and the sizes of the two arrays an activation allocates. */
+    class Split(@JvmField val run: MethodNode, @JvmField val regions: List<MethodNode>, @JvmField val nums: Int, @JvmField val refs: Int) {
+        /** Per region: its entries, the locals they read, its exits (handlers included), the locals they write, the blocks copied into it. */
+        @JvmField val counts = ArrayList<IntArray>()
+    }
+
+    private val list: InsnList = m.instructions
+    private val flow = Flow(list, m.tryCatchBlocks, emptyList())
+    private val code = flow.code
+    private val nb = flow.nb
+
+    /** Per block: the types of the locals live at its start (in the order of [Flow.liveIn]'s bits) and of the stack; null: not reached. */
+    private val inLocals = arrayOfNulls<Array<BasicValue>>(nb)
+    private val inStack = arrayOfNulls<Array<BasicValue>>(nb)
+
+    /** Per block: the estimated bytes of its code; whether a region may start there; whether it is copied into the regions that jump to it. */
+    private val size = IntArray(nb)
+    private val cut = BooleanArray(nb)
+    private val tail = BooleanArray(nb)
+    /** The locals whose slot holds values of two kinds in the method: none may be one a region writes back on its way out. */
+    private val mixed = BitSet()
+    /** The real instructions of reached blocks before each block (try ranges that hold none are left out). */
+    private val realBefore = IntArray(nb + 1)
+    /** The bytes of the blocks before each block that are in regions (not [tail]). */
+    private val before = IntArray(nb + 1)
+
+    /** The homes of locals: the index in `nums` or in `refs` (0 is the result's and a thrown exception's), -1 without one. */
+    private val numHome: IntArray
+    private val refHome: IntArray
+    private var nums = 0
+    private var refs = 1
+    private val counts = ArrayList<IntArray>()
+
+    init {
+        if (m.desc != "(${dev.mooner.neonjs.jit.VM_FRAME_D})Ljava/lang/Object;" || m.access and ACC_STATIC != 0) throw JitBailout("split: not a run method")
+        numHome = IntArray(flow.nLocals) { -1 }
+        refHome = IntArray(flow.nLocals) { -1 }
+        analyze()
+        classify()
+    }
+
+    private fun reached(b: Int) = inLocals[b] != null
+    private fun blockOf(l: LabelNode) = flow.blockOf[list.indexOf(l)]
+
+    // ------------------------------------------------------------------ types
+
+    /** A `new` object before its constructor ran (the verifier's uninitialized type): one value per instruction. */
+    private class Fresh(type: Type) : BasicValue(type) {
+        override fun equals(other: Any?) = this === other
+        override fun hashCode() = System.identityHashCode(this)
+    }
+
+    /** The verifier's types, as far as a local read back from an array needs them: references by their class. */
+    private class Types : BasicInterpreter(ASM9) {
+        override fun newValue(type: Type?): BasicValue? = when (type?.sort) {
+            Type.OBJECT, Type.ARRAY -> BasicValue(type)
+            else -> super.newValue(type)
+        }
+
+        private val fresh = java.util.IdentityHashMap<AbstractInsnNode, Fresh>()
+
+        override fun newOperation(insn: AbstractInsnNode): BasicValue? =
+            if (insn.opcode == NEW) fresh.getOrPut(insn) { Fresh(Type.getObjectType((insn as TypeInsnNode).desc)) } else super.newOperation(insn)
+
+        override fun binaryOperation(insn: AbstractInsnNode, value1: BasicValue, value2: BasicValue): BasicValue? {
+            if (insn.opcode != AALOAD) return super.binaryOperation(insn, value1, value2)
+            val t = value1.type
+            return when {
+                t == null -> BasicValue.REFERENCE_VALUE
+                t == NULL_TYPE -> value1
+                t.sort == Type.ARRAY -> newValue(Type.getType(t.descriptor.substring(1)))
+                else -> BasicValue.REFERENCE_VALUE
+            }
+        }
+
+        override fun merge(value1: BasicValue, value2: BasicValue): BasicValue = join(value1, value2)
+    }
+
+    /**
+     * The flow of types over the blocks. A block's state holds its live locals only (a method of thousands of locals has
+     * few live at a time), and one frame is worked on throughout: what it holds of other locals is left over from
+     * another block and never read, since a local read is live.
+     */
+    private fun analyze() {
+        val interp = Types()
+        val frame = Frame<BasicValue>(flow.nLocals, MAX_STACK)
+        for (v in 0 until flow.nLocals) frame.setLocal(v, BasicValue.UNINITIALIZED_VALUE)
+        val init = arrayOfNulls<BasicValue>(flow.nLocals)
+        init[0] = BasicValue(Type.getObjectType(owner))
+        var p = 1
+        for (t in Type.getArgumentTypes(m.desc)) {
+            init[p] = interp.newValue(t)
+            p += t.size
+        }
+        inLocals[0] = each(flow.liveIn[0]) { v -> init[v] ?: BasicValue.UNINITIALIZED_VALUE }
+        inStack[0] = NO_VALUES
+        val dirty = BitSet(nb)
+        dirty.set(0)
+        var freshLocals = false
+
+        fun merge(s: Int, exception: BasicValue?) {
+            val live = flow.liveIn[s]
+            val old = inLocals[s]
+            if (old == null) {
+                inLocals[s] = each(live) { v -> frame.getLocal(v) }
+                inStack[s] = if (exception != null) arrayOf(exception) else Array(frame.stackSize) { frame.getStack(it) }
+                dirty.set(s)
+                return
+            }
+            var changed = false
+            var k = 0
+            var v = live.nextSetBit(0)
+            while (v >= 0) {
+                val j = join(old[k], frame.getLocal(v))
+                if (j != old[k]) {
+                    old[k] = j
+                    changed = true
+                }
+                k++
+                v = live.nextSetBit(v + 1)
+            }
+            val st = inStack[s]!!
+            if (st.size != (if (exception != null) 1 else frame.stackSize)) throw JitBailout("split: two stack heights at a label")
+            for (i in st.indices) {
+                val j = join(st[i], exception ?: frame.getStack(i))
+                if (j != st[i]) {
+                    st[i] = j
+                    changed = true
+                }
+            }
+            if (changed) dirty.set(s)
+        }
+
+        fun toHandlers(hs: IntArray) {
+            for (ti in hs) {
+                val t = m.tryCatchBlocks[ti]
+                merge(blockOf(t.handler), BasicValue(Type.getObjectType(t.type ?: "java/lang/Throwable")))
+            }
+        }
+
+        while (true) {
+            val b = dirty.nextSetBit(0)
+            if (b < 0) break
+            dirty.clear(b)
+            val live = flow.liveIn[b]
+            val vals = inLocals[b]!!
+            var k = 0
+            var v = live.nextSetBit(0)
+            while (v >= 0) {
+                frame.setLocal(v, vals[k++])
+                v = live.nextSetBit(v + 1)
+            }
+            frame.clearStack()
+            for (s in inStack[b]!!) frame.push(s)
+            val hs = flow.handlers[b]
+            // (an exception leaves from any instruction of a range: the handler gets the locals as each leaves them)
+            if (hs.isNotEmpty()) toHandlers(hs)
+            for (i in flow.start[b] until flow.start[b + 1]) {
+                val insn = code[i]
+                if (insn.opcode < 0) continue
+                var made: BasicValue? = null
+                if (insn.opcode == INVOKESPECIAL && (insn as MethodInsnNode).name == "<init>") {
+                    val at = frame.stackSize - Type.getArgumentTypes(insn.desc).size - 1
+                    if (at >= 0) made = frame.getStack(at)
+                }
+                try {
+                    frame.execute(insn, interp)
+                } catch (e: Exception) {
+                    throw JitBailout("split: ${e.javaClass.simpleName} at instruction $i (${e.message})")
+                }
+                if (made is Fresh) {
+                    // the constructor ran: the object, wherever it is held
+                    val done = BasicValue(made.type)
+                    for (j in 0 until frame.stackSize) if (frame.getStack(j) === made) frame.setStack(j, done)
+                    if (freshLocals) for (j in 0 until flow.nLocals) if (frame.getLocal(j) === made) frame.setLocal(j, done)
+                }
+                if (insn is VarInsnNode && insn.opcode == ASTORE && frame.getLocal(insn.`var`) is Fresh) freshLocals = true
+                if (hs.isNotEmpty() && (insn is IincInsnNode || insn is VarInsnNode && insn.opcode >= ISTORE)) toHandlers(hs)
+            }
+            for (s in flow.succs[b]) merge(s, null)
+        }
+    }
+
+    private inline fun each(live: BitSet, value: (Int) -> BasicValue): Array<BasicValue> {
+        val out = arrayOfNulls<BasicValue>(live.cardinality())
+        var k = 0
+        var v = live.nextSetBit(0)
+        while (v >= 0) {
+            out[k++] = value(v)
+            v = live.nextSetBit(v + 1)
+        }
+        @Suppress("UNCHECKED_CAST")
+        return out as Array<BasicValue>
+    }
+
+    // ------------------------------------------------------------------ where to cut
+
+    private fun classify() {
+        // slots the code uses for values of two kinds (or a wide value's second half on its own)
+        val kind = IntArray(flow.nLocals + 1) { -1 }
+        for (insn in code) {
+            val v: Int
+            val k: Int
+            when (insn) {
+                is VarInsnNode -> {
+                    v = insn.`var`
+                    k = (if (insn.opcode >= ISTORE) insn.opcode - ISTORE else insn.opcode - ILOAD)
+                }
+                is IincInsnNode -> {
+                    v = insn.`var`
+                    k = 0
+                }
+                else -> continue
+            }
+            if (kind[v] >= 0 && kind[v] != k) mixed.set(v)
+            kind[v] = k
+        }
+        // (1 and 3: long and double)
+        for (v in 0 until flow.nLocals) if ((kind[v] == 1 || kind[v] == 3) && kind[v + 1] >= 0) {
+            mixed.set(v)
+            mixed.set(v + 1)
+        }
+        val handler = BooleanArray(nb)
+        for (t in m.tryCatchBlocks) handler[blockOf(t.handler)] = true
+        // a jump or a fall that carries values on the stack: no cut between its ends
+        val held = IntArray(nb + 2)
+        val jumpedTo = BooleanArray(nb)
+        val fallenInto = BooleanArray(nb)
+        for (b in 0 until nb) {
+            var n = 0
+            var real = 0
+            for (i in flow.start[b] until flow.start[b + 1]) {
+                n += sizeOf(code[i])
+                if (code[i].opcode >= 0) real++
+            }
+            size[b] = if (reached(b)) n else 0
+            realBefore[b + 1] = realBefore[b] + if (reached(b)) real else 0
+            if (!reached(b)) continue
+            for (s in flow.succs[b]) {
+                if (flow.falls[b] && s == b + 1) fallenInto[s] = true else jumpedTo[s] = true
+                if (inStack[s]!!.isNotEmpty()) {
+                    held[minOf(b, s) + 1]++
+                    held[maxOf(b, s) + 1]--
+                }
+            }
+            // (a conditional jump to the next block both falls and jumps)
+            val last = flow.last[b]
+            if (last >= 0 && code[last] is JumpInsnNode && blockOf((code[last] as JumpInsnNode).label) == b + 1) jumpedTo[b + 1] = true
+        }
+        var depth = 0
+        for (b in 0 until nb) {
+            depth += held[b]
+            cut[b] = b > 0 && reached(b) && inStack[b]!!.isEmpty() && depth == 0 && !handler[b]
+            tail[b] = b > 0 && reached(b) && inStack[b]!!.isEmpty() && !handler[b] && flow.succs[b].isEmpty() && !flow.falls[b] &&
+                jumpedTo[b] && !fallenInto[b] && flow.handlers[b].isEmpty() && code[flow.start[b]] is LabelNode && size[b] <= MAX_TAIL
+            before[b + 1] = before[b] + if (tail[b]) 0 else size[b]
+        }
+    }
+
+    /**
+     * The regions as the first block of each (and [nb] last), for regions of about [budget] bytes: as much as fits,
+     * ending where the fewest loops that fit a region are cut (the last such place).
+     */
+    fun partition(budget: Int): IntArray {
+        // loops that fit: a jump back to a block, and what lies between
+        val inLoop = IntArray(nb + 2)
+        for (b in 0 until nb) if (reached(b)) for (s in flow.succs[b]) if (s <= b && before[b + 1] - before[s] <= budget) {
+            inLoop[s + 1]++
+            inLoop[b + 1]--
+        }
+        for (b in 1..nb) inLoop[b] += inLoop[b - 1]
+        val starts = ArrayList<Int>()
+        val seen = IntArray(nb) { -1 }
+        var from = 0
+        while (from < nb) {
+            starts.add(from)
+            var acc = 0
+            var best = -1
+            var c = from
+            while (true) {
+                if (!tail[c]) {
+                    acc += size[c]
+                    for (s in flow.succs[c]) if (tail[s] && seen[s] != from && reached(c)) {
+                        seen[s] = from
+                        acc += size[s]
+                    }
+                }
+                c++
+                if (c == nb) {
+                    if (acc <= budget || best < 0) best = nb
+                    break
+                }
+                if (acc > budget && best >= 0) break
+                if (cut[c] && !tail[c] && (best < 0 || inLoop[c] <= inLoop[best])) best = c
+                if (acc > budget && best >= 0) break
+            }
+            // (tails between regions belong to neither: the next region starts at the first block that is none)
+            from = best
+        }
+        starts.add(nb)
+        return starts.toIntArray()
+    }
+
+    /**
+     * [starts] with each region of [large] cut in two, as near the middle of its code as a region may start; null
+     * where one of them cannot be cut.
+     */
+    fun halve(starts: IntArray, large: BooleanArray): IntArray? {
+        val out = ArrayList<Int>()
+        for (r in 0 until starts.size - 1) {
+            out.add(starts[r])
+            if (!large[r]) continue
+            val mid = (before[starts[r]] + before[starts[r + 1]]) / 2
+            var best = -1
+            for (c in starts[r] + 1 until starts[r + 1]) {
+                if (cut[c] && !tail[c] && before[c] > before[starts[r]] && (best < 0 || Math.abs(before[c] - mid) < Math.abs(before[best] - mid))) best = c
+            }
+            if (best < 0) return null
+            out.add(best)
+        }
+        out.add(nb)
+        return out.toIntArray()
+    }
+
+    // ------------------------------------------------------------------ the regions
+
+    /** The method split into the regions that start at the blocks of [starts] ([partition]). */
+    fun split(starts: IntArray): Split {
+        java.util.Arrays.fill(numHome, -1)
+        java.util.Arrays.fill(refHome, -1)
+        nums = 0
+        refs = 1
+        counts.clear()
+        val nr = starts.size - 1
+        if (nr > 0x7FFF) throw JitBailout("split: $nr regions")
+        val regionOf = IntArray(nb) { -1 }
+        for (r in 0 until nr) for (b in starts[r] until starts[r + 1]) if (!tail[b]) regionOf[b] = r
+        // where each region is entered: the method's start, and every block another region's code goes on at
+        val entries = Array(nr) { java.util.TreeSet<Int>() }
+        entries[0].add(0)
+        for (b in 0 until nb) {
+            if (!reached(b) || tail[b]) continue
+            val r = regionOf[b]
+            for (s in flow.succs[b]) if (!tail[s] && regionOf[s] != r) {
+                if (inStack[s]!!.isNotEmpty()) throw JitBailout("split: a region entered with values on the stack")
+                entries[regionOf[s]].add(s)
+            }
+            for (ti in flow.handlers[b]) {
+                val h = blockOf(m.tryCatchBlocks[ti].handler)
+                if (regionOf[h] != r) entries[regionOf[h]].add(h)
+            }
+        }
+        val entryIndex = IntArray(nb) { -1 }
+        for (r in 0 until nr) {
+            if (entries[r].size > 0xFFFF) throw JitBailout("split: ${entries[r].size} entries")
+            for ((k, b) in entries[r].withIndex()) entryIndex[b] = k
+        }
+        val regions = ArrayList<MethodNode>(nr)
+        for (r in 0 until nr) regions.add(region(r, starts[r], starts[r + 1], regionOf, entries[r].toIntArray(), entryIndex))
+        return Split(dispatcher(nr), regions, nums, refs).also { it.counts.addAll(counts) }
+    }
+
+    private fun region(r: Int, from: Int, to: Int, regionOf: IntArray, entries: IntArray, entryIndex: IntArray): MethodNode {
+        val rm = MethodNode(ASM9, ACC_PRIVATE or ACC_FINAL, "r$$r", REGION_D, null, null)
+        val count = IntArray(5)
+        val out = rm.instructions
+        val map = HashMap<LabelNode, LabelNode>()
+        for (b in from until to) if (!tail[b]) for (i in flow.start[b] until flow.start[b + 1]) (code[i] as? LabelNode)?.let { map[it] = LabelNode() }
+        val entryLabel = HashMap<Int, LabelNode>()
+        for (e in entries) entryLabel[e] = LabelNode()
+        // stubs by the block they leave for, in the order the code first names them
+        val exits = LinkedHashMap<Int, LabelNode>()
+        val catches = LinkedHashMap<Int, LabelNode>()
+        val tails = LinkedHashMap<Int, LabelNode>()
+        val mayDef = BitSet(flow.nLocals)
+        val goOn = goOn(regionOf, entryIndex)
+
+        fun target(l: LabelNode): LabelNode {
+            val t = blockOf(l)
+            if (tail[t]) return tails.getOrPut(t) { LabelNode() }
+            if (regionOf[t] == r) return map[l]!!
+            return exits.getOrPut(t) { LabelNode() }
+        }
+
+        fun block(b: Int, labels: Map<LabelNode, LabelNode>) {
+            val live = reached(b)
+            for (i in flow.start[b] until flow.start[b + 1]) {
+                val insn = code[i]
+                when {
+                    insn is LabelNode -> out.add(labels[insn]!!)
+                    !live -> {}
+                    insn is LineNumberNode -> labels[insn.start]?.let { out.add(LineNumberNode(insn.line, it)) }
+                    insn.opcode < 0 -> {}
+                    insn is VarInsnNode -> {
+                        if (insn.opcode >= ISTORE) {
+                            if (insn.`var` == 0) throw JitBailout("split: this assigned")
+                            mayDef.set(insn.`var`)
+                        }
+                        out.add(VarInsnNode(insn.opcode, shift(insn.`var`)))
+                    }
+                    insn is IincInsnNode -> {
+                        mayDef.set(insn.`var`)
+                        out.add(IincInsnNode(shift(insn.`var`), insn.incr))
+                    }
+                    insn is JumpInsnNode -> out.add(JumpInsnNode(insn.opcode, target(insn.label)))
+                    insn is TableSwitchInsnNode -> out.add(TableSwitchInsnNode(insn.min, insn.max, target(insn.dflt), *Array(insn.labels.size) { target(insn.labels[it]) }))
+                    insn is LookupSwitchInsnNode ->
+                        out.add(LookupSwitchInsnNode(target(insn.dflt), IntArray(insn.keys.size) { insn.keys[it] }, Array(insn.labels.size) { target(insn.labels[it]) }))
+                    insn.opcode == ARETURN -> {
+                        // the result in refs[0], and -1: the method returns
+                        out.add(VarInsnNode(ALOAD, L_REFS))
+                        out.add(InsnNode(SWAP))
+                        out.add(InsnNode(ICONST_0))
+                        out.add(InsnNode(SWAP))
+                        out.add(InsnNode(AASTORE))
+                        out.add(InsnNode(ICONST_M1))
+                        out.add(InsnNode(IRETURN))
+                    }
+                    insn.opcode in IRETURN..RETURN -> throw JitBailout("split: a return that is no reference")
+                    else -> out.add(insn.clone(labels))
+                }
+            }
+        }
+
+        val bodyStart = LabelNode()
+        val bodyEnd = LabelNode()
+        out.add(bodyStart)
+        for (b in from until to) {
+            if (tail[b]) continue
+            entryLabel[b]?.let { out.add(it) }
+            block(b, map)
+            if (reached(b) && flow.falls[b] && b + 1 < nb && regionOf[b + 1] != r) {
+                if (tail[b + 1]) throw JitBailout("split: a tail fallen into")
+                out.add(JumpInsnNode(GOTO, exits.getOrPut(b + 1) { LabelNode() }))
+            }
+        }
+        out.add(bodyEnd)
+        // exception ranges, as far as they reach into this region; a handler elsewhere is left for through a stub
+        for (t in m.tryCatchBlocks) {
+            val bs = blockOf(t.start)
+            val be = blockOf(t.end)
+            val a = maxOf(bs, from)
+            val z = minOf(be, to)
+            if (a >= z || realBefore[z] == realBefore[a]) continue
+            val h = blockOf(t.handler)
+            rm.tryCatchBlocks.add(TryCatchBlockNode(
+                if (bs >= from) map[t.start]!! else bodyStart,
+                if (be < to && !tail[be]) map[t.end]!! else if (be < to) throw JitBailout("split: a range ending at a tail") else bodyEnd,
+                if (regionOf[h] == r) map[t.handler]!! else catches.getOrPut(h) { LabelNode() },
+                t.type))
+        }
+        // the blocks that end the method, each where it is jumped to from
+        for ((t, l) in tails) {
+            val labels = HashMap<LabelNode, LabelNode>()
+            for (i in flow.start[t] until flow.start[t + 1]) (code[i] as? LabelNode)?.let { labels[it] = if (i == flow.start[t]) l else LabelNode() }
+            block(t, labels)
+        }
+        // Leaving for another region: where the code goes on, then (one sequence for every way out, or a region with
+        // many would be mostly these) every local this region may have assigned that some region it leaves for reads.
+        // One of them that the block left for does not read is written for nothing; an entry gives each a value.
+        val written = java.util.TreeMap<Int, BasicValue>()
+        for (t in exits.keys + catches.keys) {
+            val live = flow.liveIn[t]
+            val types = inLocals[t]!!
+            var k = 0
+            var v = live.nextSetBit(0)
+            while (v >= 0) {
+                if (v != 0 && mayDef.get(v)) {
+                    val c = held(v, types[k])
+                    if (mixed.get(v) || written.put(v, c).let { it != null && it != c }) throw JitBailout("split: local $v of two types")
+                }
+                k++
+                v = live.nextSetBit(v + 1)
+            }
+        }
+        val leave = LabelNode()
+        for ((t, l) in exits) {
+            out.add(l)
+            push(out, goOn[t])
+            out.add(JumpInsnNode(GOTO, leave))
+        }
+        for ((h, l) in catches) {
+            // (the exception is on the stack) into refs[0]
+            out.add(l)
+            out.add(VarInsnNode(ALOAD, L_REFS))
+            out.add(InsnNode(SWAP))
+            out.add(InsnNode(ICONST_0))
+            out.add(InsnNode(SWAP))
+            out.add(InsnNode(AASTORE))
+            push(out, goOn[h])
+            out.add(JumpInsnNode(GOTO, leave))
+        }
+        if (exits.isNotEmpty() || catches.isNotEmpty()) {
+            out.add(leave)
+            for ((v, c) in written) store(out, v, c)
+            out.add(InsnNode(IRETURN))
+        }
+        count[3] = written.size
+        // the entries: each reads the locals the region's code reads from there on before it assigns them
+        val local = Flow(out, rm.tryCatchBlocks, entries.map { entryLabel[it]!! })
+        val pre = InsnList()
+        val stubs = Array(entries.size) { LabelNode() }
+        if (entries.size > 1) {
+            pre.add(VarInsnNode(ILOAD, L_ENTRY))
+            pre.add(TableSwitchInsnNode(0, entries.size - 2, stubs.last(), *stubs.copyOf(entries.size - 1)))
+        }
+        for ((n, e) in entries.withIndex()) {
+            pre.add(stubs[n])
+            val needed = local.liveIn[local.blockOf[out.indexOf(entryLabel[e]!!)]]
+            val live = flow.liveIn[e]
+            val types = inLocals[e]!!
+            var k = 0
+            var v = live.nextSetBit(0)
+            var w = needed.nextSetBit(L_FIRST)
+            while (w >= 0) {
+                while (v >= 0 && v < w - SHIFT) {
+                    k++
+                    v = live.nextSetBit(v + 1)
+                }
+                val c = written[w - SHIFT]
+                if (v == w - SHIFT) {
+                    if (c != null && c != held(v, types[k])) throw JitBailout("split: local $v of two types")
+                    load(pre, v, types[k])
+                    count[1]++
+                } else {
+                    // not live here: only written back on the way out, with any value
+                    if (c == null) throw JitBailout("split: a local read that is not live")
+                    pre.add(InsnNode(when (c) {
+                        BasicValue.INT_VALUE -> ICONST_0
+                        BasicValue.FLOAT_VALUE -> FCONST_0
+                        BasicValue.LONG_VALUE -> LCONST_0
+                        BasicValue.DOUBLE_VALUE -> DCONST_0
+                        else -> ACONST_NULL
+                    }))
+                    pre.add(VarInsnNode(when (c) {
+                        BasicValue.INT_VALUE -> ISTORE
+                        BasicValue.FLOAT_VALUE -> FSTORE
+                        BasicValue.LONG_VALUE -> LSTORE
+                        BasicValue.DOUBLE_VALUE -> DSTORE
+                        else -> ASTORE
+                    }, w))
+                }
+                w = needed.nextSetBit(w + 1)
+            }
+            val st = inStack[e]!!
+            if (st.isNotEmpty()) {
+                // a handler: the exception, from where the region that caught it left it
+                pre.add(VarInsnNode(ALOAD, L_REFS))
+                pre.add(InsnNode(ICONST_0))
+                pre.add(InsnNode(AALOAD))
+                cast(pre, st[0])
+            }
+            pre.add(JumpInsnNode(GOTO, entryLabel[e]!!))
+        }
+        out.insert(pre)
+        count[0] = entries.size
+        count[2] = exits.size + catches.size
+        count[4] = tails.size
+        counts.add(count)
+        IrCodegen.renumber(rm, L_FIRST)
+        return rm
+    }
+
+    /** What a region returns to go on at each block: its region and its entry there (-1: no entry). */
+    private fun goOn(regionOf: IntArray, entryIndex: IntArray) = IntArray(nb) { b -> if (entryIndex[b] < 0) -1 else regionOf[b] shl 16 or entryIndex[b] }
+
+    private fun shift(v: Int) = if (v == 0) 0 else v + SHIFT
+
+    /** How local [v] of type [t] is held in its home: one of the four kinds of numbers, or a reference. */
+    private fun held(v: Int, t: BasicValue): BasicValue = when {
+        t is Fresh || t.type == null -> throw JitBailout("split: local $v has no type at a cut")
+        t == BasicValue.INT_VALUE || t == BasicValue.FLOAT_VALUE || t == BasicValue.LONG_VALUE || t == BasicValue.DOUBLE_VALUE -> t
+        t.isReference -> OBJECT
+        else -> throw JitBailout("split: local $v has no type at a cut")
+    }
+
+    /** Local [v] (of the method), of type [t], into its home. */
+    private fun store(out: InsnList, v: Int, t: BasicValue) {
+        val type = t.type
+        when {
+            t is Fresh || type == null -> throw JitBailout("split: local $v has no type at a cut")
+            t == BasicValue.INT_VALUE || t == BasicValue.FLOAT_VALUE || t == BasicValue.LONG_VALUE || t == BasicValue.DOUBLE_VALUE -> {
+                out.add(VarInsnNode(ALOAD, L_NUMS))
+                push(out, home(numHome, v) { nums++ })
+                when (t) {
+                    BasicValue.INT_VALUE -> {
+                        out.add(VarInsnNode(ILOAD, shift(v)))
+                        out.add(InsnNode(I2L))
+                    }
+                    BasicValue.FLOAT_VALUE -> {
+                        out.add(VarInsnNode(FLOAD, shift(v)))
+                        out.add(MethodInsnNode(INVOKESTATIC, "java/lang/Float", "floatToRawIntBits", "(F)I", false))
+                        out.add(InsnNode(I2L))
+                    }
+                    BasicValue.LONG_VALUE -> out.add(VarInsnNode(LLOAD, shift(v)))
+                    else -> {
+                        out.add(VarInsnNode(DLOAD, shift(v)))
+                        out.add(MethodInsnNode(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false))
+                    }
+                }
+                out.add(InsnNode(LASTORE))
+            }
+            !t.isReference -> throw JitBailout("split: local $v has no type at a cut")
+            // (only ever null where it is read: the entry makes it)
+            type == BasicInterpreter.NULL_TYPE -> {}
+            else -> {
+                out.add(VarInsnNode(ALOAD, L_REFS))
+                push(out, home(refHome, v) { refs++ })
+                out.add(VarInsnNode(ALOAD, shift(v)))
+                out.add(InsnNode(AASTORE))
+            }
+        }
+    }
+
+    /** Local [v] (of the method), of type [t], from its home. */
+    private fun load(out: InsnList, v: Int, t: BasicValue) {
+        val type = t.type
+        when {
+            t is Fresh || type == null -> throw JitBailout("split: local $v has no type at a cut")
+            t == BasicValue.INT_VALUE || t == BasicValue.FLOAT_VALUE || t == BasicValue.LONG_VALUE || t == BasicValue.DOUBLE_VALUE -> {
+                out.add(VarInsnNode(ALOAD, L_NUMS))
+                push(out, home(numHome, v) { nums++ })
+                out.add(InsnNode(LALOAD))
+                when (t) {
+                    BasicValue.INT_VALUE -> {
+                        out.add(InsnNode(L2I))
+                        out.add(VarInsnNode(ISTORE, shift(v)))
+                    }
+                    BasicValue.FLOAT_VALUE -> {
+                        out.add(InsnNode(L2I))
+                        out.add(MethodInsnNode(INVOKESTATIC, "java/lang/Float", "intBitsToFloat", "(I)F", false))
+                        out.add(VarInsnNode(FSTORE, shift(v)))
+                    }
+                    BasicValue.LONG_VALUE -> out.add(VarInsnNode(LSTORE, shift(v)))
+                    else -> {
+                        out.add(MethodInsnNode(INVOKESTATIC, "java/lang/Double", "longBitsToDouble", "(J)D", false))
+                        out.add(VarInsnNode(DSTORE, shift(v)))
+                    }
+                }
+            }
+            !t.isReference -> throw JitBailout("split: local $v has no type at a cut")
+            type == BasicInterpreter.NULL_TYPE -> {
+                out.add(InsnNode(ACONST_NULL))
+                out.add(VarInsnNode(ASTORE, shift(v)))
+            }
+            else -> {
+                out.add(VarInsnNode(ALOAD, L_REFS))
+                push(out, home(refHome, v) { refs++ })
+                out.add(InsnNode(AALOAD))
+                cast(out, t)
+                out.add(VarInsnNode(ASTORE, shift(v)))
+            }
+        }
+    }
+
+    private inline fun home(homes: IntArray, v: Int, next: () -> Int): Int {
+        if (homes[v] < 0) homes[v] = next()
+        return homes[v]
+    }
+
+    /** The reference on the stack (read from `refs`) as the type [t] the verifier has where it is used. */
+    private fun cast(out: InsnList, t: BasicValue) {
+        val type = t.type
+        if (t is Fresh || type == null || !t.isReference || type == BasicInterpreter.NULL_TYPE) throw JitBailout("split: an exception of no type")
+        if (type.internalName != "java/lang/Object") out.add(TypeInsnNode(CHECKCAST, type.internalName))
+    }
+
+    /**
+     * The new `run`: the arrays, the frame in its home, then the regions one after another as each names the next.
+     */
+    private fun dispatcher(nr: Int): MethodNode {
+        val run = MethodNode(ASM9, m.access, m.name, m.desc, null, null)
+        val out = run.instructions
+        // locals: this, the frame, nums, refs, where the code goes on
+        if (nums > 0) {
+            push(out, nums)
+            out.add(IntInsnNode(NEWARRAY, T_LONG))
+        } else out.add(InsnNode(ACONST_NULL))
+        out.add(VarInsnNode(ASTORE, 2))
+        push(out, refs)
+        out.add(TypeInsnNode(ANEWARRAY, "java/lang/Object"))
+        out.add(VarInsnNode(ASTORE, 3))
+        if (refHome[1] >= 0) {
+            out.add(VarInsnNode(ALOAD, 3))
+            push(out, refHome[1])
+            out.add(VarInsnNode(ALOAD, 1))
+            out.add(InsnNode(AASTORE))
+        }
+        out.add(InsnNode(ICONST_0))
+        out.add(VarInsnNode(ISTORE, 4))
+        val loop = LabelNode()
+        val next = LabelNode()
+        val calls = Array(nr) { LabelNode() }
+        out.add(loop)
+        out.add(VarInsnNode(ALOAD, 0))
+        out.add(VarInsnNode(ALOAD, 2))
+        out.add(VarInsnNode(ALOAD, 3))
+        out.add(VarInsnNode(ILOAD, 4))
+        push(out, 0xFFFF)
+        out.add(InsnNode(IAND))
+        if (nr > 1) {
+            out.add(VarInsnNode(ILOAD, 4))
+            push(out, 16)
+            out.add(InsnNode(IUSHR))
+            out.add(TableSwitchInsnNode(0, nr - 2, calls.last(), *calls.copyOf(nr - 1)))
+        }
+        for (r in 0 until nr) {
+            out.add(calls[r])
+            out.add(MethodInsnNode(INVOKESPECIAL, owner, "r$$r", REGION_D, false))
+            if (r < nr - 1) out.add(JumpInsnNode(GOTO, next))
+        }
+        out.add(next)
+        out.add(InsnNode(DUP))
+        out.add(VarInsnNode(ISTORE, 4))
+        out.add(JumpInsnNode(IFGE, loop))
+        out.add(VarInsnNode(ALOAD, 3))
+        out.add(InsnNode(ICONST_0))
+        out.add(InsnNode(AALOAD))
+        out.add(InsnNode(ARETURN))
+        return run
+    }
+
+    companion object {
+        /** A region's method: `nums`, `refs` and the entry; the method's own locals but `this` come after them. */
+        const val REGION_D = "([J[Ljava/lang/Object;I)I"
+        private const val L_NUMS = 1
+        private const val L_REFS = 2
+        private const val L_ENTRY = 3
+        private const val SHIFT = 3
+        private const val L_FIRST = 4
+        private const val MAX_STACK = 4096
+        /** The most bytes of a block that is copied into the regions that jump to it. */
+        private const val MAX_TAIL = 2000
+        private val NO_VALUES = arrayOf<BasicValue>()
+
+        /** The bytes of [m]'s code, about (never many fewer than it takes). */
+        fun estimate(m: MethodNode): Int {
+            var n = 0
+            for (insn in m.instructions) n += sizeOf(insn)
+            return n
+        }
+
+        private fun sizeOf(insn: AbstractInsnNode): Int = when (insn) {
+            is VarInsnNode -> if (insn.`var` + SHIFT > 255) 4 else 2
+            is IincInsnNode -> if (insn.`var` + SHIFT > 255 || insn.incr !in -128..127) 6 else 3
+            is JumpInsnNode -> 3
+            is LdcInsnNode -> 3
+            is IntInsnNode -> if (insn.opcode == SIPUSH) 3 else 2
+            is MethodInsnNode -> if (insn.opcode == INVOKEINTERFACE) 5 else 3
+            is InvokeDynamicInsnNode -> 5
+            is TableSwitchInsnNode -> 16 + 4 * insn.labels.size
+            is LookupSwitchInsnNode -> 12 + 8 * insn.labels.size
+            is MultiANewArrayInsnNode -> 4
+            is InsnNode -> 1
+            else -> if (insn.opcode < 0) 0 else 3
+        }
+
+        private fun push(out: InsnList, n: Int) {
+            out.add(when (n) {
+                in -1..5 -> InsnNode(ICONST_0 + n)
+                in -128..127 -> IntInsnNode(BIPUSH, n)
+                in -32768..32767 -> IntInsnNode(SIPUSH, n)
+                else -> LdcInsnNode(n)
+            })
+        }
+
+        private val OBJECT = BasicValue.REFERENCE_VALUE
+
+        /** [dim] dimensions of Object (none: Object). */
+        private fun objects(dim: Int): BasicValue = if (dim <= 0) OBJECT else BasicValue(Type.getType("[".repeat(dim) + "Ljava/lang/Object;"))
+
+        /**
+         * What a local holding [a] on one path and [b] on another holds: as the class writer's frames have it
+         * (JitClassWriter: two classes have Object in common), which is what the verifier checks the code against.
+         */
+        fun join(a: BasicValue, b: BasicValue): BasicValue {
+            if (a === b) return a
+            if (a is Fresh || b is Fresh) return BasicValue.UNINITIALIZED_VALUE
+            if (a == b) return a
+            val ta = a.type
+            val tb = b.type
+            if (ta == null || tb == null || !a.isReference || !b.isReference) return BasicValue.UNINITIALIZED_VALUE
+            if (ta == BasicInterpreter.NULL_TYPE) return b
+            if (tb == BasicInterpreter.NULL_TYPE) return a
+            val da = if (ta.sort == Type.ARRAY) ta.dimensions else 0
+            val db = if (tb.sort == Type.ARRAY) tb.dimensions else 0
+            val pa = da > 0 && ta.elementType.sort != Type.OBJECT
+            val pb = db > 0 && tb.elementType.sort != Type.OBJECT
+            return when {
+                da == db && !pa && !pb -> objects(da)
+                da == db && pa && pb -> objects(da - 1)
+                else -> objects(minOf(if (pa) da - 1 else da, if (pb) db - 1 else db))
+            }
+        }
+    }
+}
+
+/**
+ * The basic blocks of a method's code: where each starts, where it goes on, the exception ranges it is in, and the
+ * locals live where it starts (a wide local by its first slot). A block in a range has the handler's live locals live
+ * throughout: an exception leaves from any instruction.
+ */
+internal class Flow(list: InsnList, private val tcbs: List<TryCatchBlockNode>, leaders: List<LabelNode>) {
+    @JvmField val code: Array<AbstractInsnNode> = list.toArray()
+    @JvmField val nb: Int
+    /** The first instruction of each block, and the code's length last. */
+    @JvmField val start: IntArray
+    @JvmField val blockOf: IntArray
+    /** The last instruction of each block that is one (-1: labels only). */
+    @JvmField val last: IntArray
+    @JvmField val succs: Array<IntArray>
+    /** Whether the block goes on into the next one (also as one of a conditional jump's two ways). */
+    @JvmField val falls: BooleanArray
+    /** The exception ranges each block is in, as indices of the method's table, in its order. */
+    @JvmField val handlers: Array<IntArray>
+    @JvmField val nLocals: Int
+    @JvmField val liveIn: Array<BitSet>
+
+    init {
+        val n = code.size
+        val leader = BooleanArray(n + 1)
+        leader[0] = true
+        fun mark(l: LabelNode) {
+            leader[list.indexOf(l)] = true
+        }
+        var maxLocal = 4
+        for (i in 0 until n) {
+            when (val insn = code[i]) {
+                is JumpInsnNode -> {
+                    if (insn.opcode == JSR) throw JitBailout("split: jsr")
+                    mark(insn.label)
+                    leader[i + 1] = true
+                }
+                is TableSwitchInsnNode -> {
+                    mark(insn.dflt)
+                    insn.labels.forEach(::mark)
+                    leader[i + 1] = true
+                }
+                is LookupSwitchInsnNode -> {
+                    mark(insn.dflt)
+                    insn.labels.forEach(::mark)
+                    leader[i + 1] = true
+                }
+                is VarInsnNode -> {
+                    if (insn.opcode == RET) throw JitBailout("split: ret")
+                    maxLocal = maxOf(maxLocal, insn.`var` + 2)
+                }
+                is IincInsnNode -> maxLocal = maxOf(maxLocal, insn.`var` + 2)
+                is InsnNode -> if (insn.opcode in IRETURN..RETURN || insn.opcode == ATHROW) leader[i + 1] = true
+            }
+        }
+        for (t in tcbs) {
+            mark(t.start)
+            mark(t.end)
+            mark(t.handler)
+        }
+        for (l in leaders) mark(l)
+        nLocals = maxLocal
+        var count = 0
+        for (i in 0 until n) if (leader[i]) count++
+        nb = count
+        start = IntArray(nb + 1)
+        blockOf = IntArray(n)
+        var b = -1
+        for (i in 0 until n) {
+            if (leader[i]) start[++b] = i
+            blockOf[i] = b
+        }
+        start[nb] = n
+        last = IntArray(nb) { -1 }
+        falls = BooleanArray(nb)
+        succs = Array(nb) { k ->
+            var l = start[k + 1] - 1
+            while (l >= start[k] && code[l].opcode < 0) l--
+            if (l >= start[k]) last[k] = l
+            val t = if (l >= start[k]) code[l] else null
+            fun blk(x: LabelNode) = blockOf[list.indexOf(x)]
+            val next = k + 1 < nb
+            when {
+                t is JumpInsnNode && t.opcode == GOTO -> intArrayOf(blk(t.label))
+                t is JumpInsnNode -> {
+                    falls[k] = next
+                    val j = blk(t.label)
+                    if (next && j != k + 1) intArrayOf(j, k + 1) else intArrayOf(j)
+                }
+                t is TableSwitchInsnNode -> (t.labels.map { blk(it) } + blk(t.dflt)).distinct().toIntArray()
+                t is LookupSwitchInsnNode -> (t.labels.map { blk(it) } + blk(t.dflt)).distinct().toIntArray()
+                t != null && (t.opcode in IRETURN..RETURN || t.opcode == ATHROW) -> NONE
+                else -> {
+                    falls[k] = next
+                    if (next) intArrayOf(k + 1) else NONE
+                }
+            }
+        }
+        val hs = arrayOfNulls<ArrayList<Int>>(nb)
+        for ((ti, t) in tcbs.withIndex()) {
+            for (k in blockOf[list.indexOf(t.start)] until blockOf[list.indexOf(t.end)]) (hs[k] ?: ArrayList<Int>().also { hs[k] = it }).add(ti)
+        }
+        handlers = Array(nb) { k -> hs[k]?.toIntArray() ?: NONE }
+        // what each block reads before it assigns it, and what it assigns
+        val uses = arrayOfNulls<IntArray>(nb)
+        val defs = arrayOfNulls<IntArray>(nb)
+        val defined = IntArray(nLocals) { -1 }
+        val used = IntArray(nLocals) { -1 }
+        val u = ArrayList<Int>()
+        val d = ArrayList<Int>()
+        for (k in 0 until nb) {
+            u.clear()
+            d.clear()
+            for (i in start[k] until start[k + 1]) {
+                val insn = code[i]
+                val v: Int
+                val reads: Boolean
+                val writes: Boolean
+                when (insn) {
+                    is VarInsnNode -> {
+                        v = insn.`var`
+                        reads = insn.opcode <= ALOAD
+                        writes = !reads
+                    }
+                    is IincInsnNode -> {
+                        v = insn.`var`
+                        reads = true
+                        writes = true
+                    }
+                    else -> continue
+                }
+                if (reads && defined[v] != k && used[v] != k) {
+                    used[v] = k
+                    u.add(v)
+                }
+                if (writes && defined[v] != k) {
+                    defined[v] = k
+                    d.add(v)
+                }
+            }
+            uses[k] = u.toIntArray()
+            defs[k] = d.toIntArray()
+        }
+        liveIn = Array(nb) { BitSet() }
+        val handlerBlock = IntArray(tcbs.size) { blockOf[list.indexOf(tcbs[it].handler)] }
+        val tmp = BitSet(nLocals)
+        var changed = true
+        while (changed) {
+            changed = false
+            for (k in nb - 1 downTo 0) {
+                tmp.clear()
+                for (s in succs[k]) tmp.or(liveIn[s])
+                for (v in defs[k]!!) tmp.clear(v)
+                for (v in uses[k]!!) tmp.set(v)
+                for (ti in handlers[k]) tmp.or(liveIn[handlerBlock[ti]])
+                if (tmp != liveIn[k]) {
+                    liveIn[k] = tmp.clone() as BitSet
+                    changed = true
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val NONE = IntArray(0)
+    }
+}

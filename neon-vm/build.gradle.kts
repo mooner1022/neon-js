@@ -10,6 +10,8 @@ dependencies {
     // (the dialects' interface hands its code generators ASM's visitors)
     api("org.ow2.asm:asm:9.9.1")
     implementation("org.ow2.asm:asm-tree:9.9.1")
+    // (the method splitter runs the instructions over ASM's frames to know the types of locals: MethodSplitter)
+    implementation("org.ow2.asm:asm-analysis:9.9.1")
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

@@ -174,6 +174,9 @@ Conditions for the baseline mode (exit criteria of step 6):
 5. **Size.** Blocks whose IR code is past `T2.MAX_CODE` (8,000 bytes) are not compiled by the IR path; T1 compiles
    them, without checking that limit: 8–9 of ~900 in the measurement below. A baseline has to compile them anyway: split them, or accept code the
    JVM leaves in its bytecode interpreter (still faster than NeonJS's interpreter? unmeasured).
+   Since then the core splits them (`MethodSplitter`, docs/OPTIMIZING_TIER.md): a `run` past the limit becomes a
+   loop over methods under it, for any dialect, working on the bytecode alone. A language with no baseline compiler
+   of its own (WebAssembly) has its large functions compiled that way.
 6. **Coverage.** Whatever the interpreter runs. The IR path already covers exception handlers (T1's are JVM handlers
    too); neither covers generators and async functions (`JvmCompiler.canCompile`, `IrBuilder.build:50`): the neutral
    core adds them once, for both languages (`docs/PYTHON_PLATFORM.md` §4.7).

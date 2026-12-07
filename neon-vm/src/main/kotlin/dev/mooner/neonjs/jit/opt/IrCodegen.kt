@@ -26,8 +26,11 @@ abstract class IrCodegen(
     protected val g: Graph,
     mv: MethodVisitor,
     protected val kinds: Kinds,
-    /** The class being generated (its exit methods, [exits], are added to it after `run`). */
-    private val cw: org.objectweb.asm.ClassWriter,
+    /**
+     * Not written to: the class is written once `run` is known to fit a method or has been split ([Emitted]), from
+     * `run`'s tree and the exit methods' ([exitMethods]).
+     */
+    @Suppress("UNUSED_PARAMETER") cw: org.objectweb.asm.ClassWriter,
     private val className: String,
 ) : JvmEmitter(mv) {
     private var next = L_REGS
@@ -60,6 +63,9 @@ abstract class IrCodegen(
         return Exit(l, i.state!!, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc)))
     }
     protected val exits = ArrayList<Exit>()
+
+    /** The exit methods, in the order of [exits]: written to the class before `run` ([Emitted]). */
+    internal val exitMethods = ArrayList<MethodNode>()
 
     /** The end of each block's code, and the local and kind of each register's home (exception handlers). */
     private val endLabel = HashMap<Block, Label>()
@@ -120,7 +126,8 @@ abstract class IrCodegen(
     private fun typeOf(kind: Byte) = ks.rep(kind).desc
 
     private fun exitMethod(n: Int, e: Exit, params: List<Value>, desc: String) {
-        val m = cw.visitMethod(ACC_PRIVATE or ACC_FINAL, "exit$n", desc, null, null)
+        val m = MethodNode(ASM9, ACC_PRIVATE or ACC_FINAL, "exit$n", desc, null, null)
+        exitMethods.add(m)
         m.visitCode()
         val slot = HashMap<Value, Int>()
         var next = 2 // this, the frame
@@ -727,29 +734,136 @@ abstract class IrCodegen(
          */
         @JvmField val LINE_NUMBERS = System.getProperty("neonjs.jit.lineNumbers") != "false"
 
-        fun generate(g: Graph, name: String, version: Int): ByteArray {
-            val cw = JitClassWriter()
-            cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, SUPER, null)
-            if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code)?.let { cw.visitSource(it, null) }
-            val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)
-            init.visitCode()
-            init.visitVarInsn(ALOAD, 0)
-            init.visitVarInsn(ALOAD, 1)
-            init.visitVarInsn(ALOAD, 2)
-            init.visitMethodInsn(INVOKESPECIAL, SUPER, "<init>", INIT_D, false)
-            init.visitInsn(RETURN)
-            init.visitMaxs(0, 0)
-            init.visitEnd()
-            // run is made in a tree first, to number its locals by use (renumber)
+        fun generate(g: Graph, name: String, version: Int): ByteArray = emit(g, name, version).bytes()
+
+        /** Debugging: `-Dneonjs.jit.splitDebug` prints every attempt to split a method (MethodSplitter) and its sizes. */
+        private val SPLIT_DEBUG = System.getProperty("neonjs.jit.splitDebug") != null
+
+        /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
+        internal fun emit(g: Graph, name: String, version: Int): Emitted {
+            // run is made in a tree first, to number its locals by use (renumber), and to split it where it is too large
             val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
             mv.visitCode()
-            g.dialect.codegen(g, mv, Kinds(g.kindSystem), cw, name).emit()
+            // (the generator is handed a class writer for the dialects' sake: it writes nothing to it)
+            val gen = g.dialect.codegen(g, mv, Kinds(g.kindSystem), JitClassWriter(), name)
+            gen.emit()
             mv.visitMaxs(0, 0)
             mv.visitEnd()
             renumber(mv, L_REGS)
-            mv.accept(cw)
-            cw.visitEnd()
-            return cw.toByteArray()
+            val source = if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code) else null
+            return Emitted(name, version, source, gen.exitMethods, mv)
+        }
+
+        /**
+         * A class the tier generated, before it is written: [run] and the [exits] it calls, as trees.
+         */
+        internal class Emitted(
+            private val name: String, private val version: Int, private val source: String?,
+            private val exits: List<MethodNode>, private val run: MethodNode,
+        ) {
+            /** The regions of the last [split], and the bytes of the largest. */
+            @JvmField var regions = 0
+            @JvmField var largest = 0
+
+            /** [cw] with the class started: its header and its constructor. */
+            private fun <W : org.objectweb.asm.ClassWriter> writer(cw: W): W {
+                cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, SUPER, null)
+                source?.let { cw.visitSource(it, null) }
+                val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)
+                init.visitCode()
+                init.visitVarInsn(ALOAD, 0)
+                init.visitVarInsn(ALOAD, 1)
+                init.visitVarInsn(ALOAD, 2)
+                init.visitMethodInsn(INVOKESPECIAL, SUPER, "<init>", INIT_D, false)
+                init.visitInsn(RETURN)
+                init.visitMaxs(0, 0)
+                init.visitEnd()
+                return cw
+            }
+
+            /** The class with `run` as one method (an org.objectweb.asm.MethodTooLargeException past the JVM's 64 KB). */
+            fun bytes(): ByteArray {
+                val cw = writer(JitClassWriter())
+                for (m in exits) m.accept(cw)
+                run.accept(cw)
+                cw.visitEnd()
+                return cw.toByteArray()
+            }
+
+            /** Why the class cannot be written with `run` as one method, where [size] found that. */
+            @JvmField var tooLarge: org.objectweb.asm.MethodTooLargeException? = null
+
+            /**
+             * The bytes of `run`'s code where they are more than [limit] (Int.MAX_VALUE: more than a method holds,
+             * [tooLarge]), and no more than [limit] where they are not. Found without the class's frames, which take
+             * most of the time of writing a large method: the class is not written to learn that it has to be split.
+             */
+            fun size(limit: Int): Int {
+                // (the estimate is never under the size of a method without jumps too far for two bytes)
+                val about = estimate()
+                if (about <= limit) return about
+                val cw = writer(org.objectweb.asm.ClassWriter(0))
+                for (m in exits) m.accept(cw)
+                run.accept(cw)
+                cw.visitEnd()
+                return try {
+                    codeLength(cw.toByteArray(), "run")
+                } catch (e: org.objectweb.asm.MethodTooLargeException) {
+                    tooLarge = e
+                    Int.MAX_VALUE
+                }
+            }
+
+            /** The bytes of `run`'s code, about ([MethodSplitter.estimate]). */
+            fun estimate(): Int = MethodSplitter.estimate(run)
+
+            /**
+             * The class with `run` split into regions of [target] bytes or so, none of more than [limit]
+             * ([MethodSplitter]); a JitBailout where the code cannot be split so.
+             */
+            fun split(target: Int, limit: Int): ByteArray {
+                val splitter = MethodSplitter(name, run)
+                // what moves locals between regions comes on top of the code's own bytes: regions of less than the
+                // limit, and one that comes out past it is cut in two, as often as it takes
+                var starts = splitter.partition(minOf(target, limit) * 3 / 4)
+                var size = 0
+                repeat(12) {
+                    val s = splitter.split(starts)
+                    val cw = writer(JitClassWriter())
+                    for (m in s.regions) m.accept(cw)
+                    s.run.accept(cw)
+                    for (m in exits) m.accept(cw)
+                    cw.visitEnd()
+                    val large = BooleanArray(s.regions.size)
+                    val bytes = try {
+                        cw.toByteArray()
+                    } catch (e: org.objectweb.asm.MethodTooLargeException) {
+                        size = e.codeSize
+                        if (!e.methodName.startsWith("r$")) throw JitBailout("split: ${e.methodName} of $size bytes")
+                        large[e.methodName.substring(2).toInt()] = true
+                        null
+                    }
+                    if (bytes != null) {
+                        if (codeLength(bytes, "run") > limit) throw JitBailout("split: ${s.regions.size} regions")
+                        size = 0
+                        for ((r, m) in s.regions.withIndex()) codeLength(bytes, m.name).let {
+                            size = maxOf(size, it)
+                            large[r] = it > limit
+                        }
+                        if (SPLIT_DEBUG) System.err.println("T2 split $name: code ${estimate()} regions ${s.regions.size}" +
+                            " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
+                            " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
+                            " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }}")
+                        if (size <= limit) {
+                            regions = s.regions.size
+                            largest = size
+                            return bytes
+                        }
+                    }
+                    starts = splitter.halve(starts, large) ?: throw JitBailout("split: a region of $size bytes")
+                }
+                throw JitBailout("split: a region of $size bytes")
+            }
         }
 
         /**

@@ -42,6 +42,43 @@ object T2 {
     /** Whether `-Dneonjs.jit.t2MaxCode` set [MAX_CODE]: then it alone decides, not the definer (CodeDefiner.compilesMethod). */
     private val MAX_CODE_SET = System.getProperty("neonjs.jit.t2MaxCode") != null
 
+    /**
+     * Whether a `run` past [MAX_CODE] is split into methods under it (MethodSplitter) instead of the block keeping
+     * the code it had: `-Dneonjs.jit.split=false` turns it off.
+     */
+    @JvmField val SPLIT: Boolean = System.getProperty("neonjs.jit.split") != "false"
+
+    /**
+     * Testing: `-Dneonjs.jit.splitStress=N` splits every `run` of more than N bytes into regions of N bytes or so, so
+     * that the code of nearly every function crosses regions; a split class the JVM rejects ends the process (code 86).
+     */
+    @JvmField val SPLIT_STRESS: Int = Integer.getInteger("neonjs.jit.splitStress", 0)
+
+    /** Methods split and the regions they were split into; those that could not be, by reason. */
+    @JvmField val splits = AtomicLong()
+    @JvmField val splitRegions = AtomicLong()
+    @JvmField val splitsFailed = AtomicLong()
+    @JvmField val splitReasons = ConcurrentHashMap<String, AtomicLong>()
+    /** The testing mode's: the classes split, by name. */
+    private val splitNames: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * The splitter failed on class [name] other than by declining, or made a class the JVM rejects: its error [e],
+     * reported; the testing mode ends the process, so that no run of it passes over one.
+     */
+    private fun splitError(name: String, e: Throwable): Throwable {
+        System.err.println("T2 split: $name: $e")
+        if (SPLIT_STRESS > 0) {
+            e.printStackTrace()
+            System.err.flush()
+            Runtime.getRuntime().halt(86)
+        }
+        return e
+    }
+
+    /** [e] again, reported first where class [name] is one the testing mode split ([splitError]). */
+    private fun defineFailed(name: String, e: Throwable): Throwable = if (name in splitNames) splitError(name, e) else e
+
     private val counter = AtomicLong()
     private val debugShown = AtomicLong()
     /** Blocks compiled, and those that could not be, by reason; code that deoptimized too often (T2Code.exit). */
@@ -94,6 +131,7 @@ object T2 {
             System.err.println("T2 baselines=$baselines shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
                 " codegen=${codegenNanos.get() / 1000000} name=${nameNanos.get() / 1000000} define=${defineNanos.get() / 1000000}")
+            System.err.println("T2 split=$splits regions=$splitRegions not split=$splitsFailed $splitReasons")
         })
     }
 
@@ -102,8 +140,11 @@ object T2 {
         try {
             if (cb.t2Off) throw JitBailout("deoptimized too often")
             val (g, c) = generate(cb, definer, baseline = false)
-            val cls = definer.define(c.name, c.bytes, loaderOf(cb))
-            val code = instantiate(cls, g, cb, definer)
+            val code = try {
+                instantiate(definer.define(c.name, c.bytes, loaderOf(cb)), g, cb, definer)
+            } catch (e: Throwable) {
+                throw defineFailed(c.name, e)
+            }
             compiledCount.incrementAndGet()
             return code
         } catch (e: Throwable) {
@@ -169,7 +210,7 @@ object T2 {
             val t = System.nanoTime()
             definer.defineAll(news, loader).also { defineNanos.addAndGet(System.nanoTime() - t) }
         } catch (e: Throwable) {
-            news.map { c -> try { definer.define(c.name, c.bytes, loader) } catch (e2: Throwable) { null } }
+            news.map { c -> try { definer.define(c.name, c.bytes, loader) } catch (e2: Throwable) { defineFailed(c.name, e2); null } }
         }
         for ((k, cls) in defined.withIndex()) if (cls != null) known[news[k].name] = java.lang.ref.WeakReference(cls)
         // (a class's first block in the batch that defined it is not a share)
@@ -187,7 +228,7 @@ object T2 {
                 out[i] = instantiate(cls, graphs[k], blocks[i], definer)
                 baselines.incrementAndGet()
             } catch (e: Throwable) {
-                baselineFailed(e)
+                baselineFailed(defineFailed(c.name, e))
             }
         }
         return out.asList()
@@ -247,28 +288,45 @@ object T2 {
     private fun generateClass(g0: Graph, cb: CodeUnit, definer: CodeDefiner, name: String, baseline: Boolean, again: () -> Graph): dev.mooner.neonjs.jit.GeneratedClass {
         var g = g0
         val t1 = System.nanoTime()
+        var wasSplit = false
         val bytes = try {
-            fun generate(): ByteArray {
+            lateinit var emitted: IrCodegen.Companion.Emitted
+            /** The bytes of `run` (where they are more than [MAX_CODE]: how many; Int.MAX_VALUE past what a method holds). */
+            fun generate(): Int {
                 g.baselineCode = baseline
-                return IrCodegen.generate(g, name, definer.classFileVersion)
+                emitted = IrCodegen.emit(g, name, definer.classFileVersion)
+                return emitted.size(MAX_CODE)
             }
-            var bytes = try {
-                generate()
-            } catch (e: org.objectweb.asm.MethodTooLargeException) {
-                if (!g.unswitched) throw e
-                null
-            }
+            var size = generate()
             // loops copied made the method too large: again without copies
-            if (g.unswitched && (bytes == null || IrCodegen.codeLength(bytes, "run") > MAX_CODE)) {
+            if (g.unswitched && size > MAX_CODE) {
                 g = again()
-                bytes = generate()
+                size = generate()
             }
-            val size = IrCodegen.codeLength(bytes!!, "run")
+            var bytes: ByteArray? = null
             // past the size every platform compiles, the platform decides (ART by the dex code a definer makes)
-            if (size > MAX_CODE && (MAX_CODE_SET || !definer.compilesMethod(name, bytes, "run", size))) {
+            val past = size > MAX_CODE && (size == Int.MAX_VALUE || MAX_CODE_SET || !definer.compilesLargeMethods() ||
+                !definer.compilesMethod(name, emitted.bytes().also { bytes = it }, "run", size))
+            if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT) {
+                // the method in regions the JVM compiles (MethodSplitter): the testing mode's of every method, small ones
+                try {
+                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else MAX_CODE, MAX_CODE)
+                    splits.incrementAndGet()
+                    splitRegions.addAndGet(emitted.regions.toLong())
+                    wasSplit = true
+                } catch (e: JitBailout) {
+                    splitsFailed.incrementAndGet()
+                    splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
+                    // (the testing mode's, of a method the JVM compiles: the method as it was)
+                    if (past) throw e
+                } catch (e: Throwable) {
+                    throw splitError(name, e)
+                }
+            } else if (past) {
+                emitted.tooLarge?.let { throw it }
                 throw JitBailout("code of $size bytes: past what the JVM compiles")
             }
-            bytes
+            bytes ?: emitted.bytes()
         } catch (e: JitBailout) {
             if (System.getProperty("neonjs.jit.t2Debug") != null && e.message!!.contains("no local") && debugShown.incrementAndGet() <= 2) {
                 System.err.println("T2DEBUG ${cb.name}: ${e.message}\n${IrPrinter.print(g)}")
@@ -279,6 +337,7 @@ object T2 {
         codegenNanos.addAndGet(t2 - t1)
         val (final, out) = if (baseline) named(bytes) else name to bytes
         nameNanos.addAndGet(System.nanoTime() - t2)
+        if (wasSplit && SPLIT_STRESS > 0) splitNames.add(final.replace('/', '.'))
         DUMP_DIR?.let { dir -> runCatching { java.io.File(dir, final.substringAfterLast('/') + ".class").writeBytes(out) } }
         return dev.mooner.neonjs.jit.GeneratedClass(final.replace('/', '.'), out)
     }

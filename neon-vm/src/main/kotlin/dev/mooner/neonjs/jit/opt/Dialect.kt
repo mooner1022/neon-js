@@ -34,7 +34,10 @@ interface Dialect {
     /** Its facts after guards for [g] (null: none), [Facts]. */
     fun facts(g: Graph, kinds: Kinds): FactRules?
 
-    /** The generator of the `run` method of [g]'s class [className], written to [mv] (exit methods to [cw]). */
+    /**
+     * The generator of the `run` method of [g]'s class [className], written to [mv]. ([cw] is handed on to IrCodegen,
+     * which writes nothing to it: the class is written after its code is generated, IrCodegen.emit.)
+     */
     fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen
 
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
