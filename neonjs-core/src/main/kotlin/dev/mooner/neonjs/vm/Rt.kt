@@ -752,9 +752,15 @@ object Rt {
     @JvmStatic
     fun arraySpread(realm: Realm, arr: JSArray, v: Any?) {
         if (v is JSArray && v.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !v.sparse && Iteration.isPristineArrayIteration(realm, v)) {
+            // charged up front for the instruction budget as before; holes read through the prototype chain, element by
+            // element, so the clock is also read as the copy goes
             val n = v.intLength()
-            realm.agent.work(n.toLong())
-            for (i in 0 until n) arr.pushInit(v.get(i, v))
+            val agent = realm.agent
+            agent.work(n.toLong())
+            for (i in 0 until n) {
+                agent.workStep(i)
+                arr.pushInit(v.get(i, v))
+            }
             return
         }
         val rec = Iteration.getIterator(realm, v, false)

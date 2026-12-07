@@ -376,7 +376,11 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     fun toList(): List<Any?> {
         val n = intLength()
         val out = ArrayList<Any?>(n)
-        for (i in 0 until n) out.add(get(i, this))
+        val agent = if (n > VmAgent.WORK_CHUNK) Agent.current.get() else null
+        for (i in 0 until n) {
+            agent?.workStep(i)
+            out.add(get(i, this))
+        }
         return out
     }
 }

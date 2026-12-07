@@ -292,12 +292,18 @@ internal object TypedArrayBuiltins {
                 if (usingIterator !== Undefined) {
                     val values = iterableToList(realm, first, usingIterator)
                     val ta = allocate(realm, t, proto, values.size.toLong())
-                    for (k in values.indices) ta.setIndex(k, values[k])
+                    for (k in values.indices) {
+                        realm.agent.workStep(k)
+                        ta.setIndex(k, values[k])
+                    }
                     ta
                 } else {
                     val len = Ops.lengthOfArrayLike(first)
                     val ta = allocate(realm, t, proto, len)
-                    for (k in 0 until len.toInt()) ta.setIndex(k, first.get(k, first))
+                    for (k in 0 until len.toInt()) {
+                        realm.agent.workStep(k)
+                        ta.setIndex(k, first.get(k, first))
+                    }
                     ta
                 }
             }
@@ -320,12 +326,58 @@ internal object TypedArrayBuiltins {
             System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
             return
         }
-        var si = srcIndex
-        var di = dstIndex
-        repeat(count) {
-            BufferOps.store(dst, di, dstType, BufferOps.load(src, si, srcType))
-            si += srcType.size
-            di += dstType.size
+        // Between the two BigInt types the bits stay the same (ToBigInt64 / ToBigUint64 wrap modulo 2^64).
+        if (srcType.isBigInt) {
+            System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
+            return
+        }
+        // Number types go through a scratch array of doubles, a chunk at a time: one loop reads the chunk for the source
+        // type, another writes it for the target's, each with the type decided outside it. The loops stay small and
+        // the same whatever pairs of types ran before, where one loop dispatching on both types per element was fast
+        // only while the JIT had seen a single pair. A large copy reads the clock between chunks, charged in
+        // WORK_CHUNK steps as workStep() does, so no instructions are taken from the budget.
+        val agent = if (count > COPY_CHUNK) Agent.current.get() else null
+        val buf = copyScratch.get()
+        var done = 0
+        while (done < count) {
+            val n = minOf(COPY_CHUNK, count - done)
+            loadNumbers(src, srcIndex + done * srcType.size, srcType, buf, n)
+            storeNumbers(buf, dst, dstIndex + done * dstType.size, dstType, n)
+            done += n
+            if (agent != null) repeat(n / VmAgent.WORK_CHUNK) { agent.work(VmAgent.WORK_CHUNK.toLong()) }
+        }
+    }
+
+    private const val COPY_CHUNK = 4 * VmAgent.WORK_CHUNK
+    private val copyScratch: ThreadLocal<DoubleArray> = ThreadLocal.withInitial { DoubleArray(COPY_CHUNK) }
+
+    /** [BufferOps.loadNumber] of [n] elements of type [t] from [i] into [out]. */
+    private fun loadNumbers(a: ByteArray, i: Int, t: ElementType, out: DoubleArray, n: Int) {
+        when (t) {
+            ElementType.INT8 -> for (k in 0 until n) out[k] = a[i + k].toDouble()
+            ElementType.UINT8, ElementType.UINT8C -> for (k in 0 until n) out[k] = (a[i + k].toInt() and 0xFF).toDouble()
+            ElementType.INT16 -> for (k in 0 until n) out[k] = BufferOps.getI16(a, i + 2 * k, true).toDouble()
+            ElementType.UINT16 -> for (k in 0 until n) out[k] = (BufferOps.getI16(a, i + 2 * k, true).toInt() and 0xFFFF).toDouble()
+            ElementType.INT32 -> for (k in 0 until n) out[k] = BufferOps.getI32(a, i + 4 * k, true).toDouble()
+            ElementType.UINT32 -> for (k in 0 until n) out[k] = (BufferOps.getI32(a, i + 4 * k, true).toLong() and 0xFFFFFFFFL).toDouble()
+            ElementType.FLOAT16 -> for (k in 0 until n) out[k] = Float16.toDouble(BufferOps.getI16(a, i + 2 * k, true))
+            ElementType.FLOAT32 -> for (k in 0 until n) out[k] = java.lang.Float.intBitsToFloat(BufferOps.getI32(a, i + 4 * k, true)).toDouble()
+            ElementType.FLOAT64 -> for (k in 0 until n) out[k] = java.lang.Double.longBitsToDouble(BufferOps.getI64(a, i + 8 * k, true))
+            ElementType.BIGINT64, ElementType.BIGUINT64 -> throw IllegalArgumentException("a Number from $t")
+        }
+    }
+
+    /** [BufferOps.storeNumber] of [n] values of [v] into elements of type [t] from [i]. */
+    private fun storeNumbers(v: DoubleArray, a: ByteArray, i: Int, t: ElementType, n: Int) {
+        when (t) {
+            ElementType.INT8, ElementType.UINT8 -> for (k in 0 until n) a[i + k] = Ops.toInt32(v[k]).toByte()
+            ElementType.UINT8C -> for (k in 0 until n) a[i + k] = BufferOps.clamp(v[k]).toByte()
+            ElementType.INT16, ElementType.UINT16 -> for (k in 0 until n) BufferOps.setI16(a, i + 2 * k, Ops.toInt32(v[k]).toShort(), true)
+            ElementType.INT32, ElementType.UINT32 -> for (k in 0 until n) BufferOps.setI32(a, i + 4 * k, Ops.toInt32(v[k]), true)
+            ElementType.FLOAT16 -> for (k in 0 until n) BufferOps.setI16(a, i + 2 * k, Float16.fromDouble(v[k]), true)
+            ElementType.FLOAT32 -> for (k in 0 until n) BufferOps.setI32(a, i + 4 * k, java.lang.Float.floatToRawIntBits(v[k].toFloat()), true)
+            ElementType.FLOAT64 -> for (k in 0 until n) BufferOps.setI64(a, i + 8 * k, java.lang.Double.doubleToRawLongBits(v[k]), true)
+            ElementType.BIGINT64, ElementType.BIGUINT64 -> throw IllegalArgumentException("a Number into $t")
         }
     }
 
@@ -369,6 +421,7 @@ internal object TypedArrayBuiltins {
                 val values = iterableToList(f.realm, source, usingIterator)
                 val target = createFromConstructor(c, arrayOf(values.size.toDouble()), true)
                 for (k in values.indices) {
+                    f.realm.agent.workStep(k)
                     val v = values[k]
                     target.setIndex(k, if (mapping) (mapfn as JSObject).call(thisArg, arrayOf(v, k.toDouble())) else v)
                 }
@@ -378,6 +431,7 @@ internal object TypedArrayBuiltins {
                 val len = Ops.lengthOfArrayLike(arrayLike)
                 val target = createFromConstructor(c, arrayOf(len.toDouble()), true)
                 for (k in 0 until len.toInt()) {
+                    f.realm.agent.workStep(k)
                     val v = arrayLike.get(k, arrayLike)
                     target.setIndex(k, if (mapping) (mapfn as JSObject).call(thisArg, arrayOf(v, k.toDouble())) else v)
                 }
@@ -932,6 +986,10 @@ internal object TypedArrayBuiltins {
         val srcLength = Ops.lengthOfArrayLike(src)
         if (targetOffset == Double.POSITIVE_INFINITY || srcLength + targetOffset > targetLength) rangeErr("offset is out of bounds")
         val off = targetOffset.toInt()
-        for (k in 0 until srcLength.toInt()) target.setIndex(off + k, src.get(k, src))
+        val agent = Agent.current.get()
+        for (k in 0 until srcLength.toInt()) {
+            agent?.workStep(k)
+            target.setIndex(off + k, src.get(k, src))
+        }
     }
 }

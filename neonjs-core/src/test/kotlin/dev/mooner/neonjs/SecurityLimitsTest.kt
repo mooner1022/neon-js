@@ -292,6 +292,40 @@ class SecurityLimitsTest {
         }
     }
 
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun typedArrayAndHoleyArrayCopiesStopAtTheTimeLimit() {
+        for (code in listOf(
+            "var f = new Float64Array(4e6), u = new Uint8Array(4e6); for (;;) f.set(u)",
+            "for (;;) new Uint8Array({length: 16e6})",
+            "var f = new Float32Array(4e6); for (;;) new Float64Array(f)",
+            "var a = Array(4e6).fill(1); var t = new Uint8Array(4e6); for (;;) t.set(a)",
+            "var a = []; a.length = 2 ** 31 - 1; [...a]",
+            "var a = []; a.length = 2 ** 31 - 1; new AggregateError(a)",
+            "Int8Array.from({length: 6e7})",
+        )) assertEndsWithin(2000, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("1,2,3,4,0,0", c.eval("var f = new Float64Array(6); f.set(new Uint8Array([1, 2, 3, 4])); [...f].join()").asString())
+            assertEquals("5000000,1,,3", c.eval("var a = [1, , 3]; var b = Array(5e6).fill(0); [[...b].length, ...a].join()").asString())
+            // every pair of Number types, over more than one chunk: a bulk copy converts as element-by-element assignment does
+            assertEquals("", c.eval("""
+                var types = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array];
+                var vals = [0, -0, 1.5, -1.5, 2.5, 127, 128, 255.5, 256, -129, 65535.7, 65536, -32769, 2147483648, 4294967295, -4294967297, 1e20, -1e20, 0.1, NaN, Infinity, -Infinity];
+                var bad = [];
+                for (var S of types) for (var T of types) {
+                    var s = new S(vals.length * 400);
+                    for (var i = 0; i < s.length; i++) s[i] = vals[i % vals.length];
+                    var a = new T(s.length); a.set(s);
+                    var b = new T(s);
+                    var e = new T(s.length); for (var i = 0; i < s.length; i++) e[i] = s[i];
+                    for (var i = 0; i < e.length; i++) if (!Object.is(a[i], e[i]) || !Object.is(b[i], e[i])) { bad.push(S.name + '>' + T.name + '@' + i); break; }
+                }
+                bad.join()
+            """.trimIndent()).asString())
+            assertEquals("18446744073709551615,-1", c.eval("var x = new BigUint64Array(5000); x.set(new BigInt64Array(5000).fill(-1n)); var y = new BigInt64Array(x); x[4999] + ',' + y[4999]").asString())
+        }
+    }
+
     private fun budget() = SandboxPolicy.builder().maxExecutionTime(500).maxAllocatedBytes(64L shl 20).build()
 
     @Test
