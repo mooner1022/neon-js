@@ -194,7 +194,6 @@ internal class WasmDecoder(private val bytes: ByteArray) {
 
     private fun valType(r: WasmReader): Int {
         val t = r.u8()
-        if (t == ValType.V128) malformed("SIMD is not supported")
         if (!ValType.isValue(t)) malformed("malformed value type")
         return t
     }
@@ -272,6 +271,12 @@ internal class WasmDecoder(private val bytes: ByteArray) {
                 ConstExpr.REF_NULL -> ConstExpr(op, refType(r).toLong())
                 ConstExpr.REF_FUNC -> ConstExpr(op, r.u32L())
                 ConstExpr.GLOBAL_GET -> ConstExpr(op, r.u32L())
+                // v128.const: its 16 bytes, the low 8 first
+                0xFD -> {
+                    if (r.u32() != 0x0C) invalid("constant expression required")
+                    val lo = r.f64Bits()
+                    ConstExpr(ConstExpr.V128_CONST, lo, r.f64Bits())
+                }
                 else -> invalid("constant expression required")
             }
             e = c

@@ -9,6 +9,7 @@ import dev.mooner.neonwasm.HostFunction
 import dev.mooner.neonwasm.Limits
 import dev.mooner.neonwasm.MemType
 import dev.mooner.neonwasm.ModuleFunction
+import dev.mooner.neonwasm.Op
 import dev.mooner.neonwasm.ValType
 import dev.mooner.neonwasm.WasmContext
 import dev.mooner.neonwasm.WasmFunction
@@ -486,6 +487,8 @@ class UnkernelHost(
     private var blocksTooLarge = 0L
     private var blocksNotHot = 0L
     private var blockInts = 0L
+    private var blocksWithVectors = 0L
+    private var blockVectorOps = 0L
 
     private fun jitWarn(what: String) {
         if (guestLogged++ < 5) log.println("[host] guest jit: $what")
@@ -497,7 +500,8 @@ class UnkernelHost(
             jitWarn("the kernel exports no __indirect_function_table: off")
             return 0
         }
-        // (no SIMD, fused multiply-add or shared memory here; what the emitted modules may use besides: guestCaps)
+        // (no fused multiply-add or shared memory here; the vector instructions and what the emitted modules may
+        // use besides: guestCaps)
         return CAP_AVAILABLE or CAP_MEM32 or CAP_TABLE or guestCaps
     }
 
@@ -587,6 +591,15 @@ class UnkernelHost(
             val k = blockSizes.indexOfFirst { c.code.size < it }
             blocksBySize[k]++
             blockInts += c.code.size
+            // (the vector instructions among them: what the emulator emits with `simd` among its capabilities)
+            var vectors = 0
+            var pc = 0
+            while (pc < c.code.size) {
+                if (c.code[pc] >= Op.SIMD) vectors++
+                pc += Op.length(c.code, pc)
+            }
+            if (vectors > 0) blocksWithVectors++
+            blockVectorOps += vectors
             val unit = c.unit
             when {
                 unit.baseline != null -> blocksCompiledBySize[k]++
@@ -611,7 +624,8 @@ class UnkernelHost(
         }
         return "blocks ${guestCompiled.get()} (${guestBytes.get()} bytes of wasm, ${guestNanos / 1_000_000} ms to instantiate), " +
             "freed or replaced ${guestFreed.get()}, failed ${guestFailed.get()}; their functions compiled to JVM code, by ints of code:" +
-            "$sizes; too large $blocksTooLarge, not hot enough $blocksNotHot; $blockInts ints in all"
+            "$sizes; too large $blocksTooLarge, not hot enough $blocksNotHot; $blockInts ints in all" +
+            (if (blockVectorOps > 0) "; $blocksWithVectors with vector instructions, $blockVectorOps of those" else "")
     }
 
     // ---------------------------------------------------------------- disks (unkernel's js/core/block.ts)
@@ -872,6 +886,7 @@ class UnkernelHost(
         const val CAP_AVAILABLE = 1
         const val CAP_MEM32 = 2
         const val CAP_TABLE = 16
+        const val CAP_SIMD = 32
         const val CAP_TAIL = 128
         const val CAP_V2 = 256
         const val CAP_CHAIN = 512
@@ -881,16 +896,20 @@ class UnkernelHost(
         val guestCostPin: Int? = Integer.getInteger("unkernel.jitCost")
 
         /**
-         * `-Dunkernel.jitCaps=tail,chain,v2`: what the emulator's JIT is told it may emit besides (unkernel's
-         * jitcore.zig): `tail`, tail calls (`return_call`); `chain`, a module that leaves towards a compiled block
-         * enters that block's module itself, by a tail call through the table (needs `tail`); `v2`, the module
-         * format of a function for each cluster of a region's blocks.
+         * What the emulator's JIT is told it may emit besides plain modules (unkernel's jitcore.zig): the vector
+         * instructions (v128), as the JS host tells it where the engine has them, and with
+         * `-Dunkernel.jitCaps=tail,chain,v2` also `tail`, tail calls (`return_call`); `chain`, a module that leaves
+         * towards a compiled block enters that block's module itself, by a tail call through the table (needs
+         * `tail`); `v2`, the module format of a function for each cluster of a region's blocks. `nosimd` takes
+         * the vector instructions out, for comparison.
          */
-        val guestCaps: Int = (System.getProperty("unkernel.jitCaps") ?: "").split(',').filter { it.isNotBlank() }.fold(0) { bits, name ->
-            bits or when (name.trim()) {
-                "tail" -> CAP_TAIL
-                "chain" -> CAP_CHAIN
-                "v2" -> CAP_V2
+        val guestCaps: Int = (System.getProperty("unkernel.jitCaps") ?: "").split(',').filter { it.isNotBlank() }.fold(CAP_SIMD) { bits, name ->
+            when (name.trim()) {
+                "tail" -> bits or CAP_TAIL
+                "chain" -> bits or CAP_CHAIN
+                "v2" -> bits or CAP_V2
+                "simd" -> bits or CAP_SIMD
+                "nosimd" -> bits and CAP_SIMD.inv()
                 else -> throw IllegalArgumentException("unkernel.jitCaps: $name")
             }
         }

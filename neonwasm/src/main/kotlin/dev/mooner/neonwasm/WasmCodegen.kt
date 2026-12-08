@@ -61,7 +61,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         var globals = false
         for (b in g.blocks) for (i in b.insts) when (i.op) {
             in Op.I32_LOAD..Op.MEMORY_GROW, Op.MEMORY_COPY, Op.MEMORY_FILL -> memory = true
-            Op.GLOBAL_GET, Op.GLOBAL_SET, Op.GLOBAL_GET_REF, Op.GLOBAL_SET_REF -> globals = true
+            Op.GLOBAL_GET, Op.GLOBAL_SET, Op.GLOBAL_GET_REF, Op.GLOBAL_SET_REF, Op.GLOBAL_GET_HI, Op.GLOBAL_SET_HI -> globals = true
         }
         if (memory) {
             lMem = temp()
@@ -258,6 +258,21 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 load(a[0], I64)
                 mv.visitFieldInsn(PUTFIELD, GLOBAL, "bits", "J")
             }
+            // the high word of a global's v128
+            Op.GLOBAL_GET_HI -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitFieldInsn(GETFIELD, GLOBAL, "hi", "J")
+                done(i, I64)
+            }
+            Op.GLOBAL_SET_HI -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                load(a[0], I64)
+                mv.visitFieldInsn(PUTFIELD, GLOBAL, "hi", "J")
+            }
             Op.GLOBAL_SET_REF -> {
                 mv.visitVarInsn(ALOAD, lGlobals)
                 iconst(i.a)
@@ -381,6 +396,14 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 rt("tableFill", "(${FRAME_D}I${OBJECT_D}II)V")
             }
             in 0x45..0xC4, in Op.TRUNC_SAT_BASE..Op.TRUNC_SAT_BASE + 7 -> numeric(i, op)
+            // a word of a vector instruction's result: the function of SimdOps that computes it, of the inputs
+            in Op.SIMD..Op.SIMD + 0xFF -> {
+                val sub = op - Op.SIMD
+                val d = Simd.descriptor(Simd.KIND[sub].toInt())
+                for (k in a.indices) load(a[k], if (d[1 + k] == 'I') I32 else I64)
+                mv.visitMethodInsn(INVOKESTATIC, SIMD_OPS, Simd.NAME[sub]!!, d, false)
+                done(i, if (d.endsWith(")I")) I32 else I64)
+            }
             else -> throw JitBailout("wasm: no code for ${g.ops.info(op).name}")
         }
     }
@@ -834,6 +857,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     companion object {
         const val RT = "dev/mooner/neonwasm/WasmRt"
         private const val NUMERIC = "dev/mooner/neonwasm/Numeric"
+        private const val SIMD_OPS = "dev/mooner/neonwasm/SimdOps"
         private const val FRAME = "dev/mooner/neonwasm/WasmFrame"
         private const val FRAME_D = "L$FRAME;"
         private const val CTX = "dev/mooner/neonwasm/WasmContext"

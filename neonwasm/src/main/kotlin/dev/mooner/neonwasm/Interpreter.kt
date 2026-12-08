@@ -10,11 +10,11 @@ import java.lang.Float.intBitsToFloat
 
 /**
  * Runs [Code]: one JVM call per wasm call, on the context's shared value stack. A frame's slots start at fp: its
- * locals, then its operand stack. Numbers are their bits in [WasmContext.stack] (i32 and f32 in the low 32);
- * references are in [WasmContext.refs] at the same index.
+ * locals, then its operand stack. Numbers are their bits in [WasmContext.stack] (i32 and f32 in the low 32; a v128
+ * in two slots, its low 64 bits below its high); references are in [WasmContext.refs] at the same index.
  *
  * The dispatch method stays under HotSpot's 8,000-byte limit on methods it compiles: the less common numeric
- * instructions are in [Numeric].
+ * instructions are in [Numeric], the vector instructions in [Simd].
  */
 internal object Interpreter {
     private const val MASK = 0xFFFFFFFFL
@@ -142,6 +142,13 @@ internal object Interpreter {
                     sp -= 2
                     if (s[sp + 1].toInt() == 0) r[sp - 1] = r[sp]
                 }
+                Op.SELECT_V128 -> {
+                    sp -= 3
+                    if (s[sp + 2].toInt() == 0) {
+                        s[sp - 2] = s[sp]
+                        s[sp - 1] = s[sp + 1]
+                    }
+                }
                 Op.LOCAL_GET -> s[sp++] = s[fp + c[pc++]]
                 Op.LOCAL_SET -> s[fp + c[pc++]] = s[--sp]
                 Op.LOCAL_TEE -> s[fp + c[pc++]] = s[sp - 1]
@@ -152,6 +159,8 @@ internal object Interpreter {
                 Op.GLOBAL_SET -> inst.globals[c[pc++]].bits = s[--sp]
                 Op.GLOBAL_GET_REF -> r[sp++] = inst.globals[c[pc++]].ref
                 Op.GLOBAL_SET_REF -> inst.globals[c[pc++]].ref = r[--sp]
+                Op.GLOBAL_GET_HI -> s[sp++] = inst.globals[c[pc++]].hi
+                Op.GLOBAL_SET_HI -> inst.globals[c[pc++]].hi = s[--sp]
                 Op.TABLE_GET -> {
                     val t = inst.tables[c[pc++]]
                     val i = s[sp - 1].toInt()
@@ -259,7 +268,10 @@ internal object Interpreter {
                     sp -= 3
                     Bulk.tableFill(inst.tables[c[pc++]], s[sp].toInt(), r[sp + 1], s[sp + 2].toInt())
                 }
-                else -> sp = Numeric.exec(op, s, sp)
+                else -> if (op >= Op.SIMD) {
+                    sp = Simd.exec(op, c, pc, s, sp, mem)
+                    pc += Simd.IMMS[op - Op.SIMD]
+                } else sp = Numeric.exec(op, s, sp)
             }
         }
     }
@@ -268,9 +280,9 @@ internal object Interpreter {
     @JvmStatic
     private fun call(ctx: WasmContext, fn: WasmFunction, sp: Int): Int {
         val t = fn.type
-        val base = sp - t.params.size
+        val base = sp - t.paramSlots
         if (fn is ModuleFunction) enter(ctx, fn, base) else ctx.callHost(fn, base, sp)
-        return base + t.results.size
+        return base + t.resultSlots
     }
 
     /**
@@ -280,7 +292,7 @@ internal object Interpreter {
      */
     @JvmStatic
     private fun tail(ctx: WasmContext, fn: WasmFunction, sp: Int, fp: Int): WasmFunction {
-        val n = fn.type.params.size
+        val n = fn.type.paramSlots
         if (n > 0 && sp - n != fp) {
             System.arraycopy(ctx.stack, sp - n, ctx.stack, fp, n)
             System.arraycopy(ctx.refs, sp - n, ctx.refs, fp, n)
@@ -300,7 +312,7 @@ internal object Interpreter {
         var f = fn
         while (true) {
             val next = step(ctx, f, fp) ?: return
-            if (next !is ModuleFunction) return ctx.callHost(next, fp, fp + next.type.params.size)
+            if (next !is ModuleFunction) return ctx.callHost(next, fp, fp + next.type.paramSlots)
             f = next
         }
     }

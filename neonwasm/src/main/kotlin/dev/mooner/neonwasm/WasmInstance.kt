@@ -83,9 +83,17 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
         val fp = top
         val depth = agent.depth
         if (depth == 0) agent.startLimits()
-        ensure(fp + maxOf(t.params.size, t.results.size) + 1)
+        ensure(fp + maxOf(t.paramSlots, t.resultSlots) + 1)
+        var k = fp
         for (i in args.indices) {
-            if (ValType.isRef(t.params[i])) refs[fp + i] = args[i] else stack[fp + i] = args[i] as Long
+            val p = t.params[i]
+            if (ValType.isRef(p)) refs[k] = args[i]
+            else if (p == ValType.V128) {
+                val v = args[i] as V128
+                stack[k] = v.lo
+                stack[++k] = v.hi
+            } else stack[k] = args[i] as Long
+            k++
         }
         try {
             Interpreter.enter(this, f, fp)
@@ -100,7 +108,12 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
             top = fp
         }
         val res = arrayOfNulls<Any>(t.results.size)
-        for (i in res.indices) res[i] = if (ValType.isRef(t.results[i])) refs[fp + i] else stack[fp + i]
+        k = fp
+        for (i in res.indices) {
+            val r = t.results[i]
+            res[i] = if (ValType.isRef(r)) refs[k] else if (r == ValType.V128) V128(stack[k], stack[++k]) else stack[k]
+            k++
+        }
         return res
     }
 
@@ -108,7 +121,12 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
     internal fun callHost(f: WasmFunction, base: Int, sp: Int) {
         val t = f.type
         val args = arrayOfNulls<Any>(t.params.size)
-        for (i in args.indices) args[i] = if (ValType.isRef(t.params[i])) refs[base + i] else stack[base + i]
+        var k = base
+        for (i in args.indices) {
+            val p = t.params[i]
+            args[i] = if (ValType.isRef(p)) refs[k] else if (p == ValType.V128) V128(stack[k], stack[++k]) else stack[k]
+            k++
+        }
         val savedTop = top
         top = sp
         val res = try {
@@ -119,9 +137,17 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
         } finally {
             top = savedTop
         }
-        ensure(base + res.size)
+        ensure(base + t.resultSlots)
+        k = base
         for (i in res.indices) {
-            if (ValType.isRef(t.results[i])) refs[base + i] = res[i] else stack[base + i] = res[i] as Long
+            val r = t.results[i]
+            if (ValType.isRef(r)) refs[k] = res[i]
+            else if (r == ValType.V128) {
+                val v = res[i] as V128
+                stack[k] = v.lo
+                stack[++k] = v.hi
+            } else stack[k] = res[i] as Long
+            k++
         }
     }
 
@@ -287,11 +313,16 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
     private fun evaluate(e: ConstExpr, into: WasmGlobal) {
         when (e.op) {
             ConstExpr.I32_CONST, ConstExpr.I64_CONST, ConstExpr.F32_CONST, ConstExpr.F64_CONST -> into.bits = e.imm
+            ConstExpr.V128_CONST -> {
+                into.bits = e.imm
+                into.hi = e.hi
+            }
             ConstExpr.REF_NULL -> into.ref = null
             ConstExpr.REF_FUNC -> into.ref = funcs[e.imm.toInt()]
             else -> {
                 val g = globals[e.imm.toInt()]
                 into.bits = g.bits
+                into.hi = g.hi
                 into.ref = g.ref
             }
         }

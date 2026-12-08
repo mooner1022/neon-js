@@ -55,8 +55,11 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
         if (!fits(wasm)) flags = flags or NO_JIT
     }
 
-    /** The type of local [r] (the parameters first). */
-    fun localType(r: Int): Int = if (r < wasm.nParams) wasm.type.params[r] else body.localType(r - wasm.nParams)
+    /**
+     * The type of register [r]: a slot of the frame's locals (the parameters first), which is a local but where one
+     * is a v128, whose two slots are two registers, i64s.
+     */
+    fun localType(r: Int): Int = if (r < wasm.nParams) wasm.type.paramSlotTypes[r] else body.slotType(r - wasm.nParams)
 
     companion object {
         /**
@@ -153,8 +156,10 @@ internal object WasmKinds : KindSystem {
     }
 
     override fun resultKind(i: Inst, kinds: Kinds): Byte = when (val op = i.op) {
-        WasmIr.PARAM, WasmIr.RESULT, Op.GLOBAL_GET -> of(i.c)
+        WasmIr.PARAM, WasmIr.RESULT, Op.GLOBAL_GET, Op.GLOBAL_GET_HI -> of(i.c)
         Op.SELECT -> join(kinds.of(i.inputs[0]), kinds.of(i.inputs[1]))
+        // a word of a vector instruction's result, or its test
+        in Op.SIMD..Op.SIMD + 0xFF -> if (Simd.KIND[op - Op.SIMD].toInt() == Simd.TEST) I32 else I64
         Op.I32_LOAD, Op.F32_LOAD, Op.I32_LOAD8_S, Op.I32_LOAD8_U, Op.I32_LOAD16_S, Op.I32_LOAD16_U -> I32
         in Op.I32_LOAD..Op.I64_LOAD32_U -> I64
         Op.MEMORY_SIZE, Op.MEMORY_GROW, Op.TABLE_SIZE, Op.TABLE_GROW, Op.REF_IS_NULL -> I32
@@ -246,7 +251,8 @@ internal object WasmOps : OpTable {
         Op.RETURN_CALL_INDIRECT -> named(op, "ReturnCallIndirect", anything)
         Op.SELECT, Op.SELECT_REF -> named(op, "Select", pure)
         Op.REF_IS_NULL -> named(op, "RefIsNull", pure)
-        Op.GLOBAL_GET, Op.GLOBAL_GET_REF -> named(op, "GlobalGet", read)
+        Op.GLOBAL_GET, Op.GLOBAL_GET_REF, Op.GLOBAL_GET_HI -> named(op, "GlobalGet", read)
+        in Op.SIMD..Op.SIMD + 0xFF -> named(op, "Simd" + Integer.toHexString(op - Op.SIMD), pure)
         Op.MEMORY_SIZE -> named(op, "MemorySize", read)
         Op.TABLE_SIZE -> named(op, "TableSize", read)
         Op.REF_FUNC -> named(op, "RefFunc", read)
@@ -398,7 +404,7 @@ internal object WasmRt {
     @JvmStatic
     fun call(f: WasmFrame, index: Int, base: Int) {
         val fn = f.fn.instance.funcs[index]
-        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.params.size)
+        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.paramSlots)
     }
 
     /** `call_indirect`: element [i] of table [table], which must be a function of type [type]. */
@@ -409,7 +415,7 @@ internal object WasmRt {
         if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("undefined element")
         val fn = t.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
         if (fn.type != inst.module.types[type]) throw WasmTrap("indirect call type mismatch")
-        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.params.size)
+        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.paramSlots)
     }
 
     /** `return_call`: function [index] of the frame's instance, which the code returns to its caller to be called ([run]). */
