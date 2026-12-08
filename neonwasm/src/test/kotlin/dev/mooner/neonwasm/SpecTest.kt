@@ -197,14 +197,39 @@ class SpecTest {
                 }
                 "get" -> {
                     val g = inst.global(field) ?: error("no global $field")
-                    arrayOf(if (ValType.isRef(g.type.valType)) g.ref else g.bits)
+                    arrayOf(if (ValType.isRef(g.type.valType)) g.ref else if (g.type.valType == ValType.V128) V128(g.bits, g.hi) else g.bits)
                 }
                 else -> error("unknown action ${a["type"]}")
             }
         }
 
-        /** An argument, raw: a number's bits as a Long, a reference as it is. */
+        /** The bits of a lane of a v128 as the tests write one: its `lane_type`'s. */
+        private fun laneBits(v: Map<String, Any?>): Int = when (val t = v["lane_type"]) {
+            "i8" -> 8
+            "i16" -> 16
+            "i32", "f32" -> 32
+            "i64", "f64" -> 64
+            else -> error("unknown lane type $t")
+        }
+
+        /** A v128 of the tests: its lanes' values, lane 0 first. */
+        private fun v128(v: Map<String, Any?>): V128 {
+            val bits = laneBits(v)
+            val mask = if (bits == 64) -1L else (1L shl bits) - 1
+            var lo = 0L
+            var hi = 0L
+            @Suppress("UNCHECKED_CAST")
+            for ((k, s) in (v["value"] as List<String>).withIndex()) {
+                val x = parseBits(s) and mask
+                val at = k * bits
+                if (at < 64) lo = lo or (x shl at) else hi = hi or (x shl (at - 64))
+            }
+            return V128(lo, hi)
+        }
+
+        /** An argument, raw: a number's bits as a Long, a v128, a reference as it is. */
         private fun value(v: Map<String, Any?>): Any? {
+            if (v["type"] == "v128") return v128(v)
             val s = v["value"] as String
             return when (v["type"]) {
                 "externref" -> if (s == "null") null else HostRef(s.toLong())
@@ -217,6 +242,24 @@ class SpecTest {
         private fun parseBits(s: String): Long = if (s.startsWith("-")) s.toLong() else java.lang.Long.parseUnsignedLong(s)
 
         private fun check(e: Map<String, Any?>, got: Any?) {
+            if (e["type"] == "v128") {
+                // lane by lane: a float's lane may be one of the NaNs
+                got as V128
+                val bits = laneBits(e)
+                val mask = if (bits == 64) -1L else (1L shl bits) - 1
+                @Suppress("UNCHECKED_CAST")
+                for ((k, s) in (e["value"] as List<String>).withIndex()) {
+                    val at = k * bits
+                    val x = (if (at < 64) got.lo ushr at else got.hi ushr (at - 64)) and mask
+                    val ok = when (s) {
+                        "nan:canonical" -> if (bits == 32) x and 0x7FFFFFFFL == 0x7FC00000L else x and Long.MAX_VALUE == 0x7FF8000000000000L
+                        "nan:arithmetic" -> if (bits == 32) x and 0x7FC00000L == 0x7FC00000L else x and 0x7FF8000000000000L == 0x7FF8000000000000L
+                        else -> x == parseBits(s) and mask
+                    }
+                    if (!ok) error("$got: lane $k of ${e["lane_type"]} is 0x${java.lang.Long.toHexString(x)}, not $s")
+                }
+                return
+            }
             val s = e["value"] as String
             when (val t = e["type"]) {
                 "i32" -> if ((got as Long).toInt() != parseBits(s).toInt()) error("i32 ${(got).toInt()}, not $s")

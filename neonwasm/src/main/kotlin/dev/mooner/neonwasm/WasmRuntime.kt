@@ -108,16 +108,25 @@ class WasmTable(@JvmField val elemType: Int, initial: Int, @JvmField val max: Lo
     }
 }
 
-/** A global (§4.2.9): a number's bits in [bits], or a reference in [ref]. */
+/** A global (§4.2.9): a number's bits in [bits] (a v128's low 64, its high 64 in [hi]), or a reference in [ref]. */
 class WasmGlobal(@JvmField val type: GlobalType) {
     @JvmField var bits = 0L
+    @JvmField var hi = 0L
     @JvmField var ref: Any? = null
 
     /** The value as [WasmFunction.call] takes and gives values. */
     var value: Any?
-        get() = Values.fromRaw(type.valType, bits, ref)
+        get() = if (type.valType == ValType.V128) V128(bits, hi) else Values.fromRaw(type.valType, bits, ref)
         set(v) {
-            if (ValType.isRef(type.valType)) ref = v else bits = Values.toRaw(type.valType, v)
+            when {
+                ValType.isRef(type.valType) -> ref = v
+                type.valType == ValType.V128 -> {
+                    v as V128
+                    bits = v.lo
+                    hi = v.hi
+                }
+                else -> bits = Values.toRaw(type.valType, v)
+            }
         }
 
     constructor(type: GlobalType, value: Any?) : this(type) {
@@ -127,8 +136,8 @@ class WasmGlobal(@JvmField val type: GlobalType) {
 
 /**
  * A function (§4.2.6): defined by a module ([ModuleFunction]) or by the host ([HostFunction]). Values cross as Int
- * (i32), Long (i64), Float (f32), Double (f64), and references as they are (a [WasmFunction] for funcref, any
- * object for externref; null for none).
+ * (i32), Long (i64), Float (f32), Double (f64), [V128] (v128), and references as they are (a [WasmFunction] for
+ * funcref, any object for externref; null for none).
  */
 abstract class WasmFunction internal constructor(@JvmField val type: FuncType) {
     /** Calls the function; a trap is a [WasmTrap]. */
@@ -141,7 +150,7 @@ abstract class WasmFunction internal constructor(@JvmField val type: FuncType) {
         return res
     }
 
-    /** Calls with raw values: numbers as Longs holding their bits (i32 and f32 in the low 32), references as they are. */
+    /** Calls with raw values: numbers as Longs holding their bits (i32 and f32 in the low 32), a v128 as a [V128], references as they are. */
     internal abstract fun invokeRaw(args: Array<Any?>): Array<Any?>
 }
 
@@ -186,9 +195,11 @@ internal object Values {
     @JvmStatic fun toRawValue(t: Int, v: Any?): Any? = if (ValType.isRef(t)) {
         if (t == ValType.FUNCREF && v != null && v !is WasmFunction) throw IllegalArgumentException("not a function: $v")
         v
+    } else if (t == ValType.V128) {
+        v as? V128 ?: throw IllegalArgumentException("not a v128: $v")
     } else toRaw(t, v)
 
-    @JvmStatic fun fromRawValue(t: Int, v: Any?): Any? = if (ValType.isRef(t)) v else fromRaw(t, v as Long, null)
+    @JvmStatic fun fromRawValue(t: Int, v: Any?): Any? = if (ValType.isRef(t) || t == ValType.V128) v else fromRaw(t, v as Long, null)
 }
 
 /**

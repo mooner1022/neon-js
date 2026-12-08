@@ -17,7 +17,29 @@ object ValType {
 
     @JvmStatic fun isNum(t: Int) = t == I32 || t == I64 || t == F32 || t == F64
     @JvmStatic fun isRef(t: Int) = t == FUNCREF || t == EXTERNREF
-    @JvmStatic fun isValue(t: Int) = isNum(t) || isRef(t)
+    @JvmStatic fun isValue(t: Int) = isNum(t) || isRef(t) || t == V128
+
+    /** The slots of the value stack a value of type [t] takes: a v128 two (its low 64 bits, then its high), any other one. */
+    @JvmStatic fun slots(t: Int) = if (t == V128) 2 else 1
+
+    /** The slots values of [types] take. */
+    @JvmStatic fun slots(types: IntArray): Int {
+        var n = types.size
+        for (t in types) if (t == V128) n++
+        return n
+    }
+
+    /** [types] slot by slot: each half of a v128 an i64. ([types] itself where none is a v128.) */
+    @JvmStatic internal fun slotTypes(types: IntArray): IntArray {
+        val n = slots(types)
+        if (n == types.size) return types
+        val out = IntArray(n)
+        var k = 0
+        for (t in types) {
+            if (t == V128) { out[k++] = I64; out[k++] = I64 } else out[k++] = t
+        }
+        return out
+    }
 
     @JvmStatic fun name(t: Int): String = when (t) {
         I32 -> "i32"
@@ -34,6 +56,13 @@ object ValType {
 
 /** A function type: its parameters' and results' value types. Equal by structure, as call_indirect compares them. */
 class FuncType(@JvmField val params: IntArray, @JvmField val results: IntArray) {
+    /** The slots of the value stack the parameters take, and the results ([ValType.slots]). */
+    @JvmField val paramSlots: Int = ValType.slots(params)
+    @JvmField val resultSlots: Int = ValType.slots(results)
+    /** The parameters and the results slot by slot ([ValType.slotTypes]). */
+    @JvmField internal val paramSlotTypes: IntArray = ValType.slotTypes(params)
+    @JvmField internal val resultSlotTypes: IntArray = ValType.slotTypes(results)
+
     override fun equals(other: Any?) =
         other === this || other is FuncType && params.contentEquals(other.params) && results.contentEquals(other.results)
 
@@ -45,6 +74,18 @@ class FuncType(@JvmField val params: IntArray, @JvmField val results: IntArray) 
     companion object {
         @JvmField val EMPTY = FuncType(IntArray(0), IntArray(0))
     }
+}
+
+/**
+ * A v128 (the SIMD proposal's vector of 128 bits) as [WasmFunction.call] takes and gives one, and a global's value:
+ * its low 64 bits and its high 64, lane 0 the lowest bits of [lo].
+ */
+class V128(@JvmField val lo: Long, @JvmField val hi: Long) {
+    override fun equals(other: Any?) = other === this || other is V128 && lo == other.lo && hi == other.hi
+
+    override fun hashCode() = lo.hashCode() * 31 + hi.hashCode()
+
+    override fun toString() = "v128 0x%016x%016x".format(hi, lo)
 }
 
 /** Limits of a table (elements) or a memory (pages): unsigned 32-bit values, [max] -1 where there is none. */
