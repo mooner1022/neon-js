@@ -60,7 +60,27 @@ import java.util.BitSet
  *
  * Whatever it cannot split is a [JitBailout]: the function keeps the code it had.
  */
-internal class MethodSplitter(private val owner: String, private val m: MethodNode) {
+internal class MethodSplitter(private val owner: String, private val m: MethodNode, layout: Layout? = null) {
+    /**
+     * How a method's blocks were moved ([outline]): the place each block had before, by its first instruction, and
+     * the first instruction of the blocks that were put at the end.
+     */
+    class Layout(@JvmField val rank: java.util.IdentityHashMap<AbstractInsnNode, Int>, @JvmField val cold: AbstractInsnNode?) {
+        /** This of [to], a copy of the code this is of ([from]: the same instructions in the same order); null if it is not one. */
+        fun onto(from: InsnList, to: InsnList): Layout? {
+            if (from.size() != to.size()) return null
+            val a = from.toArray()
+            val b = to.toArray()
+            val places = java.util.IdentityHashMap<AbstractInsnNode, Int>()
+            var first: AbstractInsnNode? = null
+            for (i in a.indices) {
+                rank[a[i]]?.let { places[b[i]] = it }
+                if (a[i] === cold) first = b[i]
+            }
+            return Layout(places, first)
+        }
+    }
+
     /** The method split: the new `run`, the regions, and the sizes of the two arrays an activation allocates. */
     class Split(@JvmField val run: MethodNode, @JvmField val regions: List<MethodNode>, @JvmField val nums: Int, @JvmField val refs: Int) {
         /** Per region: its entries, the locals they read, its exits (handlers included), the locals they write, the blocks copied into it, the exits that call a region. */
@@ -103,12 +123,109 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     /** The blocks of a jump alone that no code reaches once the jumps of other regions pass them by ([aim]). */
     private var dead = BooleanArray(0)
 
+    /**
+     * Per block: its place among the blocks as the method was written (twice its number; blocks moved by [outline]
+     * keep the place they had). A jump is one back, the turn of a loop, by these places as well as by where the
+     * blocks lie now. And the first of the blocks put at the end, which run seldom ([nb]: none were).
+     */
+    private val rank = IntArray(nb) { it * 2 }
+    private var coldFrom = nb
+    /** Per region: whether it is of blocks put at the end ([split]): no region calls it. */
+    private var coldRegion = BooleanArray(0)
+
+    /** The blocks of the method. */
+    val blocks: Int get() = nb
+
     init {
         if (m.desc != "(${dev.mooner.neonjs.jit.VM_FRAME_D})Ljava/lang/Object;" || m.access and ACC_STATIC != 0) throw JitBailout("split: not a run method")
         numHome = IntArray(flow.nLocals) { -1 }
         refHome = IntArray(flow.nLocals) { -1 }
         analyze()
         classify()
+        if (layout != null) {
+            var prev = 0
+            for (b in 0 until nb) {
+                // (the block's first instruction then, which a label put before it since leaves second)
+                var had: Int? = null
+                var i = flow.start[b]
+                while (had == null && i < flow.start[b + 1]) {
+                    had = layout.rank[code[i]]
+                    if (had != null && code[i] === layout.cold) coldFrom = b
+                    i++
+                }
+                // (a block made since, a jump alone or a copy: just after the block it follows)
+                rank[b] = if (had != null) had * 2 else prev + 1
+                prev = rank[b]
+            }
+        }
+    }
+
+    /**
+     * Moves the blocks that ran fewer than [hot] times, by [count] (of each block's number), to the end of the
+     * method, in the order they had: what runs often then lies together and is cut into regions without what does
+     * not, so that an entry reads and a way out writes the locals of the code that runs, and a turn of a loop passes
+     * through fewer regions. A block that went on into one that is no longer next jumps there. Blocks entered or
+     * left with values on the stack stay, and a method with exception handlers is left as it is (a range is of the
+     * blocks between two places). The method's blocks are other blocks afterwards: this splitter is of no use, and
+     * a new one takes what this returns (null: nothing was moved, and the method is as it was).
+     */
+    fun outline(count: (Int) -> Long, hot: Long): Layout? {
+        if (m.tryCatchBlocks.isNotEmpty() || !m.localVariables.isNullOrEmpty()) return null
+        // (a block of labels alone runs as often as the block it goes on into)
+        val ran = LongArray(nb)
+        for (b in nb - 1 downTo 0) ran[b] = if (flow.last[b] < 0 && flow.falls[b] && b + 1 < nb) ran[b + 1] else count(b)
+        val cold = BooleanArray(nb)
+        var moved = 0
+        for (b in 1 until nb) {
+            if (!reached(b) || ran[b] >= hot) continue
+            if (inStack[b]!!.isNotEmpty() || flow.succs[b].any { reached(it) && inStack[it]!!.isNotEmpty() }) continue
+            cold[b] = true
+            moved++
+        }
+        if (moved == 0) return null
+        val order = IntArray(nb)
+        var n = 1
+        for (b in 1 until nb) if (!cold[b]) order[n++] = b
+        val coldAt = n
+        for (b in 1 until nb) if (cold[b]) order[n++] = b
+        val made = HashMap<Int, LabelNode>()
+        fun head(b: Int): LabelNode = code[flow.start[b]] as? LabelNode ?: made.getOrPut(b) { LabelNode() }
+        fun parted(i: Int): Boolean = order[i].let { b -> b + 1 < nb && flow.falls[b] && (i + 1 == nb || order[i + 1] != b + 1) }
+        for (i in 0 until nb) if (parted(i)) head(order[i] + 1)
+        val places = java.util.IdentityHashMap<AbstractInsnNode, Int>()
+        val out = ArrayList<AbstractInsnNode>(code.size + 2 * moved)
+        var first: AbstractInsnNode? = null
+        for (i in 0 until nb) {
+            val b = order[i]
+            val at = out.size
+            made[b]?.let { out.add(it) }
+            for (q in flow.start[b] until flow.start[b + 1]) out.add(code[q])
+            if (out.size > at) {
+                places[out[at]] = b
+                if (i >= coldAt && first == null) first = out[at]
+            }
+            if (parted(i)) out.add(JumpInsnNode(GOTO, head(b + 1)))
+        }
+        // (each taken out by itself: a list cleared leaves its instructions tied to one another)
+        for (insn in code) list.remove(insn)
+        for (insn in out) list.add(insn)
+        return Layout(places, first)
+    }
+
+    /**
+     * Makes each block count the times it runs (SplitProfile.tick, as the block's number from [first] on): for a
+     * later run's [outline]. A block of labels alone counts nothing. This splitter is of no use afterwards.
+     */
+    fun count(first: Int) {
+        for (b in 0 until nb) {
+            if (flow.last[b] < 0) continue
+            var at = flow.start[b]
+            while (code[at].opcode < 0) at++
+            val tick = InsnList()
+            push(tick, first + b)
+            tick.add(MethodInsnNode(INVOKESTATIC, "dev/mooner/neonjs/jit/SplitProfile", "tick", "(I)V", false))
+            list.insertBefore(code[at], tick)
+        }
     }
 
     private fun reached(b: Int) = inLocals[b] != null
@@ -336,7 +453,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
     fun partition(budget: Int): IntArray {
         // loops that fit: a jump back to a block, and what lies between
         val inLoop = IntArray(nb + 2)
-        for (b in 0 until nb) if (reached(b)) for (s in flow.succs[b]) if (s <= b && before[b + 1] - before[s] <= budget) {
+        for (b in 0 until nb) if (reached(b)) for (s in flow.succs[b]) if (s <= b && rank[s] <= rank[b] && before[b + 1] - before[s] <= budget) {
             inLoop[s + 1]++
             inLoop[b + 1]--
         }
@@ -370,8 +487,13 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             if (e < nb && cut[e]) forced[e] = true
             // the innermost loop around the switch: the last block before it that a block after it jumps back to
             var head = -1
-            for (x in b until nb) if (reached(x)) for (s in flow.succs[x]) if (s <= b && s > head) head = s
+            for (x in b until nb) if (reached(x)) for (s in flow.succs[x]) if (s <= b && rank[s] <= rank[x] && s > head) head = s
             if (head > 0 && cut[head]) forced[head] = true
+        }
+        // (the blocks that run seldom start regions of their own)
+        for (b in coldFrom until nb) if (cut[b] && !tail[b]) {
+            forced[b] = true
+            break
         }
         val starts = ArrayList<Int>()
         val seen = IntArray(nb) { -1 }
@@ -540,8 +662,9 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         val trunk = BooleanArray(nr)
         if (direct) for (b in 0 until nb) {
             if (!reached(b) || tail[b] || dead[b]) continue
-            for (s0 in flow.succs[b]) aim(regionOf[b], s0).let { s -> if (s <= b && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true }
+            for (s0 in flow.succs[b]) aim(regionOf[b], s0).let { s -> if (s <= b && rank[s] <= rank[b] && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true }
         }
+        coldRegion = BooleanArray(nr) { starts[it] >= coldFrom }
         // the regions each region's code may name as its way on
         val names = Array(nr) { BitSet() }
         for (b in 0 until nb) {
@@ -560,7 +683,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
      * calls in its turn: those the ones it calls name, and the ones these name, as far as they may be called.
      */
     private fun named(r: Int, trunk: BooleanArray, names: Array<BitSet>): BitSet {
-        fun callable(k: Int) = !trunk[k] && k != 0
+        fun callable(k: Int) = !trunk[k] && k != 0 && !coldRegion[k]
         val out = BitSet()
         val seen = BitSet()
         val work = java.util.ArrayDeque<Int>()
@@ -627,7 +750,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         fun exit(b: Int, t: Int): LabelNode = exits.getOrPut(b.toLong() shl 32 or t.toLong()) { LabelNode() }
 
         /** Whether this region calls the region of block [t] (of another region) itself, and goes on as that one says. */
-        fun calls(t: Int) = trunk[r] && !trunk[regionOf[t]] && regionOf[t] != 0
+        fun calls(t: Int) = trunk[r] && !trunk[regionOf[t]] && regionOf[t] != 0 && !coldRegion[regionOf[t]]
         /** Whether this region (the first) ends in a call of the region of block [t]. */
         fun ends(t: Int) = r == 0 && !trunk[0] && trunk[regionOf[t]]
 
@@ -1191,6 +1314,85 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             val l = LabelNode()
             out.add(l)
             out.add(LineNumberNode(n, l))
+        }
+
+        /**
+         * A name for [m]'s code, the same wherever the same code is generated: of its instructions and what they
+         * name, the class's own name ([owner]) left out (a class of the tier has another each time). Line numbers and
+         * frames are no part of it.
+         */
+        fun keyOf(m: MethodNode, owner: String): String {
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            val out = java.io.DataOutputStream(java.io.BufferedOutputStream(object : java.io.OutputStream() {
+                override fun write(b: Int) = md.update(b.toByte())
+                override fun write(b: ByteArray, off: Int, len: Int) = md.update(b, off, len)
+            }, 8192))
+            val at = java.util.IdentityHashMap<LabelNode, Int>()
+            for (insn in m.instructions) if (insn is LabelNode) at[insn] = at.size
+            fun str(s: String?) {
+                val b = (s ?: "").replace(owner, "").toByteArray()
+                out.writeInt(b.size)
+                out.write(b)
+            }
+            fun label(l: LabelNode) = out.writeInt(at[l] ?: -1)
+            for (insn in m.instructions) {
+                if (insn is LabelNode) {
+                    out.writeShort(-1)
+                    continue
+                }
+                if (insn.opcode < 0) continue
+                out.writeShort(insn.opcode)
+                when (insn) {
+                    is VarInsnNode -> out.writeInt(insn.`var`)
+                    is IincInsnNode -> {
+                        out.writeInt(insn.`var`)
+                        out.writeInt(insn.incr)
+                    }
+                    is IntInsnNode -> out.writeInt(insn.operand)
+                    is JumpInsnNode -> label(insn.label)
+                    is LdcInsnNode -> str(insn.cst.javaClass.name + ":" + insn.cst)
+                    is TypeInsnNode -> str(insn.desc)
+                    is org.objectweb.asm.tree.FieldInsnNode -> {
+                        str(insn.owner)
+                        str(insn.name)
+                        str(insn.desc)
+                    }
+                    is MethodInsnNode -> {
+                        str(insn.owner)
+                        str(insn.name)
+                        str(insn.desc)
+                    }
+                    is InvokeDynamicInsnNode -> {
+                        str(insn.name)
+                        str(insn.desc)
+                        str(insn.bsm.toString())
+                        for (a in insn.bsmArgs) str(a.toString())
+                    }
+                    is TableSwitchInsnNode -> {
+                        out.writeInt(insn.min)
+                        label(insn.dflt)
+                        for (l in insn.labels) label(l)
+                    }
+                    is LookupSwitchInsnNode -> {
+                        for (k in insn.keys) out.writeInt(k)
+                        label(insn.dflt)
+                        for (l in insn.labels) label(l)
+                    }
+                    is MultiANewArrayInsnNode -> {
+                        str(insn.desc)
+                        out.writeInt(insn.dims)
+                    }
+                    else -> {}
+                }
+            }
+            for (t in m.tryCatchBlocks) {
+                label(t.start)
+                label(t.end)
+                label(t.handler)
+                str(t.type)
+            }
+            out.flush()
+            return md.digest().joinToString("") { "%02x".format(it) }.take(24)
         }
 
         /** The bytes of [m]'s code, about (never many fewer than it takes). */

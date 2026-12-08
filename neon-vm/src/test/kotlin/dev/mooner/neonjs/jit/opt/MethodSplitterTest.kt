@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.jit.JitClassWriter
+import dev.mooner.neonjs.jit.SplitProfile
 import dev.mooner.neonjs.jit.VM_FRAME_D
 import dev.mooner.neonjs.vm.VmFrame
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -27,7 +28,9 @@ object SplitInput {
 @Timeout(60)
 class MethodSplitterTest {
     @Test
-    fun localsOfEveryKindCrossRegions() = same("numbers", 8) { mv ->
+    fun localsOfEveryKindCrossRegions() = same("numbers", 8) { mv -> numbers(mv) }
+
+    private fun numbers(mv: MethodVisitor) {
         val head = Label(); val end = Label(); val after = Label(); val inner = Label(); val innerEnd = Label()
         val c0 = Label(); val c1 = Label(); val c2 = Label(); val cd = Label()
         // n: 2, i: 3, l: 4, f: 6, d: 7, s: 9, j: 10
@@ -109,7 +112,9 @@ class MethodSplitterTest {
     }
 
     @Test
-    fun jumpsThatCarryValuesStayInARegion() = same("stack", 3) { mv ->
+    fun jumpsThatCarryValuesStayInARegion() = same("stack", 3) { mv -> stack(mv) }
+
+    private fun stack(mv: MethodVisitor) {
         val head = Label(); val end = Label(); val odd = Label(); val small = Label(); val join = Label(); val a = Label(); val b = Label()
         // n: 2, i: 3, acc: 4, sb: 5
         mv.visitFieldInsn(GETSTATIC, INPUT, "n", "I"); mv.visitVarInsn(ISTORE, 2)
@@ -176,6 +181,88 @@ class MethodSplitterTest {
     fun theBlocksEveryArmEndsInAreCopiedIntoTheArms() {
         same("shared", 10, unshare = true) { mv -> sharedEnd(mv) }
         assertTrue(copied > 0, "no block was copied")
+    }
+
+    /**
+     * Blocks moved to the end of the method ([MethodSplitter.outline]), whichever they are: by counts that have
+     * every block but the first run seldom, every second one, two of three, and by those a run of the method counted
+     * ([MethodSplitter.count], written and read back by [SplitProfile]: the blocks of its loop ran, the rest once or
+     * never), the method gives what it gave, as it is then and split into regions of every size, the shared blocks
+     * copied after the move and not. A method with an exception handler is left as it is.
+     */
+    @Test
+    fun blocksThatRanSeldomArePutApart() {
+        val bodies = listOf<Pair<String, (MethodVisitor) -> Unit>>("numbers" to { numbers(it) }, "stack" to { stack(it) }, "shared" to { sharedEnd(it) })
+        val file = java.io.File.createTempFile("split", ".profile")
+        try {
+            for ((name, body) in bodies) {
+                val whole = define("Whole_$name", 0, false, body).first
+                // a run that counts, and its counts through a file
+                SplitProfile.clear()
+                SplitProfile.record(1 shl 12)
+                var blocks = 0
+                val counting = define("Counting_$name", 0, false, body) { s ->
+                    blocks = s.blocks
+                    s.count(SplitProfile.countingFrom(name, blocks))
+                    null
+                }.first
+                SplitInput.n = 400
+                assertEquals(run(whole), run(counting), "$name, counting")
+                // (written in place of the method before's, and read twice: each block has the larger share, the same)
+                SplitProfile.save(file)
+                SplitProfile.clear()
+                assertEquals(1, SplitProfile.load(file), "$name: the methods read")
+                assertEquals(1, SplitProfile.load(file), "$name: the methods read again")
+                val ran = SplitProfile.of(name)!!
+                assertEquals(blocks, ran.size, "$name: the blocks read")
+                assertTrue(ran.max() == SplitProfile.FULL && ran.any { it < SplitProfile.FULL / 100 }, "$name: ${ran.toList()}")
+                val counts = listOf<Pair<String, (Int) -> Long>>(
+                    "all" to { 0L }, "second" to { (it % 2).toLong() }, "third" to { if (it % 3 == 0) 1L else 0L }, "counted" to { ran[it] })
+                for ((which, count) in counts) {
+                    val hot = if (which == "counted") ran.max() / 8 else 1L
+                    for (unshare in if (name == "shared") listOf(false, true) else listOf(false)) for (budget in intArrayOf(0, 1, 12, 40, 150)) {
+                        var moved = false
+                        val (laid, regions) = define("Laid_${name}_${which}_${budget}_$unshare", budget, unshare, body) { s ->
+                            s.outline(count, hot).also { moved = it != null }
+                        }
+                        // (of every second block, those that may move may be none)
+                        if (which == "all" || which == "counted") assertTrue(moved, "$name, $which: no block was moved")
+                        for (n in intArrayOf(0, 1, 4, 23, 400)) {
+                            SplitInput.n = n
+                            assertEquals(run(whole), run(laid), "$name with blocks moved ($which), $n times, in $regions regions of $budget bytes")
+                        }
+                    }
+                }
+            }
+            var asked = false
+            define("Laid_handlers", 12, false, { mv -> armsLoop(mv, between = false) }) { s ->
+                asked = true
+                s.outline({ 0L }, 1L).also { assertTrue(it == null, "blocks of a method with a handler were moved") }
+            }
+            assertTrue(asked)
+        } finally {
+            SplitProfile.clear()
+            file.delete()
+        }
+    }
+
+    /** A method's name by its code ([MethodSplitter.keyOf]): the same for the same code, whatever its class is called. */
+    @Test
+    fun aMethodIsKnownByItsCode() {
+        fun node(body: (MethodVisitor) -> Unit) = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)Ljava/lang/Object;", null, null).also {
+            it.visitCode()
+            body(it)
+            it.visitMaxs(0, 0)
+            it.visitEnd()
+        }
+        val own: (String) -> (MethodVisitor) -> Unit = { owner -> { mv ->
+            mv.visitFieldInsn(GETSTATIC, owner, "x", "L$owner;")
+            mv.visitInsn(ARETURN)
+        } }
+        assertEquals(MethodSplitter.keyOf(node { numbers(it) }, "a/A"), MethodSplitter.keyOf(node { numbers(it) }, "b/B"))
+        assertTrue(MethodSplitter.keyOf(node { numbers(it) }, "a/A") != MethodSplitter.keyOf(node { stack(it) }, "a/A"))
+        assertEquals(MethodSplitter.keyOf(node(own("a/A")), "a/A"), MethodSplitter.keyOf(node(own("b/B")), "b/B"))
+        assertTrue(MethodSplitter.keyOf(node(own("a/A")), "a/A") != MethodSplitter.keyOf(node(own("a/A")), "b/B"))
     }
 
     private fun sharedEnd(mv: MethodVisitor) {
@@ -341,15 +428,18 @@ class MethodSplitterTest {
     /**
      * The class [name] whose `run` is [body]'s code, split into regions of [budget] bytes (0: not split), and how
      * many; with [unshare], the blocks the ways of a loop's switch share are copied into the ways first, as many as
-     * there are.
+     * there are. [lay] is given a splitter of the method before either, to move its blocks or make them count.
      */
-    private fun define(name: String, budget: Int, unshare: Boolean, body: (MethodVisitor) -> Unit): Pair<Class<*>, Int> {
+    private fun define(
+        name: String, budget: Int, unshare: Boolean, body: (MethodVisitor) -> Unit, lay: ((MethodSplitter) -> MethodSplitter.Layout?)? = null,
+    ): Pair<Class<*>, Int> {
         val owner = "dev/mooner/neonjs/jit/opt/$name"
         val run = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)Ljava/lang/Object;", null, null)
         run.visitCode()
         body(run)
         run.visitMaxs(0, 0)
         run.visitEnd()
+        val layout = lay?.invoke(MethodSplitter(owner, run))
         if (unshare) copied += MethodSplitter.unshare(run, Int.MAX_VALUE)
         val cw = JitClassWriter()
         cw.visit(V17, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, owner, null, "java/lang/Object", null)
@@ -362,7 +452,7 @@ class MethodSplitterTest {
         init.visitEnd()
         var regions = 1
         if (budget == 0) run.accept(cw) else {
-            val splitter = MethodSplitter(owner, run)
+            val splitter = MethodSplitter(owner, run, layout)
             val s = splitter.split(splitter.partition(budget))
             regions = s.regions.size
             calls += s.counts.sumOf { it[5] }

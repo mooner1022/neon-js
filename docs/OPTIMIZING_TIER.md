@@ -526,6 +526,37 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         switch, entered and left on every turn. In the large program of docs/NEONWASM.md §4, 204 jumps get a
         copy, 10 KB in all (times there). Where the copies leave a stretch that cannot be cut too large for a
         region, the method is split without them.
+      - The blocks that run seldom, by the counts of an earlier run (`SplitProfile`). A large method is mostly
+        code that hardly runs, in among the code that does: a region is then cut from both, an entry reads and a
+        way out writes the locals of both, and a turn of a loop passes through more regions than its own code
+        fills. A run that counts (`SplitProfile.record`, `-Dneonjs.jit.splitRecord=FILE`) has every block of a
+        method that is split count the times it runs, and writes the counts when it ends; it is about twice as
+        slow. A run that reads them (`SplitProfile.load`, `-Dneonjs.jit.splitProfile=FILE`) moves the blocks
+        that ran fewer than a 4,096th as often as the method's most-run block to the end of the method before
+        it is split (`MethodSplitter.outline`; `-Dneonjs.jit.splitCold=N` for another part, 0 for none): what
+        runs lies together and is cut into regions by itself, and the blocks at the end are regions of their
+        own that no region calls.
+        - Counted and moved are the blocks of `run` as it was generated, before the copies above: those are
+          the same blocks in both runs, whatever each run's split comes to (a counting method is larger, and
+          may be split without the copies where the other is split with them). A method is known by a hash of
+          that code (`MethodSplitter.keyOf`) and its number of blocks; counts of other code, of another program
+          or another version of the tier, match nothing and change nothing.
+        - A jump is one back, the turn of a loop, by where its blocks lay before the move as well as by where
+          they lie now (a block at the end that goes on in the code before it is not a loop's end). A block
+          entered or left with values on the stack stays where it is, and so does every block of a method with
+          an exception handler. Where the method with its blocks moved cannot be split, it is split as it was.
+        - The counts are of the work the counting run did, kept as each block's share of its method's most-run
+          block. A block put apart that then runs often runs as it would have, through `run`: counts are of use
+          to runs that do the work of the run that counted. Several files read give each block its largest
+          share, so that a block is put apart only if it ran seldom in all of the runs, and then there may be
+          too little left apart to gain by.
+        - The counts in use are part of what a baseline's class is known by (`GraphIdentity`): code made with
+          other counts, or counting, is not taken for it.
+        - Not done: counting in the code a method starts with and making its second code from the counts, in
+          one run. It takes a second code for every method that is split, which a language whose code does not
+          speculate now does without (above: a run of the large program with its emulator's JIT on was 6 to 7%
+          faster for it), counters in the first, and a moment to decide the counts are enough.
+        The large program of docs/NEONWASM.md §4 is what it was made for (times there).
       - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
         cannot be cut under the limit, as where one array literal's elements are computed with the array on the
         stack for more than 8,000 bytes.
@@ -536,6 +567,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         cuts by size alone, `-Dneonjs.jit.splitUnshare=0` copies no shared block (all for comparison;
         `splitUnshare=N` copies up to N bytes for a jump), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
         line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).
+        `-Dneonjs.jit.splitColdStress=N` (testing) moves blocks of every method that is split to its end, all but
+        one in N by their numbers, with no counts.
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,

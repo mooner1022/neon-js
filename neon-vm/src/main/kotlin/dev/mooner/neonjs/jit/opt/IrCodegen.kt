@@ -743,6 +743,13 @@ abstract class IrCodegen(
 
         /** Debugging: `-Dneonjs.jit.splitDebug` prints every attempt to split a method (MethodSplitter) and its sizes. */
         private val SPLIT_DEBUG = System.getProperty("neonjs.jit.splitDebug") != null
+        /**
+         * With an earlier run's counts (SplitProfile), the blocks of a split method that are put apart: those that
+         * ran fewer times than the method's most-run block by this factor (`-Dneonjs.jit.splitCold`; 0: none are).
+         */
+        private val SPLIT_COLD = Integer.getInteger("neonjs.jit.splitCold", 4096)
+        /** Testing: of every split method, the blocks moved are those a number of their own picks, all but one in this many. */
+        private val SPLIT_COLD_STRESS = Integer.getInteger("neonjs.jit.splitColdStress", 0)
         private val SPLIT_REGIONS = System.getProperty("neonjs.jit.splitDebug") == "regions"
 
         /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
@@ -835,11 +842,63 @@ abstract class IrCodegen(
              * ([MethodSplitter]); a JitBailout where the code cannot be split so.
              */
             fun split(target: Int, limit: Int): ByteArray {
+                // (with what an earlier run counted, SplitProfile: the blocks that ran seldom put at the end; in a
+                // run that counts, the blocks made to count. Of `run` as it was generated, which is what has the
+                // same blocks in both runs)
+                var count: ((Int) -> Long)? = null
+                var hot = 1L
+                var first: MethodSplitter? = null
+                if (SPLIT_COLD_STRESS > 1) {
+                    // (testing: blocks taken by their numbers)
+                    count = { b -> if ((b * -1640531527 ushr 16) % SPLIT_COLD_STRESS == 0) 1L else 0L }
+                    first = MethodSplitter(name, run)
+                } else if (dev.mooner.neonjs.jit.SplitProfile.active) {
+                    val key = MethodSplitter.keyOf(run, name)
+                    if (dev.mooner.neonjs.jit.SplitProfile.counts()) {
+                        first = MethodSplitter(name, run)
+                        val from = dev.mooner.neonjs.jit.SplitProfile.countingFrom(key, first.blocks)
+                        if (from >= 0) first.count(from)
+                    } else if (SPLIT_COLD > 0) dev.mooner.neonjs.jit.SplitProfile.of(key)?.let { ran ->
+                        // (a method no count was read for is split as it is, with nothing more done for it)
+                        first = MethodSplitter(name, run)
+                        hot = ran.max() / SPLIT_COLD
+                        if (hot > 0 && ran.size == first!!.blocks) count = { ran[it] }
+                    }
+                }
+                val by = count
+                if (by != null) {
+                    val was = copy()
+                    val whole = first!!
+                    val layout = whole.outline(by, hot)
+                    if (layout != null) {
+                        if (SPLIT_DEBUG) System.err.println("T2 split $name: ${whole.blocks} blocks, those that ran under $hot times moved")
+                        try {
+                            return split(layout, target, limit).also { dev.mooner.neonjs.jit.SplitProfile.applied() }
+                        } catch (e: JitBailout) {
+                            // (the method as it was)
+                            if (SPLIT_DEBUG) System.err.println("T2 split $name: with blocks moved, ${e.message}")
+                            run = was
+                            uncopied = null
+                            unshared = -1
+                        }
+                    }
+                }
+                return split(null, target, limit)
+            }
+
+            private fun copy(): MethodNode =
+                MethodNode(ASM9, run.access, run.name, run.desc, run.signature, run.exceptions?.toTypedArray()).also { run.accept(it) }
+
+            private fun split(layout0: MethodSplitter.Layout?, target: Int, limit: Int): ByteArray {
+                var layout = layout0
+                var before: MethodSplitter.Layout? = null
                 // (once: the blocks the ways of a loop's switch share, copied into each way)
                 if (unshared < 0) unshared = MethodSplitter.unshare(run) {
-                    uncopied = MethodNode(ASM9, run.access, run.name, run.desc, run.signature, run.exceptions?.toTypedArray()).also { run.accept(it) }
+                    uncopied = copy().also { c ->
+                        if (layout != null) before = layout!!.onto(run.instructions, c.instructions) ?: throw JitBailout("split: a copy of other code")
+                    }
                 }
-                var splitter = MethodSplitter(name, run)
+                var splitter = MethodSplitter(name, run, layout)
                 // (with the copies, code that cannot be cut may be too large for a region; a region for each way of
                 // a large switch may be more regions than `run` has room to call; and a region's calls of other
                 // regions take more bytes than leaving through `run`: then without each, in that order)
@@ -848,12 +907,13 @@ abstract class IrCodegen(
                         return split(splitter, target, limit)
                     } catch (e: JitBailout) {
                         if (SPLIT_DEBUG) System.err.println("T2 split $name: ${e.message}")
-                        val before = uncopied
-                        if (before != null) {
-                            run = before
+                        val plain = uncopied
+                        if (plain != null) {
+                            run = plain
                             uncopied = null
                             unshared = 0
-                            splitter = MethodSplitter(name, run)
+                            layout = before
+                            splitter = MethodSplitter(name, run, layout)
                         } else if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
                     }
                 }
