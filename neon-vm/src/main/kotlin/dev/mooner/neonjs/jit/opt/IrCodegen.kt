@@ -67,6 +67,24 @@ abstract class IrCodegen(
     /** The exit methods, in the order of [exits]: written to the class before `run` ([Emitted]). */
     internal val exitMethods = ArrayList<MethodNode>()
 
+    /**
+     * A dialect's other form of its code, for a method whose blocks that ran most are put together ([hotCode]): it
+     * changes the instructions of `run` before [until] (null: all of them) to the form that needs no call the JVM
+     * would have to put in place, without adding or taking a label or a jump, and gives the places it changed.
+     */
+    fun interface HotCode {
+        fun apply(run: MethodNode, until: org.objectweb.asm.tree.AbstractInsnNode?): Int
+    }
+
+    /**
+     * Where this code is split and an earlier run counted its blocks, the blocks that ran most are put together as
+     * one region that calls the others (MethodSplitter.outline, the core), if the dialect has a form of its code for
+     * that (null: it has none, and there is no core). The core is most of what runs as one method of the JVM's,
+     * which pays only where its instructions are not calls: the JVM's compiler puts few calls in place in a method
+     * that large, and code that calls for each access of memory runs slower so than cut by size.
+     */
+    protected open val hotCode: HotCode? get() = null
+
     /** The end of each block's code, and the local and kind of each register's home (exception handlers). */
     private val endLabel = HashMap<Block, Label>()
     protected val homeLocal = HashMap<Int, Int>()
@@ -752,6 +770,20 @@ abstract class IrCodegen(
         private val SPLIT_COLD_STRESS = Integer.getInteger("neonjs.jit.splitColdStress", 0)
         private val SPLIT_REGIONS = System.getProperty("neonjs.jit.splitDebug") == "regions"
 
+        /**
+         * With an earlier run's counts, the bytes of the blocks that ran most that are put together as one region,
+         * the core (MethodSplitter.outline), in hundredths of the most bytes a region may have: what moves locals in
+         * and out of it comes on top. `-Dneonjs.jit.splitCore`; 0: no core. Only for a dialect whose code gains by it
+         * ([hotCode]).
+         */
+        private val SPLIT_CORE = Integer.getInteger("neonjs.jit.splitCore", 80)
+        /** How many cores are tried for a method, each of fewer bytes, before it is split without one. */
+        private const val SPLIT_CORE_TRIES = 4
+        /** A core is made only of blocks that ran this many hundredths of the times all the method's blocks ran. */
+        private val SPLIT_CORE_SHARE = Integer.getInteger("neonjs.jit.splitCoreShare", 50)
+        /** Testing: every split method gets a core, of blocks a number of their own picks (`-Dneonjs.jit.splitCoreStress`). */
+        private val SPLIT_CORE_STRESS = java.lang.Boolean.getBoolean("neonjs.jit.splitCoreStress")
+
         /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
         internal fun emit(g: Graph, name: String, version: Int): Emitted {
             // run is made in a tree first, to number its locals by use (renumber), and to split it where it is too large
@@ -764,7 +796,7 @@ abstract class IrCodegen(
             mv.visitEnd()
             renumber(mv, L_REGS)
             val source = if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code) else null
-            return Emitted(name, version, source, gen.exitMethods, mv)
+            return Emitted(name, version, source, gen.exitMethods, mv, gen.hotCode, "$name ${g.code.name}")
         }
 
         /**
@@ -773,6 +805,10 @@ abstract class IrCodegen(
         internal class Emitted(
             private val name: String, private val version: Int, private val source: String?,
             private val exits: List<MethodNode>, private var run: MethodNode,
+            /** The dialect's form of `run`'s code where its blocks that ran most are put together ([IrCodegen.hotCode]). */
+            private val hotCode: HotCode? = null,
+            /** What the code is called where the splitting is told of (`-Dneonjs.jit.splitDebug`). */
+            private val label: String = name,
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -849,8 +885,9 @@ abstract class IrCodegen(
                 var hot = 1L
                 var first: MethodSplitter? = null
                 if (SPLIT_COLD_STRESS > 1) {
-                    // (testing: blocks taken by their numbers)
-                    count = { b -> if ((b * -1640531527 ushr 16) % SPLIT_COLD_STRESS == 0) 1L else 0L }
+                    // (testing: blocks taken by their numbers; with a core, counts as different as the numbers are)
+                    count = if (SPLIT_CORE_STRESS) { b -> (b * -1640531527 ushr 16).let { if (it % SPLIT_COLD_STRESS == 0) 0L else 1L + it } }
+                    else { b -> if ((b * -1640531527 ushr 16) % SPLIT_COLD_STRESS == 0) 1L else 0L }
                     first = MethodSplitter(name, run)
                 } else if (dev.mooner.neonjs.jit.SplitProfile.active) {
                     val key = MethodSplitter.keyOf(run, name)
@@ -867,24 +904,71 @@ abstract class IrCodegen(
                 }
                 val by = count
                 if (by != null) {
-                    val was = copy()
-                    val whole = first!!
-                    val layout = whole.outline(by, hot)
-                    if (layout != null) {
-                        if (SPLIT_DEBUG) System.err.println("T2 split $name: ${whole.blocks} blocks, those that ran under $hot times moved")
+                    var whole = first!!
+                    // With a core where the dialect's code gains by one: the blocks that ran most, as many as come to
+                    // a part of a region's bytes; fewer where the region they make comes out too large; then none.
+                    var cores = if ((hotCode != null || SPLIT_CORE_STRESS) && SPLIT_CORE > 0) SPLIT_CORE_TRIES else 0
+                    // (the core's blocks are taken by the bytes they have in the form they will be in)
+                    var sized: MethodSplitter? = null
+                    if (hotCode != null && cores > 0) {
+                        sized = MethodSplitter(name, copy().also { hotCode.apply(it, null) })
+                        if (sized.blocks != whole.blocks) cores = 0
+                    }
+                    var budget = limit * SPLIT_CORE / 100
+                    var last = 0L
+                    while (true) {
+                        // (after the tries with a core, one without)
+                        var at = 0L
+                        if (cores-- > 0) {
+                            at = (sized ?: whole).coreAt(by, budget, if (SPLIT_CORE_STRESS) 0 else SPLIT_CORE_SHARE)
+                            // (the same blocks again would come out the same)
+                            while (at != 0L && at == last) {
+                                budget = budget * 3 / 4
+                                at = (sized ?: whole).coreAt(by, budget, if (SPLIT_CORE_STRESS) 0 else SPLIT_CORE_SHARE)
+                            }
+                            if (at == 0L) cores = 0
+                            last = at
+                        }
+                        val coreless = at == 0L
+                        val was = copy()
+                        val layout = whole.outline(by, hot, at)
+                        if (layout == null) {
+                            if (coreless) break
+                            continue
+                        }
+                        // (the method's code in its other form, but for the blocks that ran seldom: those run as
+                        // the JVM's interpreter runs them, where a call is the faster)
+                        val changed = if (at > 0) hotCode?.apply(run, layout.cold) ?: 0 else 0
+                        if (SPLIT_DEBUG) System.err.println("T2 split $label: ${whole.blocks} blocks, those that ran under $hot times moved" +
+                            (if (at > 0) ", those that ran $at times or more the core, $changed places in their other form" else ""))
+                        oversize = 0
                         try {
-                            return split(layout, target, limit).also { dev.mooner.neonjs.jit.SplitProfile.applied() }
+                            return split(layout, target, limit).also {
+                                dev.mooner.neonjs.jit.SplitProfile.applied()
+                                cored = at > 0
+                            }
                         } catch (e: JitBailout) {
                             // (the method as it was)
-                            if (SPLIT_DEBUG) System.err.println("T2 split $name: with blocks moved, ${e.message}")
+                            if (SPLIT_DEBUG) System.err.println("T2 split $label: with blocks moved, ${e.message}")
                             run = was
                             uncopied = null
                             unshared = -1
+                            whole = MethodSplitter(name, run)
                         }
+                        if (coreless) break
+                        // a core that came out too large: one of blocks of fewer bytes, by as much as it was too
+                        // large and a tenth more (what moves its locals grows with it, not as fast); otherwise by a quarter
+                        budget = if (oversize > limit) (budget.toLong() * limit / oversize * 9 / 10).toInt() else budget * 3 / 4
                     }
                 }
                 return split(null, target, limit)
             }
+
+            /** The bytes of the region the last split failed for, where it failed for one that cannot be cut and is too large. */
+            private var oversize = 0
+
+            /** Whether the last [split] made a core. */
+            @JvmField var cored = false
 
             private fun copy(): MethodNode =
                 MethodNode(ASM9, run.access, run.name, run.desc, run.signature, run.exceptions?.toTypedArray()).also { run.accept(it) }
@@ -893,7 +977,7 @@ abstract class IrCodegen(
                 var layout = layout0
                 var before: MethodSplitter.Layout? = null
                 // (once: the blocks the ways of a loop's switch share, copied into each way)
-                if (unshared < 0) unshared = MethodSplitter.unshare(run) {
+                if (unshared < 0) unshared = MethodSplitter.unshare(run, core = layout?.inCore(run.instructions)) {
                     uncopied = copy().also { c ->
                         if (layout != null) before = layout!!.onto(run.instructions, c.instructions) ?: throw JitBailout("split: a copy of other code")
                     }
@@ -906,7 +990,7 @@ abstract class IrCodegen(
                     try {
                         return split(splitter, target, limit)
                     } catch (e: JitBailout) {
-                        if (SPLIT_DEBUG) System.err.println("T2 split $name: ${e.message}")
+                        if (SPLIT_DEBUG) System.err.println("T2 split $label: ${e.message}")
                         val plain = uncopied
                         if (plain != null) {
                             run = plain
@@ -914,7 +998,9 @@ abstract class IrCodegen(
                             unshared = 0
                             layout = before
                             splitter = MethodSplitter(name, run, layout)
-                        } else if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
+                        } else if (layout?.core != null) throw e
+                        // (a core is all of this or nothing: without it the method is split again)
+                        else if (splitter.arms) splitter.arms = false else if (splitter.direct) splitter.direct = false else throw e
                     }
                 }
             }
@@ -947,7 +1033,7 @@ abstract class IrCodegen(
                             size = maxOf(size, it)
                             large[r] = it > limit
                         }
-                        if (SPLIT_DEBUG) System.err.println("T2 split $name: code ${estimate()} regions ${s.regions.size}" +
+                        if (SPLIT_DEBUG) System.err.println("T2 split $label: code ${estimate()} regions ${s.regions.size}" +
                             " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
                             " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
@@ -961,7 +1047,7 @@ abstract class IrCodegen(
                             return bytes
                         }
                     }
-                    starts = splitter.halve(starts, large) ?: throw JitBailout("split: a region of $size bytes")
+                    starts = splitter.halve(starts, large) ?: throw JitBailout("split: a region of $size bytes").also { oversize = size }
                 }
                 throw JitBailout("split: a region of $size bytes")
             }

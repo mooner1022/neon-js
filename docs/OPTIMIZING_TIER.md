@@ -557,6 +557,36 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
           speculate now does without (above: a run of the large program with its emulator's JIT on was 6 to 7%
           faster for it), counters in the first, and a moment to decide the counts are enough.
         The large program of docs/NEONWASM.md §4 is what it was made for (times there).
+      - The blocks that run most, as one region (the core), by the same counts. With the blocks that run seldom
+        out of the way, what runs is still cut by size, and a turn of a large loop goes through several regions,
+        each entry reading and each way out writing the locals it uses. So the blocks that ran most are put
+        together, after the method's first block, as one region that is the only one to call the others
+        (`MethodSplitter.outline`'s `coreAt`, `MethodSplitter.coreAt`): those with the highest counts, blocks of
+        one count together, as many as fit a part of a region's size (`-Dneonjs.jit.splitCore=N`, hundredths of
+        the limit, 80; 0 for none), and only where they ran at least half of all the runs of the method's blocks
+        (`-Dneonjs.jit.splitCoreShare=N`, hundredths). What moves the core's locals comes on top of those bytes,
+        so a core of that many is often a region too large, and is made again of fewer (below): that is meant,
+        the core that comes of it being nearer the most that fits than one whose first size is safe (NeonWasm's
+        large program, docs/NEONWASM.md §4: 80 against 62, a twentieth to a tenth faster; 100 no better than 62).
+        - The core keeps its locals in JVM locals across the calls it makes. Before a call of a region it
+          writes the locals it has changed that the region, from the block entered, may name and that are live
+          there; when the region returns it reads only those the region may have assigned on that way, and goes
+          on at the block the region left for, where that is one of its own (up to 12 such blocks for a call:
+          each a way with its own set to read); where it is not, it writes what it holds and returns to `run`.
+          What a region may assign, name and leave for is by the blocks reachable within it from the block
+          entered, not by the region as a whole: a region's exits from another entry are ways the method does
+          not have, and locals read there need not be live.
+        - It is a dialect's to say what makes such a region worth having (`IrCodegen.hotCode`, a `HotCode`):
+          code that is another form of the blocks' own, to be applied to the blocks that are not put at the
+          end. WebAssembly's is its memory accesses written in place (docs/NEONWASM.md §2, "Memory in compiled
+          code"): with the helpers left as calls, a core was slower than no core, since HotSpot inlines nothing
+          into a method that size. A dialect without one gets no core (JavaScript has none).
+        - The sizes are of the code in that other form. Where the core's region comes out past the limit (its
+          calls' writes and reads are code too), the part is made smaller, by as much as the region was too
+          large, and the split tried again: up to four times with a core, then with the counts and no core, as
+          it was before there were cores.
+        - `-Dneonjs.jit.splitCoreStress` (testing, with `splitColdStress`) makes a core of blocks picked by a
+          hash in every method that is split, whatever the dialect.
       - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
         cannot be cut under the limit, as where one array literal's elements are computed with the array on the
         stack for more than 8,000 bytes.

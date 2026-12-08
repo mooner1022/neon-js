@@ -62,10 +62,15 @@ import java.util.BitSet
  */
 internal class MethodSplitter(private val owner: String, private val m: MethodNode, layout: Layout? = null) {
     /**
-     * How a method's blocks were moved ([outline]): the place each block had before, by its first instruction, and
-     * the first instruction of the blocks that were put at the end.
+     * How a method's blocks were moved ([outline]): the place each block had before, by its first instruction; the
+     * first instruction of the blocks that were put at the end; and, where the blocks that ran most were put together
+     * (the core), the first instruction of the first of them and of the block after the last ([coreEnd] null: none
+     * follows).
      */
-    class Layout(@JvmField val rank: java.util.IdentityHashMap<AbstractInsnNode, Int>, @JvmField val cold: AbstractInsnNode?) {
+    class Layout(
+        @JvmField val rank: java.util.IdentityHashMap<AbstractInsnNode, Int>, @JvmField val cold: AbstractInsnNode?,
+        @JvmField val core: AbstractInsnNode? = null, @JvmField val coreEnd: AbstractInsnNode? = null,
+    ) {
         /** This of [to], a copy of the code this is of ([from]: the same instructions in the same order); null if it is not one. */
         fun onto(from: InsnList, to: InsnList): Layout? {
             if (from.size() != to.size()) return null
@@ -73,11 +78,27 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             val b = to.toArray()
             val places = java.util.IdentityHashMap<AbstractInsnNode, Int>()
             var first: AbstractInsnNode? = null
+            var coreFirst: AbstractInsnNode? = null
+            var coreLast: AbstractInsnNode? = null
             for (i in a.indices) {
                 rank[a[i]]?.let { places[b[i]] = it }
                 if (a[i] === cold) first = b[i]
+                if (a[i] === core) coreFirst = b[i]
+                if (a[i] === coreEnd) coreLast = b[i]
             }
-            return Layout(places, first)
+            return Layout(places, first, coreFirst, coreLast)
+        }
+
+        /** The instructions of the core, as they lie in [list] (null: there is no core). */
+        fun inCore(list: InsnList): Set<AbstractInsnNode>? {
+            var insn: AbstractInsnNode? = core ?: return null
+            if (list.indexOf(insn) < 0) return null
+            val set = HashSet<AbstractInsnNode>()
+            while (insn != null && insn !== coreEnd) {
+                set.add(insn)
+                insn = insn.next
+            }
+            return set
         }
     }
 
@@ -130,6 +151,25 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
      */
     private val rank = IntArray(nb) { it * 2 }
     private var coldFrom = nb
+    /**
+     * The core ([outline]): the blocks that ran most, put together after the first block, from [coreFrom] until
+     * [coreTo] ([nb]: there is none). They are one region ([partition]), [coreRegion], and it alone calls others
+     * ([split], [region]).
+     */
+    private var coreFrom = nb
+    private var coreTo = nb
+    private var coreRegion = -1
+    /**
+     * With a core ([split]): the locals the core's code assigns; and per block another region is entered at, what
+     * its code can do from there: the blocks of other regions it can leave for, the locals it assigns, and the
+     * locals it names (those of the tails copied into it too). From that entry, not the region's from any: the core
+     * goes on at those blocks itself, and a way its code has that the method's has not would read locals no code
+     * before it gave a value; and what the core moves around a call is what the code called can touch.
+     */
+    private var coreAssigned = BitSet()
+    private var leavesFrom = HashMap<Int, java.util.TreeSet<Int>>()
+    private var assignedFrom = HashMap<Int, BitSet>()
+    private var mentionsFrom = HashMap<Int, BitSet>()
     /** Per region: whether it is of blocks put at the end ([split]): no region calls it. */
     private var coldRegion = BooleanArray(0)
 
@@ -151,6 +191,8 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                 while (had == null && i < flow.start[b + 1]) {
                     had = layout.rank[code[i]]
                     if (had != null && code[i] === layout.cold) coldFrom = b
+                    if (had != null && code[i] === layout.core) coreFrom = b
+                    if (had != null && code[i] === layout.coreEnd) coreTo = b
                     i++
                 }
                 // (a block made since, a jump alone or a copy: just after the block it follows)
@@ -168,26 +210,32 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
      * left with values on the stack stay, and a method with exception handlers is left as it is (a range is of the
      * blocks between two places). The method's blocks are other blocks afterwards: this splitter is of no use, and
      * a new one takes what this returns (null: nothing was moved, and the method is as it was).
+     *
+     * With [coreAt] (not 0), the blocks that ran that many times or more are moved too, to follow the method's first
+     * block, in the order they had: the core, which is one region ([partition]) that keeps its locals while it calls
+     * the regions around it ([region]). Most of what runs is then one method of the JVM's, compiled as one.
      */
-    fun outline(count: (Int) -> Long, hot: Long): Layout? {
+    fun outline(count: (Int) -> Long, hot: Long, coreAt: Long = 0L): Layout? {
         if (m.tryCatchBlocks.isNotEmpty() || !m.localVariables.isNullOrEmpty()) return null
-        // (a block of labels alone runs as often as the block it goes on into)
-        val ran = LongArray(nb)
-        for (b in nb - 1 downTo 0) ran[b] = if (flow.last[b] < 0 && flow.falls[b] && b + 1 < nb) ran[b + 1] else count(b)
-        val cold = BooleanArray(nb)
+        val ran = ran(count)
+        // (0: the block stays; 1: the core; 2: the end)
+        val kind = IntArray(nb)
         var moved = 0
         for (b in 1 until nb) {
-            if (!reached(b) || ran[b] >= hot) continue
-            if (inStack[b]!!.isNotEmpty() || flow.succs[b].any { reached(it) && inStack[it]!!.isNotEmpty() }) continue
-            cold[b] = true
+            if (!reached(b)) continue
+            val to = if (coreAt > 0 && ran[b] >= coreAt) 1 else if (ran[b] < hot) 2 else 0
+            if (to == 0 || !movable(b)) continue
+            kind[b] = to
             moved++
         }
         if (moved == 0) return null
         val order = IntArray(nb)
         var n = 1
-        for (b in 1 until nb) if (!cold[b]) order[n++] = b
+        for (b in 1 until nb) if (kind[b] == 1) order[n++] = b
+        val coreEnd = n
+        for (b in 1 until nb) if (kind[b] == 0) order[n++] = b
         val coldAt = n
-        for (b in 1 until nb) if (cold[b]) order[n++] = b
+        for (b in 1 until nb) if (kind[b] == 2) order[n++] = b
         val made = HashMap<Int, LabelNode>()
         fun head(b: Int): LabelNode = code[flow.start[b]] as? LabelNode ?: made.getOrPut(b) { LabelNode() }
         fun parted(i: Int): Boolean = order[i].let { b -> b + 1 < nb && flow.falls[b] && (i + 1 == nb || order[i + 1] != b + 1) }
@@ -195,6 +243,8 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         val places = java.util.IdentityHashMap<AbstractInsnNode, Int>()
         val out = ArrayList<AbstractInsnNode>(code.size + 2 * moved)
         var first: AbstractInsnNode? = null
+        var coreFirst: AbstractInsnNode? = null
+        var coreLast: AbstractInsnNode? = null
         for (i in 0 until nb) {
             val b = order[i]
             val at = out.size
@@ -203,13 +253,57 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             if (out.size > at) {
                 places[out[at]] = b
                 if (i >= coldAt && first == null) first = out[at]
+                if (coreEnd > 1 && i >= 1 && coreFirst == null) coreFirst = out[at]
+                if (coreEnd > 1 && i >= coreEnd && coreLast == null) coreLast = out[at]
             }
             if (parted(i)) out.add(JumpInsnNode(GOTO, head(b + 1)))
         }
         // (each taken out by itself: a list cleared leaves its instructions tied to one another)
         for (insn in code) list.remove(insn)
         for (insn in out) list.add(insn)
-        return Layout(places, first)
+        return Layout(places, first, coreFirst, coreLast)
+    }
+
+    /** The times each block ran, by [count]: a block of labels alone as often as the block it goes on into. */
+    private fun ran(count: (Int) -> Long): LongArray {
+        val ran = LongArray(nb)
+        for (b in nb - 1 downTo 0) ran[b] = if (flow.last[b] < 0 && flow.falls[b] && b + 1 < nb) ran[b + 1] else count(b)
+        return ran
+    }
+
+    /** Whether [outline] may move block [b]: one entered and left with nothing on the stack. */
+    private fun movable(b: Int) = inStack[b]!!.isEmpty() && flow.succs[b].none { reached(it) && inStack[it]!!.isNotEmpty() }
+
+    /**
+     * The count from which the blocks that ran most, by [count], come to no more than [budget] bytes together: the
+     * blocks [outline] makes the core of. 0 where there are none, or where they ran fewer than [share] hundredths of
+     * the times all the blocks ran: a method whose time is not in a few of its blocks gains nothing by a core, which
+     * moves every local it holds each time it is entered or left for good.
+     */
+    fun coreAt(count: (Int) -> Long, budget: Int, share: Int): Long {
+        val ran = ran(count)
+        val blocks = (1 until nb).filter { reached(it) && flow.last[it] >= 0 && ran[it] > 0 && movable(it) }.sortedByDescending { ran[it] }
+        var bytes = 0
+        var at = 0L
+        var k = 0
+        while (k < blocks.size) {
+            // (the blocks of one count together, or none of them)
+            var j = k
+            var more = 0
+            while (j < blocks.size && ran[blocks[j]] == ran[blocks[k]]) more += size[blocks[j++]]
+            if (bytes + more > budget) break
+            bytes += more
+            at = ran[blocks[k]]
+            k = j
+        }
+        if (at == 0L) return 0L
+        var all = 0.0
+        var core = 0.0
+        for (b in 1 until nb) if (reached(b) && flow.last[b] >= 0) {
+            all += ran[b]
+            if (ran[b] >= at && movable(b)) core += ran[b]
+        }
+        return if (core * 100 < all * share) 0L else at
     }
 
     /**
@@ -495,11 +589,27 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             forced[b] = true
             break
         }
+        // (the core is one region, whatever it holds: the code generator tries a smaller one where it is too large)
+        var coreEnd = coreTo
+        while (coreEnd < nb && tail[coreEnd]) coreEnd++
+        if (coreFrom < nb) {
+            // (blocks no code reaches may lie between the core and the next region)
+            var next = coreEnd
+            while (next < nb && !reached(next)) next++
+            if (!cut[coreFrom] || tail[coreFrom] || next < nb && !cut[next]) throw JitBailout("split: the core cannot be a region")
+            for (b in coreFrom + 1 until coreEnd) forced[b] = false
+            forced[coreFrom] = true
+            if (coreEnd < nb) forced[coreEnd] = true
+        }
         val starts = ArrayList<Int>()
         val seen = IntArray(nb) { -1 }
         var from = 0
         while (from < nb) {
             starts.add(from)
+            if (from == coreFrom) {
+                from = coreEnd
+                continue
+            }
             var acc = 0
             var best = -1
             var c = from
@@ -591,6 +701,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         for (r in 0 until starts.size - 1) {
             out.add(starts[r])
             if (!large[r]) continue
+            if (starts[r] == coreFrom) return null
             val mid = (before[starts[r]] + before[starts[r + 1]]) / 2
             var best = -1
             for (c in starts[r] + 1 until starts[r + 1]) {
@@ -638,6 +749,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         // where each region is entered: the method's start, and every block another region's code goes on at
         val entries = Array(nr) { java.util.TreeSet<Int>() }
         entries[0].add(0)
+        val withCore = coreFrom < nb
         for (b in 0 until nb) {
             if (!reached(b) || tail[b] || dead[b]) continue
             val r = regionOf[b]
@@ -665,6 +777,77 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             for (s0 in flow.succs[b]) aim(regionOf[b], s0).let { s -> if (s <= b && rank[s] <= rank[b] && !tail[s] && regionOf[s] != regionOf[b]) trunk[regionOf[s]] = true }
         }
         coldRegion = BooleanArray(nr) { starts[it] >= coldFrom }
+        // With a core, that is the one region that calls others: the loop turns in it, wherever its blocks lay.
+        coreRegion = -1
+        val leavesFrom = HashMap<Int, java.util.TreeSet<Int>>()
+        val assignedFrom = HashMap<Int, BitSet>()
+        val mentionsFrom = HashMap<Int, BitSet>()
+        val coreAssigned = BitSet()
+        this.leavesFrom = leavesFrom
+        this.assignedFrom = assignedFrom
+        this.mentionsFrom = mentionsFrom
+        this.coreAssigned = coreAssigned
+        if (withCore) {
+            if (!direct) throw JitBailout("split: a core that calls no region")
+            for (r in 0 until nr) if (starts[r] == coreFrom) coreRegion = r
+            if (coreRegion < 0) throw JitBailout("split: the core is no region")
+            java.util.Arrays.fill(trunk, false)
+            trunk[coreRegion] = true
+            // the locals a block's code assigns and names, of the blocks asked for
+            val assigns = arrayOfNulls<BitSet>(nb)
+            val names = arrayOfNulls<BitSet>(nb)
+            fun scan(b: Int) {
+                if (names[b] != null) return
+                val a = BitSet()
+                val n = BitSet()
+                for (i in flow.start[b] until flow.start[b + 1]) when (val insn = code[i]) {
+                    is VarInsnNode -> {
+                        n.set(insn.`var`)
+                        if (insn.opcode >= ISTORE) a.set(insn.`var`)
+                    }
+                    is IincInsnNode -> {
+                        n.set(insn.`var`)
+                        a.set(insn.`var`)
+                    }
+                }
+                assigns[b] = a
+                names[b] = n
+            }
+            for (b in 0 until nb) if (regionOf[b] == coreRegion && reached(b) && !tail[b] && !dead[b]) {
+                scan(b)
+                coreAssigned.or(assigns[b]!!)
+            }
+            val seen = BitSet()
+            val work = ArrayList<Int>()
+            for (r in 0 until nr) if (r != coreRegion) for (e in entries[r]) {
+                val leaves = java.util.TreeSet<Int>()
+                val assigned = BitSet()
+                val named = BitSet()
+                seen.clear()
+                seen.set(e)
+                work.add(e)
+                while (work.isNotEmpty()) {
+                    val b = work.removeAt(work.size - 1)
+                    scan(b)
+                    assigned.or(assigns[b]!!)
+                    named.or(names[b]!!)
+                    for (s0 in flow.succs[b]) {
+                        val s = aim(r, s0)
+                        if (tail[s]) {
+                            // (a tail is copied into the region: what it reads the region reads; after it the method has ended)
+                            scan(s)
+                            named.or(names[s]!!)
+                        } else if (regionOf[s] != r) leaves.add(s) else if (!seen.get(s)) {
+                            seen.set(s)
+                            work.add(s)
+                        }
+                    }
+                }
+                leavesFrom[e] = leaves
+                assignedFrom[e] = assigned
+                mentionsFrom[e] = named
+            }
+        }
         // the regions each region's code may name as its way on
         val names = Array(nr) { BitSet() }
         for (b in 0 until nb) {
@@ -727,6 +910,13 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
      * calls a trunk it leaves for as the last thing it does, and returns what that returns: the method's start, its
      * loop and what follows it are then one call of `run`'s. No other region calls a trunk, and none calls the first
      * region: the calls are never more than three deep.
+     *
+     * The core ([outline]: the blocks that ran most) is the one trunk where there is one, and it keeps its locals
+     * across what it calls. Before a call it writes, of the locals it has assigned, those the region called names;
+     * after it, it reads back what that region assigns, and goes on at the block the region left for, where that is
+     * one of the first few of its own. Any other way on, and every way out that is no call, writes all the locals the
+     * core assigns that some block it leaves for reads (the same set wherever it leaves: one sequence), and its
+     * entries read their numbers by one sequence too: the core is entered and left seldom, if the counts hold.
      */
     private fun region(
         r: Int, from: Int, to: Int, regionOf: IntArray, entries: IntArray, entryIndex: IntArray, trunk: BooleanArray, names: Array<BitSet>,
@@ -744,6 +934,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         val tails = LinkedHashMap<Int, LabelNode>()
         val goOn = goOn(regionOf, entryIndex)
         val dirty = dirty(r, from, to, regionOf)
+        val core = r == coreRegion
         /** The block whose code is being copied (the one a stub leaves from). */
         var cur = -1
 
@@ -784,7 +975,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         // A switch that leaves for several regions this one calls: what any of its ways out has to write is written
         // before it, once, and not in the stub of each (a switch of hundreds of ways would not fit the region).
         val early = HashMap<Int, BitSet>()
-        if (trunk[r] || r == 0) for (b in from until to) {
+        if ((trunk[r] || r == 0) && !core) for (b in from until to) {
             if (regionOf[b] != r || !reached(b) || dead[b] || flow.last[b] < 0) continue
             val last = code[flow.last[b]]
             if (last !is TableSwitchInsnNode && last !is LookupSwitchInsnNode) continue
@@ -885,6 +1076,54 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             for (i in flow.start[t] until flow.start[t + 1]) (code[i] as? LabelNode)?.let { labels[it] = if (i == flow.start[t]) l else LabelNode() }
             block(t, labels)
         }
+        // The core: the locals its code names (those of the tails copied into it too: a local it does not name it
+        // holds no copy of), and what it writes wherever it leaves: all it assigns that a block it leaves for reads.
+        val own = BitSet()
+        val wall = BitSet()
+        if (core) {
+            for (insn in out) when (insn) {
+                is VarInsnNode -> if (insn.`var` >= L_FIRST) own.set(insn.`var` - SHIFT)
+                is IincInsnNode -> if (insn.`var` >= L_FIRST) own.set(insn.`var` - SHIFT)
+            }
+            for (key in exits.keys) toWrite(coreAssigned, key.toInt(), wall)
+        }
+        val resumes = LinkedHashMap<Resume, LabelNode>()
+        /**
+         * How the core goes on where the region it called at block [t] has returned. Of what that region assigns: the
+         * numbers the core writes when it leaves are read back at once (it leaves with them, whichever way); the
+         * references among those are not (a reference is read as the type its reader has), so a way out that
+         * follows leaves them as the region called wrote them; and for each block of the core the region can leave
+         * for from [t], the first few, the rest of what it assigns that the block reads.
+         */
+        fun resume(t: Int): Resume {
+            val assigned = assignedFrom[t]!!
+            val first = BitSet()
+            val stale = BitSet()
+            var x = assigned.nextSetBit(1)
+            while (x >= 0) {
+                if (own.get(x) && wall.get(x)) (if (written[x] == OBJECT) stale else first).set(x)
+                x = assigned.nextSetBit(x + 1)
+            }
+            val ways = ArrayList<Pair<Int, BitSet>>()
+            for (e in leavesFrom[t]!!) {
+                if (regionOf[e] != r || ways.size == CORE_WAYS) continue
+                val live = flow.liveIn[e]
+                val types = inLocals[e]!!
+                val set = BitSet()
+                var ok = true
+                var i = 0
+                var v = live.nextSetBit(0)
+                while (v >= 0 && ok) {
+                    if (v != 0 && assigned.get(v) && own.get(v) && !first.get(v)) {
+                        if (mixed.get(v) || !loadable(types[i])) ok = false else set.set(v)
+                    }
+                    i++
+                    v = live.nextSetBit(v + 1)
+                }
+                if (ok) ways.add(e to set)
+            }
+            return Resume(first, stale, ways)
+        }
         // Leaving for another region through `run`: where the code goes on, then the locals to write. A block's ways
         // out share one sequence (or a region with many would be mostly these): what any of them has to write. One
         // of them that the block left for does not read is written for nothing; an entry gives each a value. Blocks
@@ -894,7 +1133,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         for (key in exits.keys) {
             val s = source(key)
             if (s in early || calls(key.toInt()) || ends(key.toInt())) continue
-            toWrite(dirty.out[s - from]!!, key.toInt(), writesOf.getOrPut(s) { BitSet() })
+            if (core) writesOf[s] = wall else toWrite(dirty.out[s - from]!!, key.toInt(), writesOf.getOrPut(s) { BitSet() })
         }
         val catchWrites = HashMap<Int, BitSet>()
         for (h in catches.keys) toWrite(dirty.thrown[h] ?: BitSet(), h, catchWrites.getOrPut(h) { BitSet() })
@@ -908,7 +1147,13 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             out.add(l); line(out, 61003)
             if (calls(t) || ends(t)) {
                 // the region left for, called: the locals it reads first (its own, where the block has no sequence before it)
-                if (s !in early) writes(BitSet().also { toWrite(dirty.out[s - from]!!, t, it) })
+                if (core) {
+                    // (of what the core has assigned, only what the code called can name: the rest that code
+                    // neither reads nor hands on, and the core writes it when it leaves)
+                    val may = dirty.out[s - from]!!.clone() as BitSet
+                    may.and(mentionsFrom[t]!!)
+                    writes(BitSet().also { toWrite(may, t, it) })
+                } else if (s !in early) writes(BitSet().also { toWrite(dirty.out[s - from]!!, t, it) })
                 out.add(VarInsnNode(ALOAD, 0))
                 out.add(VarInsnNode(ALOAD, L_NUMS))
                 out.add(VarInsnNode(ALOAD, L_REFS))
@@ -918,14 +1163,46 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     // (its way on where the entry was: a jump back with a value on the stack is one a JVM does not
                     // enter compiled code at, and this region's loop may be all that runs)
                     out.add(VarInsnNode(ISTORE, L_ENTRY))
-                    out.add(JumpInsnNode(GOTO, back))
-                    returns = true
+                    if (core) out.add(JumpInsnNode(GOTO, resumes.getOrPut(resume(t)) { LabelNode() })) else {
+                        out.add(JumpInsnNode(GOTO, back))
+                        returns = true
+                    }
                 }
                 count[5]++
             } else {
                 push(out, goOn[t])
                 out.add(JumpInsnNode(GOTO, leaves.getOrPut(if (s in early) NO_LOCALS else writesOf[s]!!) { LabelNode() }))
             }
+        }
+        // where a region the core called has returned (calls that go on the same way share the sequence)
+        for ((res, l) in resumes) {
+            out.add(l); line(out, 61005)
+            var x = res.first.nextSetBit(0)
+            while (x >= 0) {
+                load(out, x, written[x]!!)
+                x = res.first.nextSetBit(x + 1)
+            }
+            for ((e, set) in res.ways) {
+                val other = LabelNode()
+                out.add(VarInsnNode(ILOAD, L_ENTRY))
+                push(out, goOn[e])
+                out.add(JumpInsnNode(IF_ICMPNE, other))
+                val live = flow.liveIn[e]
+                val types = inLocals[e]!!
+                var i = 0
+                var v = live.nextSetBit(0)
+                while (v >= 0) {
+                    if (set.get(v)) load(out, v, types[i])
+                    i++
+                    v = live.nextSetBit(v + 1)
+                }
+                out.add(JumpInsnNode(GOTO, entryLabel[e]!!))
+                out.add(other)
+            }
+            // (any other way on: the core leaves, with all it holds written)
+            out.add(VarInsnNode(ILOAD, L_ENTRY))
+            val all = if (res.stale.isEmpty) wall else (wall.clone() as BitSet).also { it.andNot(res.stale) }
+            out.add(JumpInsnNode(GOTO, leaves.getOrPut(all) { LabelNode() }))
         }
         for ((h, l) in catches) {
             // (the exception is on the stack) into refs[0]
@@ -961,6 +1238,44 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             pre.add(InsnNode(ICONST_M1))
             pre.add(InsnNode(IRETURN))
         }
+        // The core's entries read their numbers by one sequence, before they part: all that any of them reads (a
+        // sequence for each would be most of the core's code, and it is entered seldom). One not live at an entry is
+        // read for nothing there, and written back as it was. References are each entry's own, as in any region: a
+        // reference is read as the type its reader has.
+        if (core) {
+            val kinds = java.util.TreeMap<Int, BasicValue>()
+            val rest = BitSet()
+            for (e in entries) {
+                val needed = local.liveIn[local.blockOf[out.indexOf(entryLabel[e]!!)]]
+                val live = flow.liveIn[e]
+                val types = inLocals[e]!!
+                var k = 0
+                var v = live.nextSetBit(0)
+                var w = needed.nextSetBit(L_FIRST)
+                while (w >= 0) {
+                    while (v >= 0 && v < w - SHIFT) {
+                        k++
+                        v = live.nextSetBit(v + 1)
+                    }
+                    if (v != w - SHIFT) rest.set(w - SHIFT) else if (!types[k].isReference) {
+                        val had = kinds.put(v, types[k])
+                        if (had != null && had != types[k]) throw JitBailout("split: local $v of two types at the core's entries")
+                    }
+                    w = needed.nextSetBit(w + 1)
+                }
+            }
+            var x = rest.nextSetBit(0)
+            while (x >= 0) {
+                val c = written[x] ?: throw JitBailout("split: a local read that is not live")
+                if (c != OBJECT && !kinds.containsKey(x)) kinds[x] = c
+                x = rest.nextSetBit(x + 1)
+            }
+            for ((v, t) in kinds) {
+                written[v]?.let { if (it != held(v, t)) throw JitBailout("split: local $v of two types") }
+                load(pre, v, t)
+                count[1]++
+            }
+        }
         if (entries.size > 1) {
             pre.add(VarInsnNode(ILOAD, L_ENTRY))
             pre.add(TableSwitchInsnNode(0, entries.size - 2, stubs.last(), *stubs.copyOf(entries.size - 1)))
@@ -979,6 +1294,11 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     v = live.nextSetBit(v + 1)
                 }
                 val c = written[w - SHIFT]
+                // (the core's numbers are read by now)
+                if (core && (if (v == w - SHIFT) !types[k].isReference else c != null && c != OBJECT)) {
+                    w = needed.nextSetBit(w + 1)
+                    continue
+                }
                 if (v == w - SHIFT) {
                     if (c != null && c != held(v, types[k])) throw JitBailout("split: local $v of two types")
                     load(pre, v, types[k])
@@ -1072,7 +1392,10 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
      * Per block of region [r] (blocks [from] until [to]; index: the block less [from]): the locals its code may have
      * assigned between the region's entry and the block's end, [out]. A region is entered with every home current, so
      * only these can differ from their homes where the block leaves the region. [thrown]: per handler outside the
-     * region, the same for an exception that leaves the region's code for it.
+     * region, the same for an exception that leaves the region's code for it. The core is not entered again where a
+     * region it called returns ([region]): what it had assigned by the call it may still hold at every block of its
+     * own that the region called can leave for, but for what it wrote before the call, which is as its home has it
+     * afterwards (read back where the code called assigned it).
      */
     private class Dirty(@JvmField val out: Array<BitSet?>, @JvmField val thrown: HashMap<Int, BitSet>)
 
@@ -1093,15 +1416,30 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             changed = false
             for (b in from until to) {
                 val o = out[b - from] ?: continue
-                fun into(s: Int) {
+                fun into(s: Int, set: BitSet) {
                     if (s < from || s >= to || regionOf[s] != r) return
                     val t = out[s - from] ?: return
                     val before = t.cardinality()
-                    t.or(o)
+                    t.or(set)
                     if (t.cardinality() != before) changed = true
                 }
-                for (s in flow.succs[b]) into(aim(r, s))
-                for (ti in flow.handlers[b]) into(handlerOf(ti))
+                for (s in flow.succs[b]) {
+                    val t = aim(r, s)
+                    into(t, o)
+                    if (r == coreRegion && !tail[t] && regionOf[t] != r && regionOf[t] != 0 && !coldRegion[regionOf[t]]) {
+                        // (the call's stub writes what of these the code called can name and the block reads: region)
+                        val named = mentionsFrom[t] ?: continue
+                        val live = flow.liveIn[t]
+                        val rest = o.clone() as BitSet
+                        var v = rest.nextSetBit(1)
+                        while (v >= 0) {
+                            if (named.get(v) && live.get(v)) rest.clear(v)
+                            v = rest.nextSetBit(v + 1)
+                        }
+                        for (e in leavesFrom[t]!!) into(e, rest)
+                    }
+                }
+                for (ti in flow.handlers[b]) into(handlerOf(ti), o)
             }
         }
         val thrown = HashMap<Int, BitSet>()
@@ -1162,6 +1500,16 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             }
         }
     }
+
+    /** Whether [load] reads a local of type [t] from its home. */
+    private fun loadable(t: BasicValue): Boolean = t !is Fresh && t.type != null &&
+        (t == BasicValue.INT_VALUE || t == BasicValue.FLOAT_VALUE || t == BasicValue.LONG_VALUE || t == BasicValue.DOUBLE_VALUE || t.isReference)
+
+    /**
+     * What the core does where a region it called has returned ([region]): the numbers it reads back at once, the
+     * references it leaves as they were written, and per block it goes on at, the locals it reads besides.
+     */
+    private data class Resume(val first: BitSet, val stale: BitSet, val ways: List<Pair<Int, BitSet>>)
 
     /** Local [v] (of the method), of type [t], from its home. */
     private fun load(out: InsnList, v: Int, t: BasicValue) {
@@ -1285,6 +1633,8 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
         private const val MAX_TAIL = 2000
         private val NO_VALUES = arrayOf<BasicValue>()
         private val NO_LOCALS = BitSet()
+        /** The most blocks of the core that a region it called may leave for and the core goes on at without leaving ([region]). */
+        private const val CORE_WAYS = 12
         /** The fewest regions a switch has to call for its writes to come before it (region). */
         private const val EARLY = 3
         /** Testing: `-Dneonjs.jit.splitCalls=false` has every region left through `run`, none calling another. */
@@ -1410,10 +1760,11 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
          * way's own code they cost their bytes once more for each jump to them, and the way then leaves for where the
          * loop goes on. What is copied for one jump: the block jumped to and the shared blocks it goes on to, up to
          * [UNSHARE] bytes together. The blocks that most jumps come to are taken first, for all their jumps or for
-         * none, and no more than [most] bytes are copied in all (a tenth of the method's code). The bytes copied;
-         * [changing] is called before the first block is, if one is: [m] is as it was until then.
+         * none, and no more than [most] bytes are copied in all (a tenth of the method's code). Not for a jump of
+         * the [core]'s (Layout.inCore) to one of its own blocks. The bytes copied; [changing] is called before the
+         * first block is, if one is: [m] is as it was until then.
          */
-        fun unshare(m: MethodNode, most: Int = estimate(m) / UNSHARE_PART, changing: (() -> Unit)? = null): Int {
+        fun unshare(m: MethodNode, most: Int = estimate(m) / UNSHARE_PART, core: Set<AbstractInsnNode>? = null, changing: (() -> Unit)? = null): Int {
             if (UNSHARE <= 0) return 0
             val flow = Flow(m.instructions, m.tryCatchBlocks, emptyList())
             val nb = flow.nb
@@ -1455,6 +1806,8 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     if (jump.opcode != GOTO && inverse(jump.opcode) < 0) continue
                     val j = flow.blockOf[list.indexOf(jump.label)]
                     if (!small(j) || size[j] > UNSHARE || !seen.add(jump)) continue
+                    // (within the core, a jump to a block the ways share crosses no region)
+                    if (core != null && jump in core && code[flow.start[j]] in core) continue
                     setOf.getOrPut(j) {
                         val set = ArrayList<Int>()
                         set.add(j)
