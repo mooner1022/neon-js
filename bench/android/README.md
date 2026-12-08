@@ -49,7 +49,10 @@ adb pull /data/local/tmp/bench/out
 ```
 
 The run goes on without adb, so a phone can sleep or disconnect. On a phone, `CORES=c0 sh bench/run.sh 3` pins every
-run to the cores in that mask (e.g. the prime cores), and `CPU=6` logs that core's clock.
+run to the cores in that mask (e.g. the prime cores), and `CPU=6` logs that core's clock. `COOL=360` has each run wait
+until the battery is at 36.0 degrees or cooler, and `HOT=420` ends the whole run after one that leaves it warmer than
+42.0 (`out/STOPPED` instead of `out/DONE`). A phone that moves its cores' clock limit by itself gives times that
+differ between rounds whatever the battery's temperature: see "On a phone" in `docs/PERFORMANCE.md`.
 
 Each `out/ROUND/CONFIG.txt` has a `workload median-ms warm-up-ms checksum` line per workload. At full size the
 checksum column says `ok` or `MISMATCH`. At other sizes it prints `sum=N`; compare that with `node bench/compare.js 0.25`.
