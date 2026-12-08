@@ -136,6 +136,16 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
     private fun rt(name: String, desc: String) = mv.visitMethodInsn(INVOKESTATIC, RT, name, desc, false)
 
+    /** The call depth, one less: the activation is left. */
+    private fun leaveDepth() {
+        mv.visitVarInsn(ALOAD, L_AGENT)
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETFIELD, VM_AGENT, "depth", "I")
+        mv.visitInsn(ICONST_1)
+        mv.visitInsn(ISUB)
+        mv.visitFieldInsn(PUTFIELD, VM_AGENT, "depth", "I")
+    }
+
     /** Pushes 1 where the jump [jump] of the operands on the JVM stack is taken, 0 where it is not. */
     private fun bool(jump: Int) {
         val yes = Label()
@@ -174,12 +184,27 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             WasmIr.RESULT -> fromSlot(i, i.a, i.c)
             WasmIr.LEAVE -> {
                 for ((k, v) in a.withIndex()) toSlot(v, k)
-                mv.visitVarInsn(ALOAD, L_AGENT)
-                mv.visitInsn(DUP)
-                mv.visitFieldInsn(GETFIELD, VM_AGENT, "depth", "I")
-                mv.visitInsn(ICONST_1)
-                mv.visitInsn(ISUB)
-                mv.visitFieldInsn(PUTFIELD, VM_AGENT, "depth", "I")
+                leaveDepth()
+            }
+            // a tail call: the arguments where a call has them, at the frame's start; the function is the result
+            Op.RETURN_CALL -> {
+                for ((k, v) in a.withIndex()) toSlot(v, k)
+                leaveDepth()
+                frame()
+                iconst(i.a)
+                rt("tailCallee", "(${FRAME_D}I)$FUNCTION_D")
+                done(i, ANY_KIND)
+            }
+            Op.RETURN_CALL_INDIRECT -> {
+                val n = a.size - 1
+                for (k in 0 until n) toSlot(a[k], k)
+                frame()
+                load(a[n], I32)
+                iconst(i.a)
+                iconst(i.b)
+                rt("tailCalleeIndirect", "(${FRAME_D}III)$FUNCTION_D")
+                leaveDepth()
+                done(i, ANY_KIND)
             }
             Op.CALL -> {
                 for ((k, v) in a.withIndex()) toSlot(v, i.c + k)
@@ -821,6 +846,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val GLOBAL = "dev/mooner/neonwasm/WasmGlobal"
         private const val GLOBAL_D = "L$GLOBAL;"
         private const val OBJECT_D = "Ljava/lang/Object;"
+        private const val FUNCTION_D = "Ldev/mooner/neonwasm/WasmFunction;"
         private const val I32 = WasmKinds.I32
         private const val I64 = WasmKinds.I64
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")

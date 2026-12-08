@@ -497,8 +497,8 @@ class UnkernelHost(
             jitWarn("the kernel exports no __indirect_function_table: off")
             return 0
         }
-        // (no SIMD, fused multiply-add, tail calls or shared memory here)
-        return CAP_AVAILABLE or CAP_MEM32 or CAP_TABLE
+        // (no SIMD, fused multiply-add or shared memory here; what the emitted modules may use besides: guestCaps)
+        return CAP_AVAILABLE or CAP_MEM32 or CAP_TABLE or guestCaps
     }
 
     private fun validSlot(table: WasmTable, slot: Int) =
@@ -872,10 +872,28 @@ class UnkernelHost(
         const val CAP_AVAILABLE = 1
         const val CAP_MEM32 = 2
         const val CAP_TABLE = 16
+        const val CAP_TAIL = 128
+        const val CAP_V2 = 256
+        const val CAP_CHAIN = 512
         const val JIT_WARM = 1
         const val MAX_BLOCK_MODULE = 1L shl 20
         /** `-Dunkernel.jitCost=0|1|2`: the cost every compile reports (unkernel's KW_JIT_COST), in place of the measured one. */
         val guestCostPin: Int? = Integer.getInteger("unkernel.jitCost")
+
+        /**
+         * `-Dunkernel.jitCaps=tail,chain,v2`: what the emulator's JIT is told it may emit besides (unkernel's
+         * jitcore.zig): `tail`, tail calls (`return_call`); `chain`, a module that leaves towards a compiled block
+         * enters that block's module itself, by a tail call through the table (needs `tail`); `v2`, the module
+         * format of a function for each cluster of a region's blocks.
+         */
+        val guestCaps: Int = (System.getProperty("unkernel.jitCaps") ?: "").split(',').filter { it.isNotBlank() }.fold(0) { bits, name ->
+            bits or when (name.trim()) {
+                "tail" -> CAP_TAIL
+                "chain" -> CAP_CHAIN
+                "v2" -> CAP_V2
+                else -> throw IllegalArgumentException("unkernel.jitCaps: $name")
+            }
+        }
     }
 }
 

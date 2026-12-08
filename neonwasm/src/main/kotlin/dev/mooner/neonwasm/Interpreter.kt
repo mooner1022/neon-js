@@ -2,6 +2,7 @@ package dev.mooner.neonwasm
 
 import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Jit
+import dev.mooner.neonjs.jit.VmRt
 import java.lang.Double.doubleToRawLongBits
 import java.lang.Double.longBitsToDouble
 import java.lang.Float.floatToRawIntBits
@@ -18,7 +19,7 @@ import java.lang.Float.intBitsToFloat
 internal object Interpreter {
     private const val MASK = 0xFFFFFFFFL
 
-    fun run(ctx: WasmContext, f: ModuleFunction, fp: Int) {
+    fun run(ctx: WasmContext, f: ModuleFunction, fp: Int): WasmFunction? {
         val code = f.code
         val c = code.code
         val inst = f.instance
@@ -88,7 +89,10 @@ internal object Interpreter {
                     agent.checkInterrupt()
                     // the loop goes on in the function's compiled code where there is some by now (its operand stack
                     // empty: on-stack replacement), which returns the function's results as RETURN does
-                    if (ctx.jit && sp == fp + nl && WasmRt.osr(ctx, f, fp, pc - 1)) return
+                    if (ctx.jit && sp == fp + nl) {
+                        val done = WasmRt.osr(ctx, f, fp, pc - 1)
+                        if (done !== VmRt.NO_OSR) return done as WasmFunction?
+                    }
                 }
                 Op.RETURN -> {
                     val n = code.nResults
@@ -100,7 +104,17 @@ internal object Interpreter {
                         System.arraycopy(r, sp - n, r, fp, n)
                     }
                     agent.depth--
-                    return
+                    return null
+                }
+                Op.RETURN_CALL -> return tail(ctx, inst.funcs[c[pc]], sp, fp)
+                Op.RETURN_CALL_INDIRECT -> {
+                    val type = inst.module.types[c[pc]]
+                    val table = inst.tables[c[pc + 1]]
+                    val i = s[--sp].toInt()
+                    if (Integer.compareUnsigned(i, table.size) >= 0) throw WasmTrap("undefined element")
+                    val fn = table.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
+                    if (fn.type != type) throw WasmTrap("indirect call type mismatch")
+                    return tail(ctx, fn, sp, fp)
                 }
                 Op.CALL -> {
                     sp = call(ctx, inst.funcs[c[pc++]], sp)
@@ -260,20 +274,46 @@ internal object Interpreter {
     }
 
     /**
+     * A tail call of [fn] by the activation at [fp], the arguments on top of the stack below [sp]: they are moved to
+     * the frame's start, where a call has them, and the activation is left. The function is what [run] returns: the
+     * activation's caller calls it in its place ([enter]), so a chain of tail calls takes no stack of the JVM's.
+     */
+    @JvmStatic
+    private fun tail(ctx: WasmContext, fn: WasmFunction, sp: Int, fp: Int): WasmFunction {
+        val n = fn.type.params.size
+        if (n > 0 && sp - n != fp) {
+            System.arraycopy(ctx.stack, sp - n, ctx.stack, fp, n)
+            System.arraycopy(ctx.refs, sp - n, ctx.refs, fp, n)
+        }
+        ctx.agent.depth--
+        return fn
+    }
+
+    /**
      * A call of [fn], its arguments at [fp] and its results left there: in its compiled code where the JIT's policy
-     * has some for it (Jit.prepare: the context's execution mode, the call counts), interpreted otherwise.
+     * has some for it (Jit.prepare: the context's execution mode, the call counts), interpreted otherwise. Where the
+     * function ends in a tail call (its code, compiled or interpreted, returns the function called so), that function
+     * runs next, at the same place: its results are the call's.
      */
     @JvmStatic
     fun enter(ctx: WasmContext, fn: ModuleFunction, fp: Int) {
+        var f = fn
+        while (true) {
+            val next = step(ctx, f, fp) ?: return
+            if (next !is ModuleFunction) return ctx.callHost(next, fp, fp + next.type.params.size)
+            f = next
+        }
+    }
+
+    /** [fn] run once, compiled or interpreted: the function it tail-called, or null where it returned. */
+    @JvmStatic
+    private fun step(ctx: WasmContext, fn: ModuleFunction, fp: Int): WasmFunction? {
         if (ctx.jit) {
             val unit = fn.code.unit
             val c = unit.compiled ?: Jit.prepare(unit, ctx.agent)
-            if (c != null) {
-                WasmRt.run(ctx, fn, fp, c as CompiledCode)
-                return
-            }
+            if (c != null) return WasmRt.run(ctx, fn, fp, c as CompiledCode)
         }
-        run(ctx, fn, fp)
+        return run(ctx, fn, fp)
     }
 
     /** The effective address of an access of [size] bytes, or the trap. */

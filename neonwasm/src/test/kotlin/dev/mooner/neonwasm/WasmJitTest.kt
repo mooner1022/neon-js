@@ -465,4 +465,105 @@ class WasmJitTest {
             }
         }
     }
+
+    /**
+     * Tail calls (`return_call`, `return_call_indirect`): the function called runs in the caller's place, so a chain
+     * of them a million long takes no stack, of wasm's depth or the JVM's; its arguments are where a call has them
+     * whatever was beneath them and however many the caller had; it may be the host's; and a loop that moved to
+     * compiled code while it ran hands the function it ends in to the interpreter's caller.
+     */
+    @Test
+    fun aTailCallRunsInItsCallersPlace() {
+        val c99 = WasmBytes.cat(bytes(0x41), WasmBytes.s32(99))
+        val module = module(
+            types(
+                funcType(listOf(I32, I64), listOf(I64)),
+                funcType(listOf(I32), listOf(I32)),
+                funcType(listOf(I32, I32, I32, I32), listOf(I32)),
+                funcType(listOf(I32, EXTERNREF), listOf(EXTERNREF)),
+            ),
+            imports(importFunc("env", "twice", 1)),
+            funcs(0, 1, 1, 2, 1, 2, 1, 1, 3, 1),
+            // a table of 6: even, odd, sum4 (of another type), the host's; two elements of none
+            WasmBytes.section(4, WasmBytes.vec(listOf(bytes(0x70, 0, 6)))),
+            exports(
+                export("count", ExternKind.FUNC, 1), export("even", ExternKind.FUNC, 2), export("wide", ExternKind.FUNC, 5),
+                export("narrow", ExternKind.FUNC, 6), export("loop", ExternKind.FUNC, 7), export("pick", ExternKind.FUNC, 9),
+                export("indirect", ExternKind.FUNC, 10),
+            ),
+            WasmBytes.section(9, WasmBytes.vec(listOf(WasmBytes.cat(bytes(0, 0x41, 0, 0x0B), WasmBytes.vec(listOf(2, 3, 4, 0).map { WasmBytes.u32(it) }))))),
+            code(
+                // 1 count(n, acc): n == 0 ? acc : count(n - 1, acc + n)
+                body(listOf(), bytes(0x20, 0, 0x45, 0x04, 0x40, 0x20, 1, 0x0F, 0x0B,
+                    0x20, 0, 0x41, 1, 0x6B, 0x20, 1, 0x20, 0, 0xAD, 0x7C, 0x12, 1, 0x0B)),
+                // 2 even(n): n == 0 ? 1 : table[1](n - 1); 3 odd(n): n == 0 ? 0 : table[0](n - 1)
+                body(listOf(), bytes(0x20, 0, 0x45, 0x04, 0x40, 0x41, 1, 0x0F, 0x0B, 0x20, 0, 0x41, 1, 0x6B, 0x41, 1, 0x13, 1, 0, 0x0B)),
+                body(listOf(), bytes(0x20, 0, 0x45, 0x04, 0x40, 0x41, 0, 0x0F, 0x0B, 0x20, 0, 0x41, 1, 0x6B, 0x41, 0, 0x13, 1, 0, 0x0B)),
+                // 4 sum4(a, b, c, d): a + 3b + 5c + 7d
+                body(listOf(), bytes(0x20, 0, 0x20, 1, 0x41, 3, 0x6C, 0x6A, 0x20, 2, 0x41, 5, 0x6C, 0x6A, 0x20, 3, 0x41, 7, 0x6C, 0x6A, 0x0B)),
+                // 5 wide(n): sum4(n, n + 1, n + 2, n + 3), with a value beneath the arguments
+                body(listOf(), WasmBytes.cat(c99, bytes(0x20, 0, 0x20, 0, 0x41, 1, 0x6A, 0x20, 0, 0x41, 2, 0x6A, 0x20, 0, 0x41, 3, 0x6A, 0x12, 4, 0x0B))),
+                // 6 narrow(a, b, c, d): twice(d - a), the host's
+                body(listOf(), bytes(0x20, 3, 0x20, 0, 0x6B, 0x12, 0, 0x0B)),
+                // 7 loop(n): s = s * 31 + i for i < n, then plus1(s); locals i, s
+                body(listOf(2 to I32), bytes(0x03, 0x40, 0x20, 2, 0x41, 31, 0x6C, 0x20, 1, 0x6A, 0x21, 2,
+                    0x20, 1, 0x41, 1, 0x6A, 0x22, 1, 0x20, 0, 0x49, 0x0D, 0, 0x0B, 0x20, 2, 0x12, 8, 0x0B)),
+                // 8 plus1(x)
+                body(listOf(), bytes(0x20, 0, 0x41, 1, 0x6A, 0x0B)),
+                // 9 pick(n, r): n == 0 ? r : pick(n - 1, r)
+                body(listOf(), bytes(0x20, 0, 0x45, 0x04, 0x40, 0x20, 1, 0x0F, 0x0B, 0x20, 0, 0x41, 1, 0x6B, 0x20, 1, 0x12, 9, 0x0B)),
+                // 10 indirect(i): table[i](5)
+                body(listOf(), bytes(0x41, 5, 0x20, 0, 0x13, 1, 0, 0x0B)),
+            ),
+        )
+        fun loop(n: Int): Int {
+            var s = 0
+            var i = 0
+            do { s = s * 31 + i } while (++i < n)
+            return s + 1
+        }
+        val ref = Any()
+        for ((name, config) in modes) {
+            var hostCalls = 0
+            val twice = HostFunction(FuncType(intArrayOf(I32), intArrayOf(I32))) { a ->
+                hostCalls++
+                arrayOf(2 * (a[0] as Int))
+            }
+            val inst = WasmContext(config()).instantiate(WasmModule.decode(module)) { _, _ -> twice }
+            fun call(f: String, vararg args: Any?) = inst.function(f)!!.call(*args)[0]
+            repeat(3) {
+                assertEquals(500_000_500_000L, call("count", 1_000_000, 0L), "count, $name")
+                assertEquals(0, call("even", 1_000_001), "even, $name")
+                assertEquals(1, call("even", 300_000), "even, $name")
+                assertEquals(40 + 3 * 41 + 5 * 42 + 7 * 43, call("wide", 40), "wide, $name")
+                assertEquals(2 * (9 - 4), call("narrow", 4, 0, 0, 9), "narrow, $name")
+                assertEquals(loop(300_000), call("loop", 300_000), "loop, $name")
+                assertTrue(call("pick", 100_000, ref) === ref, "pick, $name")
+                assertEquals(null, call("pick", 3, null), "pick of null, $name")
+                assertEquals(0, call("indirect", 0), "indirect, $name")
+                assertEquals(1, call("indirect", 1), "indirect, $name")
+                assertEquals(10, call("indirect", 3), "indirect, the host's, $name")
+                for ((i, message) in listOf(2 to "indirect call type mismatch", 4 to "uninitialized element", 6 to "undefined element", -1 to "undefined element")) {
+                    assertEquals(message, assertThrows(WasmTrap::class.java, { call("indirect", i) }, name).message, "indirect $i, $name")
+                    assertEquals(0, inst.context.agent.depth, name)
+                }
+                assertEquals(0, inst.context.agent.depth, name)
+            }
+            assertEquals(6, hostCalls, name)
+        }
+        // the function called has to return what the caller returns: count gives an i64 where even gives an i32
+        fun invalid(body: ByteArray) = assertThrows(WasmInvalidException::class.java) {
+            WasmModule.decode(module(
+                types(funcType(listOf(I32, I64), listOf(I64)), funcType(listOf(I32), listOf(I32))),
+                funcs(0, 1),
+                WasmBytes.section(4, WasmBytes.vec(listOf(bytes(0x70, 0, 1)))),
+                code(body(listOf(), bytes(0x20, 1, 0x0B)), body(listOf(), body)),
+            ))
+        }.message
+        assertEquals("type mismatch", invalid(bytes(0x20, 0, 0x42, 0, 0x12, 0, 0x0B)))
+        assertEquals("type mismatch", invalid(bytes(0x20, 0, 0x42, 0, 0x41, 0, 0x13, 0, 0, 0x0B)))
+        assertEquals("unknown function 2", invalid(bytes(0x20, 0, 0x12, 2, 0x0B)))
+        // (an argument of the wrong type)
+        assertEquals("type mismatch", invalid(bytes(0x42, 0, 0x12, 1, 0x0B)))
+    }
 }

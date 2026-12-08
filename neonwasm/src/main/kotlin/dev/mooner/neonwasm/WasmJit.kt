@@ -107,6 +107,9 @@ internal object WasmIr {
     const val RESULT = 2002
     /** (results...) the function's results written to the start of its frame, and the call depth left. */
     const val LEAVE = 2003
+    // A tail call is the bytecode's instruction (Op.RETURN_CALL, Op.RETURN_CALL_INDIRECT) with the arguments as its
+    // inputs (and the element): they are written to the start of the frame, the call depth is left, and the result is
+    // the function called, which the code returns (WasmRt.run).
 }
 
 /**
@@ -239,6 +242,8 @@ internal object WasmOps : OpTable {
         WasmIr.LEAVE -> named(op, "Leave", writes)
         Op.CALL -> named(op, "Call", anything)
         Op.CALL_INDIRECT -> named(op, "CallIndirect", anything)
+        Op.RETURN_CALL -> named(op, "ReturnCall", anything)
+        Op.RETURN_CALL_INDIRECT -> named(op, "ReturnCallIndirect", anything)
         Op.SELECT, Op.SELECT_REF -> named(op, "Select", pure)
         Op.REF_IS_NULL -> named(op, "RefIsNull", pure)
         Op.GLOBAL_GET, Op.GLOBAL_GET_REF -> named(op, "GlobalGet", read)
@@ -307,14 +312,17 @@ internal object WasmRt {
         return f
     }
 
-    /** Runs [fn]'s compiled code [c], its arguments at [fp] of the value stack, where its results are left. */
+    /**
+     * Runs [fn]'s compiled code [c], its arguments at [fp] of the value stack, where its results are left. Code that
+     * ends in a tail call returns the function it calls, the arguments at [fp] by then (null: it returned).
+     */
     @JvmStatic
-    fun run(ctx: WasmContext, fn: ModuleFunction, fp: Int, c: CompiledCode) {
+    fun run(ctx: WasmContext, fn: ModuleFunction, fp: Int, c: CompiledCode): WasmFunction? {
         val f = frame(ctx, ctx.agent.depth + 1, fn)
         f.fp = fp
         f.slots = VmFrame.NO_SLOTS
         try {
-            c.run(f)
+            return c.run(f) as WasmFunction?
         } catch (e: IndexOutOfBoundsException) {
             throw outOfBounds(e)
         }
@@ -334,16 +342,17 @@ internal object WasmRt {
 
     /**
      * An interpreted loop of [fn] at [pc] (its header), its operand stack empty: credited to the function (Jit.loop),
-     * and, where it has compiled code with an entry there, continued in it. True when the code ran the function to its
-     * end: its results are at [fp] and its call depth is left, as after RETURN.
+     * and, where it has compiled code with an entry there, continued in it. [VmRt.NO_OSR] where it was not; otherwise
+     * the code ran the function to its end and this is what the code returned ([run]): its results are at [fp] and
+     * its call depth is left, as after RETURN, or it ended in a tail call of the function returned.
      */
     @JvmStatic
-    fun osr(ctx: WasmContext, fn: ModuleFunction, fp: Int, pc: Int): Boolean {
+    fun osr(ctx: WasmContext, fn: ModuleFunction, fp: Int, pc: Int): Any? {
         val code = fn.code
         val unit = code.unit
-        if (!Jit.loop(unit, ctx.agent)) return false
+        if (!Jit.loop(unit, ctx.agent)) return VmRt.NO_OSR
         val c = unit.compiled
-        if (c is T2Code && !c.hasEntry(pc) && (unit.baseline as? T2Code)?.hasEntry(pc) != true) return false
+        if (c is T2Code && !c.hasEntry(pc) && (unit.baseline as? T2Code)?.hasEntry(pc) != true) return VmRt.NO_OSR
         val f = frame(ctx, ctx.agent.depth, fn)
         f.fp = fp
         f.pc = pc
@@ -360,14 +369,13 @@ internal object WasmRt {
         }
         f.slots = slots
         f.sp = n
-        val r = try {
+        return try {
             Jit.osr(f)
         } catch (e: IndexOutOfBoundsException) {
             throw outOfBounds(e)
         } finally {
             f.slots = VmFrame.NO_SLOTS
         }
-        return r !== VmRt.NO_OSR
     }
 
     @JvmStatic fun slotInt(slots: Array<Any?>, r: Int): Int = (slots[r] as Number?)?.toInt() ?: 0
@@ -402,6 +410,21 @@ internal object WasmRt {
         val fn = t.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
         if (fn.type != inst.module.types[type]) throw WasmTrap("indirect call type mismatch")
         if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.params.size)
+    }
+
+    /** `return_call`: function [index] of the frame's instance, which the code returns to its caller to be called ([run]). */
+    @JvmStatic
+    fun tailCallee(f: WasmFrame, index: Int): WasmFunction = f.fn.instance.funcs[index]
+
+    /** `return_call_indirect`: element [i] of table [table], which must be a function of type [type]. */
+    @JvmStatic
+    fun tailCalleeIndirect(f: WasmFrame, i: Int, type: Int, table: Int): WasmFunction {
+        val inst = f.fn.instance
+        val t = inst.tables[table]
+        if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("undefined element")
+        val fn = t.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
+        if (fn.type != inst.module.types[type]) throw WasmTrap("indirect call type mismatch")
+        return fn
     }
 
     @JvmStatic fun unreachable(): WasmTrap = WasmTrap("unreachable")

@@ -49,6 +49,10 @@ internal object Op {
     const val CALL = 0x10
     /** type index, table index */
     const val CALL_INDIRECT = 0x11
+    /** function index: the call in this activation's place, whose results are the function's (the tail call proposal) */
+    const val RETURN_CALL = 0x18
+    /** type index, table index */
+    const val RETURN_CALL_INDIRECT = 0x19
     /** local index (references) */
     const val LOCAL_GET_REF = 0x12
     const val LOCAL_SET_REF = 0x13
@@ -131,8 +135,8 @@ internal object Op {
     fun length(code: IntArray, pc: Int): Int = when (val op = code[pc]) {
         BR_TABLE -> 2 + 3 * (code[pc + 1] + 1)
         BR, BR_IF -> 4
-        CALL_INDIRECT, I64_CONST, F64_CONST, TABLE_INIT, TABLE_COPY -> 3
-        JUMP, IF, BR_IF_JUMP, CALL, I32_CONST, F32_CONST, REF_FUNC,
+        CALL_INDIRECT, RETURN_CALL_INDIRECT, I64_CONST, F64_CONST, TABLE_INIT, TABLE_COPY -> 3
+        JUMP, IF, BR_IF_JUMP, CALL, RETURN_CALL, I32_CONST, F32_CONST, REF_FUNC,
         LOCAL_GET, LOCAL_SET, LOCAL_TEE, LOCAL_GET_REF, LOCAL_SET_REF, LOCAL_TEE_REF,
         GLOBAL_GET, GLOBAL_SET, GLOBAL_GET_REF, GLOBAL_SET_REF, TABLE_GET, TABLE_SET,
         MEMORY_INIT, DATA_DROP, ELEM_DROP, TABLE_GROW, TABLE_SIZE, TABLE_FILL -> 2

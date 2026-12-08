@@ -386,6 +386,29 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                 pushAll(t.results)
                 if (live()) { emit(Op.CALL_INDIRECT); emit(y); emit(x) }
             }
+            // the tail call proposal: a call whose results are the function's, in the activation's place
+            0x12 -> {
+                val x = r.u32()
+                if (x >= m.funcTypes.size) invalid("unknown function $x")
+                val t = m.funcType(x)
+                if (!t.results.contentEquals(type.results)) invalid("type mismatch")
+                popAll(t.params)
+                if (live()) { emit(Op.RETURN_CALL); emit(x) }
+                setUnreachable()
+            }
+            0x13 -> {
+                val y = r.u32()
+                val x = r.u32()
+                val tt = table(x)
+                if (y >= m.types.size) invalid("unknown type")
+                if (tt.elemType != FUNCREF) invalid("type mismatch")
+                val t = m.types[y]
+                if (!t.results.contentEquals(type.results)) invalid("type mismatch")
+                pop(I32)
+                popAll(t.params)
+                if (live()) { emit(Op.RETURN_CALL_INDIRECT); emit(y); emit(x) }
+                setUnreachable()
+            }
             0x1A -> {
                 pop()
                 if (live()) emit(Op.DROP)

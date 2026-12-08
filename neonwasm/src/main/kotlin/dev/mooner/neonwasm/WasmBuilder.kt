@@ -56,7 +56,7 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
                     for (k in 0..bc[pc + 1]) out.add(bc[pc + 2 + 3 * k])
                     out.toIntArray()
                 }
-                Op.RETURN, Op.UNREACHABLE -> IntArray(0)
+                Op.RETURN, Op.RETURN_CALL, Op.RETURN_CALL_INDIRECT, Op.UNREACHABLE -> IntArray(0)
                 else -> null
             }
         }
@@ -161,6 +161,14 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
                     end()
                     return true
                 }
+                Op.RETURN_CALL -> {
+                    tailCall(at, module.funcType(a), 0)
+                    return true
+                }
+                Op.RETURN_CALL_INDIRECT -> {
+                    tailCall(at, module.types[a], 1)
+                    return true
+                }
                 Op.CALL -> call(at, module.funcType(a), Op.CALL, a, 0, 0)
                 Op.CALL_INDIRECT -> call(at, module.types[a], Op.CALL_INDIRECT, a, bb, 1)
                 Op.DROP -> pop()
@@ -206,6 +214,17 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
             val base = nregs + stack.size
             make(op, inputs, a, b, base, result = false)
             for ((k, r) in t.results.withIndex()) make(WasmIr.RESULT, NO_VALUES, base + k, 0, r, result = true)
+        }
+
+        /**
+         * A tail call of a function of type [t]: the instruction's inputs are the arguments (and [extra] operands
+         * after them), its result the function called, which the code returns in place of a result of its own.
+         */
+        private fun tailCall(at: At, t: FuncType, extra: Int) = with(at) {
+            val callee = add(cur, Inst(op, take(t.params.size + extra), a, bb, 0, pc, stmt))
+            callee.hasResult = true
+            add(cur, Inst(Ir.RETURN, arrayOf(callee), 0, 0, 0, pc, stmt))
+            end()
         }
 
         /**
