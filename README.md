@@ -216,11 +216,12 @@ first call, on the calling thread).
 On a desktop JVM, over ten workloads ([`bench/compare.js`](bench/compare.js); geometric mean of the times):
 - The default adaptive mode is even with Rhino 1.9.1's compiled mode. It is faster on strings, regular expressions,
   collections and JSON, and slower on typed-array loops.
-- The interpreter takes 27% less time than Rhino's.
+- The interpreter takes 30% less time than Rhino's.
 - Both compiled engines take about 5x the time of V8 (Node 25). The gap is widest in numeric code and narrowest in
   built-ins.
 - On Android (ART, in the emulator), the default mode takes 0.56x the time of compiled Rhino 1.7, the newest Rhino
-  that compiles on Android. The interpreter takes 0.56x the time of Rhino 1.9.1's.
+  that compiles on Android. The interpreter takes 0.56x the time of Rhino 1.9.1's. On a phone, whose clock was not
+  steady, they take 0.40x and 0.60x by each engine's lowest times.
 
 [docs/PERFORMANCE.md](docs/PERFORMANCE.md) has the setup, the per-workload numbers and their caveats.
 
