@@ -138,6 +138,10 @@ object Rt {
         return Ops.toPropertyKey(key)
     }
 
+    // Compiled code's loops call this for `a[i] += x` and for keys of unknown type, and HotSpot inlines a hot method
+    // of up to 325 bytes of bytecode only (-XX:FreqInlineSize): what is not an array's, a typed array's or an
+    // object's own read is in getForeignElem and getElemOfPrimitive, to keep this one under that
+    // (MethodSizeTest.elementReadsAndWritesStayInlinable).
     @JvmStatic
     fun getElem(realm: Realm, o: Any?, key: Any?): Any? {
         // compound assignments (`a[i] += x`) pass the key already converted by TO_KEY_FOR_BASE: an Int index
@@ -154,16 +158,24 @@ object Rt {
             if (i >= 0 && i.toDouble() == key) return o.getIndex(i)
         }
         if (o is JSObject) {
-            // a host List or array's element, without the property key and `length` lookups
-            if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) {
-                val i = key.toInt()
-                if (i.toDouble() == key) {
-                    val v = foreignElementOrNotFound(o, i)
-                    if (v !== NotFound) return v
-                }
-            }
+            if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) return getForeignElem(o, key)
             return o.get(Ops.toPropertyKey(key), o)
         }
+        return getElemOfPrimitive(realm, o, key)
+    }
+
+    /** [getElem] of a host List or array's element, without the property key and `length` lookups. */
+    private fun getForeignElem(o: JSObject, key: Double): Any? {
+        val i = key.toInt()
+        if (i.toDouble() == key) {
+            val v = foreignElementOrNotFound(o, i)
+            if (v !== NotFound) return v
+        }
+        return o.get(Ops.toPropertyKey(key), o)
+    }
+
+    /** [getElem] of a value that is no object. */
+    private fun getElemOfPrimitive(realm: Realm, o: Any?, key: Any?): Any? {
         if (o === Undefined || o === Null) {
             throw JSException.typeError("Cannot read properties of ${Ops.toDisplayString(o)} (reading '${if (key is JSSymbol) key.toString() else Ops.toDisplayString(key)}')")
         }

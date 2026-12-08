@@ -29,6 +29,22 @@ class MethodSizeTest {
         assertTrue(offenders.isEmpty(), "methods too large for the JVM JIT: $offenders")
     }
 
+    /**
+     * HotSpot inlines a hot method of up to 325 bytes of bytecode (-XX:FreqInlineSize); a larger one is called
+     * ("hot method too big"). Compiled code reads and writes elements through these two in its loops: `Rt.getElem`
+     * at 437 bytes made a typed-array loop with `a[i] += x` take 1.5 times as long.
+     */
+    @Test
+    fun elementReadsAndWritesStayInlinable() {
+        val bytes = dev.mooner.neonjs.vm.Rt::class.java.getResourceAsStream("Rt.class")!!.use { it.readBytes() }
+        val sizes = codeSizes(bytes)
+        for (name in listOf("getElem", "putElem")) {
+            val found = sizes.filter { it.first == name }
+            assertTrue(found.isNotEmpty(), "Rt.$name not found")
+            for ((_, size) in found) assertTrue(size <= 325, "Rt.$name is $size bytes: HotSpot does not inline a hot method of more than 325")
+        }
+    }
+
     /** Minimal class-file reader: returns (method name, code length) for every method with a Code attribute. */
     private fun codeSizes(bytes: ByteArray): List<Pair<String, Int>> {
         val inp = DataInputStream(bytes.inputStream())
