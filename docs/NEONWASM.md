@@ -1,7 +1,8 @@
 # NeonWasm: WebAssembly on the Neon execution core
 
-Status (2026-12-07): it has a decoder, a validator and an interpreter for WebAssembly 2.0 without SIMD, and all of the
-2.0 core spec tests it can read pass. Functions are compiled to JVM bytecode by the execution core's JIT, as a dialect
+Status (2026-12-08): it has a decoder, a validator and an interpreter for WebAssembly 2.0, its vector instructions
+(SIMD) included, and for tail calls, and all of the 2.0 core spec tests it can read pass, with the tail call
+proposal's. Functions are compiled to JVM bytecode by the execution core's JIT, as a dialect
 of its optimizing tier (§2, "Compiled code"); the core splits the code of a function too large for one JVM method into
 several. WASI preview 1 runs over an in-memory file system (§6), and all of the WASI testsuite's preview 1 programs
 pass. Module `neonwasm`, package `dev.mooner.neonwasm`. It depends on the execution core (`neon-vm`) only: no
@@ -22,19 +23,23 @@ NeonJS its `WebAssembly` API.
 | `WasmValidator.kt` | validation (§3, the algorithm of appendix A.3), compiling each body to the interpreter's code as it goes |
 | `Code.kt` | that code: instructions with decoded immediates, blocks gone, branches resolved (`Op`) |
 | `Interpreter.kt` | the dispatch loop; the less common numeric instructions (`Numeric`) and the bulk ones (`Bulk`) |
+| `Simd.kt` | the vector instructions: what each is (`Simd`), the interpreter's dispatch of them, and their arithmetic a 64-bit word at a time (`SimdOps`) |
 | `WasmRuntime.kt` | memories, tables, globals, functions (a module's or the host's), little-endian access |
 | `WasmInstance.kt` | `WasmContext` (where code runs, within the core's limits) and instantiation (§4.5.4) |
 | `WasmJit.kt` | the dialect: a function as the JIT's code unit (`WasmUnit`), its frame, the kinds of values, what the passes know of each instruction, what compiled code calls (`WasmRt`) |
 | `WasmBuilder.kt` | a function's graph from the interpreter's code |
 | `WasmCodegen.kt` | JVM code for the graph's instructions |
+| `AccessInPlace.kt` | a function's calls of the memory helpers changed to accesses in the code itself, where its hot blocks are one method (§2, "Memory in compiled code") |
 
-Supported: the MVP with multi-value, bulk memory, sign extension, non-trapping float-to-int conversions and reference
-types (several tables, `funcref`/`externref`, the `table.*` instructions). This is what wasi-sdk emits by default.
+Supported: the MVP with multi-value, bulk memory, sign extension, non-trapping float-to-int conversions, reference
+types (several tables, `funcref`/`externref`, the `table.*` instructions) and the fixed-width vector instructions
+(`v128`, the 236 instructions of the SIMD proposal): all of WebAssembly 2.0, which is more than wasi-sdk emits by
+default. Of 3.0, tail calls (`return_call`, `return_call_indirect`).
 
 Not yet supported:
-- SIMD (a `v128` is malformed here);
+- relaxed SIMD (the instructions whose results differ by platform, fused multiply-add among them);
 - threads;
-- WebAssembly 3.0's features (exceptions, tail calls, GC, memory64, multiple memories);
+- the rest of WebAssembly 3.0's features (exceptions, GC, memory64, multiple memories);
 - the text format;
 - the JS API.
 
@@ -49,7 +54,8 @@ Not yet supported:
   - `if` is a conditional jump, and `else` a jump to the end;
   - unreachable code is not emitted.
 - **Values.** All of a context's frames share one `long[]` holding numbers' bits, with an `Object[]` beside it for
-  references. i32 and f32 values sit in the low 32 bits.
+  references. i32 and f32 values sit in the low 32 bits. A v128 is two slots, its low 64 bits and above them its
+  high 64 ("Vectors", below).
   - Reinterpretations and `i32.wrap_i64` are therefore no code at all.
   - Floats keep their exact bits: `neg`, `abs` and `copysign` are bit operations.
   - The roundings (`ceil`, `floor`, `trunc`, `nearest`, `sqrt`) and `min`/`max` quiet a signaling NaN, as wasm
@@ -57,7 +63,33 @@ Not yet supported:
 - **Calls.** Each wasm call is one JVM call of the interpreter. The callee's frame starts at its arguments on the
   shared stack, so nothing is copied. A host function's arguments are read from there, and a call from the host
   starts above the frames in use, so wasm → host → wasm re-entry works.
-- **Dispatch size.** The dispatch method is about 4,300 bytes of bytecode, under HotSpot's 8,000-byte limit on methods
+- **Tail calls.** `return_call` moves the arguments to the start of the frame, where a call has them, and the
+  interpreter's `run` returns the function called in place of running it: its caller (`Interpreter.enter`) calls
+  that one next, at the same place, so a chain of tail calls takes no JVM stack and no call depth. Compiled code
+  does the same (its `run` returns the function), and a tail call of a host function is a call of it.
+- **Vectors.** A v128 is two slots of the value stack, and two `long`s in compiled code: lane 0 is the lowest bits
+  of the low word. Nothing here is the JVM's vector API (`jdk.incubator.vector`), which ART has not and HotSpot
+  has only as an incubator module.
+  - **Moves are of slots.** Validation counts heights and places locals in slots, so what moves a v128 is what
+    moves two numbers: `local.get` of one is two `LOCAL_GET`s, a branch moves so many slots, a call's arguments
+    are so many slots. Only the vector instructions know the two as one value; a function without a v128 is
+    compiled exactly as before.
+  - **An instruction is computed a word at a time** (`Simd.KIND`): `i8x16.add` is one function of two words
+    applied twice, an extension of half a vector is a function of 32 bits applied to each half of a word, a
+    narrowing a function of one operand's two words. The functions (`SimdOps`) loop over a word's lanes in a
+    `long`; floats follow the scalar instructions' rules for NaNs, and `pmin`/`pmax` are the comparison alone.
+  - **Interpreted:** `Op.SIMD` + the opcode, dispatched by kind (`Simd.exec`), outside the interpreter's own
+    method.
+  - **Compiled:** a vector instruction is the graph instructions that compute its result's words
+    (`WasmBuilder.simd`). Where a word is what an i64 instruction computes (the bitwise instructions,
+    `bitselect`, the i64x2 and f64x2 arithmetic, shifts and conversions of 64-bit lanes, `any_true`), it is that
+    instruction, and JVM code in place; `v128.load` and `v128.store` are two i64 accesses (the store's high word
+    first, so that a trap has written nothing), a lane's load or store the access of its width; the rest are
+    calls of `SimdOps`'s functions, small static methods. Constants and lane moves make no call.
+  - **To the host** a v128 is a `V128(lo, hi)`: an argument or a result of `call`, a global's `value`.
+  - What it costs: an instruction on 8-, 16- or 32-bit lanes is a loop over the lanes of two words, not one
+    machine instruction; this is the vector instructions' meaning for code that has them, not their speed.
+- **Dispatch size.** The dispatch method is about 4,700 bytes of bytecode, under HotSpot's 8,000-byte limit on methods
   it compiles.
 - **Memory.**
   - A memory is a `byte[]` of whole pages, so it can grow to 32,767 pages (a JVM array's limit), not wasm32's 65,536.
@@ -112,12 +144,25 @@ Not yet supported:
     the core then fails to split; in compiled mode that is the caller's time. A loop that fits one of those
     methods runs as it would unsplit. Where the code goes from one method to another, the locals both use pass
     through two arrays the function's activation allocates.
+  - **Memory in compiled code.** A load or a store is a call of a small helper (`WasmRt.load32` and the like):
+    the bounds check and a little-endian access of the memory's bytes. HotSpot inlines it, but not into a method
+    that with what was inlined has reached 8,000 bytes, and the methods a large function is split into are nearly
+    that: there the helpers stay calls. The JVM's own handles are not held to that limit, so the access can be
+    written in the code itself: the byte-array view's `VarHandle` on the memory's bytes, with the address as the
+    index (negative, so out of every array's bounds, where the address or the offset is past 2^31), and the
+    handle's check of the index is wasm's check of the address; what fails it is an
+    `IndexOutOfBoundsException`, which the code's caller makes the trap. That form is not every access's: until
+    HotSpot has compiled the code a handle's call costs many times a plain call, and code that runs a short
+    while was slower with it everywhere. It is the form of the accesses of a function's hot blocks where those
+    are made one method by an earlier run's counts (`AccessInPlace`, the core's `IrCodegen.hotCode`; §4, and
+    docs/OPTIMIZING_TIER.md, "the blocks that run most"). On ART, where the views are slow, the helpers stay.
+    `-Dneonwasm.jit.siteAccess` makes it the form of every access (testing).
   - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
     at loop back edges.
 - **The host's API** (not a stable API yet):
   - `WasmContext(config).instantiate(module, imports)`, then `instance.function(name)!!.call(args)`.
-  - Values cross as `Int` (i32), `Long` (i64), `Float` (f32), `Double` (f64), and references as they are: a
-    `WasmFunction` for funcref, any object for externref, null for none.
+  - Values cross as `Int` (i32), `Long` (i64), `Float` (f32), `Double` (f64), `V128` (v128), and references as
+    they are: a `WasmFunction` for funcref, any object for externref, null for none.
   - `HostFunction(type) { args -> results }` is a function a module can import.
   - The spec tests use the raw path (`invokeRaw`), which keeps NaN payloads exact. The typed path goes through
     `Float`/`Double`.
@@ -125,15 +170,17 @@ Not yet supported:
 ## 3. Testing
 
 **The spec tests.**
-- **Source:** the core tests of WebAssembly/spec at its tag `wg-2.0` (fffc6e12, `WASM_SPEC_COMMIT` in ci.yml). These
-  are the 90 files of `test/core`; its `simd/` directory is left out.
+- **Source:** the core tests of WebAssembly/spec at its tag `wg-2.0` (fffc6e12, `WASM_SPEC_COMMIT` in ci.yml): the
+  files of `test/core` and the 59 of its `simd/` directory. With them, the two files of the tail call proposal that
+  are its own (`return_call.wast`, `return_call_indirect.wast` of WebAssembly/tail-call, `WASM_TAIL_CALL_COMMIT`).
 - **Conversion:** `wasm-tools json-from-wast` (wasm-tools 1.263.0, `WASM_TOOLS_VERSION`) converts them. Locally this is
   `tools/wasm-spec.sh`, which `tools/check.sh` runs; CI downloads wasm-tools' release binary. Without wasm-tools,
   `SpecTest` is skipped.
 - **Runner:** `SpecTest` is one JUnit test per file, running its commands in order. It handles named and registered
   modules and the `spectest` host module.
 - **Checks:**
-  - `assert_return` compares bits, with `nan:canonical` / `nan:arithmetic` where the test says so.
+  - `assert_return` compares bits, with `nan:canonical` / `nan:arithmetic` where the test says so; a v128 lane by
+    lane, as the test writes its lanes.
   - Traps are compared by message.
   - `assert_invalid` and `assert_malformed` check that the module is rejected. Their messages are compared too, and
     mismatches are counted, not failed.
@@ -142,7 +189,8 @@ Not yet supported:
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
 `-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`,
-`splitColdStress=N`: the core's `-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on (a function compiled once, §2),
+`splitColdStress=N`, `splitCoreStress`: the core's `-Dneonjs.jit.*`). All of the tests pass interpreted,
+compiled with the tier on (a function compiled once, §2),
 compiled with `t2Stress` (every function's baseline made without the tier's passes, and its tier code installed
 over that) and adaptive with `osrStress` (every loop enters compiled code at its first check). In a compiled run
 some 8,400 functions are compiled and one is interpreted (`br_table.0.wasm`'s function 15 of the spec tests, which
@@ -150,13 +198,23 @@ the core cannot split, §5); 62 methods are split, into 195, and with `t2Stress`
 the tier's version of it are a method each, 129 into 720. With `splitStress=200` (every method of more than 200
 bytes split into methods of about that size) 2,562 are split into 17,282, and the tests pass the same; so they do
 with `splitColdStress=2` or `3` besides, where half or two thirds of the blocks of each of those methods are moved
-to its end first, as the blocks that ran seldom are with an earlier run's counts (§4).
+to its end first, as the blocks that ran seldom are with an earlier run's counts (§4); and with `splitCoreStress`
+besides, where some of the others are made the one region that calls the rest, as the blocks that ran most are
+with those counts, and their memory accesses are changed to accesses in place (2,300 such regions in a run, 30,000
+accesses changed).
 
 `WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
 value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
 tier's code while it runs, traps leaving compiled code, a function past the core's size limit (a loop over a
 `br_table` of 64 ways, 33,621 ints), and such a function counting its blocks in one instance and split with the
-counts in the next, most of its ways put apart.
+counts in the next, most of its ways put apart; and tail calls: a million deep, between two functions through a
+table, with more arguments than the caller has, of the host's function, and at a loop's end.
+
+`SimdTest` covers what the spec's vector tests do not: that the function compiled code calls for an instruction is
+the one the interpreter's dispatch calls, and a v128 as two slots among other values (parameters, locals, a branch's
+value, a call of the host, a global) in every mode. `AccessInPlaceTest` runs each memory helper's call and the access
+it is changed to (§2) on the same memory, for offsets and addresses up to and past the memory's end and 2^31: the
+same values, the same bytes written, the same failures.
 
 `JitCoverageKt` (test sources) compiles every function of the modules it is given without running them, and prints
 how many were compiled by size and why the others were not. With `-Dneonwasm.jit.opLines=true` compiled code has
@@ -164,8 +222,8 @@ each instruction's opcode as its line number (and the core's `-Dneonjs.jit.split
 splits a method): a sampling profiler's lines then say which instructions a function's time is in.
 
 Result:
-- 27,437 commands pass and none fail.
-- 581 are skipped: the `assert_malformed` tests of the text format (NeonWasm reads binaries only).
+- 53,023 commands pass and none fail (25,478 of them the vector instructions').
+- 1,102 are skipped: the `assert_malformed` tests of the text format (NeonWasm reads binaries only).
 - 29 rejections give another message than the spec's. For example, "alignment must not be larger than natural" where
   the spec says "malformed memop flags", and "unexpected end" where it says "integer representation too long".
 - No known failures.
@@ -221,6 +279,7 @@ medians of 8 runs in one JVM):
   | the emulator's JIT off | 35.5–36.7 s | 34.6–36.0 s | 14.3–14.6 s |
   | the emulator's JIT on (the host's default) | 34.9–36.2 s | 30.1–30.9 s | 27.5–29.0 s |
   | off, with the counts of an earlier run with it off (below; seven runs) | 30.8–33.5 s | 28.9–33.0 s | 11.8–13.5 s |
+  | off, with those counts and the blocks that ran most as one region (below; seven runs, against 35.9–39.1 s, 35.0–38.6 s and 14.6–15.6 s without counts in the same builds, six runs) | 24.8–28.6 s | 23.7–25.9 s | 9.9–10.8 s |
   | off, before the last two changes below | 40.1–41.1 s | 39.7–40.4 s | 16.1–16.3 s |
   | on, before the last two | 35.9–39.5 s | 32.0–33.6 s | 29.4–30.9 s |
   | off, before all of them | 85.7 s | 85.2 s | 33.5 s |
@@ -277,6 +336,51 @@ medians of 8 runs in one JVM):
       before the copies are made, since those are the same blocks in every run. By the counts of the boot
       alone, with the same proportion: 29.6–29.8 s, 29.3–33.3 s, 12.2–12.3 s. With every block that ran at
       all in the boot kept: 33.5–35.6 s, 32.9–35.0 s, 13.5–14.1 s.
+  - **The blocks that ran most as one region, with their memory accesses in the code itself** (the core:
+    docs/OPTIMIZING_TIER.md, "the blocks that run most"; §2, "Memory in compiled code"), by the same counts,
+    which is what a run with `--profile FILE` now does.
+    - With the emulator's JIT off: 24.8–28.6 s, 23.7–25.9 s and 9.9–10.8 s (seven runs), against
+      35.9–39.1 s, 35.0–38.6 s and 14.6–15.6 s without a file in the same builds (six runs): by the medians
+      (26.2 s, 24.9 s and 10.4 s against 37.0 s, 36.4 s and 14.9 s) three tenths faster. With the file and no
+      core (`-Dneonjs.jit.splitCore=0`), 31.4 s, 30.7 s and 12.3 s (one run): the core is half of what a file
+      gains, the other half is the blocks that ran seldom being out of the way. 13 of the kernel's functions
+      get a core, the emulator's main loop among them (373 of its accesses changed), six of them at a second
+      or third try (the first core came to a region of 8,000 to 10,500 bytes).
+    - The core's size (`-Dneonjs.jit.splitCore`, hundredths of the most bytes a region may have) is 80, with
+      which those are the times. With 62, where all but one of the 13 have their first core fit: 27.3–31.2 s,
+      25.6–27.9 s and 10.7–12.0 s (ten runs; medians 29.9 s, 26.5 s and 11.0 s), and in each of five pairs of
+      runs in turn 2.5 to 3.5 s slower on the first sort and 0.9 to 2.0 s on the second. With 100, 29.1–29.5 s,
+      26.2–27.8 s and 10.8–11.9 s (two runs), as 62; with 45, 25.9–28.6 s, 25.5–26.4 s and 10.2–10.7 s (three
+      runs), between the two. A core that is made again because it came out too large ends nearer the most that
+      fits than one whose first size is safe, and that is what 80 gains; it is of one program's 13 functions.
+    - Each half alone is a loss; both everywhere gain nothing more. The accesses in the code in every block and
+      a core (`-Dneonwasm.jit.siteAccess=true`, cores of 62): 27.5–30.2 s, 26.2–27.3 s and 11.0–11.2 s (two
+      runs), as with the helpers' calls outside the core. The accesses in the code everywhere, without counts:
+      37.5–39.1 s, 36.7–38.3 s and 14.6–15.3 s with the emulator's JIT off, a twentieth slower, and with it on
+      40.1–42.2 s, 36.2–36.7 s and 50.3 s, the loop 1.8 times slower (the emitted functions run in the JVM's
+      interpreter and its first compiler's code for much of their lives, where a handle's call is slow). A
+      core whose accesses are the helpers' calls: 39.6–40.0 s, 38.9–39.7 s and 14.1–14.9 s, slower than no
+      core, as when it was first tried (below, "tried and not kept"): HotSpot inlines nothing into a method
+      that size, and the accesses in the code are what it does not have to.
+    - With the emulator's JIT on and a file recorded with it on: 38.3–39.0 s, 30.1–30.7 s and 26.1–26.7 s
+      (two runs), against 33.3–35.6 s, 29.8–30.6 s and 27.6–28.2 s without (three runs, in turn): the first
+      sort 4 s slower (31 cores are made, 12 of them twice, while it runs), the second the same, the loop 1.5 s
+      faster; no gain, as with the counts alone. (With cores of 62: 37.6–38.5 s, 28.4–29.3 s and 27.8–28.0 s.)
+      With the file recorded with it off: 43.0 s, 34.7 s and 30.7 s, slower throughout (a file is of one kind
+      of run, above).
+    - So the fastest way to run this program now is its emulator's JIT off and a file of such a run: 26 s, 25 s
+      and 10 s, against 34 s, 30 s and 28 s as the host runs it by default.
+  - **What the emulator's JIT may emit** (the capabilities the host tells it of; `-Dunkernel.jitCaps`, one run
+    each unless said). NeonWasm has tail calls and the vector instructions now (§2):
+    - Tail calls between its blocks, modules that enter one another by them, and its second module format:
+      34.2 s, 30.9 s and 27.8 s with none; 36.2 s, 32.5 s and 29.2 s with `tail`; 34.2 s, 29.5 s and 27.6 s with
+      `tail,chain`; 33.6 s, 30.3 s and 34.2 s with `tail,chain,v2`; 36.1 s, 32.6 s and 31.5 s with `v2`. Nothing
+      past what one run differs from the next by, and the second format's loop slower: they stay off.
+    - The vector instructions: 35.0–35.1 s, 30.4–31.7 s and 28.7–32.2 s with, 34.4–35.1 s, 29.8–31.1 s and
+      29.0–32.0 s without (two runs each, in turn). The emulator uses them: 107 to 110 of a run's 405 modules
+      have some, 1,400 instructions in all, and the console's output is the same. No faster or slower for this
+      work, which is the shell's. They are on (`nosimd` takes them out), as they are under the JS host where
+      the engine has them.
   - **Which of the two is faster depends on the guest's work.** The second sort is a seventh faster with the
     emulator's JIT on, the shell loop 1.9 times slower. A run with it on emits about 410 modules, 2.6 MB of wasm,
     half of which the emulator replaces or frees again, and every one of their functions starts in the interpreter
@@ -310,7 +414,8 @@ medians of 8 runs in one JVM):
       million against 48), and no faster, 41.0 s, 39.7 s and 14.6 s. HotSpot's limit on what it inlines into
       one method again: with `-XX:-ClipInlining -XX:MaxTrivialSize=60 -XX:MaxInlineSize=60` the same code
       takes 27.8 s, 26.4 s and 10.9 s. With the emulator's JIT on (and the counts of a run with it off) it was
-      slower than without.
+      slower than without. (Kept since, with the memory accesses in the code so that nothing in it waits on
+      that limit: above.)
     - The memory helpers (46 to 48 bytes) inlined at more calls than HotSpot inlines them at by itself. Its
       optimizing compiler inlines them at hot calls only; with `-XX:-ClipInlining -XX:MaxInlineSize=60
       -XX:MaxTrivialSize=60` at every call (its log shows it): no change, with the emulator's JIT on or off. Its first
@@ -357,7 +462,8 @@ medians of 8 runs in one JVM):
       emits 407–417) and the shell loop is 8% faster, the sorts the same: 35.8 s, 30.3–31.0 s and
       25.7–26.0 s, against 35.2–37.8 s, 30.5–31.7 s and 28.2–29.3 s measured. With 1: 35.5–36.5 s,
       30.9–32.0 s, 27.5–28.6 s; with 0: 33.3–34.6 s, 30.6–30.7 s, 27.5 s. The host measures, as it did.
-    - The emulator can emit tail calls between its blocks if the host says it has them (NeonWasm has not).
+    - The emulator can emit tail calls between its blocks if the host says it has them (NeonWasm had not then;
+      with them, above, the times are the same).
       The modules it emits then are no smaller (median 5,852 bytes, a tenth of them over 20,189, the largest
       32,175, against 3,705, 16,928 and 32,170): the functions are not large for want of tail calls.
     - Calls between compiled functions (arguments written to the value stack, a frame, a virtual call: §5).
@@ -403,7 +509,8 @@ medians of 8 runs in one JVM):
      A spec test's `br_table` of 16,000 ways is another). A split
      function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
    - **A large function laid out by what runs.** Done with the counts of an earlier run (§4): the large
-     program a seventh faster with its emulator's JIT off. What is left: counting in the run itself (a first
+     program three tenths faster with its emulator's JIT off, the blocks that ran seldom at the end and
+     those that ran most one region with their memory accesses in the code. What is left: counting in the run itself (a first
      version of a split method that counts its blocks, and a second made from the counts and put in its place,
      which compiles such a method twice, where compiling it once was 6 to 7% of a run), and methods with
      exception ranges, whose blocks are not moved.
@@ -430,7 +537,8 @@ medians of 8 runs in one JVM):
      on HotSpot's compilers have those processors already.
    - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.
 2. **The JS `WebAssembly` API** in NeonJS, tested by WPT `wasm/jsapi`.
-3. **3.0's features as code needs them:** exception handling (C++), tail calls. The spec tests then move to `wg-3.0`.
+3. **3.0's features as code needs them:** exception handling (C++); tail calls are in (§2). The spec tests then move
+   to `wg-3.0`. Relaxed SIMD, if code compiled for it turns up.
 4. **NeonPy's FFI** onto C libraries compiled to wasm (docs/PYTHON_PLATFORM.md W2).
 5. **More of WASI** where programs need it (§6): host directories behind the same boundary, preview 2.
 
