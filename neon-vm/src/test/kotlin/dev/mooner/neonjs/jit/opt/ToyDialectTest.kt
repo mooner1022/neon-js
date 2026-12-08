@@ -14,6 +14,7 @@ import dev.mooner.neonjs.vm.VmFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.objectweb.asm.ClassWriter
@@ -69,6 +70,23 @@ class ToyDialectTest {
         val code = T2.compile(cb, CodeDefiners.default)
         assertNotNull(code, "not compiled: ${T2.failureReasons.keys}")
         assertEquals(10.0 * 5.0, run(cb, code!!, 10.0, 0.0, 0.0))
+    }
+
+    @Test
+    fun aLanguageThatDoesNotSpeculateIsCompiledOnce() {
+        assumeTrue(!T2.STRESS && T2.ONCE)
+        // with the tier on, its baseline is made with the tier's passes and is the block's only code
+        val cb = sumLoop(constants = true).also { it.dialect = ToyOnce }
+        val code = T2.compileBaselines(listOf(cb), CodeDefiners.default, tierUp = true).single()
+        assertNotNull(code, "not compiled: ${T2.baselineReasons.keys}")
+        assertTrue((code as T2Code).whole, "a baseline the tier would compile again")
+        assertTrue(code.osrPcs.isNotEmpty(), "the loop has no entry")
+        assertEquals(10.0 * 5.0, run(cb, code, 10.0, 0.0, 0.0))
+        // without the tier it is a baseline, as that of a language that speculates is
+        val off = sumLoop(constants = true).also { it.dialect = ToyOnce }
+        assertTrue(!(T2.compileBaselines(listOf(off), CodeDefiners.default, tierUp = false).single() as T2Code).whole)
+        val other = sumLoop(constants = true)
+        assertTrue(!(T2.compileBaselines(listOf(other), CodeDefiners.default, tierUp = false).single() as T2Code).whole)
     }
 
     /**
@@ -215,6 +233,11 @@ internal object ToyDialect : Dialect {
 
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
         ToyCodegen(g, mv, kinds, cw, className)
+}
+
+/** The toy language as one whose code does not speculate: a block of it has one code (Dialect.speculates). */
+internal object ToyOnce : Dialect by ToyDialect {
+    override val speculates: Boolean get() = false
 }
 
 internal class ToyBuilder(cb: CodeUnit, speculate: Boolean) :

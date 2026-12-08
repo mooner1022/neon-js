@@ -478,8 +478,127 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     - Code still past 8,000 bytes is generated again without loop copies, and past that the code definer decides
       (`CodeDefiner.compilesMethod`): HotSpot compiles larger methods only with `-XX:-DontCompileHugeMethods`; on
       Android the dex the class becomes must stay within ART's 10,000 code units (dx optimizes large methods, so JVM
-      code of 12-16 KB often fits). Otherwise the block keeps its baseline. `-Dneonjs.jit.t2MaxCode` sets a fixed limit
-      instead.
+      code of 12-16 KB often fits). `-Dneonjs.jit.t2MaxCode` sets a fixed limit instead.
+    - A `run` still past the limit is split (`MethodSplitter`): the block no longer keeps its baseline for its size.
+      - What it makes. The method's basic blocks, in their order, are cut into regions, each a private method of
+        the class, `int r$k(long[] nums, Object[] refs, int entry)`, under the limit. `run` becomes a loop that
+        calls the region the last one named (`region << 16 | entry`), until one returns -1 with the result in
+        `refs[0]`.
+      - Locals. A region keeps the method's locals as its own JVM locals. Leaving for another region, it writes
+        into the two arrays (numbers as their bits, references) the locals its code may have assigned between its
+        entry and the block it leaves from, and that a block that block leaves for reads; an entry reads the ones
+        the region's code uses from there on before assigning them. A loop that fits a region never touches the
+        arrays, and the cuts are placed where the fewest such loops are cut. (The sets are per block: with one set
+        for a whole region, a function whose loop is larger than a region, an interpreter's say, wrote some 26
+        locals at each of its crossings, and a tenth of its run went there.)
+      - What it reads from the bytecode. It needs nothing from the dialect: the basic blocks and the live locals
+        (`Flow`), and the type of each live local at each block as the JVM's verifier has it, so that a reference
+        read back from `refs` is cast to it (ASM's frames run over the blocks, keeping the live locals of each
+        only: a `run` of 100 KB has thousands of locals and a few dozen live at a time).
+      - Where it cuts. Only where the operand stack is empty, and not between the ends of a jump that carries
+        values on it. A handler in another region than the code it covers is entered with the exception in
+        `refs[0]`. A block that ends the method and is only jumped to (an exit to the interpreter) is copied into
+        the regions that jump to it, so that leaving compiled code costs no round through the arrays.
+      - A loop that fits no region: an interpreter's, with a switch of an arm per instruction. Where a switch and
+        its ways do not fit a region, each way starts one, and so do the loop around the switch and what follows
+        it (a way is where the switch's jump ends up: an edge's block of a jump alone is passed through). The
+        region of the loop's start and the switch then holds no arm, and a turn of the loop moves the locals its
+        one arm uses and no others.
+      - Regions that call regions. A region other regions jump back to (such a loop's) calls the region it
+        leaves for itself, where that is no such region, and looks at what it returns: an entry of its own is
+        where it goes on, a region it may call it calls, anything else is `run`'s to follow. The first region,
+        where nothing jumps back into it, ends in a call of the region it leaves for and returns what that
+        returns. So the method's start, its loop and each turn of it are calls between the methods concerned
+        and not rounds through `run`, and the calls are never more than three deep. A switch that leaves for
+        several regions so writes its locals before it, once. Every jump back the splitter makes has an empty
+        operand stack: HotSpot enters compiled code in a running loop only at such a jump, and the loop of such
+        a region may be all that runs.
+      - A jump to a block of another region that is a jump alone goes where that block's jump goes. Such blocks
+        lie before the arms of a switch (the edge of each way), at the end of the region of the arm before: going
+        there was a region called to be told the next. A block all the jumps to it pass by has no code left, and
+        a region of such blocks alone is one nothing enters.
+      - The blocks every arm ends in. Before the method is split, where the code of one way of such a loop's
+        switch jumps to a few small blocks that other ways come to as well (an interpreter's "next instruction":
+        move the counter on, test, jump back), those blocks are copied in place of the jump
+        (`MethodSplitter.unshare`): the block jumped to and the shared ones it goes on to, up to 64 bytes for a
+        jump, the blocks most jumps come to first, a tenth of the method's code at most; a conditional jump is
+        turned round and jumps past the copy. Shared, they were a region of their own between each arm and the
+        switch, entered and left on every turn. In the large program of docs/NEONWASM.md §4, 204 jumps get a
+        copy, 10 KB in all (times there). Where the copies leave a stretch that cannot be cut too large for a
+        region, the method is split without them.
+      - The blocks that run seldom, by the counts of an earlier run (`SplitProfile`). A large method is mostly
+        code that hardly runs, in among the code that does: a region is then cut from both, an entry reads and a
+        way out writes the locals of both, and a turn of a loop passes through more regions than its own code
+        fills. A run that counts (`SplitProfile.record`, `-Dneonjs.jit.splitRecord=FILE`) has every block of a
+        method that is split count the times it runs, and writes the counts when it ends; it is about twice as
+        slow. A run that reads them (`SplitProfile.load`, `-Dneonjs.jit.splitProfile=FILE`) moves the blocks
+        that ran fewer than a 4,096th as often as the method's most-run block to the end of the method before
+        it is split (`MethodSplitter.outline`; `-Dneonjs.jit.splitCold=N` for another part, 0 for none): what
+        runs lies together and is cut into regions by itself, and the blocks at the end are regions of their
+        own that no region calls.
+        - Counted and moved are the blocks of `run` as it was generated, before the copies above: those are
+          the same blocks in both runs, whatever each run's split comes to (a counting method is larger, and
+          may be split without the copies where the other is split with them). A method is known by a hash of
+          that code (`MethodSplitter.keyOf`) and its number of blocks; counts of other code, of another program
+          or another version of the tier, match nothing and change nothing.
+        - A jump is one back, the turn of a loop, by where its blocks lay before the move as well as by where
+          they lie now (a block at the end that goes on in the code before it is not a loop's end). A block
+          entered or left with values on the stack stays where it is, and so does every block of a method with
+          an exception handler. Where the method with its blocks moved cannot be split, it is split as it was.
+        - The counts are of the work the counting run did, kept as each block's share of its method's most-run
+          block. A block put apart that then runs often runs as it would have, through `run`: counts are of use
+          to runs that do the work of the run that counted. Several files read give each block its largest
+          share, so that a block is put apart only if it ran seldom in all of the runs, and then there may be
+          too little left apart to gain by.
+        - The counts in use are part of what a baseline's class is known by (`GraphIdentity`): code made with
+          other counts, or counting, is not taken for it.
+        - Not done: counting in the code a method starts with and making its second code from the counts, in
+          one run. It takes a second code for every method that is split, which a language whose code does not
+          speculate now does without (above: a run of the large program with its emulator's JIT on was 6 to 7%
+          faster for it), counters in the first, and a moment to decide the counts are enough.
+        The large program of docs/NEONWASM.md §4 is what it was made for (times there).
+      - The blocks that run most, as one region (the core), by the same counts. With the blocks that run seldom
+        out of the way, what runs is still cut by size, and a turn of a large loop goes through several regions,
+        each entry reading and each way out writing the locals it uses. So the blocks that ran most are put
+        together, after the method's first block, as one region that is the only one to call the others
+        (`MethodSplitter.outline`'s `coreAt`, `MethodSplitter.coreAt`): those with the highest counts, blocks of
+        one count together, as many as fit a part of a region's size (`-Dneonjs.jit.splitCore=N`, hundredths of
+        the limit, 80; 0 for none), and only where they ran at least half of all the runs of the method's blocks
+        (`-Dneonjs.jit.splitCoreShare=N`, hundredths). What moves the core's locals comes on top of those bytes,
+        so a core of that many is often a region too large, and is made again of fewer (below): that is meant,
+        the core that comes of it being nearer the most that fits than one whose first size is safe (NeonWasm's
+        large program, docs/NEONWASM.md §4: 80 against 62, a twentieth to a tenth faster; 100 no better than 62).
+        - The core keeps its locals in JVM locals across the calls it makes. Before a call of a region it
+          writes the locals it has changed that the region, from the block entered, may name and that are live
+          there; when the region returns it reads only those the region may have assigned on that way, and goes
+          on at the block the region left for, where that is one of its own (up to 12 such blocks for a call:
+          each a way with its own set to read); where it is not, it writes what it holds and returns to `run`.
+          What a region may assign, name and leave for is by the blocks reachable within it from the block
+          entered, not by the region as a whole: a region's exits from another entry are ways the method does
+          not have, and locals read there need not be live.
+        - It is a dialect's to say what makes such a region worth having (`IrCodegen.hotCode`, a `HotCode`):
+          code that is another form of the blocks' own, to be applied to the blocks that are not put at the
+          end. WebAssembly's is its memory accesses written in place (docs/NEONWASM.md §2, "Memory in compiled
+          code"): with the helpers left as calls, a core was slower than no core, since HotSpot inlines nothing
+          into a method that size. A dialect without one gets no core (JavaScript has none).
+        - The sizes are of the code in that other form. Where the core's region comes out past the limit (its
+          calls' writes and reads are code too), the part is made smaller, by as much as the region was too
+          large, and the split tried again: up to four times with a core, then with the counts and no core, as
+          it was before there were cores.
+        - `-Dneonjs.jit.splitCoreStress` (testing, with `splitColdStress`) makes a core of blocks picked by a
+          hash in every method that is split, whatever the dialect.
+      - What it does not split keeps its baseline as before (a JitBailout: `split: ...`): mostly a region that
+        cannot be cut under the limit, as where one array literal's elements are computed with the array on the
+        stack for more than 8,000 bytes.
+      - `-Dneonjs.jit.split=false` turns it off. `-Dneonjs.jit.splitStress=N` (testing) splits every `run` of more
+        than N bytes into regions of about N, and ends the process where the JVM rejects a class so made;
+        `-Dneonjs.jit.splitDebug` prints each split's sizes (`=regions`: each region's too); `-Dneonjs.jit.t2Stats` counts them.
+        `-Dneonjs.jit.splitCalls=false` has every region left through `run`, `-Dneonjs.jit.splitArms=false`
+        cuts by size alone, `-Dneonjs.jit.splitUnshare=0` copies no shared block (all for comparison;
+        `splitUnshare=N` copies up to N bytes for a jump), and `-Dneonjs.jit.splitLines` gives the code the splitter adds
+        line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).
+        `-Dneonjs.jit.splitColdStress=N` (testing) moves blocks of every method that is split to its end, all but
+        one in N by their numbers, with no counts.
     - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,

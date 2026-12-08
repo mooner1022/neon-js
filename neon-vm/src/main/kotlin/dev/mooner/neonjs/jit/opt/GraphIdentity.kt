@@ -10,7 +10,8 @@ import java.io.DataOutputStream
  * Read: the blocks (order, pcs, predecessors, loop and handler structure, the entries of on-stack replacement and of
  * resumption), each phi and instruction (operation, operands, position, kind, inputs, state, targets, flags), the
  * calls compiled inlined, constants (a number's value, a constant read from an array by index and array), the graph's
- * data by type, and what the language adds ([Dialect.identityExtras]). Anything else a code generator came to read
+ * data by type, what the language adds ([Dialect.identityExtras]), and which block counts a large method is split
+ * with (SplitProfile.state). Anything else a code generator came to read
  * would have to be added here: `-Dneonjs.jit.baselineCheck` generates every class anyway and compares.
  */
 internal object GraphIdentity {
@@ -24,6 +25,8 @@ internal object GraphIdentity {
         out.writeInt(classFileVersion)
         out.writeBoolean(g.startsInterpreted)
         out.writeBoolean(g.tierUp)
+        // (the counts a method that is split is made with: SplitProfile)
+        out.writeInt(dev.mooner.neonjs.jit.SplitProfile.state)
         // (the language: its ops' numbers mean what its dialect says)
         out.writeUTF(g.dialect.javaClass.name)
         g.dialect.identityExtras(g, out)

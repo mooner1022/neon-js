@@ -21,6 +21,12 @@ class Graph(
     @JvmField val blocks = ArrayList<Block>()
     /** The loop headers the generated code can be entered at (IrCodegen's on-stack replacement entries), sorted. */
     @JvmField var osrPcs = IntArray(0)
+    /**
+     * Loop headers the generated code has no entry at only because a value live there cannot be made again from the
+     * frame's registers (what a pass moved out of the loop, IrCodegen's entries): the graph without the passes has
+     * an entry at each.
+     */
+    @JvmField var osrDeclined = 0
     /** Objects the code needs at run time (T2Code.data), each once. */
     @JvmField val data = ArrayList<Any?>()
     /**
