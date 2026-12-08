@@ -26,7 +26,7 @@ import org.objectweb.asm.Opcodes.*
  * The JVM code of a wasm function's graph. Its values are JVM locals of their kinds (an `int`, a `long`, an Object);
  * the common integer instructions are the JVM's own, the floats' arithmetic is the JVM's on their bits converted, and
  * the rest are calls: the accesses of memory and the calls ([WasmRt]), the instructions that trap or round ([Numeric],
- * the interpreter's own functions).
+ * the interpreter's own functions). (An access of memory is not a call everywhere: the comment above [bytes].)
  *
  * Besides the core's locals the code keeps the context, where the frame starts on the value stack, the value stack's
  * array (read again after each call, which may have grown it), and, where the function uses them, the memory and the
@@ -255,7 +255,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 rt("tableSet", "(${FRAME_D}I${OBJECT_D}I)V")
             }
             in Op.I32_LOAD..Op.I64_LOAD32_U -> memoryLoad(i, op)
-            in Op.I32_STORE..Op.I64_STORE32 -> {
+            in Op.I32_STORE..Op.I64_STORE32 -> if (SITE_ACCESS) siteStore(i, op) else {
                 mem()
                 load(a[0], I32)
                 when (op) {
@@ -361,6 +361,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     }
 
     private fun memoryLoad(i: Inst, op: Int) {
+        if (SITE_ACCESS) return siteLoad(i, op)
         mem()
         load(i.inputs[0], I32)
         iconst(i.a)
@@ -384,6 +385,149 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             mv.visitInsn(LAND)
         }
         done(i, I64)
+    }
+
+    // ------------------------------------------------------------------ memory, accessed where the instruction is
+    //
+    // HotSpot inlines a method's callees until the method and what was inlined into it reach 8,000 bytes
+    // (DesiredMethodLimit), and a function's code is cut into methods of nearly that (MethodSplitter): in those, a
+    // call of WasmRt.load32 stayed a call, 14 to 24% of the accesses of a large program by their counts. The JVM's
+    // own handles are not held to that limit (a VarHandle's code is inlined wherever its call is), so an access is
+    // the handle's call, on the memory's bytes and the address as an index of them, and the handle's check of the
+    // index is wasm's check of the address. An access of a byte is the array's own.
+    //
+    // That form is not the code's own everywhere: until the JVM has compiled the code, a handle's call is many times
+    // a plain call's cost, and code that runs a short while (a program that makes functions as it runs has much of
+    // it) ran slower with it; and in a function cut by size alone it gained nothing measurable. It pays where a
+    // function's blocks that ran most are one method (MethodSplitter's core, from an earlier run's counts): there
+    // the calls of WasmRt's loads and stores are changed to it ([AccessInPlace]). `-Dneonwasm.jit.siteAccess` makes
+    // it the form of every access, for testing.
+    //
+    // The index ([index]) is the address where the address is in an array's range and negative where it is not, so
+    // whatever is out of the memory's bounds fails the check: an IndexOutOfBoundsException, which the code's caller
+    // makes the trap (WasmRt.run, WasmRt.osr).
+
+    // (with the accesses in the code itself, a function's hot blocks gain by being one method: IrCodegen.hotCode)
+    override val hotCode: HotCode? get() = if (LE.USE_VAR_HANDLES) AccessInPlace else null
+
+    private fun bytes() {
+        mem()
+        mv.visitFieldInsn(GETFIELD, MEM, "bytes", "[B")
+    }
+
+    /**
+     * Pushes the index in the memory's bytes of an access of [n] bytes at [base] + [off] (both unsigned, the sum of
+     * 33 bits): the address where it and the access's last byte are below 2^31, a negative number or one past every
+     * array's last index otherwise.
+     */
+    private fun index(base: Value, off: Int, n: Int) {
+        val offset = off.toLong() and 0xFFFFFFFFL
+        if (base is Const) {
+            // (a constant without a value is a number's zero: pushConst)
+            val known = when (val c = base.value) {
+                null -> 0L
+                is Int -> c.toLong()
+                is Long -> c
+                else -> throw JitBailout("wasm: an address of ${c.javaClass.name}")
+            }
+            val ea = (known and 0xFFFFFFFFL) + offset
+            return iconst(if (ea + n > Int.MAX_VALUE) -1 else ea.toInt())
+        }
+        if (offset + n > Int.MAX_VALUE) return iconst(-1)
+        load(base, I32)
+        if (off == 0) return
+        // base + off as ints is the address where base is not negative (a sum past 2^31 is negative: out of bounds,
+        // as the address is); a negative base, 2^31 or more unsigned, makes the index negative whatever the sum is
+        iconst(off)
+        mv.visitInsn(IADD)
+        load(base, I32)
+        iconst(31)
+        mv.visitInsn(ISHR)
+        mv.visitInsn(IOR)
+    }
+
+    private fun view(name: String) = mv.visitFieldInsn(GETSTATIC, VIEWS, name, VAR_HANDLE_D)
+    private fun viewGet(desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, VAR_HANDLE, "get", desc, false)
+    private fun viewSet(desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, VAR_HANDLE, "set", desc, false)
+
+    private fun siteLoad(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        when (op) {
+            Op.I64_LOAD, Op.F64_LOAD -> {
+                view("I64")
+                bytes()
+                index(base, i.a, 8)
+                viewGet("([BI)J")
+                return done(i, I64)
+            }
+            Op.I32_LOAD, Op.F32_LOAD, Op.I64_LOAD32_S, Op.I64_LOAD32_U -> {
+                view("I32")
+                bytes()
+                index(base, i.a, 4)
+                viewGet("([BI)I")
+            }
+            Op.I32_LOAD16_S, Op.I32_LOAD16_U, Op.I64_LOAD16_S, Op.I64_LOAD16_U -> {
+                view("I16")
+                bytes()
+                index(base, i.a, 2)
+                viewGet("([BI)S")
+                if (op == Op.I32_LOAD16_U || op == Op.I64_LOAD16_U) {
+                    mv.visitLdcInsn(0xFFFF)
+                    mv.visitInsn(IAND)
+                }
+            }
+            else -> {
+                bytes()
+                index(base, i.a, 1)
+                mv.visitInsn(BALOAD)
+                if (op == Op.I32_LOAD8_U || op == Op.I64_LOAD8_U) {
+                    iconst(0xFF)
+                    mv.visitInsn(IAND)
+                }
+            }
+        }
+        if (op < Op.I64_LOAD8_S) return done(i, I32)
+        mv.visitInsn(I2L)
+        if (op == Op.I64_LOAD32_U) {
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+        }
+        done(i, I64)
+    }
+
+    private fun siteStore(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        val v = i.inputs[1]
+        when (op) {
+            Op.I64_STORE, Op.F64_STORE -> {
+                view("I64")
+                bytes()
+                index(base, i.a, 8)
+                load(v, I64)
+                viewSet("([BIJ)V")
+            }
+            Op.I32_STORE, Op.F32_STORE, Op.I64_STORE32 -> {
+                view("I32")
+                bytes()
+                index(base, i.a, 4)
+                load(v, I32)
+                viewSet("([BII)V")
+            }
+            Op.I32_STORE16, Op.I64_STORE16 -> {
+                view("I16")
+                bytes()
+                index(base, i.a, 2)
+                load(v, I32)
+                mv.visitInsn(I2S)
+                viewSet("([BIS)V")
+            }
+            else -> {
+                bytes()
+                index(base, i.a, 1)
+                load(v, I32)
+                mv.visitInsn(BASTORE)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ the numeric instructions
@@ -669,7 +813,11 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val FRAME_D = "L$FRAME;"
         private const val CTX = "dev/mooner/neonwasm/WasmContext"
         private const val CTX_D = "L$CTX;"
-        private const val MEM_D = "Ldev/mooner/neonwasm/WasmMemory;"
+        private const val MEM = "dev/mooner/neonwasm/WasmMemory"
+        private const val MEM_D = "L$MEM;"
+        private const val VIEWS = "dev/mooner/neonwasm/LEViews"
+        private const val VAR_HANDLE = "java/lang/invoke/VarHandle"
+        private const val VAR_HANDLE_D = "L$VAR_HANDLE;"
         private const val GLOBAL = "dev/mooner/neonwasm/WasmGlobal"
         private const val GLOBAL_D = "L$GLOBAL;"
         private const val OBJECT_D = "Ljava/lang/Object;"
@@ -677,6 +825,13 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val I64 = WasmKinds.I64
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")
         private val OP_LINES = java.lang.Boolean.getBoolean("neonwasm.jit.opLines")
+
+        /**
+         * Whether every access of memory is code where the instruction is (the comment above [bytes]) and not a call
+         * of [WasmRt]'s: `-Dneonwasm.jit.siteAccess`, where [LE] reads through view handles (not on ART). Code made
+         * the one way and code made the other run together.
+         */
+        @JvmField val SITE_ACCESS: Boolean = LE.USE_VAR_HANDLES && java.lang.Boolean.getBoolean("neonwasm.jit.siteAccess")
 
         /** The positions of the LOOPs of [code], sorted: every backward branch goes to one. */
         fun loopHeaders(code: IntArray): IntArray {

@@ -89,6 +89,8 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
         }
         try {
             Interpreter.enter(this, f, fp)
+        } catch (e: HostIndexException) {
+            throw e.thrown
         } catch (_: StackOverflowError) {
             throw WasmTrap("call stack exhausted")
         } catch (_: OutOfMemoryError) {
@@ -111,6 +113,9 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
         top = sp
         val res = try {
             f.invokeRaw(args)
+        } catch (e: IndexOutOfBoundsException) {
+            // (not an access of wasm's out of its memory's bounds, which compiled code throws as one: WasmRt.outOfBounds)
+            throw HostIndexException(e)
         } finally {
             top = savedTop
         }
@@ -152,6 +157,12 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
         }
     }
 }
+
+/**
+ * A host function's IndexOutOfBoundsException on its way through the wasm code that called the function: thrown on
+ * to the host that called that code as [thrown] itself ([WasmContext.invoke]).
+ */
+internal class HostIndexException(@JvmField val thrown: IndexOutOfBoundsException) : RuntimeException(null, thrown, false, false)
 
 /** An instance of a module (§4.2.5): its functions, tables, memory, globals and segments, and its exports. */
 class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmField val context: WasmContext) {

@@ -380,4 +380,89 @@ class WasmJitTest {
             }
         }
     }
+
+    /**
+     * Every load and store, with offsets from none to 2^32 - 1, at the addresses around the memory's end and
+     * around where the address and the offset wrap (their sum has 33 bits): compiled code reads, writes and traps
+     * as the interpreter does. Compiled code's accesses are the JVM's own on the memory's bytes, checked as an index
+     * of them (`-Dneonwasm.jit.siteAccess`, WasmCodegen.SITE_ACCESS; AccessInPlace), or calls of the runtime's.
+     */
+    @Test
+    fun anAccessOfMemoryIsCheckedAsTheInterpreterChecksIt() {
+        val loads = intArrayOf(I32, I64, F32, F64, I32, I32, I32, I32, I64, I64, I64, I64, I64, I64)   // 0x28..0x35
+        val stores = intArrayOf(I32, I64, F32, F64, I32, I32, I64, I64, I64)                           // 0x36..0x3E
+        val widths = intArrayOf(4, 8, 4, 8, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4, 4, 8, 4, 8, 1, 2, 1, 2, 4)
+        val offsets = intArrayOf(0, 1, 8, 65528, 65535, 65536, 0x7FFFFFF8, 0x7FFFFFFF, Int.MIN_VALUE, -8, -1)
+        val kinds = listOf(I32, I64, F32, F64)
+        val funcTypes = ArrayList<Int>()
+        val bodies = ArrayList<ByteArray>()
+        val names = ArrayList<ByteArray>()
+        for (op in 0x28..0x3E) for ((k, off) in offsets.withIndex()) {
+            val store = op >= 0x36
+            funcTypes.add(if (store) 4 + kinds.indexOf(stores[op - 0x36]) else kinds.indexOf(loads[op - 0x28]))
+            bodies.add(body(listOf(), WasmBytes.cat(
+                if (store) bytes(0x20, 0, 0x20, 1) else bytes(0x20, 0), bytes(op, 0), WasmBytes.u32(off), bytes(0x0B))))
+            names.add(export("f${op}_$k", ExternKind.FUNC, bodies.size - 1))
+        }
+        val pattern = ByteArray(32) { (0x81 + 7 * it).toByte() }
+        val module = module(
+            types(*(kinds.map { funcType(listOf(I32), listOf(it)) } + kinds.map { funcType(listOf(I32, it), listOf()) }).toTypedArray()),
+            funcs(*funcTypes.toIntArray()),
+            memory(1),
+            exports(*(names + export("memory", ExternKind.MEMORY, 0)).toTypedArray()),
+            code(*bodies.toTypedArray()),
+            WasmBytes.section(11, WasmBytes.vec(listOf(0, 65536 - 32).map { at ->
+                WasmBytes.cat(bytes(0, 0x41), WasmBytes.s32(at), bytes(0x0B), WasmBytes.u32(pattern.size), pattern)
+            })),
+        )
+        val values = mapOf<Int, Any>(I32 to 0x11223344, I64 to 0x1122334455667788L, F32 to 1.5f, F64 to -2.5)
+
+        /** What every call does, in order: a result, or a trap's message; then the memory's bytes. */
+        fun run(config: VmConfig): Pair<List<Any?>, ByteArray> {
+            val inst = WasmContext(config).instantiate(WasmModule.decode(module))
+            val out = ArrayList<Any?>()
+            for (op in 0x28..0x3E) for ((k, off) in offsets.withIndex()) {
+                val w = widths[op - 0x28]
+                val f = inst.function("f${op}_$k")!!
+                val end = 65536 - off - w   // the last address in bounds, where the offset leaves one
+                for (a in intArrayOf(0, 1, 24, end - 1, end, end + 1, 65535, 65536, Int.MAX_VALUE, Int.MIN_VALUE, -off - w, -off, -off + 1, -8, -1)) {
+                    out.add(try {
+                        if (op >= 0x36) f.call(a, values[stores[op - 0x36]]).size else f.call(a)[0]
+                    } catch (e: WasmTrap) {
+                        e.message
+                    })
+                }
+            }
+            assertEquals(0, inst.context.agent.depth)
+            return out to inst.memory("memory")!!.bytes
+        }
+        val (expected, memory) = run(config(Jit.MODE_INTERPRETER, false))
+        // (of 3,795 accesses: most are out of bounds, some four hundred in)
+        assertTrue(expected.count { it == "out of bounds memory access" } > 3000 && expected.count { it is Number } > 300, "both kinds")
+        for ((name, config) in modes.drop(1)) {
+            val (got, bytes) = run(config())
+            assertEquals(expected, got, name)
+            assertTrue(memory.contentEquals(bytes), "the memory after the stores, $name")
+        }
+    }
+
+    /**
+     * A host function's IndexOutOfBoundsException passes the wasm code that called the function as itself, in every
+     * mode: compiled code's own, of an access out of its memory's bounds, is a trap (WasmRt.outOfBounds).
+     */
+    @Test
+    fun aHostFunctionsIndexExceptionIsNotATrap() {
+        for ((name, config) in modes) {
+            val thrown = ArrayIndexOutOfBoundsException("the host's")
+            // (late in the loop: by then it runs compiled in the modes that compile it once hot)
+            val inst = instance(config()) { i -> if (i == 60_000) throw thrown }
+            repeat(3) {
+                val e = assertThrows(IndexOutOfBoundsException::class.java, { inst.function("types")!!.call(100_000, null) }, name)
+                assertTrue(e === thrown, name)
+                assertEquals(0, inst.context.agent.depth, name)
+                val oob = assertThrows(WasmTrap::class.java, { inst.function("load")!!.call(-4) }, name)
+                assertEquals("out of bounds memory access", oob.message, name)
+            }
+        }
+    }
 }

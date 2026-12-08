@@ -313,8 +313,24 @@ internal object WasmRt {
         val f = frame(ctx, ctx.agent.depth + 1, fn)
         f.fp = fp
         f.slots = VmFrame.NO_SLOTS
-        c.run(f)
+        try {
+            c.run(f)
+        } catch (e: IndexOutOfBoundsException) {
+            throw outOfBounds(e)
+        }
     }
+
+    /**
+     * What an IndexOutOfBoundsException that leaves compiled code is: the trap of an access out of the memory's
+     * bounds, where the code's accesses may be the JVM's own on the memory's bytes ([AccessInPlace],
+     * [WasmCodegen.SITE_ACCESS]: wherever [LE] reads through view handles) and the failed check of the index is the
+     * exception. Nothing else throws one through wasm code: a host function's is carried past it
+     * ([HostIndexException]). The exception is the trap's cause, so that one of a fault of this runtime's is not
+     * lost.
+     */
+    @JvmStatic
+    fun outOfBounds(e: IndexOutOfBoundsException): RuntimeException =
+        if (LE.USE_VAR_HANDLES) oob().also { it.initCause(e) } else e
 
     /**
      * An interpreted loop of [fn] at [pc] (its header), its operand stack empty: credited to the function (Jit.loop),
@@ -346,6 +362,8 @@ internal object WasmRt {
         f.sp = n
         val r = try {
             Jit.osr(f)
+        } catch (e: IndexOutOfBoundsException) {
+            throw outOfBounds(e)
         } finally {
             f.slots = VmFrame.NO_SLOTS
         }
