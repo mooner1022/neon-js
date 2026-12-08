@@ -957,12 +957,18 @@ private val CURSOR_QUERY = byteArrayOf(0x1b, '['.code.toByte(), '6'.code.toByte(
 /**
  * Boots the bundle: `UnkernelHostKt <unkernel.wasm> [--mem MiB] [--timeout seconds] [--append cmdline]
  * [--script lines] [--prompt text] [--stdin [--local-echo]] [--jit adaptive|compiled|interpreter] [--guest-jit on|off]
- * [--guest-jit-dump DIR] [--distro IMAGE] [--data IMAGE] [--net]`.
+ * [--guest-jit-dump DIR] [--distro IMAGE] [--data IMAGE] [--net] [--profile FILE] [--record-profile FILE]`.
  * - `--distro` is a distro image of unkernel's release (debian.erofs, alpine.erofs), read-only. What the guest
  *   changes is kept in its memory (give it more of that: `--mem 1024`), unless there is a data disk.
  * - `--data` is a data disk, written through to: the guest's /data, where each distro keeps what changes of its root
  *   file system. A file that is not there is made from the bundle's template ([createDataDisk]).
  * - `--net` gives the guest a network ([UserNet]): what it connects to, the host connects to.
+ * - `--record-profile` counts how often the blocks of the kernel's largest functions run (SplitProfile) and writes
+ *   the counts when the run ends; the run is about twice as slow. `--profile` is such a file: the blocks that ran
+ *   seldom are put apart, which makes the emulator's loop faster with `--guest-jit off` (a seventh, with a file
+ *   recorded so). The loop does other work with the emulator's JIT on, where no gain was measured: of what it
+ *   runs then, more than half is in blocks a file recorded with the JIT off puts apart. Record and use a file
+ *   with the same `--guest-jit`.
  *
  * - `--stdin` gives the guest's console what is read from stdin, as it is. `--local-echo` with it is for a terminal
  *   that shows what is typed itself and sends it a line at a time (one in line mode, which is what there is under
@@ -1043,6 +1049,16 @@ fun main(argv: Array<String>) {
             log.println("[host] made the data disk $f (${f.length() shr 20} MiB, sparse)")
         }
         disks.add(UnkernelDisk(imageFile(it, "--data"), readOnly = false))
+    }
+    opt("record-profile")?.let {
+        val f = java.io.File(it)
+        dev.mooner.neonjs.jit.SplitProfile.record()
+        Runtime.getRuntime().addShutdownHook(Thread { runCatching { dev.mooner.neonjs.jit.SplitProfile.save(f) } })
+        log.println("[host] counting how often blocks run, for $f: this run is slower")
+    }
+    opt("profile")?.let {
+        val f = imageFile(it, "--profile")
+        log.println("[host] the block counts of $f: ${dev.mooner.neonjs.jit.SplitProfile.load(f)} methods")
     }
     host = UnkernelHost(
         wasm, (opt("mem") ?: "256").toInt(), console, log, opt("jit") ?: "adaptive",

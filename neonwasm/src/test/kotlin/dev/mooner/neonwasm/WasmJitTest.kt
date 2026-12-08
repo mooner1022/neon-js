@@ -3,6 +3,7 @@ package dev.mooner.neonwasm
 import dev.mooner.neonjs.jit.CodeDefiners
 import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Jit
+import dev.mooner.neonjs.jit.SplitProfile
 import dev.mooner.neonjs.jit.VmDeopt
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.jit.opt.T2Code
@@ -168,11 +169,17 @@ class WasmJitTest {
      * `big(n)`: a loop of `n` iterations over a `br_table` of [arms] ways, each of [steps] steps that mix the counter
      * into a sum: the shape of an interpreter's main loop, and of whatever size it is asked to be.
      */
-    private fun big(arms: Int, steps: Int): ByteArray {
+    private fun big(arms: Int, steps: Int): ByteArray = bigOf(arms, steps, 0)
+
+    /** [big], and with [few] its loop turns through every arm for 256 turns and through the first few from then on. */
+    private fun bigOf(arms: Int, steps: Int, few: Int): ByteArray {
         val o = java.io.ByteArrayOutputStream()
         o.write(bytes(0x03, 0x40, 0x02, 0x40)) // loop, block (out)
         repeat(arms) { o.write(bytes(0x02, 0x40)) }
-        o.write(bytes(0x20, 1)); o.write(bytes(0x41)); o.write(WasmBytes.s32(arms)); o.write(bytes(0x70)) // i % arms
+        o.write(bytes(0x20, 1)); o.write(bytes(0x41)); o.write(WasmBytes.s32(arms))
+        // (with [few]: every arm for the first 256 turns, the first few of them from then on)
+        if (few > 0) { o.write(bytes(0x41)); o.write(WasmBytes.s32(few)); o.write(bytes(0x20, 1, 0x41)); o.write(WasmBytes.s32(256)); o.write(bytes(0x49, 0x1B)) }
+        o.write(bytes(0x70)) // i % arms
         o.write(bytes(0x0E)); o.write(WasmBytes.u32(arms - 1))
         for (j in 0 until arms) o.write(WasmBytes.u32(j))
         for (j in 0 until arms) {
@@ -193,11 +200,11 @@ class WasmJitTest {
         )
     }
 
-    private fun big(n: Int, arms: Int, steps: Int): Int {
+    private fun big(n: Int, arms: Int, steps: Int, few: Int = 0): Int {
         var s = 0
         var i = 0
         do {
-            val j = Integer.remainderUnsigned(i, arms)
+            val j = Integer.remainderUnsigned(i, if (few > 0 && i >= 256) few else arms)
             for (m in 0 until steps) s = Integer.rotateLeft(s, 5) xor (i + (j * 131 + m))
         } while (++i < n)
         return s
@@ -265,6 +272,40 @@ class WasmJitTest {
             if (inst.context.config.executionMode == Jit.MODE_COMPILED) {
                 assertTrue(inst.module.codes[0].unit.baseline != null, "compiled ($name)")
             }
+        }
+    }
+
+    /**
+     * A function whose code is split, in a run that counts how often its blocks run and in one that has those counts
+     * ([SplitProfile]): most arms of its loop's switch run a few times and then no more, and are put apart from
+     * those that go on running, in regions of their own. The results are the same, of the turns that run every arm
+     * too.
+     */
+    @Test
+    fun theBlocksOfASplitFunctionThatRanSeldomArePutApart() {
+        val module = bigOf(64, 40, 8)
+        assumeTrue(WasmModule.decode(module).codes[0].code.size <= WasmUnit.MAX_CODE) // (-Dneonwasm.jit.maxCode)
+        val file = java.io.File.createTempFile("split", ".profile")
+        try {
+            SplitProfile.clear()
+            SplitProfile.record()
+            val counting = WasmContext(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false }).instantiate(WasmModule.decode(module))
+            assumeTrue(counting.context.jit) // (-Dneonwasm.executionMode=interpreter)
+            assertEquals(big(100_000, 64, 40, 8), counting.function("big")!!.call(100_000)[0], "counting")
+            SplitProfile.save(file)
+            SplitProfile.clear()
+            // (no method was split and ran: -Dneonjs.jit.split=false, or the mode compiles the function later)
+            assumeTrue(SplitProfile.load(file) > 0)
+            val before = SplitProfile.used
+            val inst = WasmContext(config(Jit.MODE_COMPILED, true).apply { backgroundJit = false }).instantiate(WasmModule.decode(module))
+            repeat(2) { assertEquals(big(100_000, 64, 40, 8), inst.function("big")!!.call(100_000)[0]) }
+            assertEquals(big(300, 64, 40, 8), inst.function("big")!!.call(300)[0])
+            assertEquals(big(1, 64, 40, 8), inst.function("big")!!.call(0)[0])
+            assertTrue(inst.module.codes[0].unit.baseline != null, "compiled")
+            assertTrue(SplitProfile.used > before, "the function was split with blocks moved")
+        } finally {
+            SplitProfile.clear()
+            file.delete()
         }
     }
 
