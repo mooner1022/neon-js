@@ -141,19 +141,22 @@ Not yet supported:
 
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
-`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`: the core's
-`-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on (a function compiled once, §2),
+`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`,
+`splitColdStress=N`: the core's `-Dneonjs.jit.*`). All of the tests pass interpreted, compiled with the tier on (a function compiled once, §2),
 compiled with `t2Stress` (every function's baseline made without the tier's passes, and its tier code installed
 over that) and adaptive with `osrStress` (every loop enters compiled code at its first check). In a compiled run
 some 8,400 functions are compiled and one is interpreted (`br_table.0.wasm`'s function 15 of the spec tests, which
 the core cannot split, §5); 62 methods are split, into 195, and with `t2Stress`, where a function's baseline and
 the tier's version of it are a method each, 129 into 720. With `splitStress=200` (every method of more than 200
-bytes split into methods of about that size) 2,562 are split into 17,282, and the tests pass the same.
+bytes split into methods of about that size) 2,562 are split into 17,282, and the tests pass the same; so they do
+with `splitColdStress=2` or `3` besides, where half or two thirds of the blocks of each of those methods are moved
+to its end first, as the blocks that ran seldom are with an earlier run's counts (§4).
 
 `WasmJitTest` covers what the suites' short functions do not: loops over a local of every type, nested loops with a
 value beneath them on the operand stack, a `br_table` as a loop's back edge, a loop moving from the baseline to the
-tier's code while it runs, traps leaving compiled code, and a function past the core's size limit (a loop over a
-`br_table` of 64 ways, 33,621 ints).
+tier's code while it runs, traps leaving compiled code, a function past the core's size limit (a loop over a
+`br_table` of 64 ways, 33,621 ints), and such a function counting its blocks in one instance and split with the
+counts in the next, most of its ways put apart.
 
 `JitCoverageKt` (test sources) compiles every function of the modules it is given without running them, and prints
 how many were compiled by size and why the others were not. With `-Dneonwasm.jit.opLines=true` compiled code has
@@ -217,6 +220,7 @@ medians of 8 runs in one JVM):
   |---|---|---|---|
   | the emulator's JIT off | 35.5–36.7 s | 34.6–36.0 s | 14.3–14.6 s |
   | the emulator's JIT on (the host's default) | 34.9–36.2 s | 30.1–30.9 s | 27.5–29.0 s |
+  | off, with the counts of an earlier run with it off (below; seven runs) | 30.8–33.5 s | 28.9–33.0 s | 11.8–13.5 s |
   | off, before the last two changes below | 40.1–41.1 s | 39.7–40.4 s | 16.1–16.3 s |
   | on, before the last two | 35.9–39.5 s | 32.0–33.6 s | 29.4–30.9 s |
   | off, before all of them | 85.7 s | 85.2 s | 33.5 s |
@@ -237,6 +241,42 @@ medians of 8 runs in one JVM):
       and the loop: a run compiled 750 functions twice, 490 of the compilations splits of methods of 40 KB on
       average, 25 s of the JIT's own threads' time where it is 15 s now, and each of them classes for HotSpot to
       warm up again. With it off nothing: the tier's code of the main loop was no faster than its baseline.
+  - **With the counts of an earlier run** (`--record-profile FILE` in one run of the host, `--profile FILE` in
+    the next; `SplitProfile` in the core, docs/OPTIMIZING_TIER.md). The blocks of a function that is split that
+    ran under a 4,096th as often as its most-run block are put at its end before it is split, so that the
+    regions of what runs are not cut where what does not run happens to lie.
+    - With the emulator's JIT off and a file recorded with it off: 30.8–33.5 s, 28.9–33.0 s and 11.8–13.5 s,
+      against 35.6–37.9 s, 34.9–37.6 s and 14.4–15.6 s without the file (seven runs each, in turn): a seventh
+      to a sixth faster by the medians. Of the main loop's 4,966 blocks 2,033 ran at all and 455 stay where
+      they were; it is split into 174 regions where it was 141. The run that counts is about twice as slow
+      (71–82 s a sort).
+    - The part: with a 512th, 33.0–33.9 s, 32.2–33.2 s and 13.1–13.4 s; with a 64th, slower than with no file
+      (37.5–38.6 s, 37.1–38.3 s, 15.0–15.4 s); with a 32,768th, 35.3–35.4 s, 34.2–34.4 s and 13.5–14.0 s; with
+      a 262,144th, 36.2–36.4 s, 34.4–35.9 s and 14.2–15.6 s (three runs each of the first two, two each of
+      the others). Nearer, in another two rounds where a 4,096th gave 30.4–33.1 s, 29.8–32.9 s and
+      12.1–12.8 s: a 2,048th 32.7–33.3 s, 32.4–35.7 s and 13.3–14.8 s, an 8,192th 32.4–35.0 s, 31.5–34.7 s
+      and 12.5–13.9 s.
+    - **A file is of one kind of run.** With the emulator's JIT on the main loop has other work, the
+      instructions the emitted code leaves to it: by a recording with it on, 1,049 of its blocks stay. Of the
+      times a block of the loop ran with it on, 59% are of blocks the file recorded with it off puts apart
+      (600 blocks); the other way round 2.9% (6 blocks). A file of both recordings, each block with the larger
+      of its two parts (1,055 blocks stay), gains nothing with the emulator's JIT off: 38.1–38.3 s,
+      37.1–37.5 s and 14.7–14.9 s (two runs).
+    - With the emulator's JIT on no gain was measured. With the file of both: 35.3–39.9 s, 30.0–31.9 s and
+      27.3–29.3 s, against 35.0–37.5 s, 29.6–31.4 s and 27.8–28.3 s without (four runs each, in turn). A
+      recording with it on has 232 to 261 methods where one with it off has 13: the others are the emitted
+      modules' functions, which are not the next run's, and whose blocks nearly all run (below).
+    - With a file, the emulator's JIT off is as fast or faster on all three commands: about 31 s, 30 s and
+      12 s, against 36 s, 30 s and 28 s with it on. The host's default is as it was.
+    - Before it was built, with counters put in the main loop's blocks after the copies (5,339 blocks, of
+      which 2,131 ran; of its 103 KB, the blocks that ran a million times or more are 25 KB and those that
+      ran 100 million times or more 5 KB) and the blocks that ran fewer than a million times moved, the gain
+      was a fifth: 27.8–28.3 s, 27.1–27.3 s and 11.2–11.4 s against 35.0–35.2 s, 34.2–34.3 s and 13.8–14.5 s
+      in the same build (the arrays read and written 48 thousand million times in a run where they were 87).
+      Why that was more than what is built gains has not been looked into; what is built moves the blocks
+      before the copies are made, since those are the same blocks in every run. By the counts of the boot
+      alone, with the same proportion: 29.6–29.8 s, 29.3–33.3 s, 12.2–12.3 s. With every block that ran at
+      all in the boot kept: 33.5–35.6 s, 32.9–35.0 s, 13.5–14.1 s.
   - **Which of the two is faster depends on the guest's work.** The second sort is a seventh faster with the
     emulator's JIT on, the shell loop 1.9 times slower. A run with it on emits about 410 modules, 2.6 MB of wasm,
     half of which the emulator replaces or frees again, and every one of their functions starts in the interpreter
@@ -265,24 +305,12 @@ medians of 8 runs in one JVM):
     - A region going on at once where the region it called comes back to, reading only the locals that one
       assigns: 35.9–36.3 s, 35.4–35.5 s and 14.5–14.8 s against 36.1–36.8 s, 35.6–36.4 s and 14.4–14.6 s without
       (two pairs of runs).
-    - The main loop's blocks laid out by how often they run, from counters put in its blocks for a run. Of its
-      103 KB, the blocks that ran a million times or more are 25 KB and those that ran 100 million times or more
-      5 KB; 2,131 of its 5,339 blocks ran at all. All with the emulator's JIT off, against 35.0–35.2 s, 34.2–34.3 s
-      and 13.8–14.5 s with the copies alone, in the same build:
-      - The blocks that ran fewer than a million times put at the end of the method before it is split, by the
-        counts of the same commands: 27.8–28.3 s, 27.1–27.3 s and 11.2–11.4 s, a fifth faster (the arrays are read
-        and written 48 thousand million times in a run where they were 87). By the counts of the boot alone,
-        with the same proportion: 29.6–29.8 s, 29.3–33.3 s, 12.2–12.3 s. With every block that ran at all in the
-        boot kept: 33.5–35.6 s, 32.9–35.0 s, 13.5–14.1 s. With the emulator's JIT on and counts taken so: 2 to 3%,
-        within what runs differ by.
-      - The blocks that ran 100 million times or more as one region besides: fewer moves still (33 thousand
-        million), and no faster, 41.0 s, 39.7 s and 14.6 s. HotSpot's limit on what it inlines into one method
-        again: with `-XX:-ClipInlining -XX:MaxTrivialSize=60 -XX:MaxInlineSize=60` the same code takes 27.8 s,
-        26.4 s and 10.9 s. With the emulator's JIT on (and the counts of a run with it off) it was slower than
-        without.
-
-      Not built: it needs a first version of the method that counts, a second made from the counts and put in
-      its place, and blocks that move without their exception ranges changing (§5).
+    - With the blocks that ran seldom at the end (above, as it was before it was built), the blocks of the
+      main loop that ran 100 million times or more as one region besides: fewer moves still (33 thousand
+      million against 48), and no faster, 41.0 s, 39.7 s and 14.6 s. HotSpot's limit on what it inlines into
+      one method again: with `-XX:-ClipInlining -XX:MaxTrivialSize=60 -XX:MaxInlineSize=60` the same code
+      takes 27.8 s, 26.4 s and 10.9 s. With the emulator's JIT on (and the counts of a run with it off) it was
+      slower than without.
     - The memory helpers (46 to 48 bytes) inlined at more calls than HotSpot inlines them at by itself. Its
       optimizing compiler inlines them at hot calls only; with `-XX:-ClipInlining -XX:MaxInlineSize=60
       -XX:MaxTrivialSize=60` at every call (its log shows it): no change, with the emulator's JIT on or off. Its first
@@ -293,6 +321,67 @@ medians of 8 runs in one JVM):
       (`-XX:CompileCommand=dontinline`), the run with the emulator's JIT off is 50% slower: 61.1 s, 60.7 s, 23.3 s.
     - Eight compiler threads (`-XX:CICompilerCount=8`), with the emulator's JIT on: the sorts 4 to
       5% faster, the loop the same.
+  - **Measured, and not built for what it showed** (a build that counts each region's entries and the locals
+    it reads and writes, and gives the splitter's own sets again; the console's output as in every run):
+    - What moves. With the emulator's JIT off the main loop's regions are entered 10.9 thousand million times
+      in a run and move 92.8 thousand million locals through the arrays (6.1 read at an entry; the loop split
+      without the copies in that build); with it on
+      the emitted functions are called 81 to 89 million times, enter 9.3 to 10 regions a call and move 226 to
+      243 locals a call (13.3 read at an entry), 20 thousand million in all, and the main loop 13 more. From
+      the run where moving blocks took the moves from 87.5 to 48.0 thousand million and the time from 83.3 s
+      to 66.2 s, a move is about 0.43 ns: with the emulator's JIT on, all that is moved is about 14 s of 95,
+      a seventh, and what the emitted functions move a tenth.
+    - A home on the heap for the locals that cross regions, read and written where the code does and not
+      moved at a region's edges. Not built. In the main loop it would read and write 72% of what is moved now
+      if a local once read or written in a block is in a register to the block's end, 89% if to the next call
+      only; with each local where it is cheaper, there or as now, 60%, but 97% of what is left once the blocks
+      that ran seldom are moved. In the emitted functions it would be more than now, 139% (187%), and 91% with
+      each local where it is cheaper: an arm uses 89% of what it is given (80% of what is read, all of what is
+      written) and runs 10.6 blocks a visit.
+    - The emitted functions' blocks by counts. Not built: with the blocks that did not run at all moved, 97%
+      of their moves are left, and with those that ran under a million times, 96%.
+    - Regions made of the blocks that follow one another in the run, not in the code. Not built: by the
+      order of a run, regions of 3,000, 5,000 and 7,000 bytes would leave 48%, 38% and 31% of the main loop's
+      crossings and 77%, 67% and 59% of the emitted functions', and the one such region tried (in the list
+      above) was no faster for its fewer moves.
+    - HotSpot's code leaving for the interpreter. A run with the emulator's JIT on has about 1,300 such
+      leavings, a hundred every 10 s to its end, all for a branch taken that had not been. With HotSpot told
+      not to compile on that assumption (`-XX:PerMethodTrapLimit=0 -XX:PerBytecodeTrapLimit=0`) the run is 15
+      to 20% slower: 41.6–43.5 s, 36.4–37.7 s and 34.1–34.7 s against 36.3–36.8 s, 30.8–30.9 s and
+      28.8–29.1 s. The assumption is a gain; the leavings are not where the time goes.
+    - The emitted modules keep coming: 371 in a run of 102 s, 115 of them in its last 30 s, while the shell
+      loop turns (about 3 a second). 370 of the 371 differ in their bytes, and 27 are nearly another: there is
+      nothing to keep from one to the next.
+    - What the host tells the emulator a compilation cost (`-Dunkernel.jitCost=0|1|2` of the host, in place
+      of what it measures; two runs each). With 2, slow, the emulator emits fewer modules (376–384 where it
+      emits 407–417) and the shell loop is 8% faster, the sorts the same: 35.8 s, 30.3–31.0 s and
+      25.7–26.0 s, against 35.2–37.8 s, 30.5–31.7 s and 28.2–29.3 s measured. With 1: 35.5–36.5 s,
+      30.9–32.0 s, 27.5–28.6 s; with 0: 33.3–34.6 s, 30.6–30.7 s, 27.5 s. The host measures, as it did.
+    - The emulator can emit tail calls between its blocks if the host says it has them (NeonWasm has not).
+      The modules it emits then are no smaller (median 5,852 bytes, a tenth of them over 20,189, the largest
+      32,175, against 3,705, 16,928 and 32,170): the functions are not large for want of tail calls.
+    - Calls between compiled functions (arguments written to the value stack, a frame, a virtual call: §5).
+      A run with the emulator's JIT off makes 23.8 million of them in 93 s, one with it on 102 million in
+      105 s, 96 million of those indirect calls of emitted functions. A call costs 12 ns and an indirect one
+      14 ns (a loop of 20 million calls of a small function; 1.7 ns a turn without the call), which is 0.4%
+      and 1.4% of the runs; by the cycles above, 5% at most with it on. What a call of a large function costs
+      besides is entering a split method (its two arrays, its first region), which other arguments would not
+      change: nearly all of the 96 million are such, and 8.9 million of the 23.8.
+    - Processors. The kernel has one, and its tasks are host threads of which one runs at a time (about
+      7,300 changes of task in a run, 80 a second). Those threads have 91% of the run's time on a processor
+      (86 s of 95 with the emulator's JIT off, 95 s of 105 with it on). The whole process uses 1.4
+      processors with it off and 3.1 with it on, where HotSpot's compiler threads have 178 s of the 105.
+    - The kernel for several processors. The bundle carries it as a patch of 2.1 MB onto this one (a custom
+      section; the JS host's way of applying it, written again as a script, gives a module with the hash the
+      patch names): 16,507 functions where this one has 15,328, the same instructions but for 14,046 of the
+      threads proposal's (40 kinds: loads, stores and every read-modify-write of 8 to 64 bits, 8
+      `memory.atomic.wait32` and 2 `notify`), an imported memory that is shared, 4 more imports (the
+      processors' count, starting one, a task's stack dropped, the flag of the memory's data) and 3 more
+      exports (a later processor's entry). Its host runs each processor as an instance of the module on a
+      thread of its own, all on the one memory and each with its own table and its own emulator's JIT; a
+      later processor's instance has the clock, the console, the task switch and the emulator's JIT of the
+      host and none of its devices, and the timer is a thread that sets a bit in each processor's word and
+      wakes it. NeonWasm has none of the threads proposal (§5).
   - Measured at earlier states of the splitter, with a loop of 20,000 and a sort of 20,000 lines:
     - Against the interpreter, with the emulator's JIT off: 7 times faster (a loop and a sort a tenth as long took
       17.7 s and 34.3 s interpreted, 2.4 s and 4.9–5.1 s compiled).
@@ -313,16 +402,32 @@ medians of 8 runs in one JVM):
      with no place to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into.
      A spec test's `br_table` of 16,000 ways is another). A split
      function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
-   - **A large function laid out by what runs.** The blocks of the large program's main loop that run seldom,
-     put at its end before it is split, make its run a fifth shorter (§4, measured with counts from an earlier
-     run). To have it: a first version of a split method that counts its blocks, a second made from the counts
-     and installed in its place, and moving blocks that leaves exception ranges as they were.
+   - **A large function laid out by what runs.** Done with the counts of an earlier run (§4): the large
+     program a seventh faster with its emulator's JIT off. What is left: counting in the run itself (a first
+     version of a split method that counts its blocks, and a second made from the counts and put in its place,
+     which compiles such a method twice, where compiling it once was 6 to 7% of a run), and methods with
+     exception ranges, whose blocks are not moved.
    - **Functions that are a loop over a switch of blocks** (what the large program's emulator emits for the
      guest's code, and why that code is slower than the emulator interpreting): an arm that sets the switch's
      value to a constant and goes round could jump to the arm for it, and the arms that follow one another be one
      region. Not tried.
    - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
-     virtual one.
+     virtual one. For code that calls much (§4's `fib`); in the large program calls are 1% of a run (§4).
+   - **Several processors for the large program** (§4). What it takes:
+     - the threads proposal: a shared memory (one that does not move when it grows), the atomic instructions
+       decoded, validated, interpreted and compiled (the 16-bit ones by the word they are in: the JVM has no
+       compare-and-set of a short in a byte array), `memory.atomic.wait` and `notify`, and its spec tests;
+     - plain loads of a shared memory that HotSpot may not move out of a loop (a volatile read of the kernel's
+       C is a plain load in wasm, and a loop that waits on one for another processor's write would not end if
+       it were moved): to be looked at first, as it is a second way of compiling every load, with a cost;
+     - instances of one module on several threads at once: the JIT's counters, its queue and the classes
+       instances share have had one thread running at a time so far;
+     - the host: the patch applied, a later processor's instance and its imports, the timer, the words the
+       processors wait on.
+
+     It would use the processors a run leaves idle, for work the guest does in several tasks at once (unkernel's
+     README gives about 3 times on four under Node); one task is no faster, and with the emulator's JIT
+     on HotSpot's compilers have those processors already.
    - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.
 2. **The JS `WebAssembly` API** in NeonJS, tested by WPT `wasm/jsapi`.
 3. **3.0's features as code needs them:** exception handling (C++), tail calls. The spec tests then move to `wg-3.0`.
