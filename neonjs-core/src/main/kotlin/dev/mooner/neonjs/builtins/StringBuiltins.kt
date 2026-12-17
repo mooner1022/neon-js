@@ -289,8 +289,8 @@ internal object StringBuiltins {
             val agent = f.realm.agent
             val a = normalize(agent, s, java.text.Normalizer.Form.NFC)
             val b = normalize(agent, that, java.text.Normalizer.Form.NFC)
-            // the collator runs to the end once called, 25-30 ns a character on a fast machine: charged before
-            if (a.length + b.length >= 4096) agent.chargeWork((a.length + b.length) * 25L)
+            // (not charged: the collator stops where the strings first differ, so what it will read isn't known
+            // before it is called, and a loop of comparisons ends at the time limit without a charge)
             val c = collator.compare(a, b)
             (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
         }
