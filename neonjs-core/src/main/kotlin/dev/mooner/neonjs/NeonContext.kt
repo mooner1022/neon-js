@@ -514,6 +514,10 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             val wrapped = Array(args.size) { NeonValue(this, args[it]) }
             try {
                 bridge.toJS(fn.call(wrapped))
+            } catch (e: NeonEngineFaultException) {
+                // a fault under a call the host's function made into a context (a nested eval): still a fault here,
+                // not a host exception the script catches
+                throw EngineFaultException(e.cause ?: e)
             } catch (e: NeonException) {
                 val gv = e.guestValue
                 if (gv != null && gv.context === this) throw JSException(gv.raw) else throw HostException(e)

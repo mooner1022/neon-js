@@ -65,6 +65,11 @@ class InitProbe {
     }
 }
 
+/** A host object whose method calls back into the context, as a host function may. */
+class NestedRunner(private val c: NeonContext) {
+    fun run(code: String): String = c.eval(code).toString()
+}
+
 class SecurityTest {
     private fun ctx(policy: SandboxPolicy = SandboxPolicy.STRICT, access: HostAccess = HostAccess.ALL, mode: ExecutionMode = ExecutionMode.INTERPRETER) =
         NeonEngine.builder().sandbox(policy).hostAccess(access).executionMode(mode).build().newContext()
@@ -431,6 +436,8 @@ class SecurityTest {
             }), dev.mooner.neonjs.runtime.Attr.WC)
         }
         NeonEngine.builder().hostAccess(HostAccess.ALL).console(null).extension(bug).build().newContext().use { c ->
+            c.setFunction("run") { args -> c.eval(args[0].asString()) }
+            c["runner"] = NestedRunner(c)
             for (code in listOf(
                 "bug()",
                 "try { bug() } catch (e) { 'caught' } finally { 'finally' }",
@@ -438,6 +445,13 @@ class SecurityTest {
                 "Promise.resolve().then(() => bug()); Promise.resolve().then(() => { globalThis.ran = true }); 'queued'",
                 // through a ShadowRealm's wrapped functions, which make only what a script could catch a TypeError
                 "var w = new ShadowRealm().evaluate('(f) => f()'); try { w(bug) } catch (e) { String(e) }",
+                // under a call a host function, or a host object's method, made back into the context: the fault it
+                // gets from that call and throws on is still a fault, not a host exception the script catches
+                "run('bug()')",
+                "Promise.resolve().then(() => { globalThis.ranNested = true }); try { run('bug()') } catch (e) { String(e) }",
+                "try { run(\"run('bug()')\") } catch (e) { String(e) }",
+                "runner.run('bug()')",
+                "try { runner.run('bug()') } catch (e) { String(e) }",
             )) {
                 val e = assertThrows<NeonEngineFaultException>(code) { c.eval(code) }
                 assertTrue(e.cause is IndexOutOfBoundsException, code)
@@ -445,6 +459,11 @@ class SecurityTest {
             }
             c.eval("1")
             assertEquals("undefined", c.eval("String(globalThis.ran)").asString())
+            assertEquals("undefined", c.eval("String(globalThis.ranNested)").asString())
+            // (what a script could catch from such a call, it still catches)
+            assertEquals("TypeError: x", c.eval("try { run('throw new TypeError(\"x\")') } catch (e) { String(e) }").asString())
+            assertEquals("dev.mooner.neonjs.NeonException: TypeError: x",
+                c.eval("try { runner.run('throw new TypeError(\"x\")') } catch (e) { String(e) }").asString())
             assertEquals(2, c.eval("1 + 1").asInt())
             // a host function failing in a promise reaction rejects its promise, as it throws in a catch clause
             c.setFunction("read") { throw java.io.IOException("no file") }
