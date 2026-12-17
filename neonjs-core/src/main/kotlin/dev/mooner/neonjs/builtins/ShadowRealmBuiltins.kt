@@ -144,7 +144,8 @@ object ShadowRealms {
                 }
                 Ops.call(cap.resolve, Undefined, arrayOf(wrap(callerRealm, o.get(PK.fromString(exportName), o))))
             } catch (t: Throwable) {
-                if (t is TerminationException) throw t
+                // (what a script could not catch goes on: a limit, or a fault of the engine's own code)
+                if (!dev.mooner.neonjs.vm.Iteration.catchable(t)) throw t
                 val err = if (t is JSException) t.value else callerRealm.newError(ErrorKind.TYPE, "importValue failed")
                 Ops.call(cap.reject, Undefined, arrayOf(err))
             }

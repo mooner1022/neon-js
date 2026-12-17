@@ -70,6 +70,12 @@ class NestedRunner(private val c: NeonContext) {
     fun run(code: String): String = c.eval(code).toString()
 }
 
+/** A host List whose reads fail, as a lazy one's do once its source is closed. */
+class FailingList : java.util.AbstractList<Int>() {
+    override val size: Int get() = 3
+    override fun get(index: Int): Int = throw IllegalStateException("list closed")
+}
+
 class SecurityTest {
     private fun ctx(policy: SandboxPolicy = SandboxPolicy.STRICT, access: HostAccess = HostAccess.ALL, mode: ExecutionMode = ExecutionMode.INTERPRETER) =
         NeonEngine.builder().sandbox(policy).hostAccess(access).executionMode(mode).build().newContext()
@@ -438,6 +444,10 @@ class SecurityTest {
         NeonEngine.builder().hostAccess(HostAccess.ALL).console(null).extension(bug).build().newContext().use { c ->
             c.setFunction("run") { args -> c.eval(args[0].asString()) }
             c["runner"] = NestedRunner(c)
+            c.setModuleLoader(object : NeonModuleLoader {
+                override fun resolve(specifier: String, referrer: String?): String = specifier
+                override fun load(key: String): String? = c.eval("bug()").asString()
+            })
             for (code in listOf(
                 "bug()",
                 "try { bug() } catch (e) { 'caught' } finally { 'finally' }",
@@ -452,6 +462,13 @@ class SecurityTest {
                 "try { run(\"run('bug()')\") } catch (e) { String(e) }",
                 "runner.run('bug()')",
                 "try { runner.run('bug()') } catch (e) { String(e) }",
+                // no script runs after it: an iterator a built-in was reading is not closed, as it is not for a limit
+                "var it = { [Symbol.iterator]() { return { next() { return { done: false, value: 1 } }, return() { globalThis.closed = true; return {} } } } }; " +
+                    "try { Array.from(it, bug) } catch (e) { String(e) }",
+                // nor are the resources left to dispose of disposed of
+                "var s = new DisposableStack(); s.defer(() => { globalThis.disposed = true }); s.defer(bug); try { s.dispose() } catch (e) { String(e) }",
+                // under a call the module loader made back into the context: not the TypeError its exceptions are
+                "import('m').catch(e => { globalThis.importCaught = String(e) }); 0",
             )) {
                 val e = assertThrows<NeonEngineFaultException>(code) { c.eval(code) }
                 assertTrue(e.cause is IndexOutOfBoundsException, code)
@@ -460,6 +477,9 @@ class SecurityTest {
             c.eval("1")
             assertEquals("undefined", c.eval("String(globalThis.ran)").asString())
             assertEquals("undefined", c.eval("String(globalThis.ranNested)").asString())
+            assertEquals("undefined", c.eval("String(globalThis.closed)").asString())
+            assertEquals("undefined", c.eval("String(globalThis.disposed)").asString())
+            assertEquals("undefined", c.eval("String(globalThis.importCaught)").asString())
             // (what a script could catch from such a call, it still catches)
             assertEquals("TypeError: x", c.eval("try { run('throw new TypeError(\"x\")') } catch (e) { String(e) }").asString())
             assertEquals("dev.mooner.neonjs.NeonException: TypeError: x",
@@ -478,6 +498,54 @@ class SecurityTest {
             }
             assertEquals("TypeError: Wrapped function threw an exception",
                 c.eval("var w = new ShadowRealm().evaluate('(f) => f()'); try { w(() => { throw 1 }) } catch (e) { String(e) }").asString())
+        }
+    }
+
+    @Test
+    @Timeout(30, unit = TimeUnit.SECONDS)
+    fun whatTheHostsOwnCodeThrowsIsNotAnEngineFault() {
+        // the console, the uncaught error handler and a host collection are the host's code, as a host function is:
+        // what they throw is a host exception, which a script can catch and the host gets with its own as the cause
+        fun assertHostException(c: NeonContext, code: String) {
+            val e = assertThrows<NeonException>(code) { c.eval(code) }
+            assertFalse(e.isTermination, code)
+            assertTrue(e.cause is IllegalStateException, "$code: ${e.cause}")
+        }
+        val console = NeonConsole { _, _ -> throw IllegalStateException("console closed") }
+        val policy = SandboxPolicy.builder().exposePrint(true).build()
+        NeonEngine.builder().hostAccess(HostAccess.ALL).sandbox(policy).console(console).webGlobals(true).build().newContext().use { c ->
+            assertEquals("java.lang.IllegalStateException: console closed", c.eval("try { console.log(1); 'no throw' } catch (e) { String(e) }").asString())
+            assertHostException(c, "console.log(1)")
+            assertEquals("java.lang.IllegalStateException: console closed", c.eval("try { print(1); 'no throw' } catch (e) { String(e) }").asString())
+            c["list"] = FailingList()
+            c["items"] = Iterable { object : Iterator<Int> {
+                override fun hasNext() = true
+                override fun next(): Int = throw IllegalStateException("source closed")
+            } }
+            c["map"] = object : java.util.AbstractMap<String, Int>() {
+                override val entries: MutableSet<MutableMap.MutableEntry<String, Int>> get() = throw IllegalStateException("map closed")
+            }
+            for (code in listOf("list[0]", "for (const x of list) {}", "[...items]", "Object.keys(map)")) {
+                val caught = c.eval("try { $code; 'no throw' } catch (e) { String(e) }").asString()
+                assertTrue(caught.startsWith("java.lang.IllegalStateException: "), "$code: $caught")
+                assertHostException(c, code)
+            }
+            // (the handler's own failure ends the call running the jobs, as an uncaught error does without a handler)
+            c.setUncaughtErrorHandler { _, _ -> throw IllegalStateException("handler failed") }
+            assertHostException(c, "Promise.reject(1); 0")
+            assertHostException(c, "queueMicrotask(() => { throw 1 }); 0")
+            c.setUncaughtErrorHandler(null)
+            // the module loader's exceptions are TypeErrors, as before; its Error is the host's, as a host function's is
+            val failed = AssertionError("expected a module")
+            c.setModuleLoader(object : NeonModuleLoader {
+                override fun resolve(specifier: String, referrer: String?): String = if (specifier == "e") throw failed else throw IllegalStateException("no such module")
+                override fun load(key: String): String? = null
+            })
+            c.eval("globalThis.r = 'pending'; import('x').catch(e => { r = String(e) })")
+            assertEquals("TypeError: Cannot load module 'x': no such module", c.eval("r").asString())
+            val code = "import('e').catch(e => { r = 'caught' }); 0"
+            assertSame(failed, assertThrows<AssertionError>(code) { c.eval(code) })
+            assertEquals(2, c.eval("1 + 1").asInt())
         }
     }
 

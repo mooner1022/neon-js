@@ -122,9 +122,13 @@ explicitly; without either, scripts can observe the host's time zone and locale.
 
 **Engine faults.** An exception the engine did not expect of its own code ends the evaluation like a limit:
 scripts cannot catch it, what the evaluation left pending is dropped, and the host gets a `NeonEngineFaultException`
-(a `NeonTerminatedException`) with the original exception as its cause, never the raw exception. An `Error` thrown by
-a host function (a failed assertion in a callback) is the host's own: it also ends the evaluation, and reaches the
-host as it was thrown.
+(a `NeonTerminatedException`) with the original exception as its cause, never the raw exception. No script runs after
+it: an iterator a built-in was reading is not closed, and resources left to dispose of are not disposed of. What the
+host's own code throws is not a fault. An exception from a host function, a host object's member, a host collection
+read as an array or a map, the console or the uncaught error handler is a host exception: a script can catch it where
+it called that code, and uncaught the host gets a `NeonException` with it as the cause. (A module loader's exception
+is the `TypeError` of the failed import.) An `Error` thrown by a host function or the module loader (a failed
+assertion in a callback) also ends the evaluation, and reaches the host as it was thrown.
 
 **Robustness.** Deeply nested source code, runaway recursion and pathological regular expressions end in catchable
 `SyntaxError`/`RangeError`s or termination, never in a crashed host thread. Recursion past `maxCallDepth` is a

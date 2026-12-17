@@ -86,7 +86,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
             if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, br) }
             if (p.exposeJavaPackages) realm.enter { dev.mooner.neonjs.interop.JavaPackageObject.install(realm, br) { n -> packageClass(n) } }
-            engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, c) } }
+            engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, hostConsole(c)) } }
             if (p.exposePrint) realm.enter { installPrint(realm) }
             if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
             for (e in engine.extensions) realm.enter { e.install(realm) }
@@ -462,17 +462,25 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         })
     }
 
-    /** Host loader failures become JS TypeErrors (so `import()` rejects instead of a host exception escaping). */
+    /**
+     * Host loader failures become JS TypeErrors (so `import()` rejects instead of a host exception escaping). An
+     * `Error` of the loader's own, and a fault under a call it made into a context, go on as a host function's do
+     * ([hostThrew]).
+     */
     private inline fun <T> loaderCall(specifier: String, block: () -> T): T = try {
         block()
     } catch (e: JSException) {
         throw e
     } catch (e: TerminationException) {
         throw e
+    } catch (e: NeonEngineFaultException) {
+        throw hostThrew(e)
     } catch (e: RuntimeException) {
         throw JSException.typeError("Cannot load module '$specifier': ${e.message}")
     } catch (e: java.io.IOException) {
         throw JSException.typeError("Cannot load module '$specifier': ${e.message}")
+    } catch (t: Throwable) {
+        throw hostThrew(t)
     }
 
     /**
@@ -514,34 +522,47 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             val wrapped = Array(args.size) { NeonValue(this, args[it]) }
             try {
                 bridge.toJS(fn.call(wrapped))
-            } catch (e: NeonEngineFaultException) {
-                // a fault under a call the host's function made into a context (a nested eval): still a fault here,
-                // not a host exception the script catches
-                throw EngineFaultException(e.cause ?: e)
-            } catch (e: NeonException) {
-                val gv = e.guestValue
-                if (gv != null && gv.context === this) throw JSException(gv.raw) else throw HostException(e)
-            } catch (e: JSException) {
-                throw e
-            } catch (e: TerminationException) {
-                throw e
-            } catch (e: Exception) {
-                // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an
-                // internal one
-                throw HostException(e)
-            } catch (e: StackOverflowError) {
-                // (in the host's own code, unless a call it made into JS noted its depth first)
-                agent.stackRanOutUncounted()
-                throw e
-            } catch (e: VirtualMachineError) {
-                throw e
-            } catch (e: Error) {
-                // the host's own Error (a failed assertion in a callback): not an engine fault; it ends the
-                // evaluation and reaches the host as it was thrown
-                throw HostError(e)
+            } catch (t: Throwable) {
+                throw hostThrew(t)
             }
         })
         NeonValue(this, f)
+    }
+
+    /**
+     * What [t] goes on as, thrown by a callback the host gave the engine (a [HostFunction], the [NeonConsole], the
+     * [UncaughtErrorHandler]): the host's own exception, whatever its class, and so never a fault of the engine.
+     */
+    private fun hostThrew(t: Throwable): Throwable = when (t) {
+        // a fault under a call the callback made into a context (a nested eval): still a fault here, not a host
+        // exception the script catches
+        is NeonEngineFaultException -> EngineFaultException(t.cause ?: t)
+        is NeonException -> {
+            val gv = t.guestValue
+            if (gv != null && gv.context === this) JSException(gv.raw) else HostException(t)
+        }
+        is JSException, is TerminationException -> t
+        // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an internal one
+        is Exception -> HostException(t)
+        is StackOverflowError -> {
+            // (in the host's own code, unless a call it made into JS noted its depth first)
+            agent.stackRanOutUncounted()
+            t
+        }
+        is VirtualMachineError -> t
+        // the host's own Error (a failed assertion in a callback): not an engine fault; it ends the evaluation and
+        // reaches the host as it was thrown
+        is Error -> HostError(t)
+        else -> HostException(t)
+    }
+
+    /** [c] as the engine writes to it: what its write throws is the host's exception ([hostThrew]). */
+    private fun hostConsole(c: NeonConsole) = NeonConsole { level, message ->
+        try {
+            c.write(level, message)
+        } catch (t: Throwable) {
+            throw hostThrew(t)
+        }
     }
 
     /** Exposes a host class as a global constructor / static namespace (subject to [HostAccess]). */
@@ -568,11 +589,20 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             object : Agent.UncaughtSink {
                 override fun exception(e: RuntimeException) {
                     val cause = (e as? HostException)?.hostCause ?: e
-                    h.uncaught(if (e is JSException) toHostException(e) else NeonException("Host exception: $cause", cause), false)
+                    report(if (e is JSException) toHostException(e) else NeonException("Host exception: $cause", cause), false)
                 }
 
                 override fun rejection(p: dev.mooner.neonjs.vm.JSPromise) {
-                    h.uncaught(toHostException(JSException(p.result)), true)
+                    report(toHostException(JSException(p.result)), true)
+                }
+
+                /** (what the handler itself throws is the host's exception, and ends the call running the jobs) */
+                private fun report(error: NeonException, rejection: Boolean) {
+                    try {
+                        h.uncaught(error, rejection)
+                    } catch (t: Throwable) {
+                        throw hostThrew(t)
+                    }
                 }
             }
         }
@@ -691,7 +721,11 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         for ((name, level) in listOf("print" to NeonConsole.Level.LOG, "printErr" to NeonConsole.Level.ERROR)) {
             realm.globalObject.defineOwn(name, NativeFunction(realm, name, 0, { _, _, args, _ ->
                 val text = args.joinToString(" ") { Ops.toString(it) }
-                engine.console?.write(level, text)
+                try {
+                    engine.console?.write(level, text)
+                } catch (t: Throwable) {
+                    throw hostThrew(t)
+                }
                 Undefined
             }), Attr.WC)
         }

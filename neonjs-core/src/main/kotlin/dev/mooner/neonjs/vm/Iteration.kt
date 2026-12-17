@@ -330,10 +330,22 @@ object Iteration {
         }
     }
 
-    /** Close helper for host/builtin code: IteratorClose(rec, completion) where [t] is the pending throwable. */
+    /**
+     * Whether [t] is a completion a script could catch ([Rt.catchValue] makes it a value). Only such a one closes
+     * iterators on its way: closing calls the script's `return`, and anything else (a limit, the stack or the heap
+     * running out, an exception the engine did not expect of its own code) ends the evaluation with no script run
+     * after it.
+     */
+    @JvmStatic
+    fun catchable(t: Throwable): Boolean = t is JSException || t is HostException || t is dev.mooner.neonjs.parser.JSSyntaxError
+
+    /**
+     * Close helper for host/builtin code: IteratorClose(rec, completion) where [t] is the pending throwable, closed
+     * for only where a script could catch [t] ([catchable]).
+     */
     @JvmStatic
     fun closeAndRethrow(rec: IteratorRecord, t: Throwable): Nothing {
-        if (t is TerminationException) throw t
+        if (!catchable(t)) throw t
         closeOnThrow(rec)
         throw t
     }
