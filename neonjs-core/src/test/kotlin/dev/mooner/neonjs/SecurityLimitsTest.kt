@@ -238,8 +238,9 @@ class SecurityLimitsTest {
             "var fr = new FinalizationRegistry(function () {}); var toks = []; for (var i = 0; i < 30000; i++) { var t = {}; toks.push(t); fr.register({}, 1, t); } for (;;) for (var i = 0; i < 30000; i++) fr.unregister(toks[i])",
         )) assertEndsWithin(1500, code, web = true)
         // a blocking wait wakes at the deadline, not at its next 50 ms poll; the best of a few runs, so one slow
-        // run (a GC pause, a busy machine) doesn't fail it
-        val waits = List(5) { ctx(timeLimit(200)).use { c -> timed(c, "Atomics.wait(new Int32Array(new SharedArrayBuffer(16)), 0, 0)") } }
+        // run (a GC pause, a busy machine) doesn't fail it. The limit falls between two polls: at a multiple of 50 ms
+        // the poll itself comes at the deadline
+        val waits = List(5) { ctx(timeLimit(225)).use { c -> timed(c, "Atomics.wait(new Int32Array(new SharedArrayBuffer(16)), 0, 0)") } }
         assertTrue(waits.min() < 245, "took $waits ms")
         ctx(timeLimit(10_000), web = true).use { c ->
             assertEquals("3,x,true", c.eval("var o = { a: [1, 2, 3], m: new Map([[1, 'x']]) }; o.self = o; var c = structuredClone(o); [c.a.length, c.m.get(1), c.self === c].join()").asString())
