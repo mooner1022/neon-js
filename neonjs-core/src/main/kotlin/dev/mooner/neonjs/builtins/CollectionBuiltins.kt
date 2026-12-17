@@ -513,10 +513,12 @@ internal object CollectionBuiltins {
             fr.cells.add(JSFinalizationRegistry.Cell(target!!, held, if (token === Undefined) null else token, fr.queue, fr))
             Undefined
         }
-        proto.method(realm, "unregister", 1) { _, t, args, _ ->
+        proto.method(realm, "unregister", 1) { f, t, args, _ ->
             val fr = thisFR(t)
             val token = args.arg(0)
             if (!canBeHeldWeakly(token)) typeErr("Invalid unregisterToken")
+            // every cell is scanned: a loop unregistering each of many cells was quadratic, unchecked
+            f.realm.agent.work(fr.cells.size.toLong())
             var removed = false
             val it = fr.cells.iterator()
             while (it.hasNext()) {

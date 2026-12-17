@@ -413,10 +413,14 @@ internal object AtomicsBuiltins {
                 val deadline = if (timeoutMs == Double.POSITIVE_INFINITY) Long.MAX_VALUE
                 else System.nanoTime() + minOf(timeoutMs * 1e6, Long.MAX_VALUE / 4.0).toLong()
                 while (!waiter.notified) {
-                    val remaining = deadline - System.nanoTime()
+                    val now = System.nanoTime()
+                    val remaining = deadline - now
                     if (remaining <= 0) break
+                    // wakes for the evaluation's deadline too, not only at the next slice (up to 50 ms past it)
+                    var slice = minOf(remaining, WAIT_SLICE_NANOS)
+                    if (agent.deadlineNanos != 0L) slice = minOf(slice, maxOf(agent.deadlineNanos - now, 0L) + 100_000L)
                     try {
-                        waiter.cond.awaitNanos(minOf(remaining, WAIT_SLICE_NANOS))
+                        waiter.cond.awaitNanos(slice)
                     } catch (_: InterruptedException) {
                         Thread.currentThread().interrupt()
                         throw InterruptedExecutionException("Execution interrupted")

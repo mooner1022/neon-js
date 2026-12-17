@@ -181,6 +181,8 @@ object ConsoleBuiltins {
         if (data !is JSObject || data is ProxyObject || data.isCallable) return null
         val rowKeys = try { data.ownPropertyKeys().filter { it !is JSSymbol && data.getOwnProperty(it)?.enumerable == true } } catch (_: JSException) { return null }
         if (rowKeys.size > 1000) return null
+        // (rows times columns cells, each inspected and padded: charged one by one)
+        val agent = Agent.current.get()
         val cols = LinkedHashSet<String>()
         var hasValues = false
         val rows = rowKeys.map { k ->
@@ -189,6 +191,7 @@ object ConsoleBuiltins {
             val cells = HashMap<String, String>()
             if (v is JSObject && v !is ProxyObject && !v.isCallable) {
                 for (ck in v.ownPropertyKeys()) {
+                    agent?.work(16)
                     if (ck is JSSymbol) continue
                     val cd = v.getOwnProperty(ck) ?: continue
                     if (!cd.enumerable) continue
@@ -218,6 +221,7 @@ object ConsoleBuiltins {
             sb.append('\n')
         }
         fun row(cells: List<String>) {
+            agent?.work(header.size * 16L)
             sb.append('│')
             for (c in header.indices) {
                 val t = cells[c]
