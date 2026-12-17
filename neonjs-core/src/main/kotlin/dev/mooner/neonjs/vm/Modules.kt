@@ -625,6 +625,9 @@ object Modules {
             loader.load(key, req)
         } catch (e: JSException) {
             throw e
+        } catch (e: TerminationException) {
+            // (a limit met while loading, or a fault: not a TypeError the script catches)
+            throw e
         } catch (e: Exception) {
             throw JSException.typeError("Cannot load module '${req.specifier}': ${e.message}")
         }

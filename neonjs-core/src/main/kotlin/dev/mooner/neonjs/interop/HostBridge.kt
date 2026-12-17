@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.interop
 
 import dev.mooner.neonjs.HostAccess
+import dev.mooner.neonjs.NeonEngineFaultException
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.HostException
 import dev.mooner.neonjs.vm.JSPromise
@@ -1195,6 +1196,9 @@ class HostBridge @JvmOverloads constructor(
 
     fun hostError(t: Throwable): Throwable = when (t) {
         is JSException, is TerminationException -> t
+        // a fault under a call the host's member made into a context (a nested eval): still a fault here, not a host
+        // exception the script catches
+        is NeonEngineFaultException -> EngineFaultException(t.cause ?: t)
         is StackOverflowError -> {
             // (in the host's own code, unless a call it made into JS noted its depth first)
             Agent.current.get()?.stackRanOutUncounted()
