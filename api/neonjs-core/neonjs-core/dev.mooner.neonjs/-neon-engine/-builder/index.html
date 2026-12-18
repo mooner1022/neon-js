@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.1.9        </div>
+0.2.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -219,6 +219,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="context-wait-millis.html">contextWaitMillis</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="945756154%2FProperties%2F-941727813" anchor-label="directHostCalls" id="945756154%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="direct-host-calls.html"><span>direct</span><wbr></wbr><span>Host</span><wbr></wbr><span><span>Calls</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="945756154%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="direct-host-calls.html">directHostCalls</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div></div></div>
                 </div>
               </div>
             </div>
@@ -433,6 +448,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-overloads/index.html"><span class="token annotation builtin">JvmOverloads</span></a></div></div><span class="token keyword">fun </span><a href="context-wait-limit.html"><span class="token function">contextWaitLimit</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">millis<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">appliesTo<span class="token operator">: </span><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/Predicate.html">Predicate</a><span class="token operator">&lt;</span><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html">Thread</a><span class="token operator">&gt;</span><span class="token operator"> = </span>java.util.function.Predicate { true }</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">NeonEngine.Builder</a></div><div class="brief "><p class="paragraph">Bounds how long a thread <a href="context-wait-limit.html">appliesTo</a> selects (all by default) waits for a context another thread is using: past <a href="context-wait-limit.html">millis</a>, its entry throws <a href="../../-neon-timeout-exception/index.html">NeonTimeoutException</a> instead of waiting on. Meant for threads that must not stall, such as Android's main thread, which a script keeping its context busy would otherwise freeze. The predicate is tested on the waiting thread, at each wait. Without it, only the sandbox time limit bounds a wait (<a href="../../-sandbox-policy/max-execution-millis.html">SandboxPolicy.maxExecutionMillis</a>), when there is one.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1059290689%2FFunctions%2F-941727813" anchor-label="directHostCalls" id="-1059290689%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="direct-host-calls.html"><span>direct</span><wbr></wbr><span>Host</span><wbr></wbr><span><span>Calls</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1059290689%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="direct-host-calls.html"><span class="token function">directHostCalls</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">enabled<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">NeonEngine.Builder</a></div><div class="brief "><p class="paragraph">Whether a host method or field a script uses often (a few hundred calls) gets a small generated class that calls it directly, made on a background thread with the <a href="code-definer.html">codeDefiner</a>; until then, and with <code class="lang-kotlin">false</code>, members are called by reflection. On by default in every execution mode, the interpreter's too: what a script may reach is decided before, by the <a href="host-access.html">hostAccess</a> policy. <code class="lang-kotlin">-Dneonjs.interop.invokers=false</code> turns it off for every engine.</p></div></div></div>
                 </div>
               </div>
             </div>

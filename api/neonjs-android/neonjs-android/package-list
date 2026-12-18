@@ -14,6 +14,7 @@ $dokka.location:dev.mooner.neonjs.android/DexCheckingDefiner/defineAll/#kotlin.c
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner///PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/index.html
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/DexCodeDefiner/#java.io.File?#kotlin.Int#dev.mooner.neonjs.android.DexConverter/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/-dex-code-definer.html
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/classFileVersion/#/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/class-file-version.html
+$dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/compilesMethod/#kotlin.String#kotlin.ByteArray#kotlin.String#kotlin.Int/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/compiles-method.html
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/converter/#/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/converter.html
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/define/#kotlin.String#kotlin.ByteArray#java.lang.ClassLoader/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/define.html
 $dokka.location:dev.mooner.neonjs.android/DexCodeDefiner/defineAll/#kotlin.collections.List[dev.mooner.neonjs.jit.GeneratedClass]#java.lang.ClassLoader/PointingToDeclaration/neonjs-android/dev.mooner.neonjs.android/-dex-code-definer/define-all.html

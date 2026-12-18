@@ -1,0 +1,123 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.mooner.neonjs",
+    "module": "neonjs-android",
+    "version": "0.2.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neonjs-core",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-android-0.2.0.jar",
+          "url": "neonjs-android-0.2.0.jar",
+          "size": 34344,
+          "sha512": "61b520ed5be4a50ca3017e83c1bbe643276377a36c9df24c7c7860f0b5a382ee57c42489f727c0f545d80a0cde023ed0ad9648a21ad61b715517bd460a6bfb5a",
+          "sha256": "bcafe750e83ab290b9f75aa7027593a4882d33a434da6ba9e7dbf909f0851901",
+          "sha1": "a50c2a2237a7f47c039861007294506d8df3054d",
+          "md5": "a7699ed5fff363d0c74bbfcba5c65fbd"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "com.jakewharton.android.repackaged",
+          "module": "dalvik-dx",
+          "version": {
+            "requires": "16.0.1"
+          }
+        },
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neonjs-core",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-android-0.2.0.jar",
+          "url": "neonjs-android-0.2.0.jar",
+          "size": 34344,
+          "sha512": "61b520ed5be4a50ca3017e83c1bbe643276377a36c9df24c7c7860f0b5a382ee57c42489f727c0f545d80a0cde023ed0ad9648a21ad61b715517bd460a6bfb5a",
+          "sha256": "bcafe750e83ab290b9f75aa7027593a4882d33a434da6ba9e7dbf909f0851901",
+          "sha1": "a50c2a2237a7f47c039861007294506d8df3054d",
+          "md5": "a7699ed5fff363d0c74bbfcba5c65fbd"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "neonjs-android-0.2.0-sources.jar",
+          "url": "neonjs-android-0.2.0-sources.jar",
+          "size": 9367,
+          "sha512": "7cc173356dde81539074aab2a1b5a55455dde49560930850a3038482f0dbee201da87779d399a0ea3eb4d64269952c526a98141212bce7e7234654d7347b399a",
+          "sha256": "5ac9561a5de04ee5849999d55db1f9ef528a10388b18e5e0bc97cf47c509aa23",
+          "sha1": "36bb5fe22191a73a049296531b085fd25b1a69bc",
+          "md5": "92d6af249ba9d4262a8a5d985a258bbb"
+        }
+      ]
+    }
+  ]
+}

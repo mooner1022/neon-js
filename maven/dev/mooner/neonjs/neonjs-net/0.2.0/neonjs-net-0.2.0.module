@@ -1,0 +1,130 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.mooner.neonjs",
+    "module": "neonjs-net",
+    "version": "0.2.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neonjs-core",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-net-0.2.0.jar",
+          "url": "neonjs-net-0.2.0.jar",
+          "size": 69342,
+          "sha512": "1e1a9014f9dc13c48604bf9cc60eef510f6c05fc3578b0c67558d8ac4533d2eb077c0511063ab75ac521cf9e0d4248c27ccff550096aca73dbbc1911c81b9085",
+          "sha256": "a112230d3d04171c3101b8df19f556e9e5dd7efdbdedc4f49d657b609d738ffc",
+          "sha1": "7408608cb2730e754630fa6790188b20b32f199b",
+          "md5": "31f397523331c0ca2aacf46bafb194e1"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neonjs-core",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "com.squareup.okhttp3",
+          "module": "okhttp",
+          "version": {
+            "requires": "5.5.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-net-0.2.0.jar",
+          "url": "neonjs-net-0.2.0.jar",
+          "size": 69342,
+          "sha512": "1e1a9014f9dc13c48604bf9cc60eef510f6c05fc3578b0c67558d8ac4533d2eb077c0511063ab75ac521cf9e0d4248c27ccff550096aca73dbbc1911c81b9085",
+          "sha256": "a112230d3d04171c3101b8df19f556e9e5dd7efdbdedc4f49d657b609d738ffc",
+          "sha1": "7408608cb2730e754630fa6790188b20b32f199b",
+          "md5": "31f397523331c0ca2aacf46bafb194e1"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "neonjs-net-0.2.0-sources.jar",
+          "url": "neonjs-net-0.2.0-sources.jar",
+          "size": 15552,
+          "sha512": "33e138c7240761139b6140353aed813fbdad8e98517cb71e61957101c9627f07e073d1b2375b0ca3e3cdcf933f29fca227c2c88974ce0bc5edc78f4a6cd568c8",
+          "sha256": "882ccc1f5bdcdd48e72a9d3b7c57fee97d80e42c62de188b2c76e0d0b4ff50e8",
+          "sha1": "defb2d153a9a64e05bd70c1addfdb7f082edd736",
+          "md5": "9298d3dae620051801443cda5df1b433"
+        }
+      ]
+    }
+  ]
+}

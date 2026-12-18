@@ -1,0 +1,137 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.mooner.neonjs",
+    "module": "neonjs-core",
+    "version": "0.2.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neon-vm",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-core-0.2.0.jar",
+          "url": "neonjs-core-0.2.0.jar",
+          "size": 2420147,
+          "sha512": "7e3e986727bb322c9d85aa2e6a913e52a78a5d8cfd72accc11038b252573660cfdcc4d639f76a808fe5c3ad9d0064a3b6963be1f5c85888648da955286f2d591",
+          "sha256": "1c04285d9dc3ac50bb495c880c1a69288b10257023299186cc0bd073d266b220",
+          "sha1": "8926921fd1844fd3d42eda8d105e07b66af4c800",
+          "md5": "4b210ce2b01f74fed8a835d14a1856c1"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.ow2.asm",
+          "module": "asm",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.ow2.asm",
+          "module": "asm-tree",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.ow2.asm",
+          "module": "asm-util",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "dev.mooner.neonjs",
+          "module": "neon-vm",
+          "version": {
+            "requires": "0.2.0"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neonjs-core-0.2.0.jar",
+          "url": "neonjs-core-0.2.0.jar",
+          "size": 2420147,
+          "sha512": "7e3e986727bb322c9d85aa2e6a913e52a78a5d8cfd72accc11038b252573660cfdcc4d639f76a808fe5c3ad9d0064a3b6963be1f5c85888648da955286f2d591",
+          "sha256": "1c04285d9dc3ac50bb495c880c1a69288b10257023299186cc0bd073d266b220",
+          "sha1": "8926921fd1844fd3d42eda8d105e07b66af4c800",
+          "md5": "4b210ce2b01f74fed8a835d14a1856c1"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "neonjs-core-0.2.0-sources.jar",
+          "url": "neonjs-core-0.2.0-sources.jar",
+          "size": 762257,
+          "sha512": "4d3aec111daa3aa684b16b50606d14f5044fb05ef3656ef0f4df6239784a5b6748cb6bdf2c0df5e01893029d7bed43944fbd514c9f91499cec2008abef19b770",
+          "sha256": "38b90244b3316dd2ce9be2e930763932b5f26760fb907e50c8198d23e4051546",
+          "sha1": "26d4c6cf957923bcd92a2704d52f3c361359333f",
+          "md5": "fcd292c059483cd37f9f0572e69b44a3"
+        }
+      ]
+    }
+  ]
+}

@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.1.9        </div>
+0.2.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -163,6 +163,21 @@
               </div>
             </div>
           </div>
+<a data-name="-403270218%2FProperties%2F-941727813" anchor-label="cancelPendingOnTermination" id="-403270218%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="cancel-pending-on-termination.html"><span>cancel</span><wbr></wbr><span>Pending</span><wbr></wbr><span>On</span><wbr></wbr><span><span>Termination</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-403270218%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="cancel-pending-on-termination.html">cancelPendingOnTermination</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether a call that ends with a limit's exception or an interrupt drops what the script left pending: its queued jobs, its timers, its <code class="lang-kotlin">Atomics.waitAsync</code> waiters and the tasks other APIs scheduled. On by default: otherwise a stopped script goes on in the context's next call (any eval or event loop runs the jobs), with a new time window each time. Off, the context keeps them, as a browser's tab keeps a page's timers.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="1418439841%2FProperties%2F-941727813" anchor-label="defaultLocale" id="1418439841%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
           <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
             <div class="main-subrow keyValue ">
@@ -263,7 +278,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="max-allocated-bytes.html">maxAllocatedBytes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Maximum bytes the evaluating thread may allocate during one top-level evaluation (HotSpot only). 0 = unlimited.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="max-allocated-bytes.html">maxAllocatedBytes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Maximum bytes the evaluating thread may allocate during one top-level evaluation; 0 = unlimited. HotSpot counts the thread's allocations; on ART it is the heap's growth meanwhile (docs/SECURITY.md).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -338,7 +353,22 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="max-timers.html">maxTimers</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Most timers (<code class="lang-kotlin">setTimeout</code> / <code class="lang-kotlin">setInterval</code>, see NeonEngine.Builder.webGlobals) a context may have pending.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="max-timers.html">maxTimers</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Most timers (<code class="lang-kotlin">setTimeout</code> / <code class="lang-kotlin">setInterval</code>, see NeonEngine.Builder.webGlobals) a context may have pending, counted together with its pending <code class="lang-kotlin">Atomics.waitAsync</code> waiters and other sources of tasks (host futures awaited, fetches); RangeError beyond.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1252860936%2FProperties%2F-941727813" anchor-label="omittedGlobals" id="-1252860936%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="omitted-globals.html"><span>omitted</span><wbr></wbr><span><span>Globals</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1252860936%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="omitted-globals.html">omittedGlobals</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-set/index.html">Set</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Globals removed from every realm of a context (its own and those <code class="lang-kotlin">new ShadowRealm()</code> makes) once everything is installed, as if <code class="lang-kotlin">delete globalThis[name]</code> ran first. For APIs untrusted code does not need and a host would rather not audit: <a href="-companion/-o-p-t-i-o-n-a-l_-g-l-o-b-a-l-s.html">OPTIONAL_GLOBALS</a> is a set of those. With <code class="lang-kotlin">Temporal</code>, <code class="lang-kotlin">Date.prototype.toTemporalInstant</code> goes too. Only the names go: an object handed out some other way (by the host, or by another global) stays usable.</p></div></div></div>
                 </div>
               </div>
             </div>

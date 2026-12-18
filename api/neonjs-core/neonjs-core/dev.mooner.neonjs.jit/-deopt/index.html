@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.1.9        </div>
+0.2.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -107,7 +107,7 @@
   <div class="breadcrumbs"><a href="../../../index.html">neonjs-core</a><span class="delimiter">/</span><a href="../index.html">dev.mooner.neonjs.jit</a><span class="delimiter">/</span><span class="current">Deopt</span></div>
   <div class="cover ">
     <h1 class="cover"><span><span>Deopt</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">object </span><a href="index.html">Deopt</a></div><p class="paragraph">Deoptimization (docs/OPTIMIZING_TIER.md, &quot;Deoptimization&quot;): compiled code leaves an activation to the interpreter in the middle of its function, at an exit, with the interpreter state of every frame live there.</p><p class="paragraph">The frame compiled code runs becomes an interpreted frame in place (it keeps its identity, which error objects, frame chains and the agent's top frame hold). A call compiled inlined that is live at the exit becomes a frame of its own: the innermost runs first, its result goes on its caller's operand stack and the caller continues after the CALL; an exception it throws is thrown in the caller at the CALL, through the caller's handlers. A construction (at a NEW) is resumed as one: the frame's <code class="lang-kotlin">new.target</code> is the constructor, and the result is <code class="lang-kotlin">this</code> unless the body returned an object.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">object </span><a href="index.html">Deopt</a></div><p class="paragraph">Deoptimization (docs/OPTIMIZING_TIER.md, &quot;Deoptimization&quot;): compiled code leaves an activation to the interpreter in the middle of its function, at an exit, with the interpreter state of every frame live there.</p><p class="paragraph">The frame compiled code runs becomes an interpreted frame in place (it keeps its identity, which error objects, frame chains and the agent's top frame hold). A call compiled inlined that is live at the exit becomes a frame of its own: the innermost runs first, its result goes on its caller's operand stack and the caller continues after the CALL; an exception it throws is thrown in the caller at the CALL, through the caller's handlers. A construction (at a NEW, or a parent's at a SUPER_CALL) is resumed as one: the frame's <code class="lang-kotlin">new.target</code> is the constructor (at a SUPER_CALL, the caller's own), and the result is <code class="lang-kotlin">this</code> unless the body returned an object (a derived constructor's: its DERIVED_RETURN's, checked).</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>

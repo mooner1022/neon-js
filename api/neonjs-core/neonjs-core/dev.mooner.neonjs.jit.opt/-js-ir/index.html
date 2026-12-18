@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.1.9        </div>
+0.2.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -125,6 +125,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-a-d-d_-s-l-o-t.html">ADD_SLOT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2012</span></div><div class="brief "><p class="paragraph">(obj, value) a property added through the transition a monomorphic cache saw (PropCache.ADD): the receiver's shape <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> (data index), the prototypes' <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/c/#/PointingToDeclaration/">Inst.c</span> (or -1), then the map moves to shape <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/b/#/PointingToDeclaration/">Inst.b</span> with the value appended (PropertyMap.addTransition); another shape, a prototype's, or an object not extensible exits to <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/state/#/PointingToDeclaration/">Inst.state</span>, before the instruction.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2125928218%2FProperties%2F-941727813" anchor-label="ADD_SLOTS" id="-2125928218%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-a-d-d_-s-l-o-t-s.html"><span>ADD_</span><wbr></wbr><span>SLOTS</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2125928218%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-a-d-d_-s-l-o-t-s.html">ADD_SLOTS</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2028</span></div><div class="brief "><p class="paragraph">(obj, values) a run of ADD_SLOTs of one object as one instruction (IrBuilder.fuseAdds): the first one's checks (<span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span>, <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/c/#/PointingToDeclaration/">Inst.c</span>, its exit; the others had none left), then, where the object has no property map yet, the map of the last one's shape with the values, made at once as an object literal's is; else the additions one by one. <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/b/#/PointingToDeclaration/">Inst.b</span> indexes the run's SlotRun (the last shape's layout, each addition's shape) in the graph's data.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -234,6 +249,21 @@
               </div>
             </div>
           </div>
+<a data-name="1814077245%2FProperties%2F-941727813" anchor-label="CHECK_UNINIT" id="1814077245%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-c-h-e-c-k_-u-n-i-n-i-t.html"><span>CHECK_</span><wbr></wbr><span>UNINIT</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1814077245%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-c-h-e-c-k_-u-n-i-n-i-t.html">CHECK_UNINIT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2031</span></div><div class="brief "><p class="paragraph">In a derived constructor compiled inlined: (old) CHECK_UNINIT, before super()'s result becomes <code class="lang-kotlin">this</code>: a ReferenceError where <code class="lang-kotlin">this</code> (old) is initialized already (INIT_THIS_REG's check; the caller's frame is not written); (result) DERIVED_RESULT, after the body, the construction's result for what its DERIVED_RETURN gave: the object, else the errors Interpreter.constructClosure throws (a value neither an object nor undefined, a <code class="lang-kotlin">this</code> never initialized), thrown where the construction is.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="2069708116%2FProperties%2F-941727813" anchor-label="CLOSURE_ENV" id="2069708116%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
           <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
             <div class="main-subrow keyValue ">
@@ -249,6 +279,21 @@
               </div>
             </div>
           </div>
+<a data-name="1635762810%2FProperties%2F-941727813" anchor-label="CLOSURE_HOME" id="1635762810%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-c-l-o-s-u-r-e_-h-o-m-e.html"><span>CLOSURE_</span><wbr></wbr><span>HOME</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1635762810%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-c-l-o-s-u-r-e_-h-o-m-e.html">CLOSURE_HOME</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2033</span></div><div class="brief "><p class="paragraph">(fn) the home object of closure fn (a method's, for <code class="lang-kotlin">super</code>), undefined where it has none: LOAD_HOME in a call compiled inlined.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="-1329124456%2FProperties%2F-941727813" anchor-label="CONSTRUCT_RESULT" id="-1329124456%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
           <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
             <div class="main-subrow keyValue ">
@@ -260,6 +305,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-c-o-n-s-t-r-u-c-t_-r-e-s-u-l-t.html">CONSTRUCT_RESULT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2015</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="624835038%2FProperties%2F-941727813" anchor-label="DERIVED_RESULT" id="624835038%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-d-e-r-i-v-e-d_-r-e-s-u-l-t.html"><span>DERIVED_</span><wbr></wbr><span>RESULT</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="624835038%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-d-e-r-i-v-e-d_-r-e-s-u-l-t.html">DERIVED_RESULT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2032</span></div></div></div>
                 </div>
               </div>
             </div>
@@ -290,6 +350,51 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-d-i-s-p-o-s-e_-m-o-r-e.html">DISPOSE_MORE</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2023</span></div><div class="brief "><p class="paragraph"><code class="lang-kotlin">await using</code>'s DISPOSE_STEP (disposal -- awaitValue more) as two: DISPOSE_MORE (disposal), whether a resource is left to dispose of (stepping to it); DISPOSE_AWAIT_VALUE (disposal, more), what to await for it, undefined where none is left.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1000361192%2FProperties%2F-941727813" anchor-label="HOST_CALL" id="1000361192%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-h-o-s-t_-c-a-l-l.html"><span>HOST_</span><wbr></wbr><span>CALL</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1000361192%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-h-o-s-t_-c-a-l-l.html">HOST_CALL</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2026</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1475623330%2FProperties%2F-941727813" anchor-label="HOST_GET" id="-1475623330%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-h-o-s-t_-g-e-t.html"><span>HOST_</span><wbr></wbr><span>GET</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1475623330%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-h-o-s-t_-g-e-t.html">HOST_GET</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2027</span></div><div class="brief "><p class="paragraph">(obj) a GET_PROP (<span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span>: its site's constant) of a field or a bean property of a host object, read through the member the site's cache held (<span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/b/#/PointingToDeclaration/">Inst.b</span> indexes the HostMember in the graph's data): the member's generated invoker called in place where obj is a host object of the member's class and the invoker has run; anything else as the GET_PROP reads it (no exit).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1960736133%2FProperties%2F-941727813" anchor-label="HOST_METHOD" id="1960736133%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-h-o-s-t_-m-e-t-h-o-d.html"><span>HOST_</span><wbr></wbr><span>METHOD</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1960736133%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-h-o-s-t_-m-e-t-h-o-d.html">HOST_METHOD</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2025</span></div><div class="brief "><p class="paragraph">(obj) a method of a host object read through the member its site's cache held (HostObject.getAt): the function bound to obj where obj is a host object of the member's class (<span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> indexes the HostMember in the graph's data); anything else exits to <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/state/#/PointingToDeclaration/">Inst.state</span>, before the instruction. (fn, this, args) HOST_CALL: a CALL of such a function, <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> arguments, made through the method's generated invoker where it has one (HostInvoker; the call's own instruction, which the JVM profiles and inlines there), else as any call.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -394,7 +499,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-n-e-w_-t-h-i-s.html">NEW_THIS</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2014</span></div><div class="brief "><p class="paragraph">(fn) the object a construction (<code class="lang-kotlin">new</code>) of fn compiled inlined gives its body as <code class="lang-kotlin">this</code> (JitRt.newThis), <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> 1 for a class constructor (its fields are defined first: code runs); (value, obj) CONSTRUCT_RESULT, the result of such a body's return: the value where it is an object, else obj.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-n-e-w_-t-h-i-s.html">NEW_THIS</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2014</span></div><div class="brief "><p class="paragraph">(fn) the object a construction (<code class="lang-kotlin">new</code>) of fn compiled inlined gives its body as <code class="lang-kotlin">this</code> (JitRt.newThis); (fn, newTarget) that of a super() compiled inlined, its prototype new.target's (JitRt.newThisFor). <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> is 1 for a class constructor with instance elements (its fields are defined first: code runs); (value, obj) CONSTRUCT_RESULT, the result of such a body's return: the value where it is an object, else obj.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -429,6 +534,21 @@
               </div>
             </div>
           </div>
+<a data-name="-1950998490%2FProperties%2F-941727813" anchor-label="PREDICATE" id="-1950998490%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-p-r-e-d-i-c-a-t-e.html"><span><span>PREDICATE</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1950998490%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-p-r-e-d-i-c-a-t-e.html">PREDICATE</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2029</span></div><div class="brief "><p class="paragraph">(args) a builtin that gives a boolean, computed in place behind CHECK_INTRINSIC (<span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span>: MathIntrinsic.IS_ARRAY, Array.isArray: an array at once, a proxy through Ops.isArray, which throws for a revoked one; MathIntrinsic.OBJECT_IS, Object.is: ints and numbers compared as such).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
 <a data-name="2020784737%2FProperties%2F-941727813" anchor-label="STORE_SLOT" id="2020784737%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
           <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
             <div class="main-subrow keyValue ">
@@ -440,6 +560,141 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-s-t-o-r-e_-s-l-o-t.html">STORE_SLOT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2007</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1404427869%2FProperties%2F-941727813" anchor-label="T_BIGINT" id="-1404427869%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-b-i-g-i-n-t.html"><span>T_</span><wbr></wbr><span>BIGINT</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1404427869%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-b-i-g-i-n-t.html">T_BIGINT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">6</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1012429152%2FProperties%2F-941727813" anchor-label="T_BOOLEAN" id="1012429152%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-b-o-o-l-e-a-n.html"><span>T_</span><wbr></wbr><span>BOOLEAN</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1012429152%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-b-o-o-l-e-a-n.html">T_BOOLEAN</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1598739558%2FProperties%2F-941727813" anchor-label="T_FUNCTION" id="-1598739558%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-f-u-n-c-t-i-o-n.html"><span>T_</span><wbr></wbr><span>FUNCTION</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1598739558%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-f-u-n-c-t-i-o-n.html">T_FUNCTION</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">7</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="166165129%2FProperties%2F-941727813" anchor-label="T_NUMBER" id="166165129%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-n-u-m-b-e-r.html"><span>T_</span><wbr></wbr><span>NUMBER</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="166165129%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-n-u-m-b-e-r.html">T_NUMBER</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">3</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-107777197%2FProperties%2F-941727813" anchor-label="T_OBJECT" id="-107777197%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-o-b-j-e-c-t.html"><span>T_</span><wbr></wbr><span>OBJECT</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-107777197%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-o-b-j-e-c-t.html">T_OBJECT</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">1</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-980392255%2FProperties%2F-941727813" anchor-label="T_STRING" id="-980392255%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-s-t-r-i-n-g.html"><span>T_</span><wbr></wbr><span>STRING</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-980392255%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-s-t-r-i-n-g.html">T_STRING</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">4</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1489451238%2FProperties%2F-941727813" anchor-label="T_SYMBOL" id="-1489451238%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-s-y-m-b-o-l.html"><span>T_</span><wbr></wbr><span>SYMBOL</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1489451238%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-s-y-m-b-o-l.html">T_SYMBOL</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">5</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2049873528%2FProperties%2F-941727813" anchor-label="T_UNDEFINED" id="2049873528%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t_-u-n-d-e-f-i-n-e-d.html"><span>T_</span><wbr></wbr><span>UNDEFINED</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2049873528%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t_-u-n-d-e-f-i-n-e-d.html">T_UNDEFINED</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">0</span></div><div class="brief "><p class="paragraph">The types typeof names, as <a href="-t-y-p-e-o-f_-i-s.html">TYPEOF_IS</a>'s operand; -1 for another string (no value has it).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1006124869%2FProperties%2F-941727813" anchor-label="TYPEOF_IS" id="1006124869%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-t-y-p-e-o-f_-i-s.html"><span>TYPEOF_</span><wbr></wbr><span>IS</span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1006124869%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">const </span><span class="token keyword">val </span><a href="-t-y-p-e-o-f_-i-s.html">TYPEOF_IS</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">2030</span></div><div class="brief "><p class="paragraph">(value) <code class="lang-kotlin">typeof value === &quot;name&quot;</code> as one test (the builder's, of a TYPEOF compared with a string constant by ===, !==, == or !=): <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/a/#/PointingToDeclaration/">Inst.a</span> is the type (<a href="type-code.html">JsIr.typeCode</a>), <span data-unresolved-link="dev.mooner.neonjs.jit.opt/Inst/b/#/PointingToDeclaration/">Inst.b</span> 1 where the comparison is negated. A value whose kind says its type is a constant.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -519,6 +774,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="name.html"><span class="token function">name</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">op<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></div><div class="brief "><p class="paragraph">The name of a JavaScript operation: the bytecode's, the builder's, or the core's.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1358684786%2FFunctions%2F-941727813" anchor-label="typeCode" id="-1358684786%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="type-code.html"><span>type</span><wbr></wbr><span><span>Code</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1358684786%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="type-code.html"><span class="token function">typeCode</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">name<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div></div>
                 </div>
               </div>
             </div>
