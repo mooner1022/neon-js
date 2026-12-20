@@ -3,6 +3,7 @@ package dev.mooner.neonjs.net
 import dev.mooner.neonjs.NeonContext
 import dev.mooner.neonjs.NeonEngine
 import dev.mooner.neonjs.SandboxPolicy
+import dev.mooner.neonjs.ext.WebNetwork
 import okhttp3.MediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -21,7 +22,9 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** fetch over OkHttp against a local server, within the policy. */
 class FetchTest {
@@ -137,21 +140,20 @@ class FetchTest {
         }
     }
 
-    @Test
-    fun aResponseBodyReadFailureIsReported() {
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val body = if (chain.request().url.encodedPath == "/read-error") {
+    private fun clientWithBody(readBody: () -> Long): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val body = if (chain.request().url.encodedPath == "/control") {
+                "control".toResponseBody()
+            } else {
                 object : ResponseBody() {
                     private val content = object : ForwardingSource(Buffer()) {
-                        override fun read(sink: Buffer, byteCount: Long): Long = throw IOException("body read failed")
+                        override fun read(sink: Buffer, byteCount: Long): Long = readBody()
                     }.buffer()
 
                     override fun contentLength() = -1L
                     override fun contentType(): MediaType? = null
                     override fun source(): BufferedSource = content
                 }
-            } else {
-                "control".toResponseBody()
             }
             okhttp3.Response.Builder()
                 .request(chain.request())
@@ -161,19 +163,85 @@ class FetchTest {
                 .body(body)
                 .build()
         }.build()
-        val options = local().client(client).build()
 
+    private fun assertReadFailure(error: Exception) {
+        val client = clientWithBody { throw error }
+        val options = local().client(client).maxConcurrentRequests(1).build()
         ctx(options).use { c ->
             val result = c.eval("""
                 (async () => {
-                    const control = await (await fetch('${url("/control")}')).text();
                     const failure = await fetch('${url("/read-error")}').then(
                         () => 'unexpected response', (e) => e.cause.message);
-                    return [control, failure].join(',');
+                    const control = await (await fetch('${url("/control")}')).text();
+                    return [failure, control].join(',');
                 })()
             """).await(10_000).asString()
-            assertEquals("control,body read failed", result)
+            assertEquals("${error.message},control", result)
         }
+    }
+
+    @Test
+    fun aResponseBodyReadFailureIsReported() = assertReadFailure(IOException("body read failed"))
+
+    @Test
+    fun aHostBodyExceptionReleasesTheSlot() = assertReadFailure(IllegalStateException("host read failed"))
+
+    private fun assertCancelledRead(afterCancel: () -> Long) {
+        val reading = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val idle = CountDownLatch(1)
+        val client = clientWithBody {
+            reading.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            afterCancel()
+        }
+        client.dispatcher.idleCallback = Runnable { idle.countDown() }
+        val transport = OkHttpFetch(NetClients(local().client(client).build()), NetUsage())
+        val notified = AtomicBoolean()
+        val request = WebNetwork.Request("GET", url(), emptyList(), null)
+        val handle = transport.send(request, object : WebNetwork.FetchCallback {
+            override fun onResponse(response: WebNetwork.Response) = notified.set(true)
+            override fun onFailure(message: String) = notified.set(true)
+        })
+        try {
+            assertTrue(reading.await(5, TimeUnit.SECONDS))
+            handle.cancel()
+        } finally {
+            resume.countDown()
+        }
+        assertTrue(idle.await(5, TimeUnit.SECONDS))
+        assertFalse(notified.get())
+    }
+
+    @Test
+    fun cancellationDuringReadSuppressesTheResponse() = assertCancelledRead { -1L }
+
+    @Test
+    fun cancellationDuringReadSuppressesTheFailure() = assertCancelledRead { throw IOException("cancelled read") }
+
+    private fun assertCallTimeout(response: MockResponse, expectHeaders: Boolean) {
+        server.enqueue(response)
+        val headersReceived = AtomicBoolean()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            chain.proceed(chain.request()).also { headersReceived.set(true) }
+        }.build()
+        ctx(local().client(client).callTimeout(1_000).build()).use { c ->
+            val result = c.eval("fetch('${url()}').then(() => 'read', (e) => e.name + ': ' + e.message)")
+                .await(5_000).asString()
+            assertEquals("TypeError: fetch failed", result)
+            assertEquals(1, server.requestCount)
+            assertEquals(expectHeaders, headersReceived.get())
+        }
+    }
+
+    @Test
+    fun callTimeoutBeforeHeadersRejectsFetch() {
+        assertCallTimeout(MockResponse.Builder().headersDelay(3, TimeUnit.SECONDS).body("late").build(), false)
+    }
+
+    @Test
+    fun callTimeoutDuringBodyRejectsFetch() {
+        assertCallTimeout(MockResponse.Builder().bodyDelay(3, TimeUnit.SECONDS).body("late").build(), true)
     }
 
     @Test
