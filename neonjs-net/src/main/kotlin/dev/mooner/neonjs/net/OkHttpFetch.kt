@@ -126,8 +126,9 @@ internal class OkHttpFetch(private val clients: NetClients, private val usage: N
                     callback.onResponse(WebNetwork.Response(response.code, response.message, response.headers.toList(), body))
                 } catch (e: IOException) {
                     release()
+                    val wasCanceled = call.isCanceled()
                     call.cancel()
-                    if (e is LimitException || !call.isCanceled()) callback.onFailure(failureMessage(e))
+                    if (e is LimitException || !wasCanceled) callback.onFailure(failureMessage(e))
                 }
             }
         })
