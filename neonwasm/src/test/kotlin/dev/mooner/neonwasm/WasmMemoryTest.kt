@@ -180,4 +180,37 @@ class WasmMemoryTest {
             }
         }
     }
+
+    /**
+     * A float held as one, since an instruction makes it one on another path (WasmKinds.join), keeps the bits it had where
+     * none did, a signaling NaN's too: `f(bits, n)`, n times the f64 of `bits` doubled; `g`, the f32.
+     */
+    @Test
+    fun aFloatNothingComputedKeepsItsBits() {
+        fun doubling(t: Int, from: Int, add: Int, to: Int) = body(listOf(1 to t), bytes(
+            0x20, 0, from, 0x21, 2,
+            0x02, 0x40, 0x03, 0x40, 0x20, 1, 0x45, 0x0D, 1, 0x20, 2, 0x20, 2, add, 0x21, 2, 0x20, 1, 0x41, 1, 0x6B, 0x21, 1, 0x0C, 0, 0x0B, 0x0B,
+            0x20, 2, to, 0x0B,
+        ))
+        val m = WasmModule.decode(module(
+            types(funcType(listOf(I64, I32), listOf(I64)), funcType(listOf(I32, I32), listOf(I32))),
+            funcs(0, 1), exports(export("f", ExternKind.FUNC, 0), export("g", ExternKind.FUNC, 1)),
+            code(doubling(F64, 0xBF, 0xA0, 0xBD), doubling(F32, 0xBE, 0x92, 0xBC)),
+        ))
+        for (mode in listOf(Jit.MODE_INTERPRETER, Jit.MODE_COMPILED)) {
+            val i = context(mode).instantiate(m)
+            val f = i.function("f")!!
+            val g = i.function("g")!!
+            repeat(3000) {
+                for (b in longArrayOf(0x7FF0000000000001L, -0xFFFFFFFFFFFFFL, 0x7FF8000000001234L, Long.MIN_VALUE, 1L, 0x3FF0000000000000L)) {
+                    assertEquals(b, f.call(b, 0)[0], "mode $mode")
+                    if (!Double.fromBits(b).isNaN()) assertEquals((Double.fromBits(b) * 8).toRawBits(), f.call(b, 3)[0], "mode $mode")
+                }
+                for (b in intArrayOf(0x7F800001, -0x7FFFFF, 0x7FC01234, Int.MIN_VALUE, 1, 0x3F800000)) {
+                    assertEquals(b, g.call(b, 0)[0], "mode $mode")
+                    if (!Float.fromBits(b).isNaN()) assertEquals((Float.fromBits(b) * 8).toRawBits(), g.call(b, 3)[0], "mode $mode")
+                }
+            }
+        }
+    }
 }

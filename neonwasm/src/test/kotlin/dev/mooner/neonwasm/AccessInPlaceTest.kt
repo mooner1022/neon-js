@@ -121,18 +121,26 @@ class AccessInPlaceTest {
         var n = 0
         var compared = 0
         for ((name, desc) in helpers) for (off in offsets) for (asLong in listOf(false, true)) {
-            val call = define(loader, "AccessCall${n}", method(name, desc, off, asLong))
+            // (the helper of any offset, with the address a long: what the other two are to do)
+            val call = define(loader, "AccessCall${n}", method(name + "Far", desc, off, asLong))
+            val near = if (off >= 0) define(loader, "AccessNear${n}", method(name, desc, off, asLong)) else null
             val changed = method(name, desc, off, asLong)
             assertEquals(1, AccessInPlace.apply(changed, null), "$name, offset $off")
             assertEquals(0, AccessInPlace.apply(changed, null), "$name, offset $off: changed once")
             val inPlace = define(loader, "AccessInPlace${n++}", changed)
             val m1 = memory()
             val m2 = memory()
+            val m3 = memory()
             for (addr in addresses) {
                 val value = 0x0123456789ABCDEFL * (addr + 3)
                 val what = "$name(${java.lang.Long.toHexString(addr)}) + ${Integer.toHexString(off)}${if (asLong) ", a long" else ""}"
-                assertEquals(run(call, m1, addr, value), run(inPlace, m2, addr, value), what)
+                val expected = run(call, m1, addr, value)
+                assertEquals(expected, run(inPlace, m2, addr, value), what)
                 assertArrayEquals(m1.bytes, m2.bytes, what)
+                if (near != null) {
+                    assertEquals(expected, run(near, m3, addr, value), what)
+                    assertArrayEquals(m1.bytes, m3.bytes, what)
+                }
                 compared++
             }
         }

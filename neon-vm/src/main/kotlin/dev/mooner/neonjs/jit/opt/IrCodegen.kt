@@ -695,16 +695,27 @@ abstract class IrCodegen(
 
     /** The edge from [b] to [s]: the interrupt check of a back edge, the copies into [s]'s phis, the jump. */
     protected fun edge(b: Block, s: Block) {
-        if (index[s]!! <= index[b]!!) {
-            if (g.tierUp && s.site == null && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0) tierUpCheck(b, s)
-            else interruptCheck()
-        }
+        val back = index[s]!! <= index[b]!!
+        val tierUp = back && g.tierUp && s.site == null && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0
+        if (tierUp) tierUpCheck(b, s)
         if (s.phis.isNotEmpty()) {
             val k = s.preds.indexOf(b)
             for (p in s.phis) load(p.inputs[k], p.kind)
             for (p in s.phis.asReversed()) store(p)
         }
+        if (back && !tierUp) interruptCheck(label[s]!!)
         mv.visitJumpInsn(GOTO, label[s])
+    }
+
+    /** The interrupt check at the end of a back edge to [header]: jumps there itself but where its budget ran out. */
+    private fun interruptCheck(header: Label) {
+        mv.visitIincInsn(L_BUDGET, -1)
+        mv.visitVarInsn(ILOAD, L_BUDGET)
+        mv.visitJumpInsn(IFGT, header)
+        mv.visitVarInsn(ALOAD, L_AGENT)
+        mv.visitMethodInsn(INVOKEVIRTUAL, agentClass, "checkInterrupt", "()V", false)
+        iconst(4096)
+        mv.visitVarInsn(ISTORE, L_BUDGET)
     }
 
     protected fun trivialEdge(b: Block, s: Block) = s.phis.isEmpty() && index[s]!! > index[b]!!

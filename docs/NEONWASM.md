@@ -125,9 +125,11 @@ Not yet supported:
     that is the function's only code (`Dialect.speculates`, docs/IR_NEUTRALITY.md). It used to be compiled twice,
     the baseline and then the tier's code over it; `-Dneonjs.jit.t2Once=false` still does, and a running loop then
     moves from the baseline to the tier's code at its header.
-  - **Values.** A reference is an `Object`, a number an `int` or a `long`. Floats are held as their bits, as in the
-    interpreter's slots, and their arithmetic converts at each instruction; the core needed no `float`
-    representation. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
+  - **Values.** A reference is an `Object`, a number an `int` or a `long`. A float that an instruction made is a
+    `float` or a `double`; one from memory, a global, a parameter or a call is its bits, as in the interpreter's slots,
+    so that code that only moves it converts nothing, and where the two meet it is held as a float (`WasmKinds.join`).
+    The conversions between them keep every bit. Every numeric instruction is JVM instructions, a `Math` function
+    or one of `Numeric`'s small functions. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
     half.
   - **Calls** (`WasmCalls.kt`) between compiled functions are JVM calls with the arguments as parameters: a
     function's code is its class's method `callN(environment, fp, long...)`, N the number of parameters, each a `long`
@@ -141,6 +143,12 @@ Not yet supported:
     that of functions with references or more than 8 slots of parameters or more than one of results, of functions
     with tail calls, of code split into methods, and of the interpreter itself: either kind calls the other.
     `-Dneonwasm.jit.directCalls=false` makes it every function's.
+  - **Memory.** Where the JVM has view handles, an access is a call of a function (`WasmRt.load32`) small enough to be
+    always inlined, whose index the JVM checks once, in the form its compiler takes out of loops
+    (`Objects.checkIndex`): the failed check is the trap. On 64-bit Android it is an access in the code by
+    `sun.misc.Unsafe`, right after the code's own check against the length of the bytes (`RawMemory`, which has the
+    reasons and the rules; `-Dneonwasm.rawMemory=false` turns it off, and `true` turns it on elsewhere, for tests:
+    `-Pneonwasm.rawMemory=true`). On 32-bit Android a function puts the bytes together.
   - **On-stack replacement.** A loop the interpreter is running continues in compiled code once there is some: at
     its interrupt check, every 4,096 iterations, where the operand stack is empty at the loop's header.
   - **Sharing.** The code reads its instance and context from its environment (`WasmEnv`), so a module's instances share it, and
@@ -508,22 +516,34 @@ medians of 8 runs in one JVM):
       pauses are a few percent of the run at most.
     - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
 
-### Calls
+### Against the same in Java
 
-Compiled functions call one another with JVM parameters (§2). Against the same functions written in Java, the best of 12
-runs in one JVM (HotSpot 24) and of 8 in one process (ART, redroid API 30, x86-64, a smaller problem), in ms:
+Small kernels in Rust, compiled to wasm, and the same in Java: the best of 12 runs in one JVM (HotSpot 24) and of 8 in
+one process (ART, redroid API 30, x86-64, a smaller problem), in ms. "Before" is before calls with JVM parameters,
+RawMemory and floats held as floats (§2).
 
-| | HotSpot: Java | before | now | ART: Java | before | now |
-|---|---|---|---|---|---|---|
-| `fib`, an i32 | 11.0 | 44.0 | 9.9 | 1.16 | 28.2 | 6.2 |
-| `fib`, an f64 | 4.0 | 33.7 | 7.9 | 0.56 | 22.2 | 3.0 |
-| `tak`, three i32s | 4.5 | 25.9 | 9.6 | 0.08 | 1.7 | 0.36 |
-| 10M calls of a small function | 17.6 | 151 | 28.5 | 2.2 | 46.8 | 12.7 |
-| 10M `call_indirect`s, four functions | 31.4 | 160 | 27.3 | 3.7 | 53.5 | 20.8 |
-| 10M `call_indirect`s, one function | 2.5 | 151 | 8.9 | 3.1 | 45.9 | 14.2 |
+| | HotSpot: Java | before | now | node 24 | ART: Java | before | now |
+|---|---|---|---|---|---|---|---|
+| `fib`, an i32 | 11.0 | 44.0 | 9.5 | 7.7 | 1.16 | 28.2 | 6.1 |
+| `fib`, an f64 | 4.0 | 33.7 | 9.3 | 5.3 | 0.56 | 22.2 | 2.7 |
+| 10M calls of a small function | 17.6 | 151 | 19.7 | 20.6 | 2.2 | 46.8 | 8.3 |
+| 10M `call_indirect`s, four functions | 31.4 | 160 | 20.7 | 28.6 | 3.7 | 53.5 | 15.3 |
+| matrix product (f64) | 4.9 | 11.7 | 9.1 | 4.8 | 0.63 | 19.8 | 1.33 |
+| `a[i] = a[i] * x + b[i] * y` (f32) | 0.44 | 8.4 | 3.5 | 2.7 | 0.52 | 14.5 | 1.41 |
+| Mandelbrot (f64) | 9.4 | 9.8 | 9.6 | 9.4 | 0.15 | 0.55 | 0.17 |
+| sieve (bytes) | 13.3 | 38.8 | 19.9 | 13.6 | 1.8 | 8.8 | 4.7 |
+| quicksort (i32) | 23.9 | 42.2 | 34.2 | 21.3 | 2.2 | 10.5 | 4.4 |
+| FNV hash (bytes) | 6.5 | 6.6 | 6.7 | 6.5 | 0.89 | 3.2 | 0.87 |
+| an interpreter's loop | 18.7 | 27.2 | 28 | 27 | 3.8 | 12.3 | 5.1 |
+| n-body (f64) | 17.6 | 36.3 | 15.4 | 13.4 | 2.3 | 6.1 | 2.0 |
 
-What is left of the difference is the call depth and the interrupt check, which every call counts that can lead to
-another, and on ART that only the JVM's own calls of a static method are put in place.
+What is left of the difference of calls is the call depth and the interrupt check, which every call counts that can lead
+to another; the `f32` row's Java loop is one HotSpot's compiler vectorizes.
+
+A loop's interrupt check is a counter; where it has not run out, the back edge now goes to the loop's header itself, and
+the call that resets it is an outer loop's to HotSpot's compiler. With both paths meeting before the header, that call was
+in every loop: the counter was kept in memory, and the memory's bytes and their length were read again each time round
+(the sieve 38 ms, with nothing else changed 19).
 
 ## 5. Next
 

@@ -146,8 +146,13 @@ internal object WasmIr {
 internal object WasmKinds : KindSystem {
     const val I32: Byte = 1
     const val I64: Byte = 2
+    const val F64: Byte = 3
+    const val F32: Byte = 4
 
-    /** The kind a value of [type] is made as. */
+    /**
+     * The kind a value of [type] is made as where it comes from memory, a global, a parameter or a call: floats as their
+     * bits, as whoever only passes them on wants them.
+     */
     fun of(type: Int): Byte = when (type) {
         ValType.I32, ValType.F32 -> I32
         ValType.I64, ValType.F64 -> I64
@@ -157,14 +162,18 @@ internal object WasmKinds : KindSystem {
     override fun rep(kind: Byte): Rep = when (kind) {
         I32 -> Rep.INT
         I64 -> Rep.LONG
+        F64 -> Rep.DOUBLE
+        F32 -> Rep.FLOAT
         else -> Rep.OBJECT
     }
 
-    override fun join(a: Byte, b: Byte): Byte = when {
-        a == b -> a
-        a != ANY_KIND && b != ANY_KIND -> I64
-        else -> ANY_KIND
-    }
+    /**
+     * The numbers' kinds in their order: a value of an instruction that makes a float is held as one wherever it meets
+     * others, so that a loop that adds to it converts nothing. The conversions keep every bit. An i32 may be a `long`,
+     * its low half (`i32.wrap_i64` is no code); an [F32] is only ever where a type of 32 bits is, so that what meets it
+     * is read for its low half.
+     */
+    override fun join(a: Byte, b: Byte): Byte = if (a == ANY_KIND || b == ANY_KIND) ANY_KIND else maxOf(a, b)
 
     override fun isNumeric(kind: Byte): Boolean = kind != ANY_KIND
 
@@ -191,12 +200,15 @@ internal object WasmKinds : KindSystem {
     fun numeric(op: Int): Byte = when (op) {
         in 0x45..0x78 -> I32
         in 0x79..0x8A -> I64
-        in 0x8B..0x98 -> I32
-        in 0x99..0xA6 -> I64
+        // (the signs are the bits': neg, copysign)
+        0x8C, 0x98 -> I32
+        in 0x8B..0x97 -> F32
+        0x9A, 0xA6 -> I64
+        in 0x99..0xA5 -> F64
         in 0xA7..0xAB -> I32
         in 0xAC..0xB1 -> I64
-        in 0xB2..0xB6 -> I32
-        in 0xB7..0xBB -> I64
+        in 0xB2..0xB6 -> F32
+        in 0xB7..0xBB -> F64
         0xBC, 0xBE -> I32
         0xBD, 0xBF -> I64
         0xC0, 0xC1 -> I32
@@ -210,6 +222,22 @@ internal object WasmKinds : KindSystem {
     override fun convert(em: Emit, from: Byte, to: Byte) {
         when {
             from == to -> {}
+            from == F64 -> {
+                em.mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
+                convert(em, I64, to)
+            }
+            from == F32 -> {
+                em.mv.visitMethodInsn(INVOKESTATIC, "java/lang/Float", "floatToRawIntBits", "(F)I", false)
+                convert(em, I32, to)
+            }
+            to == F64 -> {
+                convert(em, from, I64)
+                em.mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "longBitsToDouble", "(J)D", false)
+            }
+            to == F32 -> {
+                convert(em, from, I32)
+                em.mv.visitMethodInsn(INVOKESTATIC, "java/lang/Float", "intBitsToFloat", "(I)F", false)
+            }
             from == I32 && to == I64 -> em.mv.visitInsn(I2L)
             from == I64 && to == I32 -> em.mv.visitInsn(L2I)
             from == I32 && to == ANY_KIND -> em.mv.visitMethodInsn(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", false)
@@ -226,6 +254,10 @@ internal object WasmKinds : KindSystem {
         when (kind) {
             I32 -> em.mv.visitMethodInsn(INVOKESTATIC, WasmCodegen.RT, "slotInt", "([Ljava/lang/Object;I)I", false)
             I64 -> em.mv.visitMethodInsn(INVOKESTATIC, WasmCodegen.RT, "slotLong", "([Ljava/lang/Object;I)J", false)
+            F32, F64 -> (if (kind == F32) I32 else I64).let {
+                osrRead(em, it)
+                convert(em, it, kind)
+            }
             else -> em.mv.visitInsn(AALOAD)
         }
     }
@@ -233,6 +265,8 @@ internal object WasmKinds : KindSystem {
     override fun name(kind: Byte): String = when (kind) {
         I32 -> " :i32"
         I64 -> " :i64"
+        F64 -> " :f64"
+        F32 -> " :f32"
         else -> ""
     }
 }
@@ -643,73 +677,47 @@ internal object WasmRt {
 
     @JvmStatic fun oob(): WasmTrap = WasmTrap("out of bounds memory access")
 
-    @JvmStatic fun load8S(m: WasmMemory, base: Int, off: Int): Int {
-        val b = m.bytes
+    // Two of each. `load32` and the like are for where [LE] reads through view handles and an offset below 2^31: the index
+    // in the memory's bytes is the address where that is below 2^31 and a negative number otherwise (`base shr 31` is all
+    // ones where the address, unsigned, is not), which fails the array's check, or the view handle's, of the index: an
+    // IndexOutOfBoundsException, the trap ([outOfBounds]). In ints and with that one check, the JVM's compiler takes the
+    // checks out of loops, which it did not with the address a long and a check of its own; and the functions are of the
+    // size it always inlines (35 bytes: no more in them). `load32Far` and the like are for the rest.
+
+    /** The address of an access of [n] bytes, checked. */
+    private fun address(b: ByteArray, base: Int, off: Int, n: Int): Int {
         val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea >= b.size) throw oob()
-        return b[ea.toInt()].toInt()
+        if (ea + n > b.size) throw oob()
+        return ea.toInt()
     }
 
-    @JvmStatic fun load8U(m: WasmMemory, base: Int, off: Int): Int {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea >= b.size) throw oob()
-        return b[ea.toInt()].toInt() and 0xFF
-    }
+    @JvmStatic fun load8S(m: WasmMemory, base: Int, off: Int): Int = m.bytes[java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off].toInt()
+    @JvmStatic fun load8SFar(m: WasmMemory, base: Int, off: Int): Int = m.bytes.let { it[address(it, base, off, 1)].toInt() }
 
-    @JvmStatic fun load16S(m: WasmMemory, base: Int, off: Int): Int {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 2 > b.size) throw oob()
-        return LE.i16(b, ea.toInt())
-    }
+    @JvmStatic fun load8U(m: WasmMemory, base: Int, off: Int): Int = m.bytes[java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off].toInt() and 0xFF
+    @JvmStatic fun load8UFar(m: WasmMemory, base: Int, off: Int): Int = m.bytes.let { it[address(it, base, off, 1)].toInt() and 0xFF }
 
-    @JvmStatic fun load16U(m: WasmMemory, base: Int, off: Int): Int {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 2 > b.size) throw oob()
-        return LE.i16(b, ea.toInt()) and 0xFFFF
-    }
+    @JvmStatic fun load16S(m: WasmMemory, base: Int, off: Int): Int = (LEViews.I16.get(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off) as Short).toInt()
+    @JvmStatic fun load16SFar(m: WasmMemory, base: Int, off: Int): Int = m.bytes.let { LE.i16(it, address(it, base, off, 2)) }
 
-    @JvmStatic fun load32(m: WasmMemory, base: Int, off: Int): Int {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 4 > b.size) throw oob()
-        return LE.i32(b, ea.toInt())
-    }
+    @JvmStatic fun load16U(m: WasmMemory, base: Int, off: Int): Int = (LEViews.I16.get(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off) as Short).toInt() and 0xFFFF
+    @JvmStatic fun load16UFar(m: WasmMemory, base: Int, off: Int): Int = m.bytes.let { LE.i16(it, address(it, base, off, 2)) and 0xFFFF }
 
-    @JvmStatic fun load64(m: WasmMemory, base: Int, off: Int): Long {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 8 > b.size) throw oob()
-        return LE.i64(b, ea.toInt())
-    }
+    @JvmStatic fun load32(m: WasmMemory, base: Int, off: Int): Int = LEViews.I32.get(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off) as Int
+    @JvmStatic fun load32Far(m: WasmMemory, base: Int, off: Int): Int = m.bytes.let { LE.i32(it, address(it, base, off, 4)) }
 
-    @JvmStatic fun store8(m: WasmMemory, base: Int, v: Int, off: Int) {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea >= b.size) throw oob()
-        b[ea.toInt()] = v.toByte()
-    }
+    @JvmStatic fun load64(m: WasmMemory, base: Int, off: Int): Long = LEViews.I64.get(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off) as Long
+    @JvmStatic fun load64Far(m: WasmMemory, base: Int, off: Int): Long = m.bytes.let { LE.i64(it, address(it, base, off, 8)) }
 
-    @JvmStatic fun store16(m: WasmMemory, base: Int, v: Int, off: Int) {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 2 > b.size) throw oob()
-        LE.set16(b, ea.toInt(), v)
-    }
+    @JvmStatic fun store8(m: WasmMemory, base: Int, v: Int, off: Int) { m.bytes[java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off] = v.toByte() }
+    @JvmStatic fun store8Far(m: WasmMemory, base: Int, v: Int, off: Int) { m.bytes.let { it[address(it, base, off, 1)] = v.toByte() } }
 
-    @JvmStatic fun store32(m: WasmMemory, base: Int, v: Int, off: Int) {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 4 > b.size) throw oob()
-        LE.set32(b, ea.toInt(), v)
-    }
+    @JvmStatic fun store16(m: WasmMemory, base: Int, v: Int, off: Int) { LEViews.I16.set(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off, v.toShort()) }
+    @JvmStatic fun store16Far(m: WasmMemory, base: Int, v: Int, off: Int) { m.bytes.let { LE.set16(it, address(it, base, off, 2), v) } }
 
-    @JvmStatic fun store64(m: WasmMemory, base: Int, v: Long, off: Int) {
-        val b = m.bytes
-        val ea = (base.toLong() and MASK) + (off.toLong() and MASK)
-        if (ea + 8 > b.size) throw oob()
-        LE.set64(b, ea.toInt(), v)
-    }
+    @JvmStatic fun store32(m: WasmMemory, base: Int, v: Int, off: Int) { LEViews.I32.set(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off, v) }
+    @JvmStatic fun store32Far(m: WasmMemory, base: Int, v: Int, off: Int) { m.bytes.let { LE.set32(it, address(it, base, off, 4), v) } }
+
+    @JvmStatic fun store64(m: WasmMemory, base: Int, v: Long, off: Int) { LEViews.I64.set(m.bytes, java.util.Objects.checkIndex(base, Int.MAX_VALUE) + off, v) }
+    @JvmStatic fun store64Far(m: WasmMemory, base: Int, v: Long, off: Int) { m.bytes.let { LE.set64(it, address(it, base, off, 8), v) } }
 }

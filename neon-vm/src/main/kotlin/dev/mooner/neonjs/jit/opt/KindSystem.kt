@@ -16,7 +16,8 @@ enum class Rep(@JvmField val desc: String, @JvmField val load: Int, @JvmField va
     OBJECT("Ljava/lang/Object;", ALOAD, ASTORE, 1),
     INT("I", ILOAD, ISTORE, 1),
     LONG("J", LLOAD, LSTORE, 2),
-    DOUBLE("D", DLOAD, DSTORE, 2);
+    DOUBLE("D", DLOAD, DSTORE, 2),
+    FLOAT("F", FLOAD, FSTORE, 1);
 
     /** Drops a value of this representation from the JVM stack. */
     fun pop(mv: MethodVisitor) = mv.visitInsn(if (slots == 2) POP2 else POP)
@@ -27,6 +28,7 @@ enum class Rep(@JvmField val desc: String, @JvmField val load: Int, @JvmField va
         INT -> mv.visitInsn(ICONST_0)
         LONG -> mv.visitInsn(LCONST_0)
         DOUBLE -> mv.visitInsn(DCONST_0)
+        FLOAT -> mv.visitInsn(FCONST_0)
     }
 }
 

@@ -530,16 +530,16 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                     Op.I64_STORE, Op.F64_STORE -> {
                         load(a[1], I64)
                         iconst(i.a)
-                        rt("store64", "(${MEM_D}IJI)V")
+                        rt(accessor("store64", i.a), "(${MEM_D}IJI)V")
                     }
                     else -> {
                         load(a[1], I32)
                         iconst(i.a)
-                        rt(when (op) {
+                        rt(accessor(when (op) {
                             Op.I32_STORE8, Op.I64_STORE8 -> "store8"
                             Op.I32_STORE16, Op.I64_STORE16 -> "store16"
                             else -> "store32"
-                        }, "(${MEM_D}III)V")
+                        }, i.a), "(${MEM_D}III)V")
                     }
                 }
             }
@@ -636,6 +636,9 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         }
     }
 
+    /** Which of [WasmRt]'s two functions of [name] an access at offset [off] is. */
+    private fun accessor(name: String, off: Int) = if (LE.USE_VAR_HANDLES && off >= 0) name else name + "Far"
+
     private fun memoryLoad(i: Inst, op: Int) {
         if (i in raw) return rawLoad(i, op)
         if (SITE_ACCESS) return siteLoad(i, op)
@@ -651,10 +654,10 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             else -> "load16U"
         }
         if (name == "load64") {
-            rt(name, "(${MEM_D}II)J")
+            rt(accessor(name, i.a), "(${MEM_D}II)J")
             return done(i, I64)
         }
-        rt(name, "(${MEM_D}II)I")
+        rt(accessor(name, i.a), "(${MEM_D}II)I")
         widened(i, op)
     }
 
@@ -962,10 +965,14 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     // ------------------------------------------------------------------ the numeric instructions
 
     private fun jdk(owner: String, name: String, desc: String) = mv.visitMethodInsn(INVOKESTATIC, owner, name, desc, false)
-    private fun float() = jdk("java/lang/Float", "intBitsToFloat", "(I)F")
-    private fun floatBits() = jdk("java/lang/Float", "floatToRawIntBits", "(F)I")
-    private fun double() = jdk("java/lang/Double", "longBitsToDouble", "(J)D")
-    private fun doubleBits() = jdk("java/lang/Double", "doubleToRawLongBits", "(D)J")
+
+    /** Pushes the i32 [v] as the unsigned number it is, a long. */
+    private fun unsigned(v: Value) {
+        load(v, I32)
+        mv.visitInsn(I2L)
+        mv.visitLdcInsn(0xFFFFFFFFL)
+        mv.visitInsn(LAND)
+    }
 
     /**
      * The jump that tests integer comparison [op] (0x45 to 0x5A) of its operands [a], taken where it holds (where it
@@ -1053,20 +1060,27 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             load(a[1], I32)
             mv.visitInsn(insn)
         }
-        fun f32(insn: Int) {
-            load(a[0], I32)
-            float()
-            load(a[1], I32)
-            float()
-            mv.visitInsn(insn)
+        fun f32(insn: Int) = binary(F32, insn)
+        fun f64(insn: Int) = binary(F64, insn)
+        /** The interpreter's function [name] of the operands as [kind], for what the JVM has no instruction for. */
+        fun call(name: String, kind: Byte, desc: String) {
+            for (v in a) load(v, kind)
+            mv.visitMethodInsn(INVOKESTATIC, NUMERIC, name, desc, false)
         }
-        fun f64(insn: Int) {
-            load(a[0], I64)
-            double()
-            load(a[1], I64)
-            double()
-            mv.visitInsn(insn)
+        /** An f32 as the double it is, [body], and the double it leaves as an f32. */
+        fun asDouble(body: () -> Unit) {
+            load(a[0], F32)
+            mv.visitInsn(F2D)
+            body()
+            mv.visitInsn(D2F)
         }
+        /** A truncation, by function [name] of a double. */
+        fun trunc(from: Byte, name: String, desc: String) {
+            load(a[0], from)
+            if (from == F32) mv.visitInsn(F2D)
+            mv.visitMethodInsn(INVOKESTATIC, NUMERIC, name, desc, false)
+        }
+        fun rounding(name: String) = mv.visitMethodInsn(INVOKESTATIC, NUMERIC, name, "(D)D", false)
         when (op) {
             in 0x45..0x5A -> bool(compare(op, a, negate = false))
             // the floats' comparisons: false where an operand is a NaN, but `ne`
@@ -1120,38 +1134,72 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             0x88 -> shift(LUSHR)
             0x89 -> { load(a[0], I64); load(a[1], I32); jdk("java/lang/Long", "rotateLeft", "(JI)J") }
             0x8A -> { load(a[0], I64); load(a[1], I32); jdk("java/lang/Long", "rotateRight", "(JI)J") }
-            0x8B -> { load(a[0], I32); mv.visitLdcInsn(0x7FFFFFFF); mv.visitInsn(IAND) }
+            0x8B -> { load(a[0], F32); jdk("java/lang/Math", "abs", "(F)F") }
             0x8C -> { load(a[0], I32); mv.visitLdcInsn(Int.MIN_VALUE); mv.visitInsn(IXOR) }
-            0x92 -> { f32(FADD); floatBits() }
-            0x93 -> { f32(FSUB); floatBits() }
-            0x94 -> { f32(FMUL); floatBits() }
-            0x95 -> { f32(FDIV); floatBits() }
-            0x99 -> { load(a[0], I64); mv.visitLdcInsn(Long.MAX_VALUE); mv.visitInsn(LAND) }
+            0x8D -> asDouble { rounding("ceil") }
+            0x8E -> asDouble { rounding("floor") }
+            0x8F -> asDouble { rounding("trunc") }
+            0x90 -> asDouble { rounding("nearest") }
+            0x91 -> asDouble { jdk("java/lang/Math", "sqrt", "(D)D") }
+            0x92 -> f32(FADD)
+            0x93 -> f32(FSUB)
+            0x94 -> f32(FMUL)
+            0x95 -> f32(FDIV)
+            0x96 -> call("min", F32, "(FF)F")
+            0x97 -> call("max", F32, "(FF)F")
+            0x98 -> {
+                load(a[0], I32); mv.visitLdcInsn(Int.MAX_VALUE); mv.visitInsn(IAND)
+                load(a[1], I32); mv.visitLdcInsn(Int.MIN_VALUE); mv.visitInsn(IAND)
+                mv.visitInsn(IOR)
+            }
+            0x99 -> { load(a[0], F64); jdk("java/lang/Math", "abs", "(D)D") }
             0x9A -> { load(a[0], I64); mv.visitLdcInsn(Long.MIN_VALUE); mv.visitInsn(LXOR) }
-            0xA0 -> { f64(DADD); doubleBits() }
-            0xA1 -> { f64(DSUB); doubleBits() }
-            0xA2 -> { f64(DMUL); doubleBits() }
-            0xA3 -> { f64(DDIV); doubleBits() }
+            0x9B -> call("ceil", F64, "(D)D")
+            0x9C -> call("floor", F64, "(D)D")
+            0x9D -> call("trunc", F64, "(D)D")
+            0x9E -> call("nearest", F64, "(D)D")
+            0x9F -> { load(a[0], F64); jdk("java/lang/Math", "sqrt", "(D)D") }
+            0xA0 -> f64(DADD)
+            0xA1 -> f64(DSUB)
+            0xA2 -> f64(DMUL)
+            0xA3 -> f64(DDIV)
+            0xA4 -> call("min", F64, "(DD)D")
+            0xA5 -> call("max", F64, "(DD)D")
+            0xA6 -> {
+                load(a[0], I64); mv.visitLdcInsn(Long.MAX_VALUE); mv.visitInsn(LAND)
+                load(a[1], I64); mv.visitLdcInsn(Long.MIN_VALUE); mv.visitInsn(LAND)
+                mv.visitInsn(LOR)
+            }
+            0xA8, 0xAA -> trunc(if (op == 0xA8) F32 else F64, "truncS32", "(D)I")
+            0xA9, 0xAB -> trunc(if (op == 0xA9) F32 else F64, "truncU32", "(D)I")
             0xAC -> { load(a[0], I32); mv.visitInsn(I2L) }
-            0xAD -> { load(a[0], I32); mv.visitInsn(I2L); mv.visitLdcInsn(0xFFFFFFFFL); mv.visitInsn(LAND) }
-            0xB2 -> { load(a[0], I32); mv.visitInsn(I2F); floatBits() }
-            0xB4 -> { load(a[0], I64); mv.visitInsn(L2F); floatBits() }
-            0xB6 -> { load(a[0], I64); double(); mv.visitInsn(D2F); floatBits() }
-            0xB7 -> { load(a[0], I32); mv.visitInsn(I2D); doubleBits() }
-            0xB9 -> { load(a[0], I64); mv.visitInsn(L2D); doubleBits() }
-            0xBB -> { load(a[0], I32); float(); mv.visitInsn(F2D); doubleBits() }
+            0xAD -> unsigned(a[0])
+            0xAE, 0xB0 -> trunc(if (op == 0xAE) F32 else F64, "truncS64", "(D)J")
+            0xAF, 0xB1 -> trunc(if (op == 0xAF) F32 else F64, "truncU64", "(D)J")
+            0xB2 -> { load(a[0], I32); mv.visitInsn(I2F) }
+            0xB3 -> { unsigned(a[0]); mv.visitInsn(L2F) }
+            0xB4 -> { load(a[0], I64); mv.visitInsn(L2F) }
+            0xB5 -> call("unsignedToF32", I64, "(J)F")
+            0xB6 -> { load(a[0], F64); mv.visitInsn(D2F) }
+            0xB7 -> { load(a[0], I32); mv.visitInsn(I2D) }
+            0xB8 -> { unsigned(a[0]); mv.visitInsn(L2D) }
+            0xB9 -> { load(a[0], I64); mv.visitInsn(L2D) }
+            0xBA -> call("unsignedToF64", I64, "(J)D")
+            0xBB -> { load(a[0], F32); mv.visitInsn(F2D) }
             0xC0 -> { load(a[0], I32); mv.visitInsn(I2B) }
             0xC1 -> { load(a[0], I32); mv.visitInsn(I2S) }
             0xC2 -> { load(a[0], I32); mv.visitInsn(I2B); mv.visitInsn(I2L) }
             0xC3 -> { load(a[0], I32); mv.visitInsn(I2S); mv.visitInsn(I2L) }
             0xC4 -> { load(a[0], I32); mv.visitInsn(I2L) }
-            else -> {
-                // the interpreter's function of the operands' bits
-                iconst(op)
-                for (v in a) load(v, I64)
-                mv.visitMethodInsn(INVOKESTATIC, NUMERIC, if (a.size == 1) "un" else "bin", if (a.size == 1) "(IJ)J" else "(IJJ)J", false)
-                if (k == I32) mv.visitInsn(L2I)
-            }
+            Op.TRUNC_SAT_BASE -> { load(a[0], F32); mv.visitInsn(F2I) }
+            Op.TRUNC_SAT_BASE + 1 -> trunc(F32, "satU32", "(D)I")
+            Op.TRUNC_SAT_BASE + 2 -> { load(a[0], F64); mv.visitInsn(D2I) }
+            Op.TRUNC_SAT_BASE + 3 -> trunc(F64, "satU32", "(D)I")
+            Op.TRUNC_SAT_BASE + 4 -> { load(a[0], F32); mv.visitInsn(F2L) }
+            Op.TRUNC_SAT_BASE + 5 -> trunc(F32, "satU64", "(D)J")
+            Op.TRUNC_SAT_BASE + 6 -> { load(a[0], F64); mv.visitInsn(D2L) }
+            Op.TRUNC_SAT_BASE + 7 -> trunc(F64, "satU64", "(D)J")
+            else -> throw JitBailout("wasm: no code for ${g.ops.info(op).name}")
         }
         done(i, k)
     }
@@ -1181,11 +1229,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     override fun pushConst(c: Const, want: Byte) {
         when (val v = c.value) {
             null -> if (want == ANY_KIND) mv.visitInsn(ACONST_NULL) else WasmKinds.rep(want).zero(mv)
-            is Int -> if (want == I64) long(v.toLong()) else {
+            is Int -> if (want == I64) long(v.toLong()) else if (want == F32 && !Float.fromBits(v).isNaN()) mv.visitLdcInsn(Float.fromBits(v)) else {
                 iconst(v)
                 WasmKinds.convert(this, I32, want)
             }
-            is Long -> if (want == I32) iconst(v.toInt()) else {
+            // (a NaN from its bits: the class file's constants need not keep them)
+            is Long -> if (want == I32) iconst(v.toInt()) else if (want == F64 && !Double.fromBits(v).isNaN()) mv.visitLdcInsn(Double.fromBits(v)) else {
                 long(v)
                 WasmKinds.convert(this, I64, want)
             }
@@ -1265,6 +1314,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
         private const val I32 = WasmKinds.I32
         private const val I64 = WasmKinds.I64
+        private const val F32 = WasmKinds.F32
+        private const val F64 = WasmKinds.F64
         /** The bytes a function's code and its accesses in place are kept under ([rawAccesses]), about what one takes, and how many a larger function has. */
         private const val RAW_CODE = 7000
         private const val RAW_BYTES = 40
