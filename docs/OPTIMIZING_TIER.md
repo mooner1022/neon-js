@@ -556,8 +556,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's slots array once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART), and entry points that take and
-    return unboxed numbers: on ART a call costs 41-47 ns, of which the box of a double argument is 6; the rest is the
-    call's record (frame, depth, stack trace, exits), which such an entry needs as well.
+    return unboxed numbers: on ART a call cost 41-47 ns, of which the box of a double argument was 6 (the rest has gone
+    down since: "Direct calls" below).
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has
