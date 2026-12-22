@@ -44,6 +44,9 @@ class JSArrayBuffer internal constructor(
      */
     @JvmField internal var store: Any = data
 
+    /** [store] where it is bytes, else null: the test an access of a byte array makes first (a null check, no class). */
+    @JvmField internal var bytes: ByteArray? = data as? ByteArray
+
     /**
      * Backing bytes (capacity may exceed the byte length; never use `data.size` as the length). A buffer that holds
      * its elements ([store]) holds these bytes from here on: whoever takes them may write them or keep them.
@@ -51,9 +54,12 @@ class JSArrayBuffer internal constructor(
     var data: ByteArray
         get() {
             val s = store
-            return if (s is ByteArray) s else BufferOps.toBytes(s, ownByteLength).also { store = it }
+            return if (s is ByteArray) s else BufferOps.toBytes(s, ownByteLength).also { data = it }
         }
-        set(v) { store = v }
+        set(v) {
+            store = v
+            bytes = v
+        }
     private var ownByteLength = byteLength
     @JvmField var detached = false
     /**
@@ -72,7 +78,7 @@ class JSArrayBuffer internal constructor(
     }
 
     internal fun detach() {
-        store = BufferOps.EMPTY
+        data = BufferOps.EMPTY
         ownByteLength = 0
         detached = true
     }
@@ -243,14 +249,18 @@ internal object BufferOps {
 
     /** [load] from [b] (byte index [i], a multiple of the element size). */
     fun load(b: JSArrayBuffer, i: Int, t: ElementType): Any {
-        val s = b.store
-        return if (s is ByteArray) load(s, i, t) else if (t.isBigInt) load(b.data, i, t) else loadNumber(b, i, t)
+        val a = b.bytes
+        return if (a != null) load(a, i, t) else if (t.isBigInt) load(b.data, i, t) else loadNumber(b, i, t)
     }
 
     /** [loadNumber] from [b] (byte index [i], a multiple of the element size). */
     fun loadNumber(b: JSArrayBuffer, i: Int, t: ElementType): Double {
+        val a = b.bytes
+        return if (a != null) loadNumber(a, i, t) else loadElement(b, i, t)
+    }
+
+    private fun loadElement(b: JSArrayBuffer, i: Int, t: ElementType): Double {
         val s = b.store
-        if (s is ByteArray) return loadNumber(s, i, t)
         when (t) {
             ElementType.FLOAT64 -> if (s is DoubleArray) return s[i shr 3]
             ElementType.FLOAT32 -> if (s is FloatArray) return s[i shr 2].toDouble()
@@ -266,8 +276,9 @@ internal object BufferOps {
 
     /** [loadToInt32] from [b] (byte index [i], a multiple of the element size). */
     fun loadToInt32(b: JSArrayBuffer, i: Int, t: ElementType): Int {
+        val a = b.bytes
+        if (a != null) return loadToInt32(a, i, t)
         val s = b.store
-        if (s is ByteArray) return loadToInt32(s, i, t)
         if (s is IntArray && (t == ElementType.INT32 || t == ElementType.UINT32)) return s[i shr 2]
         return Ops.toInt32(loadNumber(b, i, t))
     }
@@ -279,8 +290,12 @@ internal object BufferOps {
 
     /** [storeNumber] into [b] (byte index [i], a multiple of the element size). */
     fun storeNumber(b: JSArrayBuffer, i: Int, t: ElementType, d: Double) {
+        val a = b.bytes
+        if (a != null) storeNumber(a, i, t, d) else storeElement(b, i, t, d)
+    }
+
+    private fun storeElement(b: JSArrayBuffer, i: Int, t: ElementType, d: Double) {
         val s = b.store
-        if (s is ByteArray) return storeNumber(s, i, t, d)
         when (t) {
             ElementType.FLOAT64 -> if (s is DoubleArray) { s[i shr 3] = d; return }
             ElementType.FLOAT32 -> if (s is FloatArray) { s[i shr 2] = d.toFloat(); return }
@@ -294,8 +309,12 @@ internal object BufferOps {
 
     /** [storeInt] into [b] (byte index [i], a multiple of the element size). */
     fun storeInt(b: JSArrayBuffer, i: Int, t: ElementType, v: Int) {
+        val a = b.bytes
+        if (a != null) storeInt(a, i, t, v) else storeIntElement(b, i, t, v)
+    }
+
+    private fun storeIntElement(b: JSArrayBuffer, i: Int, t: ElementType, v: Int) {
         val s = b.store
-        if (s is ByteArray) return storeInt(s, i, t, v)
         if (s is IntArray && (t == ElementType.INT32 || t == ElementType.UINT32)) s[i shr 2] = v
         else storeNumber(b, i, t, v.toDouble())
     }
