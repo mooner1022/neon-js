@@ -8,6 +8,7 @@ import dev.mooner.neonjs.jit.L_FRAME
 import dev.mooner.neonjs.jit.VM_AGENT
 import dev.mooner.neonjs.jit.VM_AGENT_D
 import dev.mooner.neonjs.jit.opt.ANY_KIND
+import dev.mooner.neonjs.jit.opt.Block
 import dev.mooner.neonjs.jit.opt.Const
 import dev.mooner.neonjs.jit.opt.FrameState
 import dev.mooner.neonjs.jit.opt.Graph
@@ -50,6 +51,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private val slots = !direct || g.blocks.any { b -> b.insts.any { it.op == Op.CALL || it.op == Op.CALL_INDIRECT } }
     private var lStack = -1
     private var lMem = -1
+    /** Where accesses are [RAW]: the memory's bytes (read again after what may grow it), and what reads them. */
+    private var lBytes = -1
+    private var lRaw = -1
+    private var lAddress = -1
+    private val raw: Set<Inst> = rawAccesses()
+    private var lOutOfBounds: Label? = null
     private var lGlobals = -1
 
     override val frameClass: String get() = FRAME
@@ -111,6 +118,16 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             env()
             mv.visitFieldInsn(GETFIELD, ENV, "memory", MEM_D)
             mv.visitVarInsn(ASTORE, lMem)
+        }
+        if (raw.isNotEmpty()) {
+            lRaw = temp()
+            env()
+            mv.visitFieldInsn(GETFIELD, ENV, "raw", OBJECT_D)
+            mv.visitTypeInsn(CHECKCAST, RawMemory.CLASS)
+            mv.visitVarInsn(ASTORE, lRaw)
+            lAddress = alloc(2)
+            lBytes = temp()
+            loadBytes()
         }
         if (globals) {
             lGlobals = temp()
@@ -368,6 +385,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     }
 
     override fun inst(i: Inst) {
+        code(i)
+        // (what a call may have grown)
+        if (lBytes >= 0 && (isCall(i.op) || i.op == Op.MEMORY_GROW)) loadBytes()
+    }
+
+    private fun code(i: Inst) {
         opLine(i.op)
         val a = i.inputs
         when (val op = i.op) {
@@ -500,7 +523,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 rt("tableSet", "(${ENV_D}I${OBJECT_D}I)V")
             }
             in Op.I32_LOAD..Op.I64_LOAD32_U -> memoryLoad(i, op)
-            in Op.I32_STORE..Op.I64_STORE32 -> if (SITE_ACCESS) siteStore(i, op) else {
+            in Op.I32_STORE..Op.I64_STORE32 -> if (i in raw) rawStore(i, op) else if (SITE_ACCESS) siteStore(i, op) else {
                 mem()
                 load(a[0], I32)
                 when (op) {
@@ -614,6 +637,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     }
 
     private fun memoryLoad(i: Inst, op: Int) {
+        if (i in raw) return rawLoad(i, op)
         if (SITE_ACCESS) return siteLoad(i, op)
         mem()
         load(i.inputs[0], I32)
@@ -631,13 +655,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             return done(i, I64)
         }
         rt(name, "(${MEM_D}II)I")
-        if (op < Op.I64_LOAD8_S) return done(i, I32)
-        mv.visitInsn(I2L)
-        if (op == Op.I64_LOAD32_U) {
-            mv.visitLdcInsn(0xFFFFFFFFL)
-            mv.visitInsn(LAND)
-        }
-        done(i, I64)
+        widened(i, op)
     }
 
     // ------------------------------------------------------------------ memory, accessed where the instruction is
@@ -739,13 +757,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 }
             }
         }
-        if (op < Op.I64_LOAD8_S) return done(i, I32)
-        mv.visitInsn(I2L)
-        if (op == Op.I64_LOAD32_U) {
-            mv.visitLdcInsn(0xFFFFFFFFL)
-            mv.visitInsn(LAND)
-        }
-        done(i, I64)
+        widened(i, op)
     }
 
     private fun siteStore(i: Inst, op: Int) {
@@ -781,6 +793,170 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 mv.visitInsn(BASTORE)
             }
         }
+    }
+
+    // ------------------------------------------------------------------ memory, accessed by its address (RawMemory)
+    //
+    // The accesses of 32 and 64 bits, where there is such a thing: the address of the bytes in their array, checked
+    // against the array's length, then the access. Those of 16 are of two bytes at the index so checked, which the
+    // JVM checks once more, and those of 8 are the array's own (index).
+
+    /**
+     * The accesses made so: all, unless the function's code is so large that it would be past what the JVM compiles as
+     * one method; then those in the most loops, as many as fit.
+     */
+    private fun rawAccesses(): Set<Inst> {
+        if (RawMemory.base < 0) return emptySet()
+        val all = ArrayList<Pair<Inst, Block>>()
+        for (b in g.blocks) for (i in b.insts) if (i.op in Op.I32_LOAD..Op.I64_STORE32) all.add(i to b)
+        val size = 4 * g.code.code.size
+        val room = if (size > RAW_CODE) RAW_SPLIT else (RAW_CODE - size) / RAW_BYTES
+        if (all.size <= room) return all.mapTo(HashSet()) { it.first }
+        val order = HashMap<Block, Int>()
+        for ((k, b) in g.blocks.withIndex()) order[b] = k
+        val depth = HashMap<Block, Int>()
+        for (h in g.blocks) if (h.loopHeader) {
+            val body = hashSetOf(h)
+            val work = ArrayDeque(h.preds.filter { order[it]!! >= order[h]!! })
+            while (work.isNotEmpty()) work.removeLast().let { if (body.add(it)) work.addAll(it.preds) }
+            for (b in body) depth.merge(b, 1, Int::plus)
+        }
+        return all.sortedByDescending { depth[it.second] ?: 0 }.take(room).mapTo(HashSet()) { it.first }
+    }
+
+    private fun loadBytes() {
+        mem()
+        mv.visitFieldInsn(GETFIELD, MEM, "bytes", "[B")
+        mv.visitVarInsn(ASTORE, lBytes)
+    }
+
+    /**
+     * Leaves in [lAddress] the address in the bytes' array ([lBytes]) of an access of [n] bytes at [base] + [off] (both
+     * unsigned), having gone to the trap unless all of them are the array's. As `long`s: the address is under 2^34, and
+     * an array shorter than [n] leaves the limit under every address. The one place where an access that nothing else
+     * checks is allowed: [rawLoad] and [rawStore] make it right after this, of [lBytes] at [lAddress].
+     */
+    private fun rawAddress(base: Value, off: Int, n: Int) {
+        val out = lOutOfBounds ?: Label().also { lOutOfBounds = it }
+        load(base, I32)
+        mv.visitInsn(I2L)
+        mv.visitLdcInsn(0xFFFFFFFFL)
+        mv.visitInsn(LAND)
+        mv.visitLdcInsn((off.toLong() and 0xFFFFFFFFL) + RawMemory.base)
+        mv.visitInsn(LADD)
+        mv.visitInsn(DUP2)
+        mv.visitVarInsn(LSTORE, lAddress)
+        mv.visitVarInsn(ALOAD, lBytes)
+        mv.visitInsn(ARRAYLENGTH)
+        mv.visitInsn(I2L)
+        mv.visitLdcInsn((RawMemory.base - n).toLong())
+        mv.visitInsn(LADD)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFGT, out)
+    }
+
+    /** Pushes the bytes and the index in them of the access [rawAddress] checked, [plus] further. */
+    private fun rawIndex(plus: Int) {
+        mv.visitVarInsn(ALOAD, lBytes)
+        mv.visitVarInsn(LLOAD, lAddress)
+        mv.visitInsn(L2I)
+        iconst(plus - RawMemory.base)
+        mv.visitInsn(IADD)
+    }
+
+    private fun rawAccess(name: String, desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, RawMemory.CLASS, name, desc, false)
+
+    private fun rawLoad(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        val n = accessSize(op)
+        if (n >= 4) {
+            rawAddress(base, i.a, n)
+            mv.visitVarInsn(ALOAD, lRaw)
+            mv.visitVarInsn(ALOAD, lBytes)
+            mv.visitVarInsn(LLOAD, lAddress)
+            rawAccess(if (n == 8) "getLong" else "getInt", if (n == 8) "(${OBJECT_D}J)J" else "(${OBJECT_D}J)I")
+            if (n == 8) return done(i, I64)
+        } else if (n == 2) {
+            val signed = op == Op.I32_LOAD16_S || op == Op.I64_LOAD16_S
+            rawAddress(base, i.a, 2)
+            rawIndex(0)
+            mv.visitInsn(BALOAD)
+            iconst(0xFF)
+            mv.visitInsn(IAND)
+            rawIndex(1)
+            mv.visitInsn(BALOAD)
+            if (!signed) {
+                iconst(0xFF)
+                mv.visitInsn(IAND)
+            }
+            iconst(8)
+            mv.visitInsn(ISHL)
+            mv.visitInsn(IOR)
+        } else {
+            mv.visitVarInsn(ALOAD, lBytes)
+            index(base, i.a, 1)
+            mv.visitInsn(BALOAD)
+            if (op == Op.I32_LOAD8_U || op == Op.I64_LOAD8_U) {
+                iconst(0xFF)
+                mv.visitInsn(IAND)
+            }
+        }
+        widened(i, op)
+    }
+
+    private fun rawStore(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        val v = i.inputs[1]
+        val n = accessSize(op)
+        if (n >= 4) {
+            rawAddress(base, i.a, n)
+            mv.visitVarInsn(ALOAD, lRaw)
+            mv.visitVarInsn(ALOAD, lBytes)
+            mv.visitVarInsn(LLOAD, lAddress)
+            load(v, if (n == 8) I64 else I32)
+            rawAccess(if (n == 8) "putLong" else "putInt", if (n == 8) "(${OBJECT_D}JJ)V" else "(${OBJECT_D}JI)V")
+        } else if (n == 2) {
+            rawAddress(base, i.a, 2)
+            rawIndex(0)
+            load(v, I32)
+            mv.visitInsn(BASTORE)
+            rawIndex(1)
+            load(v, I32)
+            iconst(8)
+            mv.visitInsn(ISHR)
+            mv.visitInsn(BASTORE)
+        } else {
+            mv.visitVarInsn(ALOAD, lBytes)
+            index(base, i.a, 1)
+            load(v, I32)
+            mv.visitInsn(BASTORE)
+        }
+    }
+
+    /** The bytes that load or store [op] accesses. */
+    private fun accessSize(op: Int): Int = when (op) {
+        Op.I64_LOAD, Op.F64_LOAD, Op.I64_STORE, Op.F64_STORE -> 8
+        Op.I32_LOAD, Op.F32_LOAD, Op.I64_LOAD32_S, Op.I64_LOAD32_U, Op.I32_STORE, Op.F32_STORE, Op.I64_STORE32 -> 4
+        Op.I32_LOAD16_S, Op.I32_LOAD16_U, Op.I64_LOAD16_S, Op.I64_LOAD16_U, Op.I32_STORE16, Op.I64_STORE16 -> 2
+        else -> 1
+    }
+
+    /** The int on the stack, what load [op] read, as its result. */
+    private fun widened(i: Inst, op: Int) {
+        if (op < Op.I64_LOAD8_S) return done(i, I32)
+        mv.visitInsn(I2L)
+        if (op == Op.I64_LOAD32_U) {
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+        }
+        done(i, I64)
+    }
+
+    override fun end() {
+        val out = lOutOfBounds ?: return
+        mv.visitLabel(out)
+        rt("oob", "()Ldev/mooner/neonwasm/WasmTrap;")
+        mv.visitInsn(ATHROW)
     }
 
     // ------------------------------------------------------------------ the numeric instructions
@@ -1089,6 +1265,10 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
         private const val I32 = WasmKinds.I32
         private const val I64 = WasmKinds.I64
+        /** The bytes a function's code and its accesses in place are kept under ([rawAccesses]), about what one takes, and how many a larger function has. */
+        private const val RAW_CODE = 7000
+        private const val RAW_BYTES = 40
+        private const val RAW_SPLIT = 100
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")
         private val OP_LINES = java.lang.Boolean.getBoolean("neonwasm.jit.opLines")
 

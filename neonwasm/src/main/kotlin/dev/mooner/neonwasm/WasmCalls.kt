@@ -33,6 +33,8 @@ internal class WasmEnv(@JvmField val ctx: WasmContext, @JvmField val instance: W
     @JvmField val types: Array<FuncType> = instance.module.types
     /** The links of the functions the module defines (function [WasmModule.importedFuncs] first). */
     @JvmField val links: Array<WasmLink> = instance.module.links
+    /** What the code accesses the memory's bytes by, where it does so without the JVM's checks ([RawMemory]). */
+    @JvmField val raw: Any? = RawMemory.handle()
     /** The last environment made for this context and another's instance ([WasmRt.envFor]). */
     @JvmField var other: WasmEnv? = null
 }

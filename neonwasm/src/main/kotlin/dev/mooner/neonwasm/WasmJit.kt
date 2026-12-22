@@ -479,7 +479,7 @@ internal object WasmRt {
      */
     @JvmStatic
     fun outOfBounds(e: IndexOutOfBoundsException): RuntimeException =
-        if (LE.USE_VAR_HANDLES) oob().also { it.initCause(e) } else e
+        if (LE.USE_VAR_HANDLES || RawMemory.base >= 0) oob().also { it.initCause(e) } else e
 
     /**
      * An interpreted loop of [fn] at [pc] (its header), its operand stack empty: credited to the function (Jit.loop),
@@ -641,7 +641,7 @@ internal object WasmRt {
 
     // ------------------------------------------------------------------ memory
 
-    private fun oob(): WasmTrap = WasmTrap("out of bounds memory access")
+    @JvmStatic fun oob(): WasmTrap = WasmTrap("out of bounds memory access")
 
     @JvmStatic fun load8S(m: WasmMemory, base: Int, off: Int): Int {
         val b = m.bytes
