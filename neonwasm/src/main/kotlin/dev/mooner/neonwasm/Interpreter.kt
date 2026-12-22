@@ -323,7 +323,13 @@ internal object Interpreter {
         if (ctx.jit) {
             val unit = fn.code.unit
             val c = unit.compiled ?: Jit.prepare(unit, ctx.agent)
-            if (c != null) return WasmRt.run(ctx, fn, fp, c as CompiledCode)
+            if (c != null) {
+                if (c is WasmCode && c.form >= 0) {
+                    WasmRt.enter(ctx, fn, fp, c)
+                    return null
+                }
+                return WasmRt.run(ctx, fn, fp, c as CompiledCode)
+            }
         }
         return run(ctx, fn, fp)
     }

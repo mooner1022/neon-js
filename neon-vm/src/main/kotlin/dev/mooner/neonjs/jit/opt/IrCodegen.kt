@@ -31,7 +31,7 @@ abstract class IrCodegen(
      * `run`'s tree and the exit methods' ([exitMethods]).
      */
     @Suppress("UNUSED_PARAMETER") cw: org.objectweb.asm.ClassWriter,
-    private val className: String,
+    protected val className: String,
 ) : JvmEmitter(mv) {
     // (a direct entry's parameters come in the first locals)
     private var next = firstLocal(g)
@@ -518,6 +518,7 @@ abstract class IrCodegen(
         g.osrPcs = entries.map { it.pc }.distinct().toIntArray()
         val normal = Label()
         val none = Label()
+        beforeOsr(normal)
         frame()
         mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
         getstatic(frameClass, "NO_SLOTS", CONSTS_D)
@@ -606,9 +607,17 @@ abstract class IrCodegen(
             }
         }
         mv.visitLabel(none)
+        osrDeclined()
+        mv.visitLabel(normal)
+    }
+
+    /** Before the entries by on-stack replacement read the frame: jumps to [normal] where there is none (an EntryMethod's). */
+    protected open fun beforeOsr(normal: Label) {}
+
+    /** Returns from code without an entry at the frame's pc, having changed nothing: VmRt.NO_OSR. */
+    protected open fun osrDeclined() {
         getstatic(VM_RT, "NO_OSR", OBJ)
         returnValue()
-        mv.visitLabel(normal)
     }
 
     /** The values live when each block starts (its phis included), but constants. */
@@ -904,7 +913,7 @@ abstract class IrCodegen(
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
         /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */
         private fun firstLocal(g: Graph) =
-            if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + paramSlots(g.direct, g.numbers))
+            g.method?.let { maxOf(L_REGS, 1 + it.slots) } ?: if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + paramSlots(g.direct, g.numbers))
 
         /** The locals [n] parameters take, those of [numbers] doubles (then with `odd`). */
         fun paramSlots(n: Int, numbers: Int) = n + Integer.bitCount(numbers) + (if (numbers != 0) 1 else 0)
@@ -967,7 +976,7 @@ abstract class IrCodegen(
         /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
         internal fun emit(g: Graph, name: String, version: Int): Emitted {
             // run is made in a tree first, to number its locals by use (renumber), and to split it where it is too large
-            val desc = if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g) else directDesc(g.direct, g.numbers, g.numResult)
+            val desc = g.method?.desc ?: if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g) else directDesc(g.direct, g.numbers, g.numResult)
             val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, g.codeMethod, desc, null, null)
             mv.visitCode()
             // (the generator is handed a class writer for the dialects' sake: it writes nothing to it)
@@ -978,7 +987,7 @@ abstract class IrCodegen(
             renumber(mv, firstLocal(g))
             val source = if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code) else null
             return Emitted(name, version, source, gen.exitMethods, mv, gen.hotCode, "$name ${g.code.name}",
-                if (g.direct >= 0) { cw -> g.dialect.directEntries(g, cw, name) } else null)
+                if (g.direct >= 0 || g.method != null) { cw -> g.dialect.directEntries(g, cw, name) } else null, g.dialect.codeClass)
         }
 
         /**
@@ -993,6 +1002,8 @@ abstract class IrCodegen(
             private val label: String = name,
             /** Writes the methods a direct entry's class has besides (Graph.direct). */
             private val entries: ((org.objectweb.asm.ClassWriter) -> Unit)? = null,
+            /** The class's superclass ([Dialect.codeClass]). */
+            private val superName: String = SUPER,
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -1000,14 +1011,14 @@ abstract class IrCodegen(
 
             /** [cw] with the class started: its header and its constructor. */
             private fun <W : org.objectweb.asm.ClassWriter> writer(cw: W): W {
-                cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, SUPER, null)
+                cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, superName, null)
                 source?.let { cw.visitSource(it, null) }
                 val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)
                 init.visitCode()
                 init.visitVarInsn(ALOAD, 0)
                 init.visitVarInsn(ALOAD, 1)
                 init.visitVarInsn(ALOAD, 2)
-                init.visitMethodInsn(INVOKESPECIAL, SUPER, "<init>", INIT_D, false)
+                init.visitMethodInsn(INVOKESPECIAL, superName, "<init>", INIT_D, false)
                 init.visitInsn(RETURN)
                 init.visitMaxs(0, 0)
                 init.visitEnd()

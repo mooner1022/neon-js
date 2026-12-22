@@ -8,6 +8,7 @@ import dev.mooner.neonjs.jit.JitBailout
 import dev.mooner.neonjs.jit.VmRt
 import dev.mooner.neonjs.jit.opt.ANY_KIND
 import dev.mooner.neonjs.jit.opt.Dialect
+import dev.mooner.neonjs.jit.opt.EntryMethod
 import dev.mooner.neonjs.jit.opt.FactRules
 import dev.mooner.neonjs.jit.opt.Graph
 import dev.mooner.neonjs.jit.opt.Inst
@@ -33,12 +34,14 @@ import org.objectweb.asm.Opcodes.*
 // what they do for wasm, which has nothing to speculate on). Either is the function's only code: it has no exits to
 // the interpreter, so nothing needs a second (WasmDialect.speculates).
 //
-// The code keeps the interpreter's calling convention, so that either calls the other: the arguments are on the
-// context's value stack at the callee's frame, where its results are left. In between, compiled code holds its locals
-// and operands in JVM locals; the frame's slots on the value stack are used for the arguments and results of the calls
-// it makes, at the positions the interpreter would have them at.
+// Compiled functions call one another with JVM parameters (WasmCalls.kt). A function that cannot be called so (its type
+// has references or too many values, it makes tail calls, its code is split into methods) keeps the interpreter's calling
+// convention, by which either calls the other: the arguments are on the context's value stack at the callee's frame,
+// where its results are left. In between, compiled code holds its locals and operands in JVM locals; the frame's slots
+// on the value stack are used for the arguments and results of such calls, at the positions the interpreter would have
+// them at.
 //
-// Nothing of an instance or a context is in the code: it reads them from its frame ([WasmFrame]), so that the
+// Nothing of an instance or a context is in the code: it reads them from its environment ([WasmEnv]), so that the
 // instances of a module share it, and the functions of a module with the same graph share a class.
 
 /**
@@ -54,6 +57,9 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
         dialect = WasmDialect
         if (!fits(wasm)) flags = flags or NO_JIT
     }
+
+    /** Where the calls of the function go: its code, once there is some that is called with JVM parameters. */
+    @JvmField val link = WasmLink(FunctionStub(this, wasm.index))
 
     /**
      * The type of register [r]: a slot of the frame's locals (the parameters first), which is a local but where one
@@ -91,6 +97,10 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
  */
 internal class WasmFrame(@JvmField val ctx: WasmContext, @JvmField var fn: ModuleFunction) : VmFrame(NO_ARGS, NO_SLOTS, 0) {
     @JvmField var fp = 0
+    /** What [fn]'s code runs in. */
+    @JvmField var env: WasmEnv = WasmRt.envFor(ctx, fn)
+    /** The code had no entry at the frame's pc, where an interpreted loop was to be continued in it ([WasmCode.run]). */
+    @JvmField var declined = false
 
     override val unit: CodeUnit get() = fn.code.unit
     override val agent: VmAgent get() = ctx.agent
@@ -110,6 +120,15 @@ internal object WasmIr {
     const val RESULT = 2002
     /** (results...) the function's results written to the start of its frame, and the call depth left. */
     const val LEAVE = 2003
+    /**
+     * (arguments...) a call with JVM parameters ([WasmCode]) of function [Inst.a] of those the module defines: [Inst.b]
+     * the value type of its result (0: none), which is the instruction's; [Inst.c] the height of its arguments.
+     */
+    const val CALL = 2004
+    /** [CALL] of the imported function [Inst.a]. */
+    const val CALL_IMPORT = 2005
+    /** (arguments..., element) `call_indirect` with JVM parameters: [Inst.a] the type, [Inst.b] the table times 256 and the result's value type. */
+    const val CALL_ELEMENT = 2006
     // A tail call is the bytecode's instruction (Op.RETURN_CALL, Op.RETURN_CALL_INDIRECT) with the arguments as its
     // inputs (and the element): they are written to the start of the frame, the call depth is left, and the result is
     // the function called, which the code returns (WasmRt.run).
@@ -157,6 +176,7 @@ internal object WasmKinds : KindSystem {
 
     override fun resultKind(i: Inst, kinds: Kinds): Byte = when (val op = i.op) {
         WasmIr.PARAM, WasmIr.RESULT, Op.GLOBAL_GET, Op.GLOBAL_GET_HI -> of(i.c)
+        WasmIr.CALL, WasmIr.CALL_IMPORT, WasmIr.CALL_ELEMENT -> of(i.b and 0xFF)
         Op.SELECT -> join(kinds.of(i.inputs[0]), kinds.of(i.inputs[1]))
         // a word of a vector instruction's result, or its test
         in Op.SIMD..Op.SIMD + 0xFF -> if (Simd.KIND[op - Op.SIMD].toInt() == Simd.TEST) I32 else I64
@@ -245,8 +265,11 @@ internal object WasmOps : OpTable {
         WasmIr.PARAM -> named(op, "Param", read)
         WasmIr.RESULT -> named(op, "Result", read)
         WasmIr.LEAVE -> named(op, "Leave", writes)
-        Op.CALL -> named(op, "Call", anything)
-        Op.CALL_INDIRECT -> named(op, "CallIndirect", anything)
+        Op.CALL -> named(op, "CallOnStack", anything)
+        WasmIr.CALL -> named(op, "Call", anything)
+        WasmIr.CALL_IMPORT -> named(op, "CallImport", anything)
+        WasmIr.CALL_ELEMENT -> named(op, "CallElement", anything)
+        Op.CALL_INDIRECT -> named(op, "CallElementOnStack", anything)
         Op.RETURN_CALL -> named(op, "ReturnCall", anything)
         Op.RETURN_CALL_INDIRECT -> named(op, "ReturnCallIndirect", anything)
         Op.SELECT, Op.SELECT_REF -> named(op, "Select", pure)
@@ -265,7 +288,7 @@ internal object WasmOps : OpTable {
     }
 
     override fun operandText(i: Inst): String = when (i.op) {
-        WasmIr.PARAM, WasmIr.RESULT, Op.CALL, Op.GLOBAL_GET, Op.GLOBAL_SET -> " ${i.a}"
+        WasmIr.PARAM, WasmIr.RESULT, Op.CALL, WasmIr.CALL, WasmIr.CALL_IMPORT, Op.GLOBAL_GET, Op.GLOBAL_SET -> " ${i.a}"
         else -> ""
     }
 }
@@ -284,11 +307,89 @@ internal object WasmDialect : Dialect {
 
     override fun facts(g: Graph, kinds: Kinds): FactRules? = null
 
-    /** The loops' headers, which the code generator reads of the function's code (a loop no branch goes back to has none in the graph). */
+    override val codeClass: String get() = "dev/mooner/neonwasm/WasmCode"
+
+    /**
+     * What the code generator reads of the function besides its graph: the loops' headers (a loop no branch goes back to
+     * has none in the graph); of code called with JVM parameters, how many and whether it has a result, its frame's size
+     * (WasmCodegen's room on the value stack), and which function it is, where it calls itself.
+     */
     override fun identityExtras(g: Graph, out: java.io.DataOutputStream) {
         val t = WasmCodegen.loopHeaders(g.code.code)
         out.writeInt(t.size)
         for (pc in t) out.writeInt(pc)
+        val form = form(g)
+        out.writeInt(form)
+        if (form < 0) return
+        out.writeInt((g.code as WasmUnit).wasm.frameSize)
+        val self = selfLink(g)
+        out.writeInt(if (g.blocks.any { b -> b.insts.any { it.op == WasmIr.CALL && it.a == self } }) self else -1)
+    }
+
+    /** The index of [g]'s function among those its module defines. */
+    fun selfLink(g: Graph): Int = (g.code as WasmUnit).let { it.wasm.index - it.module.importedFuncs }
+
+    /** `-Dneonwasm.jit.directCalls=false`: every function keeps the interpreter's calling convention. */
+    private val DIRECT = System.getProperty("neonwasm.jit.directCalls") != "false"
+
+    /** [WasmCode.form] of [g]'s code where it is one method: -1 where it is called with a frame. */
+    private fun form(g: Graph): Int {
+        val f = (g.code as WasmUnit).wasm
+        // (a tail call's callee is returned to the caller, which code called with JVM parameters does not look for; code
+        // that later code may replace while it runs is left with its frame)
+        if (!DIRECT || !f.type.direct || g.tierUp || f.frameSize > WasmCode.MAX_FRAME) return -1
+        for (b in g.blocks) for (i in b.insts) if (i.op == Op.RETURN_CALL || i.op == Op.RETURN_CALL_INDIRECT) return -1
+        return f.nParams or (if (f.nResults != 0) WasmCode.RESULT else 0)
+    }
+
+    override fun entryMethod(g: Graph): EntryMethod? {
+        val form = form(g)
+        if (form < 0) return null
+        val n = form and WasmCode.SLOTS
+        // (code with loops is entered in them too, with a frame: WasmCode.continued)
+        return if (hasLoops(g)) EntryMethod("body", "(" + WasmCodegen.FRAME_D + WasmCodegen.callDesc(n).substring(1), 3 + 2 * n)
+        else EntryMethod("call$n", WasmCodegen.callDesc(n), 2 + 2 * n)
+    }
+
+    fun hasLoops(g: Graph): Boolean = WasmCodegen.loopHeaders(g.code.code).isNotEmpty()
+
+    /** `formOf`, and for code in `body`, `callN` and `continued`, which call it without a frame and with one. */
+    override fun directEntries(g: Graph, cw: ClassWriter, name: String) {
+        val form = form(g)
+        val n = form and WasmCode.SLOTS
+        fun method(access: Int, name: String, desc: String, code: MethodVisitor.() -> Unit) {
+            val mv = cw.visitMethod(access or ACC_FINAL, name, desc, null, null)
+            mv.visitCode()
+            mv.code()
+            mv.visitMaxs(0, 0)
+            mv.visitEnd()
+        }
+        method(ACC_PROTECTED, "formOf", "()I") {
+            visitIntInsn(SIPUSH, form)
+            visitInsn(IRETURN)
+        }
+        if (!hasLoops(g)) return
+        val body = g.method!!
+        method(ACC_PUBLIC, "call$n", WasmCodegen.callDesc(n)) {
+            visitVarInsn(ALOAD, 0)
+            visitInsn(ACONST_NULL)
+            visitVarInsn(ALOAD, 1)
+            visitVarInsn(ILOAD, 2)
+            for (k in 0 until n) visitVarInsn(LLOAD, 3 + 2 * k)
+            visitMethodInsn(INVOKEVIRTUAL, name, body.name, body.desc, false)
+            visitInsn(LRETURN)
+        }
+        method(ACC_PUBLIC, "continued", "(${WasmCodegen.FRAME_D})J") {
+            visitVarInsn(ALOAD, 0)
+            visitVarInsn(ALOAD, 1)
+            visitVarInsn(ALOAD, 1)
+            visitFieldInsn(GETFIELD, WasmCodegen.FRAME, "env", WasmCodegen.ENV_D)
+            visitVarInsn(ALOAD, 1)
+            visitFieldInsn(GETFIELD, WasmCodegen.FRAME, "fp", "I")
+            repeat(n) { visitInsn(LCONST_0) }
+            visitMethodInsn(INVOKEVIRTUAL, name, body.name, body.desc, false)
+            visitInsn(LRETURN)
+        }
     }
 
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
@@ -314,8 +415,42 @@ internal object WasmRt {
             ctx.frames = frames
         }
         val f = frames[depth] ?: return WasmFrame(ctx, fn).also { frames[depth] = it }
-        f.fn = fn
+        if (f.fn !== fn) {
+            f.fn = fn
+            f.env = envFor(ctx, fn)
+        }
         return f
+    }
+
+    /** What [fn]'s code runs in where [ctx] runs it: the function's own, unless its instance is another context's. */
+    @JvmStatic
+    fun envFor(ctx: WasmContext, fn: WasmFunction): WasmEnv {
+        val e = fn.env!!
+        return if (e.ctx === ctx) e else WasmEnv(ctx, e.instance)
+    }
+
+    /** What a function called by code that runs in [e] runs in: its own ([envFor]), or, of the host's, its caller's. */
+    @JvmStatic
+    fun calleeEnv(e: WasmEnv, fn: WasmFunction): WasmEnv {
+        val o = fn.env ?: return e
+        if (o.ctx === e.ctx) return o
+        e.other?.let { if (it.instance === o.instance) return it }
+        return WasmEnv(e.ctx, o.instance).also { e.other = it }
+    }
+
+    /**
+     * Runs [fn]'s compiled code [c], which is called with JVM parameters ([WasmCode.form]), with its arguments at [fp] of
+     * the value stack; its result is left there. The function's calls go to it from now on.
+     */
+    @JvmStatic
+    fun enter(ctx: WasmContext, fn: ModuleFunction, fp: Int, c: WasmCode) {
+        val link = fn.link!!
+        if (link.entry !== c) link.entry = c
+        try {
+            c.enter(envFor(ctx, fn), fp)
+        } catch (e: IndexOutOfBoundsException) {
+            throw outOfBounds(e)
+        }
     }
 
     /**
@@ -400,92 +535,105 @@ internal object WasmRt {
         ctx.ensure(f.fp + f.fn.code.frameSize)
     }
 
-    /** `call`: function [index] of the frame's instance, its arguments at [base] of the value stack. */
+    /**
+     * The start of a function called with JVM parameters found its call depth past the limit, or the calls between two
+     * interrupt checks used up.
+     */
     @JvmStatic
-    fun call(f: WasmFrame, index: Int, base: Int) {
-        val fn = f.fn.instance.funcs[index]
-        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.paramSlots)
+    fun limits(agent: VmAgent, depth: Int) {
+        if (depth > agent.maxDepth) throw WasmTrap("call stack exhausted")
+        agent.callBudget = 1024
+        agent.checkInterrupt()
+    }
+
+    /** Room up to slot [end] of the value stack, for code that has no frame of its own there and puts arguments on it. */
+    @JvmStatic fun room(e: WasmEnv, end: Int) = e.ctx.ensure(end)
+
+    /** `call_indirect`'s function: element [i] of table [table], which must be one of type [type]. */
+    @JvmStatic
+    fun element(e: WasmEnv, i: Int, type: Int, table: Int): WasmFunction {
+        val elems = e.tables[table].elems
+        if (Integer.compareUnsigned(i, elems.size) >= 0) throw WasmTrap("undefined element")
+        val fn = elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
+        if (fn.type != e.types[type]) throw WasmTrap("indirect call type mismatch")
+        return fn
+    }
+
+    /** `call`: function [index] of the instance, its arguments at [base] of the value stack. */
+    @JvmStatic
+    fun call(e: WasmEnv, index: Int, base: Int) {
+        val fn = e.funcs[index]
+        if (fn is ModuleFunction) Interpreter.enter(e.ctx, fn, base) else e.ctx.callHost(fn, base, base + fn.type.paramSlots)
     }
 
     /** `call_indirect`: element [i] of table [table], which must be a function of type [type]. */
     @JvmStatic
-    fun callIndirect(f: WasmFrame, i: Int, base: Int, type: Int, table: Int) {
-        val inst = f.fn.instance
-        val t = inst.tables[table]
-        if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("undefined element")
-        val fn = t.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
-        if (fn.type != inst.module.types[type]) throw WasmTrap("indirect call type mismatch")
-        if (fn is ModuleFunction) Interpreter.enter(f.ctx, fn, base) else f.ctx.callHost(fn, base, base + fn.type.paramSlots)
+    fun callIndirect(e: WasmEnv, i: Int, base: Int, type: Int, table: Int) {
+        val fn = element(e, i, type, table)
+        if (fn is ModuleFunction) Interpreter.enter(e.ctx, fn, base) else e.ctx.callHost(fn, base, base + fn.type.paramSlots)
     }
 
     /** `return_call`: function [index] of the frame's instance, which the code returns to its caller to be called ([run]). */
     @JvmStatic
-    fun tailCallee(f: WasmFrame, index: Int): WasmFunction = f.fn.instance.funcs[index]
+    fun tailCallee(e: WasmEnv, index: Int): WasmFunction = e.funcs[index]
 
     /** `return_call_indirect`: element [i] of table [table], which must be a function of type [type]. */
     @JvmStatic
-    fun tailCalleeIndirect(f: WasmFrame, i: Int, type: Int, table: Int): WasmFunction {
-        val inst = f.fn.instance
-        val t = inst.tables[table]
-        if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("undefined element")
-        val fn = t.elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
-        if (fn.type != inst.module.types[type]) throw WasmTrap("indirect call type mismatch")
-        return fn
-    }
+    fun tailCalleeIndirect(e: WasmEnv, i: Int, type: Int, table: Int): WasmFunction = element(e, i, type, table)
 
     @JvmStatic fun unreachable(): WasmTrap = WasmTrap("unreachable")
 
     // ------------------------------------------------------------------ the instance
 
-    @JvmStatic fun memory(f: WasmFrame): WasmMemory? = f.fn.instance.memory
-    @JvmStatic fun globals(f: WasmFrame): Array<WasmGlobal> = f.fn.instance.globals
-    @JvmStatic fun refs(f: WasmFrame): Array<Any?> = f.ctx.refs
+    @JvmStatic fun memory(e: WasmEnv): WasmMemory? = e.memory
+    @JvmStatic fun globals(e: WasmEnv): Array<WasmGlobal> = e.globals
+    @JvmStatic fun refs(e: WasmEnv): Array<Any?> = e.ctx.refs
 
     @JvmStatic fun memorySize(m: WasmMemory): Int = m.pages
-    @JvmStatic fun memoryGrow(f: WasmFrame, m: WasmMemory, delta: Int): Int = m.grow(delta.toLong() and MASK, f.ctx.agent)
+    @JvmStatic fun memoryGrow(e: WasmEnv, m: WasmMemory, delta: Int): Int = m.grow(delta.toLong() and MASK, e.agent)
 
-    @JvmStatic fun refFunc(f: WasmFrame, index: Int): Any? = f.fn.instance.funcs[index]
+    @JvmStatic fun refFunc(e: WasmEnv, index: Int): Any? = e.funcs[index]
 
-    @JvmStatic fun tableGet(f: WasmFrame, i: Int, table: Int): Any? {
-        val t = f.fn.instance.tables[table]
+    @JvmStatic fun tableGet(e: WasmEnv, i: Int, table: Int): Any? {
+        val t = e.tables[table]
         if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("out of bounds table access")
         return t.elems[i]
     }
 
-    @JvmStatic fun tableSet(f: WasmFrame, i: Int, v: Any?, table: Int) {
-        val t = f.fn.instance.tables[table]
+    @JvmStatic fun tableSet(e: WasmEnv, i: Int, v: Any?, table: Int) {
+        val t = e.tables[table]
         if (Integer.compareUnsigned(i, t.size) >= 0) throw WasmTrap("out of bounds table access")
         t.elems[i] = v
     }
 
-    @JvmStatic fun tableSize(f: WasmFrame, table: Int): Int = f.fn.instance.tables[table].size
+    @JvmStatic fun tableSize(e: WasmEnv, table: Int): Int = e.tables[table].size
 
-    @JvmStatic fun tableGrow(f: WasmFrame, v: Any?, n: Int, table: Int): Int =
-        f.fn.instance.tables[table].grow(n.toLong() and MASK, v, f.ctx.agent)
+    @JvmStatic fun tableGrow(e: WasmEnv, v: Any?, n: Int, table: Int): Int =
+        e.tables[table].grow(n.toLong() and MASK, v, e.agent)
 
-    @JvmStatic fun tableFill(f: WasmFrame, d: Int, v: Any?, n: Int, table: Int) = Bulk.tableFill(f.fn.instance.tables[table], d, v, n)
+    @JvmStatic fun tableFill(e: WasmEnv, d: Int, v: Any?, n: Int, table: Int) = Bulk.tableFill(e.tables[table], d, v, n)
 
-    @JvmStatic fun tableCopy(f: WasmFrame, d: Int, s: Int, n: Int, dst: Int, src: Int) {
-        val inst = f.fn.instance
+    @JvmStatic fun tableCopy(e: WasmEnv, d: Int, s: Int, n: Int, dst: Int, src: Int) {
+        val inst = e.instance
         Bulk.tableCopy(inst.tables[dst], inst.tables[src], d, s, n)
     }
 
-    @JvmStatic fun tableInit(f: WasmFrame, d: Int, s: Int, n: Int, elem: Int, table: Int) {
-        val inst = f.fn.instance
+    @JvmStatic fun tableInit(e: WasmEnv, d: Int, s: Int, n: Int, elem: Int, table: Int) {
+        val inst = e.instance
         inst.tableInit(inst.tables[table], inst.elems[elem], d, s, n)
     }
 
-    @JvmStatic fun elemDrop(f: WasmFrame, elem: Int) {
-        f.fn.instance.elems[elem] = WasmInstance.NO_REFS
+    @JvmStatic fun elemDrop(e: WasmEnv, elem: Int) {
+        e.instance.elems[elem] = WasmInstance.NO_REFS
     }
 
-    @JvmStatic fun memoryInit(f: WasmFrame, d: Int, s: Int, n: Int, data: Int) {
-        val inst = f.fn.instance
+    @JvmStatic fun memoryInit(e: WasmEnv, d: Int, s: Int, n: Int, data: Int) {
+        val inst = e.instance
         inst.memoryInit(inst.datas[data], d, s, n)
     }
 
-    @JvmStatic fun dataDrop(f: WasmFrame, data: Int) {
-        f.fn.instance.datas[data] = WasmInstance.NO_BYTES
+    @JvmStatic fun dataDrop(e: WasmEnv, data: Int) {
+        e.instance.datas[data] = WasmInstance.NO_BYTES
     }
 
     @JvmStatic fun memoryCopy(m: WasmMemory, d: Int, s: Int, n: Int) = Bulk.memoryCopy(m, d, s, n)

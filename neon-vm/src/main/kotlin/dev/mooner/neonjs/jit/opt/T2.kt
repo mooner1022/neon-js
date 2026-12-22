@@ -330,6 +330,7 @@ object T2 {
             /** The bytes of `run` (where they are more than [MAX_CODE]: how many; Int.MAX_VALUE past what a method holds). */
             fun generate(): Int {
                 g.baselineCode = baseline
+                g.method = if (direct) g.dialect.entryMethod(g) else null
                 if (!baseline && direct) {
                     g.direct = g.dialect.directParams(g)
                     // (a handler around the whole code keeps ART from optimizing its loops)
@@ -344,7 +345,7 @@ object T2 {
             }
             var size = generate()
             // a direct entry's code made it too large: without one
-            if (g.direct >= 0 && size > MAX_CODE) {
+            if ((g.direct >= 0 || g.method != null) && size > MAX_CODE) {
                 direct = false
                 size = generate()
             }

@@ -63,7 +63,9 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
      * OutOfMemoryError. Past either it is a trap.
      */
     internal fun ensure(size: Int) {
-        if (size <= stack.size) return
+        if (size in 0..stack.size) return
+        // (negative: past what an int counts)
+        if (size < 0) throw WasmTrap("call stack exhausted")
         if (size > MAX_STACK) throw WasmTrap("call stack exhausted")
         var n = stack.size.toLong()
         while (n < size) n *= 2
@@ -202,6 +204,9 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
     /** data segments' bytes; empty once dropped */
     internal lateinit var datas: Array<ByteArray>
 
+    /** What the instance's functions run in, in its own context. */
+    internal lateinit var env: WasmEnv
+
     /** The exports, by name: [WasmFunction], [WasmTable], [WasmMemory] or [WasmGlobal]. */
     lateinit var exports: Map<String, Any>
         private set
@@ -270,6 +275,8 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
             Array(e.init.size) { j -> WasmGlobal(GlobalType(e.elemType, false)).also { evaluate(e.init[j], it) }.ref }
         }
         datas = Array(m.datas.size) { m.datas[it].bytes }
+        env = WasmEnv(context, this)
+        for (f in funcs) if (f is ModuleFunction && f.instance === this) f.env = env
         val ex = LinkedHashMap<String, Any>()
         for (e in m.exports) ex[e.name] = when (e.kind) {
             ExternKind.FUNC -> funcs[e.index]

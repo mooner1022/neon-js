@@ -28,35 +28,78 @@ import org.objectweb.asm.Opcodes.*
  * the rest are calls: the accesses of memory and the calls ([WasmRt]), the instructions that trap or round ([Numeric],
  * the interpreter's own functions). (An access of memory is not a call everywhere: the comment above [bytes].)
  *
- * Besides the core's locals the code keeps the context, where the frame starts on the value stack, the value stack's
- * array (read again after each call, which may have grown it), and, where the function uses them, the memory and the
- * globals.
+ * Besides the core's locals the code keeps its environment ([WasmEnv]), where the frame starts on the value stack, and,
+ * where the function uses them, the value stack's array (read again after each call, which may have grown it), the
+ * memory and the globals.
+ *
+ * The code is `run`, called with a frame, or a method called with the function's arguments ([Graph.method], [WasmCode]).
  */
 internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String) :
     IrCodegen(g, mv, kinds, cw, className) {
-    private var lCtx = -1
+    private var lEnv = -1
     private var lFp = -1
+    /** Of code called with JVM parameters: each parameter used, the result, the call depth with this call in it. */
+    private val lParams = HashMap<Int, Int>()
+    private var lResult = -1
+    private var lDepth = -1
+    private val direct = g.method != null
+    private val loops = WasmDialect.hasLoops(g)
+    /** Whether the code calls anything. */
+    private val calls = g.blocks.any { b -> b.insts.any { isCall(it.op) } }
+    /** Whether the code uses the frame's slots on the value stack. */
+    private val slots = !direct || g.blocks.any { b -> b.insts.any { it.op == Op.CALL || it.op == Op.CALL_INDIRECT } }
     private var lStack = -1
     private var lMem = -1
     private var lGlobals = -1
 
     override val frameClass: String get() = FRAME
 
+    private fun isCall(op: Int) = when (op) {
+        WasmIr.CALL, WasmIr.CALL_IMPORT, WasmIr.CALL_ELEMENT, Op.CALL, Op.CALL_INDIRECT, Op.RETURN_CALL, Op.RETURN_CALL_INDIRECT -> true
+        else -> false
+    }
+
     override fun entry() {
         opLine(59999)
-        mv.visitVarInsn(ALOAD, L_FRAME)
-        mv.visitTypeInsn(CHECKCAST, FRAME)
-        mv.visitVarInsn(ASTORE, L_FRAME)
-        lCtx = temp()
-        frame()
-        mv.visitFieldInsn(GETFIELD, FRAME, "ctx", CTX_D)
-        mv.visitVarInsn(ASTORE, lCtx)
+        lEnv = temp()
         lFp = temp()
-        frame()
-        mv.visitFieldInsn(GETFIELD, FRAME, "fp", "I")
-        mv.visitVarInsn(ISTORE, lFp)
-        lStack = temp()
-        loadStack()
+        if (direct) {
+            // the parameters out of the first locals, which the code keeps its own in
+            val first = if (loops) 2 else 1
+            mv.visitVarInsn(ALOAD, first)
+            mv.visitVarInsn(ASTORE, lEnv)
+            mv.visitVarInsn(ILOAD, first + 1)
+            mv.visitVarInsn(ISTORE, lFp)
+            for (b in g.blocks) for (i in b.insts) if (i.op == WasmIr.PARAM) {
+                lParams.getOrPut(i.a) {
+                    mv.visitVarInsn(LLOAD, first + 2 + 2 * i.a)
+                    alloc(2).also { mv.visitVarInsn(LSTORE, it) }
+                }
+            }
+            lResult = alloc(2)
+            mv.visitInsn(LCONST_0)
+            mv.visitVarInsn(LSTORE, lResult)
+            if (calls) {
+                lDepth = temp()
+                loadAgent()
+                mv.visitFieldInsn(GETFIELD, VM_AGENT, "depth", "I")
+                mv.visitVarInsn(ISTORE, lDepth)
+            }
+        } else {
+            mv.visitVarInsn(ALOAD, L_FRAME)
+            mv.visitTypeInsn(CHECKCAST, FRAME)
+            mv.visitVarInsn(ASTORE, L_FRAME)
+            frame()
+            mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
+            mv.visitVarInsn(ASTORE, lEnv)
+            frame()
+            mv.visitFieldInsn(GETFIELD, FRAME, "fp", "I")
+            mv.visitVarInsn(ISTORE, lFp)
+        }
+        if (slots) {
+            lStack = temp()
+            loadStack()
+        }
         var memory = false
         var globals = false
         for (b in g.blocks) for (i in b.insts) when (i.op) {
@@ -65,21 +108,89 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         }
         if (memory) {
             lMem = temp()
-            frame()
-            mv.visitMethodInsn(INVOKESTATIC, RT, "memory", "($FRAME_D)$MEM_D", false)
+            env()
+            mv.visitFieldInsn(GETFIELD, ENV, "memory", MEM_D)
             mv.visitVarInsn(ASTORE, lMem)
         }
         if (globals) {
             lGlobals = temp()
-            frame()
-            mv.visitMethodInsn(INVOKESTATIC, RT, "globals", "($FRAME_D)[$GLOBAL_D", false)
+            env()
+            mv.visitFieldInsn(GETFIELD, ENV, "globals", "[$GLOBAL_D")
             mv.visitVarInsn(ASTORE, lGlobals)
+        }
+    }
+
+    /** Pushes the code's environment. */
+    private fun env() = mv.visitVarInsn(ALOAD, lEnv)
+
+    // (code called with JVM parameters has a frame only where an interpreted loop is continued in it)
+    override fun beforeOsr(normal: Label) {
+        if (!direct) return
+        frame()
+        mv.visitJumpInsn(IFNULL, normal)
+    }
+
+    override fun osrDeclined() {
+        if (!direct) return super.osrDeclined()
+        frame()
+        mv.visitInsn(ICONST_1)
+        mv.visitFieldInsn(PUTFIELD, FRAME, "declined", "Z")
+        mv.visitInsn(LCONST_0)
+        mv.visitInsn(LRETURN)
+    }
+
+    override fun returnResult() {
+        if (!direct) return super.returnResult()
+        mv.visitInsn(POP)
+        mv.visitVarInsn(LLOAD, lResult)
+        mv.visitInsn(LRETURN)
+    }
+
+    /**
+     * The start of a function called with JVM parameters: the call depth and the interrupt check of calls, as the
+     * interpreter's. A function that calls nothing cannot recurse, and one without loops either ends soon: the depth
+     * is counted for the calls under it, and the calls for code that goes on by them.
+     */
+    private fun start() {
+        if (calls || loops) {
+            val out = Label()
+            val ok = Label()
+            if (calls) {
+                mv.visitIincInsn(lDepth, 1)
+                mv.visitVarInsn(ILOAD, lDepth)
+                mv.visitVarInsn(ALOAD, L_AGENT)
+                mv.visitFieldInsn(GETFIELD, VM_AGENT, "maxDepth", "I")
+                mv.visitJumpInsn(IF_ICMPGT, out)
+                mv.visitVarInsn(ALOAD, L_AGENT)
+                mv.visitVarInsn(ILOAD, lDepth)
+                mv.visitFieldInsn(PUTFIELD, VM_AGENT, "depth", "I")
+            }
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitInsn(DUP)
+            mv.visitFieldInsn(GETFIELD, VM_AGENT, "callBudget", "I")
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(ISUB)
+            mv.visitInsn(DUP_X1)
+            mv.visitFieldInsn(PUTFIELD, VM_AGENT, "callBudget", "I")
+            mv.visitJumpInsn(IFGE, ok)
+            mv.visitLabel(out)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            if (calls) mv.visitVarInsn(ILOAD, lDepth) else mv.visitInsn(ICONST_0)
+            rt("limits", "(${VM_AGENT_D}I)V")
+            mv.visitLabel(ok)
+        }
+        if (slots) {
+            env()
+            slot((g.code as WasmUnit).wasm.frameSize)
+            rt("room", "(${ENV_D}I)V")
+            loadStack()
         }
     }
 
     /** The value stack's array into its local: at the start, and after whatever may have grown it. */
     private fun loadStack() {
-        mv.visitVarInsn(ALOAD, lCtx)
+        env()
+        mv.visitFieldInsn(GETFIELD, ENV, "ctx", CTX_D)
         mv.visitFieldInsn(GETFIELD, CTX, "stack", "[J")
         mv.visitVarInsn(ASTORE, lStack)
     }
@@ -87,8 +198,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     override fun loadConstants() = mv.visitInsn(ACONST_NULL)
 
     override fun loadAgent() {
-        mv.visitVarInsn(ALOAD, lCtx)
-        mv.visitFieldInsn(GETFIELD, CTX, "agent", VM_AGENT_D)
+        env()
+        mv.visitFieldInsn(GETFIELD, ENV, "agent", VM_AGENT_D)
     }
 
     /** Pushes the index on the value stack of the frame's slot at [height]. */
@@ -103,8 +214,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     /** Writes [v] to the frame's slot at [height]: a number's bits on the value stack, a reference beside it. */
     private fun toSlot(v: Value, height: Int) {
         if (kindOf(v) == ANY_KIND) {
-            frame()
-            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($FRAME_D)[$OBJECT_D", false)
+            env()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($ENV_D)[$OBJECT_D", false)
             slot(height)
             load(v, ANY_KIND)
             mv.visitInsn(AASTORE)
@@ -119,8 +230,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     /** Reads the frame's slot at [height] as a value of [type], the result of [i]. */
     private fun fromSlot(i: Inst, height: Int, type: Int) {
         if (ValType.isRef(type)) {
-            frame()
-            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($FRAME_D)[$OBJECT_D", false)
+            env()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($ENV_D)[$OBJECT_D", false)
             slot(height)
             mv.visitInsn(AALOAD)
             done(i, ANY_KIND)
@@ -138,6 +249,15 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
 
     /** The call depth, one less: the activation is left. */
     private fun leaveDepth() {
+        if (direct) {
+            if (!calls) return
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitVarInsn(ILOAD, lDepth)
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(ISUB)
+            mv.visitFieldInsn(PUTFIELD, VM_AGENT, "depth", "I")
+            return
+        }
         mv.visitVarInsn(ALOAD, L_AGENT)
         mv.visitInsn(DUP)
         mv.visitFieldInsn(GETFIELD, VM_AGENT, "depth", "I")
@@ -161,6 +281,82 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private fun mem() = mv.visitVarInsn(ALOAD, lMem)
 
     /**
+     * A call with JVM parameters ([WasmCode]): the function's link, whose entry is called with the environment, where
+     * its frame starts, and the arguments, and gives the result.
+     */
+    private fun call(i: Inst) {
+        val n = i.inputs.size - (if (i.op == WasmIr.CALL_ELEMENT) 1 else 0)
+        when (i.op) {
+            WasmIr.CALL -> if (direct && i.a == WasmDialect.selfLink(g)) {
+                // (itself: this code, which nothing replaces)
+                mv.visitVarInsn(ALOAD, 0)
+                env()
+                slot(i.c)
+                for (k in 0 until n) load(i.inputs[k], I64)
+                mv.visitMethodInsn(INVOKEVIRTUAL, className, "call$n", callDesc(n), false)
+                return called(i)
+            } else {
+                env()
+                mv.visitFieldInsn(GETFIELD, ENV, "links", "[$LINK_D")
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitFieldInsn(GETFIELD, LINK, "entry", CODE_D)
+                env()
+            }
+            else -> {
+                // a function's own environment: this code's, but for another instance's (or a host's)
+                val fn = temp()
+                env()
+                if (i.op == WasmIr.CALL_IMPORT) {
+                    mv.visitFieldInsn(GETFIELD, ENV, "funcs", "[$FUNCTION_D")
+                    iconst(i.a)
+                    mv.visitInsn(AALOAD)
+                } else {
+                    load(i.inputs[n], I32)
+                    iconst(i.a)
+                    iconst(i.b ushr 8)
+                    rt("element", "(${ENV_D}III)$FUNCTION_D")
+                }
+                mv.visitVarInsn(ASTORE, fn)
+                mv.visitVarInsn(ALOAD, fn)
+                mv.visitFieldInsn(GETFIELD, FUNCTION, "link", LINK_D)
+                mv.visitFieldInsn(GETFIELD, LINK, "entry", CODE_D)
+                val same = Label()
+                env()
+                env()
+                mv.visitVarInsn(ALOAD, fn)
+                mv.visitFieldInsn(GETFIELD, FUNCTION, "env", ENV_D)
+                mv.visitJumpInsn(IF_ACMPEQ, same)
+                mv.visitVarInsn(ALOAD, fn)
+                rt("calleeEnv", "($ENV_D$FUNCTION_D)$ENV_D")
+                val go = Label()
+                mv.visitJumpInsn(GOTO, go)
+                mv.visitLabel(same)
+                mv.visitInsn(POP)
+                env()
+                mv.visitLabel(go)
+            }
+        }
+        slot(i.c)
+        for (k in 0 until n) load(i.inputs[k], I64)
+        mv.visitMethodInsn(INVOKEVIRTUAL, CODE, "call$n", callDesc(n), false)
+        called(i)
+    }
+
+    /** After a call with JVM parameters: its result on the stack, a long. */
+    private fun called(i: Inst) {
+        if (!i.hasResult) mv.visitInsn(POP2)
+        else fromLong(i, WasmKinds.of(i.b and 0xFF))
+        if (slots) loadStack()
+    }
+
+    /** The long on the stack is the result of [i], of kind [k]. */
+    private fun fromLong(i: Inst, k: Byte) {
+        if (k == I32) mv.visitInsn(L2I)
+        done(i, k)
+    }
+
+    /**
      * With `-Dneonwasm.jit.opLines`, an instruction's code has its opcode (and one more) as its line number, and the
      * function's entry 60000: a profiler's samples of the code then say which instructions the time is in.
      */
@@ -175,54 +371,63 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         opLine(i.op)
         val a = i.inputs
         when (val op = i.op) {
-            WasmIr.ENTER -> {
+            WasmIr.ENTER -> if (direct) start() else {
                 frame()
                 rt("enter", "($FRAME_D)V")
                 loadStack()
             }
-            WasmIr.PARAM -> fromSlot(i, i.a, i.c)
+            WasmIr.PARAM -> if (direct) {
+                mv.visitVarInsn(LLOAD, lParams[i.a]!!)
+                fromLong(i, WasmKinds.of(i.c))
+            } else fromSlot(i, i.a, i.c)
+            WasmIr.CALL, WasmIr.CALL_IMPORT, WasmIr.CALL_ELEMENT -> call(i)
             WasmIr.RESULT -> fromSlot(i, i.a, i.c)
             WasmIr.LEAVE -> {
-                for ((k, v) in a.withIndex()) toSlot(v, k)
+                if (direct) {
+                    if (a.isNotEmpty()) {
+                        load(a[0], I64)
+                        mv.visitVarInsn(LSTORE, lResult)
+                    }
+                } else for ((k, v) in a.withIndex()) toSlot(v, k)
                 leaveDepth()
             }
             // a tail call: the arguments where a call has them, at the frame's start; the function is the result
             Op.RETURN_CALL -> {
                 for ((k, v) in a.withIndex()) toSlot(v, k)
                 leaveDepth()
-                frame()
+                env()
                 iconst(i.a)
-                rt("tailCallee", "(${FRAME_D}I)$FUNCTION_D")
+                rt("tailCallee", "(${ENV_D}I)$FUNCTION_D")
                 done(i, ANY_KIND)
             }
             Op.RETURN_CALL_INDIRECT -> {
                 val n = a.size - 1
                 for (k in 0 until n) toSlot(a[k], k)
-                frame()
+                env()
                 load(a[n], I32)
                 iconst(i.a)
                 iconst(i.b)
-                rt("tailCalleeIndirect", "(${FRAME_D}III)$FUNCTION_D")
+                rt("tailCalleeIndirect", "(${ENV_D}III)$FUNCTION_D")
                 leaveDepth()
                 done(i, ANY_KIND)
             }
             Op.CALL -> {
                 for ((k, v) in a.withIndex()) toSlot(v, i.c + k)
-                frame()
+                env()
                 iconst(i.a)
                 slot(i.c)
-                rt("call", "(${FRAME_D}II)V")
+                rt("call", "(${ENV_D}II)V")
                 loadStack()
             }
             Op.CALL_INDIRECT -> {
                 val n = a.size - 1
                 for (k in 0 until n) toSlot(a[k], i.c + k)
-                frame()
+                env()
                 load(a[n], I32)
                 slot(i.c)
                 iconst(i.a)
                 iconst(i.b)
-                rt("callIndirect", "(${FRAME_D}IIII)V")
+                rt("callIndirect", "(${ENV_D}IIII)V")
                 loadStack()
             }
             Op.SELECT, Op.SELECT_REF -> {
@@ -281,18 +486,18 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 mv.visitFieldInsn(PUTFIELD, GLOBAL, "ref", OBJECT_D)
             }
             Op.TABLE_GET -> {
-                frame()
+                env()
                 load(a[0], I32)
                 iconst(i.a)
-                rt("tableGet", "(${FRAME_D}II)$OBJECT_D")
+                rt("tableGet", "(${ENV_D}II)$OBJECT_D")
                 done(i, ANY_KIND)
             }
             Op.TABLE_SET -> {
-                frame()
+                env()
                 load(a[0], I32)
                 load(a[1], ANY_KIND)
                 iconst(i.a)
-                rt("tableSet", "(${FRAME_D}I${OBJECT_D}I)V")
+                rt("tableSet", "(${ENV_D}I${OBJECT_D}I)V")
             }
             in Op.I32_LOAD..Op.I64_LOAD32_U -> memoryLoad(i, op)
             in Op.I32_STORE..Op.I64_STORE32 -> if (SITE_ACCESS) siteStore(i, op) else {
@@ -321,10 +526,10 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 done(i, I32)
             }
             Op.MEMORY_GROW -> {
-                frame()
+                env()
                 mem()
                 load(a[0], I32)
-                rt("memoryGrow", "($FRAME_D${MEM_D}I)I")
+                rt("memoryGrow", "($ENV_D${MEM_D}I)I")
                 done(i, I32)
             }
             Op.REF_IS_NULL -> {
@@ -333,21 +538,21 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 done(i, I32)
             }
             Op.REF_FUNC -> {
-                frame()
+                env()
                 iconst(i.a)
-                rt("refFunc", "(${FRAME_D}I)$OBJECT_D")
+                rt("refFunc", "(${ENV_D}I)$OBJECT_D")
                 done(i, ANY_KIND)
             }
             Op.MEMORY_INIT -> {
-                frame()
+                env()
                 for (v in a) load(v, I32)
                 iconst(i.a)
-                rt("memoryInit", "(${FRAME_D}IIII)V")
+                rt("memoryInit", "(${ENV_D}IIII)V")
             }
             Op.DATA_DROP -> {
-                frame()
+                env()
                 iconst(i.a)
-                rt("dataDrop", "(${FRAME_D}I)V")
+                rt("dataDrop", "(${ENV_D}I)V")
             }
             Op.MEMORY_COPY, Op.MEMORY_FILL -> {
                 mem()
@@ -355,45 +560,45 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 rt(if (op == Op.MEMORY_COPY) "memoryCopy" else "memoryFill", "(${MEM_D}III)V")
             }
             Op.TABLE_INIT -> {
-                frame()
+                env()
                 for (v in a) load(v, I32)
                 iconst(i.a)
                 iconst(i.b)
-                rt("tableInit", "(${FRAME_D}IIIII)V")
+                rt("tableInit", "(${ENV_D}IIIII)V")
             }
             Op.ELEM_DROP -> {
-                frame()
+                env()
                 iconst(i.a)
-                rt("elemDrop", "(${FRAME_D}I)V")
+                rt("elemDrop", "(${ENV_D}I)V")
             }
             Op.TABLE_COPY -> {
-                frame()
+                env()
                 for (v in a) load(v, I32)
                 iconst(i.a)
                 iconst(i.b)
-                rt("tableCopy", "(${FRAME_D}IIIII)V")
+                rt("tableCopy", "(${ENV_D}IIIII)V")
             }
             Op.TABLE_GROW -> {
-                frame()
+                env()
                 load(a[0], ANY_KIND)
                 load(a[1], I32)
                 iconst(i.a)
-                rt("tableGrow", "($FRAME_D${OBJECT_D}II)I")
+                rt("tableGrow", "($ENV_D${OBJECT_D}II)I")
                 done(i, I32)
             }
             Op.TABLE_SIZE -> {
-                frame()
+                env()
                 iconst(i.a)
-                rt("tableSize", "(${FRAME_D}I)I")
+                rt("tableSize", "(${ENV_D}I)I")
                 done(i, I32)
             }
             Op.TABLE_FILL -> {
-                frame()
+                env()
                 load(a[0], I32)
                 load(a[1], ANY_KIND)
                 load(a[2], I32)
                 iconst(i.a)
-                rt("tableFill", "(${FRAME_D}I${OBJECT_D}II)V")
+                rt("tableFill", "(${ENV_D}I${OBJECT_D}II)V")
             }
             in 0x45..0xC4, in Op.TRUNC_SAT_BASE..Op.TRUNC_SAT_BASE + 7 -> numeric(i, op)
             // a word of a vector instruction's result: the function of SimdOps that computes it, of the inputs
@@ -858,8 +1063,14 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         const val RT = "dev/mooner/neonwasm/WasmRt"
         private const val NUMERIC = "dev/mooner/neonwasm/Numeric"
         private const val SIMD_OPS = "dev/mooner/neonwasm/SimdOps"
-        private const val FRAME = "dev/mooner/neonwasm/WasmFrame"
-        private const val FRAME_D = "L$FRAME;"
+        const val FRAME = "dev/mooner/neonwasm/WasmFrame"
+        const val FRAME_D = "L$FRAME;"
+        const val ENV = "dev/mooner/neonwasm/WasmEnv"
+        const val ENV_D = "L$ENV;"
+        private const val CODE = "dev/mooner/neonwasm/WasmCode"
+        private const val CODE_D = "L$CODE;"
+        private const val LINK = "dev/mooner/neonwasm/WasmLink"
+        private const val LINK_D = "L$LINK;"
         private const val CTX = "dev/mooner/neonwasm/WasmContext"
         private const val CTX_D = "L$CTX;"
         private const val MEM = "dev/mooner/neonwasm/WasmMemory"
@@ -870,7 +1081,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val GLOBAL = "dev/mooner/neonwasm/WasmGlobal"
         private const val GLOBAL_D = "L$GLOBAL;"
         private const val OBJECT_D = "Ljava/lang/Object;"
-        private const val FUNCTION_D = "Ldev/mooner/neonwasm/WasmFunction;"
+        private const val FUNCTION = "dev/mooner/neonwasm/WasmFunction"
+        private const val FUNCTION_D = "L$FUNCTION;"
+
+        /** The descriptor of [WasmCode]'s method for [n] slots of parameters. */
+        fun callDesc(n: Int) = "(${ENV_D}I" + "J".repeat(n) + ")J"
+
         private const val I32 = WasmKinds.I32
         private const val I64 = WasmKinds.I64
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")

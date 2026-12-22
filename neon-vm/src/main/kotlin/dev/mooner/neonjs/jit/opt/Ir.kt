@@ -3,6 +3,14 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.CodeUnit
 
 /**
+ * A method a dialect has a function's code in, called by its other compiled code with the arguments as JVM parameters:
+ * [desc] its descriptor, [slots] the locals its parameters take (but `this`). Its class is the dialect's
+ * ([Dialect.codeClass]), which declares the method and calls it for `run`; the code generator reads its parameters
+ * at the start (IrCodegen.entry), before anything is stored in the locals `run` keeps its own in.
+ */
+class EntryMethod(@JvmField val name: String, @JvmField val desc: String, @JvmField val slots: Int)
+
+/**
  * The optimizing tier's intermediate representation (docs/OPTIMIZING_TIER.md, "IR"): a control flow graph of [Block]s
  * whose instructions are in SSA form. A [Value] is defined once: a constant, a parameter, a phi at the start of a
  * block, or an instruction's result.
@@ -56,7 +64,9 @@ class Graph(
     /** With [direct]: the parameters (bit k: the k-th) passed as doubles, and whether the result is one (T2Code). */
     @JvmField var numbers = 0
     @JvmField var numResult = false
-    val codeMethod: String get() = if (direct < 0) "run" else if (body) "body" else IrCodegen.directName(direct, numResult)
+    /** The method the code is in place of `run`, where its dialect gives one ([Dialect.entryMethod]); null: none. */
+    @JvmField var method: EntryMethod? = null
+    val codeMethod: String get() = method?.name ?: if (direct < 0) "run" else if (body) "body" else IrCodegen.directName(direct, numResult)
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {

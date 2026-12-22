@@ -51,10 +51,19 @@ interface Dialect {
     /** The parameters of [g]'s function where compiled code may call it directly (Graph.direct), or -1. */
     fun directParams(g: Graph): Int = -1
 
+    /** The method [g]'s code is made in where it is not `run` ([EntryMethod]); null: `run`. */
+    fun entryMethod(g: Graph): EntryMethod? = null
+
+    /** The superclass of its code's classes (internal form): T2Code, or the language's subclass with its constructor. */
+    val codeClass: String get() = "dev/mooner/neonjs/jit/opt/T2Code"
+
     /** The kind of a number held as a double ([directParams] of a graph with Graph.numResult). */
     val number: Byte get() = throw UnsupportedOperationException()
 
-    /** Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod. */
+    /**
+     * Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod; with
+     * [entryMethod], what the class has besides that method.
+     */
     fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
 
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */

@@ -129,12 +129,21 @@ Not yet supported:
     interpreter's slots, and their arithmetic converts at each instruction; the core needed no `float`
     representation. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
     half.
-  - **Calls** keep the interpreter's convention, so that either kind of code calls the other: arguments and results
-    are on the context's value stack at the callee's frame. Between calls, compiled code holds locals and operands
-    in JVM locals.
+  - **Calls** (`WasmCalls.kt`) between compiled functions are JVM calls with the arguments as parameters: a
+    function's code is its class's method `callN(environment, fp, long...)`, N the number of parameters, each a `long`
+    as in the interpreter's slots, so that one method per number serves every type and a `call_indirect` needs no
+    adapter. A call goes to its function's *link*, whose entry is the function's code or, while it has none, a stub
+    that puts the arguments on the value stack and calls as the interpreter does (host functions are such stubs for
+    good). Nothing is written to the value stack and no frame is made; the call depth is counted by functions that
+    call others, the interrupt check by those and by functions with loops. A function that calls itself calls its
+    own class's method, which the JVM can put in place.
+    The interpreter's convention (arguments and results on the context's value stack at the callee's frame) is still
+    that of functions with references or more than 8 slots of parameters or more than one of results, of functions
+    with tail calls, of code split into methods, and of the interpreter itself: either kind calls the other.
+    `-Dneonwasm.jit.directCalls=false` makes it every function's.
   - **On-stack replacement.** A loop the interpreter is running continues in compiled code once there is some: at
     its interrupt check, every 4,096 iterations, where the operand stack is empty at the loop's header.
-  - **Sharing.** The code reads its instance and context from its frame, so a module's instances share it, and
+  - **Sharing.** The code reads its instance and context from its environment (`WasmEnv`), so a module's instances share it, and
     functions with the same graph share one class.
   - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
     compile a method of more than 8,000 bytes, and a method holds 64 KB at most. The core splits a larger one into
@@ -255,8 +264,7 @@ medians of 8 runs in one JVM):
 | the loop of 3M iterations | 117–212 ms | 4.7 ms | 4.7 ms | 7.1 ms |
 | a loop storing and loading 3M bytes | 251–271 ms | 4.5 ms | 4.5 ms | 4.4 ms |
 
-- Loops gain 25 to 60 times. Calls gain 2.4 times: a call still writes its arguments to the context's value stack,
-  takes a frame object and enters the callee through a virtual call.
+- Loops gain 25 to 60 times. Calls gained 2.4 times here, before they had JVM parameters ("Calls" below).
 - Code made with the tier's passes is no faster than code made without here: there is nothing invariant to move
   out of these loops.
 - **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
@@ -466,7 +474,7 @@ medians of 8 runs in one JVM):
       with them, above, the times are the same).
       The modules it emits then are no smaller (median 5,852 bytes, a tenth of them over 20,189, the largest
       32,175, against 3,705, 16,928 and 32,170): the functions are not large for want of tail calls.
-    - Calls between compiled functions (arguments written to the value stack, a frame, a virtual call: §5).
+    - Calls between compiled functions (then with arguments written to the value stack, a frame, a virtual call).
       A run with the emulator's JIT off makes 23.8 million of them in 93 s, one with it on 102 million in
       105 s, 96 million of those indirect calls of emitted functions. A call costs 12 ns and an indirect one
       14 ns (a loop of 20 million calls of a small function; 1.7 ns a turn without the call), which is 0.4%
@@ -500,6 +508,23 @@ medians of 8 runs in one JVM):
       pauses are a few percent of the run at most.
     - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
 
+### Calls
+
+Compiled functions call one another with JVM parameters (§2). Against the same functions written in Java, the best of 12
+runs in one JVM (HotSpot 24) and of 8 in one process (ART, redroid API 30, x86-64, a smaller problem), in ms:
+
+| | HotSpot: Java | before | now | ART: Java | before | now |
+|---|---|---|---|---|---|---|
+| `fib`, an i32 | 11.0 | 44.0 | 9.9 | 1.16 | 28.2 | 6.2 |
+| `fib`, an f64 | 4.0 | 33.7 | 7.9 | 0.56 | 22.2 | 3.0 |
+| `tak`, three i32s | 4.5 | 25.9 | 9.6 | 0.08 | 1.7 | 0.36 |
+| 10M calls of a small function | 17.6 | 151 | 28.5 | 2.2 | 46.8 | 12.7 |
+| 10M `call_indirect`s, four functions | 31.4 | 160 | 27.3 | 3.7 | 53.5 | 20.8 |
+| 10M `call_indirect`s, one function | 2.5 | 151 | 8.9 | 3.1 | 45.9 | 14.2 |
+
+What is left of the difference is the call depth and the interrupt check, which every call counts that can lead to
+another, and on ART that only the JVM's own calls of a static method are put in place.
+
 ## 5. Next
 
 1. **Translation** (done: §2, "Compiled code"). What is left:
@@ -518,8 +543,6 @@ medians of 8 runs in one JVM):
      guest's code, and why that code is slower than the emulator interpreting): an arm that sets the switch's
      value to a constant and goes round could jump to the arm for it, and the arms that follow one another be one
      region. Not tried.
-   - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
-     virtual one. For code that calls much (§4's `fib`); in the large program calls are 1% of a run (§4).
    - **Several processors for the large program** (§4). What it takes:
      - the threads proposal: a shared memory (one that does not move when it grows), the atomic instructions
        decoded, validated, interpreted and compiled (the 16-bit ones by the word they are in: the JVM has no

@@ -146,6 +146,9 @@ class WasmModule internal constructor(
     /** The interpreter's code of each function defined here (not imported), set by validation. */
     internal lateinit var codes: Array<Code>
 
+    /** Where the calls of each function defined here go ([WasmLink]). */
+    internal val links: Array<WasmLink> by lazy(LazyThreadSafetyMode.PUBLICATION) { Array(codes.size) { codes[it].unit.link } }
+
     fun funcType(index: Int): FuncType = types[funcTypes[index]]
 
     companion object {

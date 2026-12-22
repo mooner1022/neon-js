@@ -222,12 +222,23 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
 
         /**
          * A call of a function of type [t]: its arguments (and [extra] operands after them: `call_indirect`'s element)
-         * are the instruction's inputs, written to the frame at the height the interpreter has them at, and its results
-         * are read from there after it.
+         * are the instruction's inputs, passed as JVM parameters where the type allows it ([FuncType.direct]). Where it
+         * does not, they are written to the frame at the height the interpreter has them at, and the results are read
+         * from there after the call.
          */
         private fun call(at: At, t: FuncType, op: Int, a: Int, b: Int, extra: Int) = with(at) {
             val inputs = take(t.paramSlots + extra)
             val base = nregs + stack.size
+            if (t.direct && b < 1 shl 23) {
+                val result = if (t.resultSlots == 0) 0 else t.resultSlotTypes[0]
+                val defined = a - module.importedFuncs
+                when {
+                    op == Op.CALL_INDIRECT -> make(WasmIr.CALL_ELEMENT, inputs, a, (b shl 8) or result, base, result != 0)
+                    defined >= 0 -> make(WasmIr.CALL, inputs, defined, result, base, result != 0)
+                    else -> make(WasmIr.CALL_IMPORT, inputs, a, result, base, result != 0)
+                }
+                return@with
+            }
             make(op, inputs, a, b, base, result = false)
             for ((k, r) in t.resultSlotTypes.withIndex()) make(WasmIr.RESULT, NO_VALUES, base + k, 0, r, result = true)
         }
