@@ -28,14 +28,32 @@ class SharedDataBlock internal constructor(
 /** ArrayBuffer or SharedArrayBuffer object. */
 class JSArrayBuffer internal constructor(
     proto: JSObject?,
-    /** Backing bytes (capacity may exceed the byte length; never use `data.size` as the length). */
-    @JvmField var data: ByteArray,
+    data: Any,
     byteLength: Int,
     /** `[[ArrayBufferMaxByteLength]]`, or -1 for fixed-length buffers. */
     @JvmField val maxByteLength: Int,
     /** Non-null for SharedArrayBuffers. */
     @JvmField val block: SharedDataBlock?,
 ) : JSObject(proto) {
+    /**
+     * The buffer's contents: its bytes (a ByteArray), or, for a buffer a typed array's constructor made and only typed
+     * arrays of its element size and class have read since, a primitive array of the elements (DoubleArray of a
+     * Float64Array, FloatArray, IntArray, ShortArray; [BufferOps.allocateElements]). ART reads those with one
+     * instruction, where an element of a byte array is put together from its bytes. Never anything but bytes in a
+     * shared, a resizable or an immutable buffer.
+     */
+    @JvmField internal var store: Any = data
+
+    /**
+     * Backing bytes (capacity may exceed the byte length; never use `data.size` as the length). A buffer that holds
+     * its elements ([store]) holds these bytes from here on: whoever takes them may write them or keep them.
+     */
+    var data: ByteArray
+        get() {
+            val s = store
+            return if (s is ByteArray) s else BufferOps.toBytes(s, ownByteLength).also { store = it }
+        }
+        set(v) { store = v }
     private var ownByteLength = byteLength
     @JvmField var detached = false
     /**
@@ -54,7 +72,7 @@ class JSArrayBuffer internal constructor(
     }
 
     internal fun detach() {
-        data = BufferOps.EMPTY
+        store = BufferOps.EMPTY
         ownByteLength = 0
         detached = true
     }
@@ -165,6 +183,121 @@ internal object BufferOps {
         } catch (_: OutOfMemoryError) {
             rangeErr("Array buffer allocation failed")
         }
+    }
+
+    // ------------------------------------------------------------------ elements ([JSArrayBuffer.store])
+
+    /**
+     * [allocate] for [count] elements of type [t], as the array the elements of that type are held in: a primitive
+     * array of them for the Number types of more than a byte, else bytes.
+     */
+    fun allocateElements(t: ElementType, count: Int): Any {
+        if (t.size == 1 || t.isBigInt) return allocate(count.toLong() shl t.shift)
+        if (count < 0 || count > (MAX_BYTE_LENGTH shr t.shift)) rangeErr("Array buffer allocation failed")
+        if (count != 0) Agent.current.get()?.reserveAllocation(count.toLong() shl t.shift)
+        try {
+            return when (t) {
+                ElementType.FLOAT64 -> DoubleArray(count)
+                ElementType.FLOAT32 -> FloatArray(count)
+                ElementType.INT32, ElementType.UINT32 -> IntArray(count)
+                else -> ShortArray(count)
+            }
+        } catch (_: OutOfMemoryError) {
+            rangeErr("Array buffer allocation failed")
+        }
+    }
+
+    /** The bytes of the elements of [s], a store of [allocateElements] ([byteLength] bytes), in little-endian order. */
+    fun toBytes(s: Any, byteLength: Int): ByteArray {
+        val out = allocate(byteLength.toLong())
+        when (s) {
+            is DoubleArray -> for (i in s.indices) setI64(out, i shl 3, java.lang.Double.doubleToRawLongBits(s[i]), true)
+            is FloatArray -> for (i in s.indices) setI32(out, i shl 2, java.lang.Float.floatToRawIntBits(s[i]), true)
+            is IntArray -> for (i in s.indices) setI32(out, i shl 2, s[i], true)
+            is ShortArray -> for (i in s.indices) setI16(out, i shl 1, s[i], true)
+            else -> throw IllegalStateException("not elements")
+        }
+        return out
+    }
+
+    /**
+     * Whether [s], a buffer's store, holds elements of type [t] as such: what an array of that type may read and write
+     * in place, element by element (else its bytes: [JSArrayBuffer.data]).
+     */
+    private fun holds(s: Any, t: ElementType): Boolean = when (t) {
+        ElementType.FLOAT64 -> s is DoubleArray
+        ElementType.FLOAT32 -> s is FloatArray
+        ElementType.INT32, ElementType.UINT32 -> s is IntArray
+        ElementType.INT16, ElementType.UINT16, ElementType.FLOAT16 -> s is ShortArray
+        else -> false
+    }
+
+    /** [b]'s store as elements of type [t], or null where it holds bytes (now, if it held elements of another type). */
+    fun elements(b: JSArrayBuffer, t: ElementType): Any? {
+        val s = b.store
+        if (s is ByteArray) return null
+        if (holds(s, t)) return s
+        b.data
+        return null
+    }
+
+    /** [load] from [b] (byte index [i], a multiple of the element size). */
+    fun load(b: JSArrayBuffer, i: Int, t: ElementType): Any {
+        val s = b.store
+        return if (s is ByteArray) load(s, i, t) else if (t.isBigInt) load(b.data, i, t) else loadNumber(b, i, t)
+    }
+
+    /** [loadNumber] from [b] (byte index [i], a multiple of the element size). */
+    fun loadNumber(b: JSArrayBuffer, i: Int, t: ElementType): Double {
+        val s = b.store
+        if (s is ByteArray) return loadNumber(s, i, t)
+        when (t) {
+            ElementType.FLOAT64 -> if (s is DoubleArray) return s[i shr 3]
+            ElementType.FLOAT32 -> if (s is FloatArray) return s[i shr 2].toDouble()
+            ElementType.INT32 -> if (s is IntArray) return s[i shr 2].toDouble()
+            ElementType.UINT32 -> if (s is IntArray) return (s[i shr 2].toLong() and 0xFFFFFFFFL).toDouble()
+            ElementType.INT16 -> if (s is ShortArray) return s[i shr 1].toDouble()
+            ElementType.UINT16 -> if (s is ShortArray) return (s[i shr 1].toInt() and 0xFFFF).toDouble()
+            ElementType.FLOAT16 -> if (s is ShortArray) return Float16.toDouble(s[i shr 1])
+            else -> {}
+        }
+        return loadNumber(b.data, i, t)
+    }
+
+    /** [loadToInt32] from [b] (byte index [i], a multiple of the element size). */
+    fun loadToInt32(b: JSArrayBuffer, i: Int, t: ElementType): Int {
+        val s = b.store
+        if (s is ByteArray) return loadToInt32(s, i, t)
+        if (s is IntArray && (t == ElementType.INT32 || t == ElementType.UINT32)) return s[i shr 2]
+        return Ops.toInt32(loadNumber(b, i, t))
+    }
+
+    /** [store] into [b] (byte index [i], a multiple of the element size). */
+    fun store(b: JSArrayBuffer, i: Int, t: ElementType, v: Any) {
+        if (t.isBigInt) store(b.data, i, t, v) else storeNumber(b, i, t, v as Double)
+    }
+
+    /** [storeNumber] into [b] (byte index [i], a multiple of the element size). */
+    fun storeNumber(b: JSArrayBuffer, i: Int, t: ElementType, d: Double) {
+        val s = b.store
+        if (s is ByteArray) return storeNumber(s, i, t, d)
+        when (t) {
+            ElementType.FLOAT64 -> if (s is DoubleArray) { s[i shr 3] = d; return }
+            ElementType.FLOAT32 -> if (s is FloatArray) { s[i shr 2] = d.toFloat(); return }
+            ElementType.INT32, ElementType.UINT32 -> if (s is IntArray) { s[i shr 2] = Ops.toInt32(d); return }
+            ElementType.INT16, ElementType.UINT16 -> if (s is ShortArray) { s[i shr 1] = Ops.toInt32(d).toShort(); return }
+            ElementType.FLOAT16 -> if (s is ShortArray) { s[i shr 1] = Float16.fromDouble(d); return }
+            else -> {}
+        }
+        storeNumber(b.data, i, t, d)
+    }
+
+    /** [storeInt] into [b] (byte index [i], a multiple of the element size). */
+    fun storeInt(b: JSArrayBuffer, i: Int, t: ElementType, v: Int) {
+        val s = b.store
+        if (s is ByteArray) return storeInt(s, i, t, v)
+        if (s is IntArray && (t == ElementType.INT32 || t == ElementType.UINT32)) s[i shr 2] = v
+        else storeNumber(b, i, t, v.toDouble())
     }
 
     // ------------------------------------------------------------------ raw loads / stores

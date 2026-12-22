@@ -46,28 +46,28 @@ class JSTypedArray internal constructor(
     /** TypedArrayGetElement: Undefined for invalid indices. */
     fun getIndex(i: Int): Any {
         if (i < 0 || i >= lengthOrOOB()) return Undefined
-        return BufferOps.load(buffer.data, byteOffset + (i shl type.shift), type)
+        return BufferOps.load(buffer, byteOffset + (i shl type.shift), type)
     }
 
     /** TypedArraySetElement: converts [v] first (which may run user code), then stores if the index is valid. */
     fun setIndex(i: Int, v: Any?) {
         val num = type.coerce(v)
-        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer.data, byteOffset + (i shl type.shift), type, num)
+        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
 
     /** TypedArraySetElement of a Number [d] at index [i] >= 0, for a Number type: nothing to convert, no user code. */
     internal fun setNumber(i: Int, d: Double) {
-        if (i < lengthOrOOB()) BufferOps.storeNumber(buffer.data, byteOffset + (i shl type.shift), type, d)
+        if (i < lengthOrOOB()) BufferOps.storeNumber(buffer, byteOffset + (i shl type.shift), type, d)
     }
 
     /** [setNumber] of an int32. */
     internal fun setInt(i: Int, v: Int) {
-        if (i < lengthOrOOB()) BufferOps.storeInt(buffer.data, byteOffset + (i shl type.shift), type, v)
+        if (i < lengthOrOOB()) BufferOps.storeInt(buffer, byteOffset + (i shl type.shift), type, v)
     }
 
     /** Stores an already converted value (Double / BigInteger) if the index is valid. */
     internal fun storeIndex(i: Int, num: Any) {
-        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer.data, byteOffset + (i shl type.shift), type, num)
+        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
 
     // ------------------------------------------------------------------ internal methods
@@ -210,8 +210,10 @@ internal object TypedArrayBuiltins {
     /** AllocateTypedArray with a length, using an already resolved prototype. */
     fun allocate(realm: Realm, t: ElementType, proto: JSObject, length: Long): JSTypedArray {
         if (length > (BufferOps.MAX_BYTE_LENGTH shr t.shift)) rangeErr("Invalid typed array length: $length")
-        val buf = ArrayBufferBuiltins.allocate(realm, null, length shl t.shift)
-        return JSTypedArray(proto, t, buf, 0, length.toInt())
+        // (a buffer of this array's own, its elements held as such until something needs their bytes)
+        val n = length.toInt()
+        val buf = JSArrayBuffer(realm.intrinsic("%ArrayBuffer.prototype%"), BufferOps.allocateElements(t, n), n shl t.shift, -1, null)
+        return JSTypedArray(proto, t, buf, 0, n)
     }
 
     /** TypedArrayCreateFromConstructor; [write] = accessMode ~write~ (the result will be written). */
@@ -310,11 +312,28 @@ internal object TypedArrayBuiltins {
         if (len < 0) typeErr("Cannot construct a typed array from a detached or out of bounds typed array")
         val ta = allocate(realm, t, proto, len.toLong())
         if (src.type.isBigInt != t.isBigInt) typeErr("Cannot mix BigInt and other types, use explicit conversions")
-        copyElements(src.buffer.data, src.byteOffset, src.type, ta.buffer.data, 0, t, len)
+        copyElements(src.buffer, src.byteOffset, src.type, ta.buffer, 0, t, len)
         return ta
     }
 
-    /** Copies [count] elements, converting between element types when they differ (content types must match). */
+    /**
+     * Copies [count] elements from byte [srcIndex] of [src] to byte [dstIndex] of [dst], converting between element
+     * types when they differ (content types must match; the two buffers then hold different data).
+     */
+    fun copyElements(src: JSArrayBuffer, srcIndex: Int, srcType: ElementType, dst: JSArrayBuffer, dstIndex: Int, dstType: ElementType, count: Int) {
+        val s = BufferOps.elements(src, srcType)
+        val d = BufferOps.elements(dst, dstType)
+        if (s == null && d == null) return copyElements(src.data, srcIndex, srcType, dst.data, dstIndex, dstType, count)
+        if (srcType == dstType && s != null && d != null) {
+            System.arraycopy(s, srcIndex shr srcType.shift, d, dstIndex shr dstType.shift, count)
+            return
+        }
+        for (k in 0 until count) {
+            BufferOps.storeNumber(dst, dstIndex + (k shl dstType.shift), dstType, BufferOps.loadNumber(src, srcIndex + (k shl srcType.shift), srcType))
+        }
+    }
+
+    /** [copyElements] of bytes. */
     fun copyElements(src: ByteArray, srcIndex: Int, srcType: ElementType, dst: ByteArray, dstIndex: Int, dstType: ElementType, count: Int) {
         if (srcType == dstType) {
             System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
@@ -429,8 +448,14 @@ internal object TypedArrayBuiltins {
                 count = minOf(count, len - from, len - to)
                 if (count > 0) {
                     val shift = ta.type.shift
-                    val data = ta.buffer.data
-                    System.arraycopy(data, ta.byteOffset + (from shl shift), data, ta.byteOffset + (to shl shift), count shl shift)
+                    val els = BufferOps.elements(ta.buffer, ta.type)
+                    if (els != null) {
+                        val off = ta.byteOffset shr shift
+                        System.arraycopy(els, off + from, els, off + to, count)
+                    } else {
+                        val data = ta.buffer.data
+                        System.arraycopy(data, ta.byteOffset + (from shl shift), data, ta.byteOffset + (to shl shift), count shl shift)
+                    }
                 }
             }
             ta
@@ -481,7 +506,17 @@ internal object TypedArrayBuiltins {
             len = ta.lengthOrOOB()
             if (len < 0) typeErr("%TypedArray%.prototype.fill: typed array is detached or out of bounds")
             end = minOf(end, len)
-            if (start < end) {
+            val els = if (start < end) BufferOps.elements(ta.buffer, ta.type) else null
+            if (els != null) {
+                val off = ta.byteOffset shr ta.type.shift
+                BufferOps.storeNumber(ta.buffer, ta.byteOffset + (start shl ta.type.shift), ta.type, value as Double)
+                when (els) {
+                    is DoubleArray -> els.fill(els[off + start], off + start, off + end)
+                    is FloatArray -> els.fill(els[off + start], off + start, off + end)
+                    is IntArray -> els.fill(els[off + start], off + start, off + end)
+                    is ShortArray -> els.fill(els[off + start], off + start, off + end)
+                }
+            } else if (start < end) {
                 val data = ta.buffer.data
                 val type = ta.type
                 val first = ta.byteOffset + (start shl type.shift)
@@ -634,6 +669,17 @@ internal object TypedArrayBuiltins {
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val ta = validate(t, "%TypedArray%.prototype.reverse", true)
             val len = ta.lengthOrOOB()
+            val els = BufferOps.elements(ta.buffer, ta.type)
+            if (els != null) {
+                val from = ta.byteOffset shr ta.type.shift
+                when (els) {
+                    is DoubleArray -> els.reverse(from, from + len)
+                    is FloatArray -> els.reverse(from, from + len)
+                    is IntArray -> els.reverse(from, from + len)
+                    is ShortArray -> els.reverse(from, from + len)
+                }
+                return@method ta
+            }
             val size = ta.type.size
             val data = ta.buffer.data
             var lo = ta.byteOffset
@@ -673,6 +719,10 @@ internal object TypedArrayBuiltins {
                 count = maxOf(end - start, 0)
                 if (ta.type == a.type) {
                     val shift = ta.type.shift
+                    if (ta.buffer !== a.buffer && BufferOps.elements(ta.buffer, ta.type) != null && BufferOps.elements(a.buffer, a.type) != null) {
+                        copyElements(ta.buffer, ta.byteOffset + (start shl shift), ta.type, a.buffer, a.byteOffset, a.type, count)
+                        return@method a
+                    }
                     val src = ta.buffer.data
                     val dst = a.buffer.data
                     var si = (start shl shift) + ta.byteOffset
@@ -912,16 +962,13 @@ internal object TypedArrayBuiltins {
         if (srcLength < 0) typeErr("%TypedArray%.prototype.set: source is detached or out of bounds")
         if (targetOffset == Double.POSITIVE_INFINITY || srcLength + targetOffset > targetLength) rangeErr("offset is out of bounds")
         if (target.type.isBigInt != source.type.isBigInt) typeErr("Cannot mix BigInt and other types, use explicit conversions")
-        var srcData = source.buffer.data
-        var srcIndex = source.byteOffset
+        val targetIndex = (targetOffset.toInt() shl target.type.shift) + target.byteOffset
         val sameData = source.buffer === target.buffer || (source.buffer.isShared && source.buffer.block === target.buffer.block)
         if (sameData && source.type != target.type) {
-            val byteLen = srcLength shl source.type.shift
-            srcData = srcData.copyOfRange(srcIndex, srcIndex + byteLen)
-            srcIndex = 0
-        }
-        val targetIndex = (targetOffset.toInt() shl target.type.shift) + target.byteOffset
-        copyElements(srcData, srcIndex, source.type, target.buffer.data, targetIndex, target.type, srcLength)
+            val from = source.byteOffset
+            val copy = source.buffer.data.copyOfRange(from, from + (srcLength shl source.type.shift))
+            copyElements(copy, 0, source.type, target.buffer.data, targetIndex, target.type, srcLength)
+        } else copyElements(source.buffer, source.byteOffset, source.type, target.buffer, targetIndex, target.type, srcLength)
     }
 
     /** SetTypedArrayFromArrayLike */

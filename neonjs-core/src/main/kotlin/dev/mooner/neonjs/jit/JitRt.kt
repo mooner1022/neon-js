@@ -888,7 +888,7 @@ object JitRt {
     @JvmStatic fun elemNumI(o: Any?, key: Int, ag: Agent): Double {
         if (key >= 0 && o is JSTypedArray) {
             val t = o.type
-            if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadNumber(o.buffer.data, o.byteOffset + (key shl t.shift), t)
+            if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadNumber(o.buffer, o.byteOffset + (key shl t.shift), t)
         }
         ag.elemMiss = true
         return 0.0
@@ -921,7 +921,7 @@ object JitRt {
                 }
             } else if (o is JSTypedArray) {
                 val t = o.type
-                if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadNumber(o.buffer.data, o.byteOffset + (key shl t.shift), t)
+                if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadNumber(o.buffer, o.byteOffset + (key shl t.shift), t)
             }
         }
         return ELEM_MISS_VALUE
@@ -935,7 +935,7 @@ object JitRt {
     @JvmStatic fun elemInt32I(o: Any?, key: Int, ag: Agent): Int {
         if (key >= 0 && o is JSTypedArray) {
             val t = o.type
-            if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadToInt32(o.buffer.data, o.byteOffset + (key shl t.shift), t)
+            if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadToInt32(o.buffer, o.byteOffset + (key shl t.shift), t)
         }
         ag.elemMiss = true
         return 0
