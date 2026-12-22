@@ -4,7 +4,6 @@ import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.runtime.Attr
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.PropertyMap
-import dev.mooner.neonjs.runtime.Shape
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -18,9 +17,8 @@ class NumberCellTest {
 
     @Test
     fun aSlotReadAsAValueHoldsTheNumberAgain() {
-        val m = PropertyMap(Shape.unique())
         val o = JSObject(null)
-        o.props = m
+        val m = o.ensureProps()
         val i = m.add("x", 0.5, Attr.ALL)
         assertFalse(m.cells)
         PropertyMap.putNumber(m.slots, i, 1.5, o)
@@ -41,7 +39,8 @@ class NumberCellTest {
         val o = ctx.eval("({ x: 0.5, y: 1 })").raw as JSObject
         val m = o.props!!
         PropertyMap.putNumber(m.slots, 0, 1.5, o)
-        val copy = m.copyOfShared()!!
+        val copy = JSObject(o.proto)
+        assertTrue(copy.startAs(m))
         PropertyMap.putNumber(m.slots, 0, 2.5, o)
         assertEquals(1.5, copy.at(0))
         assertEquals(2.5, m.at(0))

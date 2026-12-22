@@ -406,7 +406,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     an extensible check). Small on ART (a loop of `new` of a class 2-3%): most of what is left in NeonBench alloc and
     basic.js classes is the object model, a JSObject, its PropertyMap and its arrays for each object made property by
     property. Maps now share the layouts of the shapes they move to (ARCHITECTURE "Shapes and inline caches"):
-    objects made in a loop 2x faster on ART, a loop of `new` of a class 115 -> 97 ms, NeonBench alloc +8-10%.
+    objects made in a loop 2x faster on ART, a loop of `new` of a class 115 -> 97 ms, NeonBench alloc +8-10%. And an
+    object is its own map now, two allocations instead of three: `binaryTrees` on ART 2149 -> 1604 ms.
   - arrays: with an int key, a JS array's dense elements are read and written in place (the helpers otherwise), and
     `.length` (int32s in the profile) of an array or a string is read in place (`Length`, exiting for other objects:
     a typed array's length is a prototype getter, which may be replaced). On ART: NeonBench mono 39K -> 240K.

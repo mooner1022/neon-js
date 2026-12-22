@@ -40,9 +40,9 @@ internal class RegExpPrototype(proto: JSObject, @JvmField val realm: Realm) : JS
     @JvmField var originals: Array<Any?> = arrayOfNulls(0)
     /** %RegExp%[Symbol.species]'s intrinsic getter. */
     @JvmField var species: Any? = null
-    /** The shape [slots] were found in (they are found again when this object's shape changes). */
-    @JvmField var shape: Shape? = null
-    @JvmField var slots = IntArray(0)
+    /** The shape [keySlots] were found in (they are found again when this object's shape changes). */
+    @JvmField var keyShape: Shape? = null
+    @JvmField var keySlots = IntArray(0)
 }
 
 /**
@@ -237,9 +237,9 @@ internal object RegExpBuiltins {
         val own = o.props
         if (p.realm !== realm || own == null || own.count != 1) return false
         val pm = p.props ?: return false
-        if (pm.shape !== p.shape && !locate(p, pm)) return false
+        if (pm.shape !== p.keyShape && !locate(p, pm)) return false
         // (redefining a getter changes its Accessor in place, the shape stays: the getters are compared each time)
-        val sl = p.slots
+        val sl = p.keySlots
         val og = p.originals
         for (i in 0 until ACCESSORS) {
             val v = pm.at(sl[i])
@@ -268,8 +268,8 @@ internal object RegExpBuiltins {
             sl[i] = pm.find(KEYS[i])
             if (sl[i] < 0) return false
         }
-        p.slots = sl
-        p.shape = pm.shape
+        p.keySlots = sl
+        p.keyShape = pm.shape
         return true
     }
 
@@ -447,7 +447,7 @@ internal object RegExpBuiltins {
             l = PropertyMap.layoutOf(root, arrayOf("lastIndex"), Attr.WRITABLE)
             realm.regExpLiteralLayout = l
         }
-        if (l != null) o.props = PropertyMap.withLayout(l, arrayOf(0.0))
+        if (l != null) o.start(l, arrayOf(0.0))
         else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
         o.originalSource = site.pattern
         o.originalFlags = site.flags
@@ -609,7 +609,7 @@ internal object RegExpBuiltins {
             }
             resultLayout = l
         }
-        a.props = PropertyMap.withLayout(l, arrayOf(index, input, groups))
+        a.start(l, arrayOf(index, input, groups))
     }
 
     private fun pair(realm: Realm, a: Int, b: Int): JSArray = JSArray.of(realm.arrayPrototype, arrayOf(a.toDouble(), b.toDouble()))

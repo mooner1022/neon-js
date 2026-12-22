@@ -8,8 +8,9 @@ package dev.mooner.neonjs.runtime
  *  - [SPECIAL_GET]/[SPECIAL_SET]/[SPECIAL_HAS]: `[[Get]]`/`[[Set]]`/`[[HasProperty]]` are overridden and must be called
  *    even when the object appears in a prototype chain.
  */
-open class JSObject(@JvmField var proto: JSObject?) {
-    @JvmField var props: PropertyMap? = null
+open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
+    /** The object's property map, itself; null while it has none (no property was ever added). */
+    val props: PropertyMap? get() = if (shape == null) null else this
     @JvmField var extensible = true
     @JvmField var special = 0
     /** Private elements: PrivateName -> value (fields) or PrivateElement (methods/accessors). */
@@ -86,12 +87,8 @@ open class JSObject(@JvmField var proto: JSObject?) {
     // ------------------------------------------------------------------ own properties
 
     fun ensureProps(): PropertyMap {
-        var p = props
-        if (p == null) {
-            p = PropertyMap.empty(Shape.emptyShapeOf(this))
-            props = p
-        }
-        return p
+        if (shape == null) start(Shape.emptyShapeOf(this))
+        return this
     }
 
     /** `[[GetOwnProperty]]` */

@@ -194,11 +194,7 @@ internal object ObjectBuiltins {
                         // or a read-only property of one of the keys: a copy of the map (as Rt.copyDataProperties)
                         if (e.plain && to.props == null && to.special and JSObject.SPECIAL_ALL == 0 && to.extensible &&
                             to.proto === from.proto && to.javaClass === from.javaClass && settableThrough(to.proto, ks)) {
-                            val copy = p.copyOfShared()
-                            if (copy != null) {
-                                to.props = copy
-                                continue
-                            }
+                            if (to.startAs(p)) continue
                         }
                         while (done < ks.size && from.props === p && p.shape === shape) {
                             to.setOrThrow(ks[done], p.at(e.slots[done]))

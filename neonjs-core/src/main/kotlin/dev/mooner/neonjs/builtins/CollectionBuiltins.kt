@@ -328,7 +328,7 @@ class JSWeakRef(proto: JSObject?, target: Any) : JSObject(proto) {
 
 class JSFinalizationRegistry(proto: JSObject?, @JvmField val cleanup: JSObject, @JvmField val realm: Realm) : JSObject(proto) {
     class Cell(target: Any, val held: Any?, val token: Any?, q: ReferenceQueue<Any>, val owner: JSFinalizationRegistry) : WeakReference<Any>(target, q)
-    val cells = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Cell, Boolean>())
+    val registered = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Cell, Boolean>())
     val queue = ReferenceQueue<Any>()
 }
 
@@ -654,7 +654,7 @@ internal object CollectionBuiltins {
             if (Ops.sameValue(target, held)) typeErr("FinalizationRegistry.prototype.register: target and holdings must not be same")
             val token = args.arg(2)
             if (!canBeHeldWeakly(token) && token !== Undefined) typeErr("FinalizationRegistry.prototype.register: invalid unregister token")
-            fr.cells.add(JSFinalizationRegistry.Cell(target!!, held, if (token === Undefined) null else token, fr.queue, fr))
+            fr.registered.add(JSFinalizationRegistry.Cell(target!!, held, if (token === Undefined) null else token, fr.queue, fr))
             Undefined
         }
         proto.method(realm, "unregister", 1) { _, t, args, _ ->
@@ -662,7 +662,7 @@ internal object CollectionBuiltins {
             val token = args.arg(0)
             if (!canBeHeldWeakly(token)) typeErr("Invalid unregisterToken")
             var removed = false
-            val it = fr.cells.iterator()
+            val it = fr.registered.iterator()
             while (it.hasNext()) {
                 val c = it.next()
                 if (c.token === token) {
@@ -686,7 +686,7 @@ internal object CollectionBuiltins {
         while (true) {
             val r = fr.queue.poll() ?: break
             val c = r as JSFinalizationRegistry.Cell
-            if (fr.cells.remove(c)) cb.call(Undefined, arrayOf(c.held))
+            if (fr.registered.remove(c)) cb.call(Undefined, arrayOf(c.held))
         }
     }
 }

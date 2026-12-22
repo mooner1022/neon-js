@@ -23,7 +23,7 @@ class ObjectLiteralSite(@JvmField val keys: Array<Any>) {
             }
             layout = l
         }
-        o.props = PropertyMap.withLayout(l, values)
+        o.start(l, values)
         return o
     }
 }

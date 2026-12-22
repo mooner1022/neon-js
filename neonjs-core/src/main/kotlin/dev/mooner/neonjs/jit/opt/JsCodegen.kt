@@ -178,22 +178,18 @@ internal class JsCodegen(
     }
 
     /**
-     * [shapeCheck] with the shape in local [shape]: the shape of the object's property map, or of an object without
+     * [shapeCheck] with the shape in local [shape]: the shape of the object with a property map, or of an object without
      * one (an empty array, say) the empty shape of its prototype and class, as the caches compare (PropCache.shapeOf).
      */
     private fun shapeCheckWith(obj: Int, shape: Int, exit: Label) {
         mv.visitVarInsn(ALOAD, obj)
-        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
+        mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
         mv.visitInsn(DUP)
-        val has = Label()
         val cmp = Label()
-        mv.visitJumpInsn(IFNONNULL, has)
+        mv.visitJumpInsn(IFNONNULL, cmp)
         mv.visitInsn(POP)
         mv.visitVarInsn(ALOAD, obj)
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/PropCache", "shapeOf", "(Ldev/mooner/neonjs/runtime/JSObject;)Ldev/mooner/neonjs/runtime/Shape;", false)
-        mv.visitJumpInsn(GOTO, cmp)
-        mv.visitLabel(has)
-        mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
         mv.visitLabel(cmp)
         mv.visitVarInsn(ALOAD, shape)
         mv.visitJumpInsn(IF_ACMPNE, exit)
@@ -526,7 +522,6 @@ internal class JsCodegen(
                     mv.visitVarInsn(ASTORE, g0)
                     shapeCheck(g0, i.a, l)
                     mv.visitVarInsn(ALOAD, g0)
-                    mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
                     mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
                     mv.visitVarInsn(ASTORE, g0)
                     mv.visitVarInsn(ALOAD, g0)
@@ -2241,7 +2236,6 @@ internal class JsCodegen(
                 receiver(i, holder, l)
                 holderOf(i, holder, l)
                 mv.visitVarInsn(ALOAD, holder)
-                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
             }
             if (map >= 0) {
                 mv.visitVarInsn(ASTORE, map)
@@ -2270,8 +2264,8 @@ internal class JsCodegen(
     }
 
     /**
-     * The property map of the receiver of [i], an own property's access, on the stack: of the shape the cache saw (where
-     * not known already), else to [exit]. (An object without a map has no property: never that shape.)
+     * The receiver of [i], an own property's access, on the stack: of the shape the cache saw (where not known already),
+     * else to [exit]. (An object without a map has no property: never that shape.)
      */
     private fun ownMap(i: Inst, exit: Label) {
         val known = i.known and KnownShapes.SHAPE != 0
@@ -2282,12 +2276,9 @@ internal class JsCodegen(
             load(i.inputs[0], JT.ANY)
         }
         mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
-        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
         if (known) return
         val map = temp()
         mv.visitVarInsn(ASTORE, map)
-        mv.visitVarInsn(ALOAD, map)
-        mv.visitJumpInsn(IFNULL, exit)
         mv.visitVarInsn(ALOAD, map)
         mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
         mv.visitVarInsn(ALOAD, dataLocal)
@@ -2299,7 +2290,7 @@ internal class JsCodegen(
 
     /**
      * What a slot holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell) for the cell. Tested first
-     * where the map is in local [map] (not -1): whether it has cells at all.
+     * where the object is in local [map] (not -1): whether it has cells at all.
      */
     private inline fun slotValue(map: Int, slot: () -> Unit) {
         val value = Label()

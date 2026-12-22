@@ -286,7 +286,7 @@ object Iteration {
         if (ap.shape === realm.iterApShape && aip.shape === realm.iterAipShape &&
             ap.at(realm.iterApSlot) === values && aip.at(realm.iterAipSlot) === realm.arrayIteratorNext) return true
         // (an uncacheable shape stays the same object as properties change: never trusted)
-        if (!ap.shape.cacheable || !aip.shape.cacheable) return false
+        if (!ap.shape!!.cacheable || !aip.shape!!.cacheable) return false
         val s1 = ap.find(JSSymbol.iterator)
         val s2 = aip.find("next")
         if (s1 < 0 || s2 < 0 || ap.flags[s1] and Attr.ACCESSOR != 0 || aip.flags[s2] and Attr.ACCESSOR != 0) return false
@@ -315,7 +315,7 @@ object Iteration {
         val i = ip.props ?: return false
         val o = op.props ?: return false
         if (a.shape === realm.closeAipShape && i.shape === realm.closeIpShape && o.shape === realm.closeOpShape) return true
-        if (!a.shape.cacheable || !i.shape.cacheable || !o.shape.cacheable) return false
+        if (!a.shape!!.cacheable || !i.shape!!.cacheable || !o.shape!!.cacheable) return false
         if (aip.proto !== ip || ip.proto !== op || op.proto != null) return false
         if (aip.special and JSObject.SPECIAL_ALL != 0 || ip.special and JSObject.SPECIAL_ALL != 0 || op.special and JSObject.SPECIAL_ALL != 0) return false
         if (a.find("return") >= 0 || i.find("return") >= 0 || o.find("return") >= 0) return false
@@ -482,7 +482,7 @@ object Iteration {
             if (l != null) realm.iterResultLayout = l
         }
         if (l != null) {
-            o.props = PropertyMap.withLayout(l, arrayOf(value, done))
+            o.start(l, arrayOf(value, done))
             return o
         }
         val pm = o.ensureProps()

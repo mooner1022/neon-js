@@ -29,7 +29,7 @@ object EnumCache {
     fun of(o: JSObject): Entry? {
         if (o.special and JSObject.SPECIAL_ALL != 0) return null
         val p = o.props ?: return EMPTY
-        val sh = p.shape
+        val sh = p.shape!!
         if (sh.shared) {
             val c = sh.enumCache
             if (c != null) return if (c === NONE) null else c as Entry
@@ -91,7 +91,7 @@ object EnumCache {
             if (p.special and JSObject.SPECIAL_ALL != 0 || ++depth > 32) return false
             val pm = p.props
             if (pm != null) {
-                val sh = pm.shape
+                val sh = pm.shape!!
                 val c = if (sh.shared) sh.enumCache else null
                 if (c is Entry) {
                     if (c.keys.isNotEmpty()) return false

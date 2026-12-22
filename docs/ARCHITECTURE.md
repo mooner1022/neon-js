@@ -347,20 +347,23 @@ present generator follows them, and so must anything added next to it:
 - **`JSObject`** implements the ordinary internal methods; exotic objects override them and must set `special`
   bits (`EXOTIC_OWN`, `SPECIAL_GET/SET/HAS`) so generic algorithms and caches treat them correctly.
 - **`PropertyMap`** stores keys, values, flags and key hashes in insertion order (linear search for small maps, an
-  open-addressing index beyond 8 entries).
+  open-addressing index beyond 8 entries). It is `JSObject`'s superclass: an object is its own map, of three fields, a
+  `Shape`, the values (`slots`) and a `Layout` (keys, flags, hashes, index). One without properties has none of them:
+  `shape` is null then, and so is `JSObject.props`, which is the object itself otherwise. An object with properties is so
+  two allocations. (Values in fields of the object as well would be one, but an access by a slot number, which is what
+  the inline caches make, was measured slower on ART: 3.8 ns for 1.7.)
 
 ### Shapes and inline caches
 
-Every `PropertyMap` carries a `Shape` token. Shared shapes form transition trees rooted per *(prototype object,
+Every map carries a `Shape` token. Shared shapes form transition trees rooted per *(prototype object,
 Java class)*; appending a property follows a transition. Any other structural change — delete, attribute change,
 compaction, prototype change that cannot be replayed — gives the map a fresh unique token. Hence two maps with the
 same cacheable shape have the same keys, slots, attributes, prototype and class.
 
-So maps of one shared shape can share their keys, attributes and hashes: an object literal's map takes its site's
-layout (`ObjectLiteralSite`), and a map that starts empty with a shared shape takes, at each property added along a
-transition, the layout of the shape it moves to (`Shape.layout`, made by the first map there, up to 8 properties). Such
-a map owns its values only (three allocations an object less: on ART, objects made in a loop 2x faster); any other
-change copies the layout first (`ownLayout`).
+So maps of one shared shape can share their `Layout`: an object literal's map takes its site's (`ObjectLiteralSite`),
+and a map that starts empty with a shared shape takes, at each property added along a transition, the layout of the shape
+it moves to (`Shape.layout`, made by the first map there, up to 8 properties). Such a map owns its values only; any other
+change copies the layout first (`PropertyMap.own`). `PropertyMapTest` changes objects at random against a model.
 
 `PropCache` (property sites) caches own data/accessor hits, prototype-chain hits (validated by the shapes of every
 object on the chain), absent properties, existing-slot stores, add-property transitions and prototype setters, up
@@ -372,7 +375,7 @@ by shape. Cache entries are immutable and published with a single field write be
 are shared by contexts running on different threads; shapes belong to one context, so entries never hit across
 contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 
-**Invariant:** never write `PropertyMap.keys`/`flags` directly (they may be a shared layout) — use `add`, `setFlags`, `removeAt`
+**Invariant:** never write what a `PropertyMap.layout` holds directly (it may be shared) — use `add`, `setFlags`, `removeAt`
 (`JSObject.defineOwn`, `defineOwnProperty`...). Writing `slots[i]` for an existing data slot is fine; reading a value
 goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
 again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves

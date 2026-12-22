@@ -372,7 +372,7 @@ object Rt {
                 if (l != null) plan.layout = l
             }
             if (l != null) {
-                o.props = PropertyMap.withLayout(l, plan.values.clone())
+                o.start(l, plan.values.clone())
                 from = plan.count
             }
         }
@@ -473,7 +473,7 @@ object Rt {
                 if (pm == null || pm.find(key) < 0) {
                     val m = o.ensureProps()
                     m.add(key, v, Attr.ALL)
-                    val next = m.shape
+                    val next = m.shape!!
                     if (next.shared) fr.step = FieldStep(cur, next)
                     return
                 }
@@ -605,11 +605,11 @@ object Rt {
                     pl = PropertyMap.layoutOf(proot, PROTOTYPE_KEYS, Attr.WC)
                     realm.prototypeLayout = pl
                 }
-                if (pl != null) p.props = PropertyMap.withLayout(pl, arrayOf(fn)) else p.defineOwn("constructor", fn, Attr.WC)
+                if (pl != null) p.start(pl, arrayOf(fn)) else p.defineOwn("constructor", fn, Attr.WC)
             }
             values[k] = p
         }
-        fn.props = PropertyMap.withLayout(l, values)
+        fn.start(l, values)
         return true
     }
 
@@ -729,11 +729,7 @@ object Rt {
         val p = from.props!!
         if (excluded == null && e.plain && target.props == null && target.extensible && target.proto === from.proto &&
             target.javaClass === from.javaClass) {
-            val copy = p.copyOfShared()
-            if (copy != null) {
-                target.props = copy
-                return true
-            }
+            if (target.startAs(p)) return true
         }
         val slots = e.slots
         for (i in 0 until n) {
@@ -798,7 +794,7 @@ object Rt {
         System.arraycopy(args, 0, values, 1, n)
         values[n + 1] = realm.arrayProtoValues
         values[n + 2] = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
-        o.props = PropertyMap.withLayout(l, values)
+        o.start(l, values)
         return true
     }
 

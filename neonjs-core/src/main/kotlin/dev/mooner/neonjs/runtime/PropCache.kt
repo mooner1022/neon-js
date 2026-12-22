@@ -60,8 +60,7 @@ object PropCache {
 
     @JvmStatic
     fun shapeOf(o: JSObject): Shape? {
-        val pm = o.props
-        return pm?.shape ?: Shape.emptyShapeOf(o)
+        return o.shape ?: Shape.emptyShapeOf(o)
     }
 
     /** Walks [chain] from [o]'s prototype; returns the last object if every shape matches, else null. */
@@ -70,8 +69,7 @@ object PropCache {
         var h = o
         for (s in chain) {
             h = h.proto ?: return null
-            val hp = h.props
-            val hs = hp?.shape ?: Shape.emptyShapeOf(h)
+            val hs = h.shape ?: Shape.emptyShapeOf(h)
             if (hs !== s) return null
         }
         return h
@@ -81,20 +79,19 @@ object PropCache {
 
     @JvmStatic
     fun get(o: JSObject, site: PropSite): Any? {
-        val pm = o.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(o)
+        val sh = o.shape ?: Shape.emptyShapeOf(o)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.at(e.slot)
+                    val v = o.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
                 val h = walk(o, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.at(e.slot)
+                    val v = h.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
             }
@@ -118,7 +115,7 @@ object PropCache {
                 val h = walkFrom(realm.stringPrototype, e.chain!!)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val x = h.props!!.at(e.slot)
+                    val x = h.at(e.slot)
                     return if (e.kind == DATA) x else callGetter(x, v)
                 }
             }
@@ -136,8 +133,7 @@ object PropCache {
         var h = first
         for ((k, s) in chain.withIndex()) {
             if (k > 0) h = h.proto ?: return null
-            val hp = h.props
-            val hs = hp?.shape ?: Shape.emptyShapeOf(h)
+            val hs = h.shape ?: Shape.emptyShapeOf(h)
             if (hs !== s) return null
         }
         return h
@@ -154,7 +150,7 @@ object PropCache {
                 hs = h.props!!.shape
             }
             if (!cacheableFor(h, key, hs) || chain.size >= MAX_DEPTH) return null
-            chain.add(hs)
+            chain.add(hs!!)
             val pm = h.props
             val i = pm?.find(key) ?: -1
             if (i >= 0) {
@@ -172,20 +168,19 @@ object PropCache {
      */
     @JvmStatic
     fun getSuper(base: JSObject, site: PropSite, receiver: Any?): Any? {
-        val pm = base.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(base)
+        val sh = base.shape ?: Shape.emptyShapeOf(base)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.at(e.slot)
+                    val v = base.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
                 val h = walk(base, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.at(e.slot)
+                    val v = h.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
             }
@@ -241,7 +236,7 @@ object PropCache {
                 p.ensureProps()
                 hs = p.props!!.shape
             }
-            chain.add(hs)
+            chain.add(hs!!)
             h = p
         }
     }
@@ -264,14 +259,13 @@ object PropCache {
     /** Performs `o[key] = v` with `o` as receiver; returns false when the assignment failed (strict-mode error). */
     @JvmStatic
     fun put(o: JSObject, site: PropSite, v: Any?): Boolean {
-        val pm = o.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(o)
+        val sh = o.shape ?: Shape.emptyShapeOf(o)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 when (e.kind) {
                     STORE -> {
-                        pm!!.slots[e.slot] = v
+                        o.slots[e.slot] = v
                         return true
                     }
                     ADD -> if (o.extensible) {
@@ -285,7 +279,7 @@ object PropCache {
                         val h = walk(o, e.chain!!)
                         if (h != null) {
                             // the setter itself can be replaced without a shape change
-                            val setter = h.props!!.at(e.slot).cast<Accessor>().setter
+                            val setter = h.at(e.slot).cast<Accessor>().setter
                             if (setter is JSObject) {
                                 setter.call(o, arrayOf(v))
                                 return true
@@ -379,8 +373,8 @@ object GlobalCache {
                     if (v !== Uninitialized) return v
                 }
             } else {
-                val pm = ge.global.props
-                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.at(ic.slot)
+                val pm = ge.global
+                if (pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.at(ic.slot)
             }
         }
         fill(ge, site, false)
@@ -401,8 +395,8 @@ object GlobalCache {
                     }
                 }
             } else {
-                val pm = ge.global.props
-                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
+                val pm = ge.global
+                if (pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
                     pm.slots[ic.slot] = value
                     return
                 }
@@ -427,7 +421,7 @@ object GlobalCache {
         val g = ge.global
         if (g.special and JSObject.SPECIAL_ALL != 0) return
         val pm = g.props ?: return
-        if (!pm.shape.cacheable) return
+        if (!pm.shape!!.cacheable) return
         val i = pm.find(name)
         if (i < 0) return
         val f = pm.flags[i]

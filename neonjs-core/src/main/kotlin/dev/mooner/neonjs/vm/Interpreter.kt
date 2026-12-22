@@ -212,14 +212,14 @@ object Interpreter {
     fun constructorPrototype(fn: JSClosure): JSObject {
         val pm = fn.props
         val at = fn.code.prototypeSlot
-        if (pm != null && at != null && pm.shape === at.shape) {
-            val p = pm.at(at.slot)
+        if (at != null && fn.shape === at.shape) {
+            val p = fn.at(at.slot)
             if (p is JSObject) return p
         }
         val p = Ops.getPrototypeFromConstructor(fn) { it.objectPrototype }
-        if (pm != null && pm.shape.cacheable) {
+        if (pm != null && pm.shape!!.cacheable) {
             val i = pm.find("prototype")
-            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) fn.code.prototypeSlot = ShapeSlot(pm.shape, i)
+            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) fn.code.prototypeSlot = ShapeSlot(pm.shape!!, i)
         }
         return p
     }

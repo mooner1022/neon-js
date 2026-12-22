@@ -420,9 +420,8 @@ object JitRt {
      */
     @JvmStatic fun addSlots(o: JSObject, run: Any?, values: Array<Any?>) {
         val r = run as SlotRun
-        val m = o.props
-        if (m == null) o.props = dev.mooner.neonjs.runtime.PropertyMap.withLayout(r.layout, values)
-        else for (k in values.indices) m.addTransition(r.shapes[k], values[k])
+        if (o.shape == null) o.start(r.layout, values)
+        else for (k in values.indices) o.addTransition(r.shapes[k], values[k])
     }
 
     /** A property added to [o] through the transition to [next] (JsIr.ADD_SLOT, its checks made): one call where there were two. */
