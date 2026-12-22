@@ -32,7 +32,7 @@ internal object PromiseBuiltins {
         ctor.method(realm, "race", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), 3) }
         ctor.method(realm, "reject", 1) { f, t, args, _ ->
             val cap = Promises.newPromiseCapability(f.realm, t)
-            Ops.call(cap.reject, Undefined, arrayOf(args.arg(0)))
+            cap.rejectWith(args.arg(0))
             cap.promise
         }
         ctor.method(realm, "resolve", 1) { f, t, args, _ ->
@@ -53,7 +53,7 @@ internal object PromiseBuiltins {
                 Ops.call(args.arg(0), Undefined, if (args.size > 1) args.copyOfRange(1, args.size) else EMPTY_ARGS)
             } catch (e: JSException) {
                 val cap = Promises.newPromiseCapability(f.realm, t)
-                Ops.call(cap.reject, Undefined, arrayOf(e.value))
+                cap.rejectWith(e.value)
                 return@method cap.promise
             }
             // a returned promise of the same constructor is not wrapped
@@ -106,21 +106,21 @@ internal object PromiseBuiltins {
             promiseResolve = c.get("resolve", c)
             if (!Ops.isCallable(promiseResolve)) typeErr("Promise resolve is not a function")
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return cap.promise
         }
         val rec: IteratorRecord
         try {
             rec = Iteration.getIterator(realm, iterable, false)
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return cap.promise
         }
         try {
             return performCombinator(realm, rec, c, cap, promiseResolve, kind)
         } catch (e: JSException) {
             if (!rec.done) Iteration.closeOnThrow(rec)
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return cap.promise
         }
     }
@@ -134,18 +134,18 @@ internal object PromiseBuiltins {
             promiseResolve = c.get("resolve", c)
             if (!Ops.isCallable(promiseResolve)) typeErr("Promise resolve is not a function")
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return cap.promise
         }
         if (promises !is JSObject) {
             val name = if (settled) "allSettledKeyed" else "allKeyed"
-            Ops.call(cap.reject, Undefined, arrayOf(realm.newError(ErrorKind.TYPE, "Promise.$name requires an object argument")))
+            cap.rejectWith(realm.newError(ErrorKind.TYPE, "Promise.$name requires an object argument"))
             return cap.promise
         }
         try {
             performKeyed(realm, promises, c, cap, promiseResolve, settled)
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
         }
         return cap.promise
     }
@@ -161,7 +161,7 @@ internal object PromiseBuiltins {
             if (--remaining != 0) return Undefined
             val obj = JSObject(null)
             for (i in keys.indices) obj.createDataPropertyOrThrow(keys[i], values[i])
-            return Ops.call(cap.resolve, Undefined, arrayOf(obj))
+            return cap.resolveWith(obj)
         }
     }
 
@@ -213,11 +213,11 @@ internal object PromiseBuiltins {
         var index = 0
         fun finish() {
             when (kind) {
-                0, 1 -> Ops.call(cap.resolve, Undefined, arrayOf(Builtins.arrayOf(realm, values)))
+                0, 1 -> cap.resolveWith(Builtins.arrayOf(realm, values))
                 2 -> {
                     val err = realm.newError(ErrorKind.AGGREGATE, "All promises were rejected")
                     err.defineOwn("errors", Builtins.arrayOf(realm, values), Attr.WC)
-                    Ops.call(cap.reject, Undefined, arrayOf(err))
+                    cap.rejectWith(err)
                 }
             }
         }

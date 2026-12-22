@@ -200,19 +200,19 @@ object Generators {
         try {
             r = Interpreter.execute(frame)
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return
         } catch (t: TerminationException) {
             throw t
         } catch (t: Throwable) {
-            Ops.call(cap.reject, Undefined, arrayOf(Rt.catchValue(t, realm, null, 0)))
+            cap.rejectWith(Rt.catchValue(t, realm, null, 0))
             return
         }
         if (r === Interpreter.SUSPENDED) {
             awaitThen(frame, realm) { runAsyncBody(frame, realm, cap) }
             return
         }
-        Ops.call(cap.resolve, Undefined, arrayOf(Undefined))
+        cap.resolveWith(Undefined)
     }
 
     /** Subscribes to the awaited promise of a suspended frame; [cont] re-runs the frame after resumption. */
@@ -260,14 +260,14 @@ object Generators {
     fun asyncGenEnqueue(realm: Realm, gen: Any?, mode: Int, value: Any?): Any? {
         val cap = Promises.newPromiseCapability(realm, realm.promiseConstructor)
         if (gen !is JSAsyncGenerator) {
-            Ops.call(cap.reject, Undefined, arrayOf(realm.newError(ErrorKind.TYPE, "not an AsyncGenerator")))
+            cap.rejectWith(realm.newError(ErrorKind.TYPE, "not an AsyncGenerator"))
             return cap.promise
         }
         var state = gen.state
         when (mode) {
             Frame.MODE_NEXT -> {
                 if (state == JSAsyncGenerator.COMPLETED) {
-                    Ops.call(cap.resolve, Undefined, arrayOf(Iteration.createIterResult(realm, Undefined, true)))
+                    cap.resolveWith(Iteration.createIterResult(realm, Undefined, true))
                     return cap.promise
                 }
                 gen.queue.addLast(AsyncGenRequest(mode, value, cap))
@@ -287,7 +287,7 @@ object Generators {
                     state = JSAsyncGenerator.COMPLETED
                 }
                 if (state == JSAsyncGenerator.COMPLETED) {
-                    Ops.call(cap.reject, Undefined, arrayOf(value))
+                    cap.rejectWith(value)
                     return cap.promise
                 }
                 gen.queue.addLast(AsyncGenRequest(mode, value, cap))
@@ -351,8 +351,8 @@ object Generators {
     private fun completeStep(realm: Realm, gen: JSAsyncGenerator, isThrow: Boolean, value: Any?, done: Boolean) {
         val next = gen.queue.removeFirstOrNull() ?: return
         val cap = next.capability
-        if (isThrow) Ops.call(cap.reject, Undefined, arrayOf(value))
-        else Ops.call(cap.resolve, Undefined, arrayOf(Iteration.createIterResult(realm, value, done)))
+        if (isThrow) cap.rejectWith(value)
+        else cap.resolveWith(Iteration.createIterResult(realm, value, done))
     }
 
     private fun drainQueue(realm: Realm, gen: JSAsyncGenerator) {
@@ -418,7 +418,7 @@ object AsyncFromSyncIterator {
                 1 -> {
                     val ret = Ops.getMethod(sync, "return")
                     if (ret === Undefined) {
-                        Ops.call(cap.resolve, Undefined, arrayOf(Iteration.createIterResult(realm, args.arg(0), true)))
+                        cap.resolveWith(Iteration.createIterResult(realm, args.arg(0), true))
                         return cap.promise
                     }
                     result = Ops.call(ret, sync, if (args.isNotEmpty()) arrayOf(args[0]) else EMPTY_ARGS)
@@ -431,10 +431,10 @@ object AsyncFromSyncIterator {
                         try {
                             Iteration.closeNormal(rec)
                         } catch (e: JSException) {
-                            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+                            cap.rejectWith(e.value)
                             return cap.promise
                         }
-                        Ops.call(cap.reject, Undefined, arrayOf(realm.newError(ErrorKind.TYPE, "The iterator does not provide a 'throw' method")))
+                        cap.rejectWith(realm.newError(ErrorKind.TYPE, "The iterator does not provide a 'throw' method"))
                         return cap.promise
                     }
                     result = Ops.call(th, sync, arrayOf(args.arg(0)))
@@ -442,7 +442,7 @@ object AsyncFromSyncIterator {
             }
             if (result !is JSObject) throw JSException.typeError("Iterator result ${Ops.toDisplayString(result)} is not an object")
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return cap.promise
         }
         continuation(realm, result, cap, rec, which != 1)
@@ -456,7 +456,7 @@ object AsyncFromSyncIterator {
             done = Ops.toBoolean(result.get("done", result))
             value = result.get("value", result)
         } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return
         }
         val wrapper: JSObject
@@ -467,7 +467,7 @@ object AsyncFromSyncIterator {
                 rec.done = false
                 Iteration.closeOnThrow(rec)
             }
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            cap.rejectWith(e.value)
             return
         }
         val onFul = NativeFunction(realm, "", 1, { _, _, a, _ -> Iteration.createIterResult(realm, a.arg(0), done) })

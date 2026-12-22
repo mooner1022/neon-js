@@ -51,7 +51,7 @@ internal object IteratorBuiltins {
             val cap = Promises.newPromiseCapability(f.realm, f.realm.promiseConstructor)
             try {
                 val ret = Ops.getMethod(t, "return")
-                if (ret === Undefined) Ops.call(cap.resolve, Undefined, arrayOf(Undefined))
+                if (ret === Undefined) cap.resolveWith(Undefined)
                 else {
                     val r = Ops.call(ret, t, EMPTY_ARGS)
                     val p = Promises.promiseResolve(f.realm, f.realm.promiseConstructor, r)
@@ -59,7 +59,7 @@ internal object IteratorBuiltins {
                     Promises.performThen(f.realm, p as JSPromise, onFul, Undefined, cap)
                 }
             } catch (e: JSException) {
-                Ops.call(cap.reject, Undefined, arrayOf(e.value))
+                cap.rejectWith(e.value)
             }
             cap.promise
         }

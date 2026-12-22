@@ -135,15 +135,15 @@ object ShadowRealms {
                 if (!o.hasOwnProperty(PK.fromString(exportName))) {
                     throw JSException(callerRealm.newError(ErrorKind.TYPE, "Module '$specifier' has no export named '$exportName'"))
                 }
-                Ops.call(cap.resolve, Undefined, arrayOf(wrap(callerRealm, o.get(PK.fromString(exportName), o))))
+                cap.resolveWith(wrap(callerRealm, o.get(PK.fromString(exportName), o)))
             } catch (t: Throwable) {
                 if (t is TerminationException) throw t
                 val err = if (t is JSException) t.value else callerRealm.newError(ErrorKind.TYPE, "importValue failed")
-                Ops.call(cap.reject, Undefined, arrayOf(err))
+                cap.rejectWith(err)
             }
             Undefined
         }, { _ ->
-            Ops.call(cap.reject, Undefined, arrayOf(callerRealm.newError(ErrorKind.TYPE, "Cannot import '$specifier' into the ShadowRealm")))
+            cap.rejectWith(callerRealm.newError(ErrorKind.TYPE, "Cannot import '$specifier' into the ShadowRealm"))
             Undefined
         })
         return cap.promise
