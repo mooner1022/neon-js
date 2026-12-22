@@ -2,6 +2,7 @@ package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.compiler.RegExpSite
 import dev.mooner.neonjs.regexp.RegExpEngine
+import dev.mooner.neonjs.regexp.RegExpJit
 import dev.mooner.neonjs.regexp.RegExpMatcher
 import dev.mooner.neonjs.regexp.RegExpProgram
 import dev.mooner.neonjs.regexp.RegExpProgram.Companion.FLAG_DOTALL
@@ -470,7 +471,9 @@ internal object RegExpBuiltins {
         val agent = realm.agent
         // (a search may scan the whole input without reaching the matcher's own checks)
         agent.work(s.length.toLong())
-        return prog.matcher(s) { agent.checkInterrupt() }
+        val config = agent.config
+        val compiled = if (config.executionMode == dev.mooner.neonjs.jit.Jit.MODE_INTERPRETER) null else RegExpJit.codeFor(prog, config)
+        return prog.matcher(s, { agent.checkInterrupt() }, compiled)
     }
 
     private inline fun <T> guardStack(block: () -> T): T = try {
@@ -494,6 +497,7 @@ internal object RegExpBuiltins {
         }
         val m = newMatcher(realm, prog, s)
         if (!guardStack { m.match(lastIndex.toInt()) }) {
+            prog.release(m)
             if (global || sticky) r.setOrThrow("lastIndex", 0.0)
             return Null
         }
@@ -501,7 +505,9 @@ internal object RegExpBuiltins {
         val e = m.end(0)
         if (global || sticky) r.setOrThrow("lastIndex", e.toDouble())
         legacyTarget(realm, r)?.update(s, matchStart, e, m, prog.captureCount - 1)
-        return if (wantResult) buildResult(realm, prog, s, m, matchStart, e) else true
+        val result: Any = if (wantResult) buildResult(realm, prog, s, m, matchStart, e) else true
+        prog.release(m)
+        return result
     }
 
     /** True if [o]'s "exec" is the intrinsic %RegExp.prototype.exec% data property (found without side effects). */

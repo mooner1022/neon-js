@@ -12,22 +12,41 @@ class RegExpStackOverflowError : RuntimeException("regular expression backtracki
  *
  * Positions are UTF-16 code unit indices into [input]; in unicode mode surrogate pairs are read as one character.
  * Not thread-safe: create one matcher per match operation.
+ *
+ * A program matched often is compiled ([RegExpJit]): its code does what [run] does, on this matcher's captures and
+ * stack, and calls back the public members marked "generated code".
  */
 class RegExpMatcher internal constructor(
     private val prog: RegExpProgram,
-    private val input: String,
-    private val interrupt: Runnable?,
+    private var input: String,
+    private var interrupt: Runnable?,
+    /** The program's generated code, or null: interpreted ([run]). */
+    @JvmField internal val compiled: RegExpCode? = null,
 ) {
     private val code = prog.code
     private val unicode = prog.isUnicode
     private val captureSlots = prog.captureCount * 2
 
     /** Capture positions (start, end per group; -1 = undefined) followed by the loop registers. */
-    @JvmField internal val cap = IntArray(captureSlots + prog.registerCount)
-    private var stack = IntArray(48)
-    private var interruptCounter = INTERRUPT_INTERVAL
+    @JvmField val cap = IntArray(captureSlots + prog.registerCount)
+    /** Backtracking stack (kept here between matches; generated code). */
+    @JvmField var stack = IntArray(48)
+    /** Steps left until the next interrupt check (generated code). */
+    @JvmField var interruptCounter = INTERRUPT_INTERVAL
+
+    /** What [backReference], [lookaheadMatch] and [negativeLookaheadMatch] leave for their caller (generated code). */
+    @JvmField var outSp = 0
+    @JvmField var outBp = 0
+    @JvmField var outPos = 0
     private var sb: StringBuilder? = null
     private var caseMap: UnicodeTables.CaseMap? = null
+
+    /** Makes this the matcher of another operation, on [s] ([RegExpProgram.release]). */
+    internal fun reuse(s: String, check: Runnable?) {
+        input = s
+        interrupt = check
+        interruptCounter = INTERRUPT_INTERVAL
+    }
 
     /** Start index of capture group [i] after a successful match, or -1. */
     fun start(i: Int): Int = cap[2 * i]
@@ -69,6 +88,9 @@ class RegExpMatcher internal constructor(
 
     private fun attempt(p: Int): Boolean {
         java.util.Arrays.fill(cap, 0, captureSlots, -1)
+        val c = compiled
+        if (c != null) return c.run(this, p, input)
+        prog.heat++
         return run(p)
     }
 
@@ -81,6 +103,7 @@ class RegExpMatcher internal constructor(
             if (arg < 0x10000) return s.indexOf(arg.toChar(), from)
             return s.indexOf(String(Character.toChars(arg)), from)
         }
+        if (kind == RegExpProgram.START_SET) return nextOfStartSet(from)
         var p = from
         while (p < end) {
             var c = s[p].code
@@ -101,12 +124,45 @@ class RegExpMatcher internal constructor(
         return -1
     }
 
+    /** [nextCandidate] of a program whose matches start with a character of its start set. */
+    private fun nextOfStartSet(from: Int): Int {
+        val s = input
+        val end = s.length
+        val low = prog.startLow
+        val high = prog.startHigh
+        val other = prog.startOther
+        var p = from
+        var left = interruptCounter
+        while (p < end) {
+            val c = s[p].code
+            if (c < 128) {
+                if ((if (c < 64) low else high) ushr c and 1L != 0L) break
+            } else if (other) break
+            // (a pair is of characters above: one is passed only where no such character starts a match)
+            p++
+            if (--left <= 0) {
+                poll()
+                left = interruptCounter
+            }
+        }
+        interruptCounter = left
+        return if (p < end) p else -1
+    }
+
     private fun poll() {
         interruptCounter = INTERRUPT_INTERVAL
+        if (compiled == null) prog.heat += POLL_HEAT
         interrupt?.run()
     }
 
-    private fun grow(st: IntArray, needed: Int): IntArray {
+    /** The interrupt check of generated code: returns the steps until the next. */
+    fun check(): Int {
+        poll()
+        return INTERRUPT_INTERVAL
+    }
+
+    /** The stack [st] with room for [needed] ints (generated code). */
+    fun grow(st: IntArray, needed: Int): IntArray {
         if (needed > MAX_STACK) throw RegExpStackOverflowError()
         val n = minOf(maxOf(needed, st.size * 2), MAX_STACK)
         val r = st.copyOf(n)
@@ -114,8 +170,8 @@ class RegExpMatcher internal constructor(
         return r
     }
 
-    /** Canonicalize(rer, c) for case-insensitive matching. */
-    private fun canon(c: Int): Int {
+    /** Canonicalize(rer, c) for case-insensitive matching (generated code). */
+    fun canon(c: Int): Int {
         if (c < 128) {
             return if (unicode) (if (c in 'A'.code..'Z'.code) c + 32 else c)
             else (if (c in 'a'.code..'z'.code) c - 32 else c)
@@ -125,12 +181,8 @@ class RegExpMatcher internal constructor(
         return m.map(c)
     }
 
-    private fun isWordChar(c: Int, ignoreCaseUnicode: Boolean): Boolean =
-        if (c < 128) c in 'a'.code..'z'.code || c in 'A'.code..'Z'.code || c in '0'.code..'9'.code || c == '_'.code
-        else ignoreCaseUnicode && (c == 0x017F || c == 0x212A)
-
-    private fun isSpace(c: Int): Boolean =
-        if (c < 128) c == 32 || c in 9..13 else CharRanges.contains(RegExpCompiler.spaceSet, c)
+    /** Whether [c] is in the set of the RANGE or (canonicalized) RANGE_I instruction at [insn] (generated code). */
+    fun inRange(insn: Int, c: Int): Boolean = inRangeSet(code, insn, if (code[insn] == Op.RANGE_I) canon(c) else c)
 
     /** Membership test for the RANGE instruction at [insn]: ASCII bitmap, then binary search of the ranges. */
     private fun inRangeSet(code: IntArray, insn: Int, c: Int): Boolean {
@@ -174,6 +226,120 @@ class RegExpMatcher internal constructor(
             }
         }
         return if (sb.toString() in g.strings) p else -1
+    }
+
+    /** [matchStringGroup] of the program's group [i] (generated code). */
+    fun stringGroup(i: Int, pos: Int): Int = matchStringGroup(prog.stringGroups[i], pos)
+
+    /** The position after matching the back reference instruction at [insn] at [pos], or -1 (generated code). */
+    fun backReference(insn: Int, pos: Int): Int {
+        val code = code
+        val s = input
+        val end = s.length
+        val unicode = unicode
+        val op = code[insn]
+        val n = code[insn + 1]
+        val ic = op == Op.BACK_REFERENCE_I || op == Op.BACKWARD_BACK_REFERENCE_I
+        val forward = op == Op.BACK_REFERENCE || op == Op.BACK_REFERENCE_I
+        var cpos = pos
+        for (i in 0 until n) {
+            val g = code[insn + 2 + i]
+            val cs = cap[2 * g]
+            val ce = cap[2 * g + 1]
+            if (cs < 0 || ce < 0) continue
+            if (forward) {
+                if (!ic && !unicode) {
+                    val len = ce - cs
+                    if (cpos + len > end || !s.regionMatches(cpos, s, cs, len)) return -1
+                    return cpos + len
+                }
+                var p1 = cs
+                while (p1 < ce) {
+                    if (cpos >= end) return -1
+                    var c1 = s[p1++].code
+                    if (unicode && c1 in 0xD800..0xDBFF && p1 < ce && s[p1].isLowSurrogate()) {
+                        c1 = Character.toCodePoint(c1.toChar(), s[p1++])
+                    }
+                    var c2 = s[cpos++].code
+                    if (unicode && c2 in 0xD800..0xDBFF && cpos < end && s[cpos].isLowSurrogate()) {
+                        c2 = Character.toCodePoint(c2.toChar(), s[cpos++])
+                    }
+                    if (ic) {
+                        c1 = canon(c1)
+                        c2 = canon(c2)
+                    }
+                    if (c1 != c2) return -1
+                }
+            } else {
+                var p1 = ce
+                while (p1 > cs) {
+                    if (cpos == 0) return -1
+                    var c1 = s[--p1].code
+                    if (unicode && c1 in 0xDC00..0xDFFF && p1 > cs && s[p1 - 1].isHighSurrogate()) {
+                        c1 = Character.toCodePoint(s[--p1], c1.toChar())
+                    }
+                    var c2 = s[--cpos].code
+                    if (unicode && c2 in 0xDC00..0xDFFF && cpos > 0 && s[cpos - 1].isHighSurrogate()) {
+                        c2 = Character.toCodePoint(s[--cpos], c2.toChar())
+                    }
+                    if (ic) {
+                        c1 = canon(c1)
+                        c2 = canon(c2)
+                    }
+                    if (c1 != c2) return -1
+                }
+            }
+            return cpos
+        }
+        return cpos
+    }
+
+    /**
+     * A lookahead's body matched: pops the choice points up to its start, keeping the capture undo records. The new
+     * stack pointers and the position the lookahead started at are left in [outSp], [outBp] and [outPos].
+     */
+    fun lookaheadMatch(st: IntArray, sp0: Int, bp0: Int) {
+        var sp = sp0
+        var bp = bp0
+        while (true) {
+            val sp1 = sp
+            sp = bp
+            outPos = st[sp - 2]
+            val word = st[sp - 1]
+            bp = word ushr 2
+            st[sp - 1] = sp1 // end of this frame's undo records, for the copy below
+            sp -= 3
+            if (word and 3 == STATE_LOOKAHEAD) break
+        }
+        if (sp != 0) {
+            var sp1 = sp
+            while (sp1 < sp0) {
+                val next = st[sp1 + 2]
+                sp1 += 3
+                while (sp1 < next) st[sp++] = st[sp1++]
+            }
+        }
+        outSp = sp
+        outBp = bp
+    }
+
+    /** A negative lookahead's body matched: undoes everything up to its start (the caller then fails). */
+    fun negativeLookaheadMatch(st: IntArray, sp0: Int, bp0: Int) {
+        var sp = sp0
+        var bp = bp0
+        while (true) {
+            while (sp > bp) {
+                cap[st[sp - 2]] = st[sp - 1]
+                sp -= 2
+            }
+            // (the caller's backtracking restores the program counter and the position)
+            val word = st[sp - 1]
+            bp = word ushr 2
+            sp -= 3
+            if (word and 3 == STATE_NEGATIVE_LOOKAHEAD) break
+        }
+        outSp = sp
+        outBp = bp
     }
 
     private fun run(startPos: Int): Boolean {
@@ -412,61 +578,10 @@ class RegExpMatcher internal constructor(
                         if ((v1 != v2) != isBoundary) break@exec
                     }
                     Op.BACK_REFERENCE, Op.BACK_REFERENCE_I, Op.BACKWARD_BACK_REFERENCE, Op.BACKWARD_BACK_REFERENCE_I -> {
-                        val n = code[pc]
-                        val base = pc + 1
-                        pc = base + n
-                        val ic = op == Op.BACK_REFERENCE_I || op == Op.BACKWARD_BACK_REFERENCE_I
-                        val forward = op == Op.BACK_REFERENCE || op == Op.BACK_REFERENCE_I
-                        for (i in 0 until n) {
-                            val g = code[base + i]
-                            val cs = cap[2 * g]
-                            val ce = cap[2 * g + 1]
-                            if (cs < 0 || ce < 0) continue
-                            if (forward) {
-                                if (!ic && !unicode) {
-                                    val len = ce - cs
-                                    if (cpos + len > end || !s.regionMatches(cpos, s, cs, len)) break@exec
-                                    cpos += len
-                                } else {
-                                    var p1 = cs
-                                    while (p1 < ce) {
-                                        if (cpos >= end) break@exec
-                                        var c1 = s[p1++].code
-                                        if (unicode && c1 in 0xD800..0xDBFF && p1 < ce && s[p1].isLowSurrogate()) {
-                                            c1 = Character.toCodePoint(c1.toChar(), s[p1++])
-                                        }
-                                        var c2 = s[cpos++].code
-                                        if (unicode && c2 in 0xD800..0xDBFF && cpos < end && s[cpos].isLowSurrogate()) {
-                                            c2 = Character.toCodePoint(c2.toChar(), s[cpos++])
-                                        }
-                                        if (ic) {
-                                            c1 = canon(c1)
-                                            c2 = canon(c2)
-                                        }
-                                        if (c1 != c2) break@exec
-                                    }
-                                }
-                            } else {
-                                var p1 = ce
-                                while (p1 > cs) {
-                                    if (cpos == 0) break@exec
-                                    var c1 = s[--p1].code
-                                    if (unicode && c1 in 0xDC00..0xDFFF && p1 > cs && s[p1 - 1].isHighSurrogate()) {
-                                        c1 = Character.toCodePoint(s[--p1], c1.toChar())
-                                    }
-                                    var c2 = s[--cpos].code
-                                    if (unicode && c2 in 0xDC00..0xDFFF && cpos > 0 && s[cpos - 1].isHighSurrogate()) {
-                                        c2 = Character.toCodePoint(s[--cpos], c2.toChar())
-                                    }
-                                    if (ic) {
-                                        c1 = canon(c1)
-                                        c2 = canon(c2)
-                                    }
-                                    if (c1 != c2) break@exec
-                                }
-                            }
-                            break
-                        }
+                        val insn = pc - 1
+                        pc += 1 + code[pc]
+                        cpos = backReference(insn, cpos)
+                        if (cpos < 0) break@exec
                     }
                     Op.PREV -> {
                         if (cpos == 0) break@exec
@@ -479,41 +594,16 @@ class RegExpMatcher internal constructor(
                         cpos = np
                     }
                     Op.LOOKAHEAD_MATCH -> {
-                        // pop the choice points up to the lookahead start, keeping the capture undo records
-                        val spTop = sp
-                        while (true) {
-                            val sp1 = sp
-                            sp = bp
-                            pc = st[sp - 3]
-                            cpos = st[sp - 2]
-                            val word = st[sp - 1]
-                            bp = word ushr 2
-                            st[sp - 1] = sp1 // end of this frame's undo records, for the copy below
-                            sp -= 3
-                            if (word and 3 == STATE_LOOKAHEAD) break
-                        }
-                        if (sp != 0) {
-                            var sp1 = sp
-                            while (sp1 < spTop) {
-                                val next = st[sp1 + 2]
-                                sp1 += 3
-                                while (sp1 < next) st[sp++] = st[sp1++]
-                            }
-                        }
+                        // (the instruction after this one is where the lookahead's entry points)
+                        lookaheadMatch(st, sp, bp)
+                        sp = outSp
+                        bp = outBp
+                        cpos = outPos
                     }
                     Op.NEGATIVE_LOOKAHEAD_MATCH -> {
-                        // the negative lookahead body matched: undo everything up to its start, then fail
-                        while (true) {
-                            while (sp > bp) {
-                                cap[st[sp - 2]] = st[sp - 1]
-                                sp -= 2
-                            }
-                            // pc and cpos are restored by the backtracking below
-                            val word = st[sp - 1]
-                            bp = word ushr 2
-                            sp -= 3
-                            if (word and 3 == STATE_NEGATIVE_LOOKAHEAD) break
-                        }
+                        negativeLookaheadMatch(st, sp, bp)
+                        sp = outSp
+                        bp = outBp
                         break@exec
                     }
                     else -> throw IllegalStateException("bad regexp opcode $op")
@@ -541,10 +631,48 @@ class RegExpMatcher internal constructor(
     }
 
     companion object {
-        private const val STATE_SPLIT = 0
-        private const val STATE_LOOKAHEAD = 1
-        private const val STATE_NEGATIVE_LOOKAHEAD = 2
+        internal const val STATE_SPLIT = 0
+        internal const val STATE_LOOKAHEAD = 1
+        internal const val STATE_NEGATIVE_LOOKAHEAD = 2
         private const val INTERRUPT_INTERVAL = 4096
+        /** What an interrupt interval of interpreted matching adds to [RegExpProgram.heat] (an attempt adds 1). */
+        private const val POLL_HEAT = 256
+
+        /** `\s` (generated code). */
+        @JvmStatic
+        fun isSpace(c: Int): Boolean =
+            if (c < 128) c == 32 || c in 9..13 else CharRanges.contains(RegExpCompiler.spaceSet, c)
+
+        private fun isWordChar(c: Int, ignoreCaseUnicode: Boolean): Boolean =
+            if (c < 128) c in 'a'.code..'z'.code || c in 'A'.code..'Z'.code || c in '0'.code..'9'.code || c == '_'.code
+            else ignoreCaseUnicode && (c == 0x017F || c == 0x212A)
+
+        /**
+         * Whether there is a word boundary at [pos] of [s] (generated code). By code units: no surrogate, and no
+         * character of two, is a word character.
+         */
+        @JvmStatic
+        fun wordBoundary(s: String, pos: Int, ignoreCaseUnicode: Boolean): Boolean =
+            (pos > 0 && isWordChar(s[pos - 1].code, ignoreCaseUnicode)) != (pos < s.length && isWordChar(s[pos].code, ignoreCaseUnicode))
+
+        /** [c], or where it starts a surrogate pair at [pos] of [s], the pair's code point (generated code). */
+        @JvmStatic
+        fun codePoint(s: String, pos: Int, c: Int): Int {
+            if (c and 0xFC00 != 0xD800 || pos + 1 >= s.length) return c
+            val d = s[pos + 1].code
+            return if (d and 0xFC00 == 0xDC00) Character.toCodePoint(c.toChar(), d.toChar()) else c
+        }
+
+        /** Whether the undo records since the last choice point ([bp]) have capture slot [idx] (generated code). */
+        @JvmStatic
+        fun saved(st: IntArray, sp: Int, bp: Int, idx: Int): Boolean {
+            var k = sp
+            while (k > bp) {
+                if (st[k - 2] == idx) return true
+                k -= 2
+            }
+            return false
+        }
 
         /** Maximum backtracking stack size in ints (256 MB). */
         const val MAX_STACK = 1 shl 26
