@@ -524,17 +524,17 @@ RawMemory and floats held as floats (§2).
 
 | | HotSpot: Java | before | now | node 24 | ART: Java | before | now |
 |---|---|---|---|---|---|---|---|
-| `fib`, an i32 | 11.0 | 44.0 | 9.5 | 7.7 | 1.16 | 28.2 | 6.1 |
-| `fib`, an f64 | 4.0 | 33.7 | 9.3 | 5.3 | 0.56 | 22.2 | 2.7 |
-| 10M calls of a small function | 17.6 | 151 | 19.7 | 20.6 | 2.2 | 46.8 | 8.3 |
-| 10M `call_indirect`s, four functions | 31.4 | 160 | 20.7 | 28.6 | 3.7 | 53.5 | 15.3 |
+| `fib`, an i32 | 11.0 | 44.0 | 10.0 | 7.7 | 1.16 | 28.2 | 4.9 |
+| `fib`, an f64 | 4.0 | 33.7 | 8.2 | 5.3 | 0.56 | 22.2 | 2.7 |
+| 10M calls of a small function | 17.6 | 151 | 19.7 | 20.6 | 2.2 | 46.8 | 7.7 |
+| 10M `call_indirect`s, four functions | 31.4 | 160 | 20.6 | 28.6 | 3.7 | 53.5 | 10.6 |
 | matrix product (f64) | 4.9 | 11.7 | 9.1 | 4.8 | 0.63 | 19.8 | 1.33 |
 | `a[i] = a[i] * x + b[i] * y` (f32) | 0.44 | 8.4 | 3.5 | 2.7 | 0.52 | 14.5 | 1.41 |
 | Mandelbrot (f64) | 9.4 | 9.8 | 9.6 | 9.4 | 0.15 | 0.55 | 0.17 |
 | sieve (bytes) | 13.3 | 38.8 | 19.9 | 13.6 | 1.8 | 8.8 | 4.7 |
 | quicksort (i32) | 23.9 | 42.2 | 34.2 | 21.3 | 2.2 | 10.5 | 4.4 |
 | FNV hash (bytes) | 6.5 | 6.6 | 6.7 | 6.5 | 0.89 | 3.2 | 0.87 |
-| an interpreter's loop | 18.7 | 27.2 | 28 | 27 | 3.8 | 12.3 | 5.1 |
+| an interpreter's loop | 18.7 | 27.2 | 27.4 | 27 | 3.8 | 12.3 | 5.5 |
 | n-body (f64) | 17.6 | 36.3 | 15.4 | 13.4 | 2.3 | 6.1 | 2.0 |
 
 What is left of the difference of calls is the call depth and the interrupt check, which every call counts that can lead

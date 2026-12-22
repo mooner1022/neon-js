@@ -8,7 +8,7 @@ import dev.mooner.neonjs.vm.VmFrame
 
 // Calls between compiled functions: the arguments are JVM parameters and the result is the JVM call's, with nothing on
 // the value stack and no frame made. A function whose type allows it ([FuncType.direct]) and whose code is one method has
-// that code in `callN` (N the slots of its parameters), or, with loops, in `body`, which `callN` calls. A number is a
+// that code in `callN` (N the slots of its parameters). A number is a
 // `long`, as in the interpreter's slots: an i32 or an f32 by its low 32 bits, a float by its bits. So one method per
 // number of parameters serves every type, and a call_indirect's callee needs no adapter.
 //
@@ -35,6 +35,11 @@ internal class WasmEnv(@JvmField val ctx: WasmContext, @JvmField val instance: W
     @JvmField val links: Array<WasmLink> = instance.module.links
     /** What the code accesses the memory's bytes by, where it does so without the JVM's checks ([RawMemory]). */
     @JvmField val raw: Any? = RawMemory.handle()
+    /**
+     * The interpreted loop the code called next is continued from ([WasmCode.run]): its slots hold the function's locals,
+     * its pc the loop's header. Code with loops takes it at its start, and where it is null starts from its parameters.
+     */
+    @JvmField var resumed: WasmFrame? = null
     /** The last environment made for this context and another's instance ([WasmRt.envFor]). */
     @JvmField var other: WasmEnv? = null
 }
@@ -64,13 +69,15 @@ internal abstract class WasmCode(data: Array<Any?>, block: CodeUnit) : T2Code(da
     open fun call7(e: WasmEnv, fp: Int, a0: Long, a1: Long, a2: Long, a3: Long, a4: Long, a5: Long, a6: Long): Long = throw IllegalStateException()
     open fun call8(e: WasmEnv, fp: Int, a0: Long, a1: Long, a2: Long, a3: Long, a4: Long, a5: Long, a6: Long, a7: Long): Long = throw IllegalStateException()
 
-    /** The code continued from an interpreted loop: [f]'s slots hold its locals, its pc the loop's header. */
-    open fun continued(f: WasmFrame): Long = throw IllegalStateException()
-
     /** The function called with its arguments at [fp] of [e]'s value stack, where its result is left. */
     fun enter(e: WasmEnv, fp: Int) {
+        val r = call(e, fp)
+        if (form and RESULT != 0) e.ctx.stack[fp] = r
+    }
+
+    private fun call(e: WasmEnv, fp: Int): Long {
         val s = e.ctx.stack
-        val r = when (form and SLOTS) {
+        return when (form and SLOTS) {
             0 -> call0(e, fp)
             1 -> call1(e, fp, s[fp])
             2 -> call2(e, fp, s[fp], s[fp + 1])
@@ -81,7 +88,6 @@ internal abstract class WasmCode(data: Array<Any?>, block: CodeUnit) : T2Code(da
             7 -> call7(e, fp, s[fp], s[fp + 1], s[fp + 2], s[fp + 3], s[fp + 4], s[fp + 5], s[fp + 6])
             else -> call8(e, fp, s[fp], s[fp + 1], s[fp + 2], s[fp + 3], s[fp + 4], s[fp + 5], s[fp + 6], s[fp + 7])
         }
-        if (form and RESULT != 0) e.ctx.stack[fp] = r
     }
 
     /** (of a class whose code is `callN`: that of a frame, or of one an interpreted loop is continued in) */
@@ -94,7 +100,14 @@ internal abstract class WasmCode(data: Array<Any?>, block: CodeUnit) : T2Code(da
         val agent = f.ctx.agent
         val depth = agent.depth
         f.declined = false
-        val r = continued(f)
+        val e = f.env
+        e.resumed = f
+        val r = try {
+            call(e, f.fp)
+        } finally {
+            // (the code has taken it, unless the thread's stack ran out at the call)
+            e.resumed = null
+        }
         if (f.declined) return VmRt.NO_OSR
         if (form and RESULT != 0) f.ctx.stack[f.fp] = r
         // (the interpreted activation counted itself; the code gives back what its own start counts, not run here)

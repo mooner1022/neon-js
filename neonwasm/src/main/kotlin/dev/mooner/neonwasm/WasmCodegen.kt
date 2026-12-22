@@ -57,6 +57,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private var lAddress = -1
     private val raw: Set<Inst> = rawAccesses()
     private var lOutOfBounds: Label? = null
+    /** The links of functions called in loops ([linksInLoops]). */
+    private val lLinks = HashMap<Int, Int>()
     private var lGlobals = -1
 
     override val frameClass: String get() = FRAME
@@ -72,17 +74,21 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         lFp = temp()
         if (direct) {
             // the parameters out of the first locals, which the code keeps its own in
-            val first = if (loops) 2 else 1
-            mv.visitVarInsn(ALOAD, first)
+            mv.visitVarInsn(ALOAD, 1)
             mv.visitVarInsn(ASTORE, lEnv)
-            mv.visitVarInsn(ILOAD, first + 1)
+            mv.visitVarInsn(ILOAD, 2)
             mv.visitVarInsn(ISTORE, lFp)
             for (b in g.blocks) for (i in b.insts) if (i.op == WasmIr.PARAM) {
                 lParams.getOrPut(i.a) {
-                    mv.visitVarInsn(LLOAD, first + 2 + 2 * i.a)
+                    mv.visitVarInsn(LLOAD, 3 + 2 * i.a)
                     alloc(2).also { mv.visitVarInsn(LSTORE, it) }
                 }
             }
+            if (loops) {
+                env()
+                mv.visitFieldInsn(GETFIELD, ENV, "resumed", FRAME_D)
+            } else mv.visitInsn(ACONST_NULL)
+            mv.visitVarInsn(ASTORE, L_FRAME)
             lResult = alloc(2)
             mv.visitInsn(LCONST_0)
             mv.visitVarInsn(LSTORE, lResult)
@@ -129,6 +135,13 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             lBytes = temp()
             loadBytes()
         }
+        for (k in linksInLoops()) {
+            env()
+            mv.visitFieldInsn(GETFIELD, ENV, "links", "[$LINK_D")
+            iconst(k)
+            mv.visitInsn(AALOAD)
+            lLinks[k] = temp().also { mv.visitVarInsn(ASTORE, it) }
+        }
         if (globals) {
             lGlobals = temp()
             env()
@@ -145,6 +158,9 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         if (!direct) return
         frame()
         mv.visitJumpInsn(IFNULL, normal)
+        env()
+        mv.visitInsn(ACONST_NULL)
+        mv.visitFieldInsn(PUTFIELD, ENV, "resumed", FRAME_D)
     }
 
     override fun osrDeclined() {
@@ -313,10 +329,13 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 mv.visitMethodInsn(INVOKEVIRTUAL, className, "call$n", callDesc(n), false)
                 return called(i)
             } else {
-                env()
-                mv.visitFieldInsn(GETFIELD, ENV, "links", "[$LINK_D")
-                iconst(i.a)
-                mv.visitInsn(AALOAD)
+                val link = lLinks[i.a]
+                if (link != null) mv.visitVarInsn(ALOAD, link) else {
+                    env()
+                    mv.visitFieldInsn(GETFIELD, ENV, "links", "[$LINK_D")
+                    iconst(i.a)
+                    mv.visitInsn(AALOAD)
+                }
                 mv.visitFieldInsn(GETFIELD, LINK, "entry", CODE_D)
                 env()
             }
@@ -815,6 +834,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         val size = 4 * g.code.code.size
         val room = if (size > RAW_CODE) RAW_SPLIT else (RAW_CODE - size) / RAW_BYTES
         if (all.size <= room) return all.mapTo(HashSet()) { it.first }
+        val depth = loopDepths()
+        return all.sortedByDescending { depth[it.second] ?: 0 }.take(room).mapTo(HashSet()) { it.first }
+    }
+
+    /** How many loops each block is in, for those in one. */
+    private fun loopDepths(): Map<Block, Int> {
         val order = HashMap<Block, Int>()
         for ((k, b) in g.blocks.withIndex()) order[b] = k
         val depth = HashMap<Block, Int>()
@@ -824,7 +849,18 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             while (work.isNotEmpty()) work.removeLast().let { if (body.add(it)) work.addAll(it.preds) }
             for (b in body) depth.merge(b, 1, Int::plus)
         }
-        return all.sortedByDescending { depth[it.second] ?: 0 }.take(room).mapTo(HashSet()) { it.first }
+        return depth
+    }
+
+    /** The functions of the module that loops call, but for this one: their links are read once, a few of them. */
+    private fun linksInLoops(): List<Int> {
+        if (!loops || !calls) return emptyList()
+        val self = if (direct) WasmDialect.selfLink(g) else -1
+        if (g.blocks.none { b -> b.insts.any { it.op == WasmIr.CALL && it.a != self } }) return emptyList()
+        val depth = loopDepths()
+        val out = LinkedHashMap<Int, Int>()
+        for (b in g.blocks) depth[b]?.let { d -> for (i in b.insts) if (i.op == WasmIr.CALL && i.a != self) out.merge(i.a, d, ::maxOf) }
+        return out.entries.sortedByDescending { it.value }.take(MAX_LINKS).map { it.key }
     }
 
     private fun loadBytes() {
@@ -1320,6 +1356,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val RAW_CODE = 7000
         private const val RAW_BYTES = 40
         private const val RAW_SPLIT = 100
+        /** The most links read ahead of the loops that call by them ([linksInLoops]). */
+        private const val MAX_LINKS = 4
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")
         private val OP_LINES = java.lang.Boolean.getBoolean("neonwasm.jit.opLines")
 

@@ -380,50 +380,18 @@ internal object WasmDialect : Dialect {
         val form = form(g)
         if (form < 0) return null
         val n = form and WasmCode.SLOTS
-        // (code with loops is entered in them too, with a frame: WasmCode.continued)
-        return if (hasLoops(g)) EntryMethod("body", "(" + WasmCodegen.FRAME_D + WasmCodegen.callDesc(n).substring(1), 3 + 2 * n)
-        else EntryMethod("call$n", WasmCodegen.callDesc(n), 2 + 2 * n)
+        return EntryMethod("call$n", WasmCodegen.callDesc(n), 2 + 2 * n)
     }
 
     fun hasLoops(g: Graph): Boolean = WasmCodegen.loopHeaders(g.code.code).isNotEmpty()
 
-    /** `formOf`, and for code in `body`, `callN` and `continued`, which call it without a frame and with one. */
     override fun directEntries(g: Graph, cw: ClassWriter, name: String) {
-        val form = form(g)
-        val n = form and WasmCode.SLOTS
-        fun method(access: Int, name: String, desc: String, code: MethodVisitor.() -> Unit) {
-            val mv = cw.visitMethod(access or ACC_FINAL, name, desc, null, null)
-            mv.visitCode()
-            mv.code()
-            mv.visitMaxs(0, 0)
-            mv.visitEnd()
-        }
-        method(ACC_PROTECTED, "formOf", "()I") {
-            visitIntInsn(SIPUSH, form)
-            visitInsn(IRETURN)
-        }
-        if (!hasLoops(g)) return
-        val body = g.method!!
-        method(ACC_PUBLIC, "call$n", WasmCodegen.callDesc(n)) {
-            visitVarInsn(ALOAD, 0)
-            visitInsn(ACONST_NULL)
-            visitVarInsn(ALOAD, 1)
-            visitVarInsn(ILOAD, 2)
-            for (k in 0 until n) visitVarInsn(LLOAD, 3 + 2 * k)
-            visitMethodInsn(INVOKEVIRTUAL, name, body.name, body.desc, false)
-            visitInsn(LRETURN)
-        }
-        method(ACC_PUBLIC, "continued", "(${WasmCodegen.FRAME_D})J") {
-            visitVarInsn(ALOAD, 0)
-            visitVarInsn(ALOAD, 1)
-            visitVarInsn(ALOAD, 1)
-            visitFieldInsn(GETFIELD, WasmCodegen.FRAME, "env", WasmCodegen.ENV_D)
-            visitVarInsn(ALOAD, 1)
-            visitFieldInsn(GETFIELD, WasmCodegen.FRAME, "fp", "I")
-            repeat(n) { visitInsn(LCONST_0) }
-            visitMethodInsn(INVOKEVIRTUAL, name, body.name, body.desc, false)
-            visitInsn(LRETURN)
-        }
+        val mv = cw.visitMethod(ACC_PROTECTED or ACC_FINAL, "formOf", "()I", null, null)
+        mv.visitCode()
+        mv.visitIntInsn(SIPUSH, form(g))
+        mv.visitInsn(IRETURN)
+        mv.visitMaxs(0, 0)
+        mv.visitEnd()
     }
 
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
@@ -583,9 +551,21 @@ internal object WasmRt {
     /** Room up to slot [end] of the value stack, for code that has no frame of its own there and puts arguments on it. */
     @JvmStatic fun room(e: WasmEnv, end: Int) = e.ctx.ensure(end)
 
-    /** `call_indirect`'s function: element [i] of table [table], which must be one of type [type]. */
+    /**
+     * `call_indirect`'s function: element [i] of table [table], which must be one of type [type]. (Small, for the JVM's
+     * compilers to put where it is called: what it traps with, and types equal but not the same, are [notElement]'s.)
+     */
     @JvmStatic
     fun element(e: WasmEnv, i: Int, type: Int, table: Int): WasmFunction {
+        val elems = e.tables[table].elems
+        if (i >= 0 && i < elems.size) {
+            val fn = elems[i] as WasmFunction?
+            if (fn != null && fn.type === e.types[type]) return fn
+        }
+        return notElement(e, i, type, table)
+    }
+
+    private fun notElement(e: WasmEnv, i: Int, type: Int, table: Int): WasmFunction {
         val elems = e.tables[table].elems
         if (Integer.compareUnsigned(i, elems.size) >= 0) throw WasmTrap("undefined element")
         val fn = elems[i] as WasmFunction? ?: throw WasmTrap("uninitialized element")
