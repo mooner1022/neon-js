@@ -29,14 +29,14 @@ internal object KnownShapes {
     private data class Fact(val shape: Any?, val extensible: Boolean, val chain: List<Any?>?)
     /** A slot's value: an own slot's by object and slot, a prototype's by the receiver, its shape and the prototypes'. */
     private data class Key(val obj: Value, val shape: Any?, val slot: Int, val chain: List<Any?>?)
-    /** A number check of a value: the check (CHECK_NUMBER or CHECK_INT32) and the value. */
+    /** A check of a value: the check (CHECK_NUMBER, CHECK_INT32 or CHECK_STRING) and the value. */
     private data class Check(val op: Int, val v: Value)
 
     private class Rules(private val g: Graph, private val kinds: Kinds) : FactRules {
         override fun transfer(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx) {
             fun objs(v: Value) = facts[Obj(v)] as Fact?
             when (i.op) {
-                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32 -> {
+                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING -> {
                     val k = Check(i.op, ctx.r(i.inputs[0]))
                     val held = facts[k]
                     if (held != null) ctx.drop(held as Value) else facts[k] = i

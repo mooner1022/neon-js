@@ -42,9 +42,15 @@ internal object JsOps : OpTable {
         return table[k] ?: OpInfo(JsIr.name(op), ANYTHING).also { table[k] = it }
     }
 
+    /** (of a string and an index, the index only: they compute too; `s[i]` exits for any other index) */
+    override fun numeric(i: Inst, kinds: Kinds): Boolean =
+        if (i.op == JsIr.CHAR_CODE || i.op == JsIr.CHAR_AT) JsIr.isString(i.inputs[0]) &&
+            (i.a == 1 || kinds.system.isNumeric(kinds.of(i.inputs[1])))
+        else super.numeric(i, kinds)
+
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER -> " ${i.a}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
         else -> ""
@@ -144,6 +150,12 @@ internal object JsOps : OpTable {
         def(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
+        // (a string never changes)
+        def(JsIr.CHECK_STRING, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
+        for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, ANYTHING or NUMERIC_PURE)
+        def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
+        for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
         // elements in place: the array and its view are for good, what holds the elements changes where code runs; a
         // store writes elements only, which no instruction moved reads
         for (op in intArrayOf(JsIr.ELEM_OBJ, JsIr.ELEM_LEN, JsIr.ELEM_OFF)) def(op, REMOVABLE, HOIST_ALWAYS)

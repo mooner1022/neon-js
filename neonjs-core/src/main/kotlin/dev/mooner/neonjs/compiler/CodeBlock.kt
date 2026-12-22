@@ -129,6 +129,8 @@ internal object ElemForm {
     const val CODE = 15
     /** An element of a JSArray within its dense elements, no hole. */
     const val ARRAY = 13
+    /** A character of a string within it (loads only). */
+    const val STRING = 14
     /** The buffer holds elements of the type (always bytes for the types of one byte). */
     const val NATIVE = 16
     /** The view starts past its buffer's start, or ends before its end. */
@@ -173,6 +175,7 @@ internal object ElemForm {
             val v = d[i]
             return if (v == null || v === dev.mooner.neonjs.runtime.Hole) NONE else ARRAY
         }
+        if (o is CharSequence) return if (load && i >= 0 && i < o.length) STRING else NONE
         if (o !is dev.mooner.neonjs.builtins.JSTypedArray || o.elemCode == 0) return NONE
         val n = o.fixedLength
         if (load && (i < 0 || i >= n)) return NONE

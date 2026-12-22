@@ -179,6 +179,32 @@ object JsIr {
     const val TYPED_LENGTH = 2041
 
     /**
+     * Strings in place. (value) CHECK_STRING: a string as the java.lang.String it is (a rope's flat one); anything else
+     * exits to [Inst.state], before the instruction. (the string checked) STRING_SLOT: a data property of String.prototype read
+     * through the shape the site's cache saw ([Inst.a] in the graph's data, slot [Inst.b]), else an exit.
+     * (string, index) CHAR_AT: the character there as a string, "" past the ends as charAt gives it, or, of `s[i]`
+     * ([Inst.a] 1), an exit for an index that is not one of the string.
+     */
+    const val CHECK_STRING = 2042
+    const val STRING_SLOT = 2043
+    const val CHAR_AT = 2044
+    /**
+     * (fn, this, args) builtin [Inst.a] (MathIntrinsic.isInPlace) behind its CHECK_INTRINSIC, called as JitRt has it for
+     * the usual receiver, no argument array made; another receiver's call is made as any.
+     */
+    const val BUILTIN = 2045
+    /**
+     * Virtual instructions (Inst.virtual), for the exits whose state holds what the code has in another form: (number,
+     * number) HELD_NUMBER, the exact result of arithmetic [Inst.a] made on ints that wrap (IrBuilder.lowBits); (code
+     * unit) HELD_CHAR, the character compared as a code unit (IrBuilder.compareCharacters).
+     */
+    const val HELD_NUMBER = 2046
+    const val HELD_CHAR = 2047
+
+    /** Whether [v] is a java.lang.String for sure. */
+    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT) || v is Const && v.value is String
+
+    /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
      * before the instruction, where the result is not an int32 (or is -0).
      */
@@ -237,6 +263,12 @@ object JsIr {
         HOST_GET -> "HostGet"
         ADD_SLOTS -> "AddSlots"
         PREDICATE -> "Predicate"
+        CHECK_STRING -> "CheckString"
+        STRING_SLOT -> "StringSlot"
+        CHAR_AT -> "CharAt"
+        BUILTIN -> "Builtin"
+        HELD_NUMBER -> "HeldNumber"
+        HELD_CHAR -> "HeldChar"
         TYPEOF_IS -> "TypeofIs"
         CHECK_UNINIT -> "CheckUninit"
         DERIVED_RESULT -> "DerivedResult"

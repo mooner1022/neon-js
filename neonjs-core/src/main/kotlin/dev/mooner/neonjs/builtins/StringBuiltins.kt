@@ -121,6 +121,14 @@ internal object StringBuiltins {
     /** Pieces [normalize] cuts a long string into, about. */
     private const val NORMALIZE_PIECE = 1 shl 16
 
+    /** String.prototype.charAt's steps on `this` [t]. */
+    @JvmStatic
+    fun charAt(t: Any?, pos: Any?): Any? {
+        val s = thisStr(t, "charAt")
+        val p = Ops.toIntegerOrInfinity(pos)
+        return if (p < 0 || p >= s.length) "" else Ops.charString(s[p.toInt()])
+    }
+
     /**
      * String.prototype.normalize within the limits. A form may make a string up to 18 times as long (NFKD of U+FDFA),
      * so the result is made piece by piece, the string-length limit and the other limits checked after each, and
@@ -241,7 +249,7 @@ internal object StringBuiltins {
             val s = thisStr(t, "charAt")
             val p = Ops.toIntegerOrInfinity(args.arg(0))
             if (p < 0 || p >= s.length) "" else Ops.charString(s[p.toInt()])
-        }
+        }.intrinsic = MathIntrinsic.CHAR_AT
         proto.method(realm, "charCodeAt", 1) { _, t, args, _ -> charCodeAt(t, args.arg(0)) }.intrinsic = MathIntrinsic.CHAR_CODE_AT
         proto.method(realm, "codePointAt", 1) { _, t, args, _ ->
             val s = thisStr(t, "codePointAt")

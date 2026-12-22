@@ -557,6 +557,24 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's slots array once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).
+  - what the code of small loops lacked against Java written by hand with the same boxes, on ART:
+    - comparisons of values of any kind give a `boolean` that the branch takes (`===`, `==`, `<` of Objects went through
+      a boxed result and ToBoolean); `=== null` and `=== undefined` compare references. Walking a list 21.5 -> 5 ns.
+    - strings: a method read of a string is String.prototype's slot behind a check of the string and of the prototype's
+      shape (`CheckString`, `StringSlot`; both leave a loop), `s[i]` and `s.charAt(i)` are a `CharAt`, and
+      `s.charCodeAt(i)` is an int where the site gave code units only. Characters only compared with characters
+      (`c >= '0' && c <= '9'`, a `switch`) are code units and no string is made (`IrBuilder.compareCharacters`). A loop of
+      `charCodeAt` 76.5 -> 3 ns a character, of `s[i] === 'e'` 51.5 -> 2.5, of `charAt` 138.5 -> 3.5.
+    - arithmetic of which only the low 32 bits are used (`h * 31 + c | 0`) is made on ints that wrap, as long as the
+      numbers on the way are exact as doubles (`IrBuilder.lowBits`): a string's hash 75.5 -> 3 ns a character.
+    - an exit whose state holds such a character or number makes it (virtual instructions `HeldChar`, `HeldNumber`): the
+      interpreter sees no difference (`h * 31 + c` where `c` turns out a string).
+    - `push` of one value, `get`, `has`, `set` and `add` of Map and Set behind the guard of `CheckIntrinsic` call a
+      helper that does it for the usual receiver (`Builtin`), no argument array made: `push` 112 -> 45 ns, `Map.get`
+      118 -> 61.
+    - a number read from an array and stored in one keeps its box: swapping elements 12.5 -> 3.5 ns.
+
+    `strings` of `compare.js` is 1.65 times as fast, `binaryTrees` 1.2.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has

@@ -860,50 +860,7 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
-            JsIr.CHAR_CODE -> {
-                // a JS string (a CharSequence: a rope flattens once) at an int index: its code unit, NaN past its ends;
-                // else the builtin's steps
-                val slow = Label()
-                val end = Label()
-                if (kindOf(i.inputs[1]) == JT.INT) {
-                    val o = temp()
-                    val s = temp()
-                    val k = temp()
-                    val nan = Label()
-                    load(i.inputs[0], JT.ANY)
-                    mv.visitVarInsn(ASTORE, o)
-                    mv.visitVarInsn(ALOAD, o)
-                    mv.visitTypeInsn(INSTANCEOF, "java/lang/CharSequence")
-                    mv.visitJumpInsn(IFEQ, slow)
-                    mv.visitVarInsn(ALOAD, o)
-                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Object", "toString", "()Ljava/lang/String;", false)
-                    mv.visitVarInsn(ASTORE, s)
-                    load(i.inputs[1], JT.INT)
-                    mv.visitVarInsn(ISTORE, k)
-                    mv.visitVarInsn(ILOAD, k)
-                    mv.visitJumpInsn(IFLT, nan)
-                    mv.visitVarInsn(ILOAD, k)
-                    mv.visitVarInsn(ALOAD, s)
-                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
-                    mv.visitJumpInsn(IF_ICMPGE, nan)
-                    mv.visitVarInsn(ALOAD, s)
-                    mv.visitVarInsn(ILOAD, k)
-                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C", false)
-                    mv.visitInsn(I2D)
-                    mv.visitJumpInsn(GOTO, end)
-                    mv.visitLabel(nan)
-                    mv.visitLdcInsn(Double.NaN)
-                    mv.visitJumpInsn(GOTO, end)
-                }
-                mv.visitLabel(slow)
-                storePc(i)
-                load(i.inputs[0], JT.ANY)
-                load(i.inputs[1], JT.ANY)
-                mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/StringBuiltins", "charCodeAt", "($OBJ$OBJ)D", false)
-                mv.visitLabel(end)
-                done(i, JT.NUM)
-                return
-            }
+            in JsIr.CHECK_STRING..JsIr.BUILTIN, JsIr.CHAR_CODE -> return inPlace(i)
             JsIr.AWAIT_VALUE -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -1261,6 +1218,163 @@ internal class JsCodegen(
         done(i, JT.ANY)
     }
 
+    /** Strings and builtins in place (JsIr.CHECK_STRING..BUILTIN, CHAR_CODE). */
+    private fun inPlace(i: Inst) {
+        when (i.op) {
+            JsIr.CHECK_STRING -> {
+                val exit = Label()
+                load(i.inputs[0], JT.ANY)
+                if (!JsIr.isString(i.inputs[0])) {
+                    mv.visitTypeInsn(INSTANCEOF, "java/lang/CharSequence")
+                    mv.visitJumpInsn(IFEQ, exit)
+                    load(i.inputs[0], JT.ANY)
+                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Object", "toString", "()Ljava/lang/String;", false)
+                    exits.add(specExit(exit, i))
+                }
+                done(i, JT.ANY)
+            }
+            JsIr.STRING_SLOT -> {
+                val exit = Label()
+                val proto = temp()
+                val slots = temp()
+                frame()
+                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getStringPrototype", "()Ldev/mooner/neonjs/runtime/JSObject;", false)
+                mv.visitVarInsn(ASTORE, proto)
+                shapeCheck(proto, i.a, exit)
+                mv.visitVarInsn(ALOAD, proto)
+                mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
+                mv.visitVarInsn(ASTORE, slots)
+                mv.visitVarInsn(ALOAD, slots)
+                iconst(i.b)
+                mv.visitInsn(AALOAD)
+                slotValue(proto) { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
+                done(i, JT.ANY)
+                exits.add(specExit(exit, i))
+            }
+            JsIr.CHAR_CODE, JsIr.CHAR_AT -> character(i)
+            else -> {
+                val (name, ret) = when (i.a) {
+                    MathIntrinsic.ARRAY_PUSH -> "arrayPush" to "D"
+                    MathIntrinsic.MAP_GET -> "mapGet" to OBJ
+                    MathIntrinsic.MAP_HAS -> "mapHas" to "Z"
+                    MathIntrinsic.SET_HAS -> "setHas" to "Z"
+                    MathIntrinsic.MAP_SET -> "mapSet" to OBJ
+                    else -> "setAdd" to OBJ
+                }
+                storePc(i)
+                for (v in i.inputs) load(v, JT.ANY)
+                frame()
+                rt(name, "(" + OBJ.repeat(i.inputs.size) + "$FRAME_D)$ret")
+                done(i, if (ret == "D") JT.NUM else if (ret == "Z") JT.BOOL else JT.ANY)
+            }
+        }
+    }
+
+    /** CHAR_CODE and CHAR_AT: of a java.lang.String at a number in place, else the builtin's steps. */
+    private fun character(i: Inst) {
+        val code = i.op == JsIr.CHAR_CODE
+        val index = i.inputs[1]
+        val end = Label()
+        val past = Label()
+        val slow = Label()
+        val known = JsIr.isString(i.inputs[0])
+        val element = i.a == 1
+        if (element || JT.isNum(kindOf(index))) {
+            val s = temp()
+            load(i.inputs[0], JT.ANY)
+            if (!known) {
+                mv.visitTypeInsn(INSTANCEOF, "java/lang/CharSequence")
+                mv.visitJumpInsn(IFEQ, slow)
+                load(i.inputs[0], JT.ANY)
+                mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Object", "toString", "()Ljava/lang/String;", false)
+            } else mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+            mv.visitVarInsn(ASTORE, s)
+            val k = if (element) elemIndex(index, past) else {
+                // (toward zero, as ToIntegerOrInfinity: NaN is 0, what is no int is past the ends)
+                temp().also {
+                    load(index, kindOf(index))
+                    if (kindOf(index) == JT.NUM) mv.visitInsn(D2I)
+                    mv.visitVarInsn(ISTORE, it)
+                }
+            }
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitJumpInsn(IFLT, past)
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitVarInsn(ALOAD, s)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
+            mv.visitJumpInsn(IF_ICMPGE, past)
+            mv.visitVarInsn(ALOAD, s)
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C", false)
+            val int = code && i.state != null && ints
+            if (!code) mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "charString", "(C)Ljava/lang/String;", false)
+            else if (!int) mv.visitInsn(I2D)
+            if (i.state != null) {
+                // (the index of an element that is none, and the code unit there of a site that only gave some)
+                exits.add(specExit(past, i))
+                if (known) return done(i, if (!code) JT.ANY else if (int) JT.INT else JT.NUM)
+                throw JitBailout("a character of what may be no string")
+            }
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(past)
+            mv.visitLdcInsn(if (code) Double.NaN else "")
+            mv.visitJumpInsn(GOTO, end)
+        }
+        mv.visitLabel(slow)
+        storePc(i)
+        load(i.inputs[0], JT.ANY)
+        load(index, JT.ANY)
+        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/StringBuiltins", if (code) "charCodeAt" else "charAt",
+            "($OBJ$OBJ)" + (if (code) "D" else OBJ), false)
+        mv.visitLabel(end)
+        done(i, if (code) JT.NUM else JT.ANY)
+    }
+
+    /** A comparison of values that are not both numbers, nor one a number and the relation's helper its own: a boolean. */
+    private fun compareAny(i: Inst) {
+        val l = i.inputs[0]
+        val r = i.inputs[1]
+        val op = i.op
+        fun nullish(v: Value) = v is Const && (v.value === Undefined || v.value === Null)
+        val negated = op == Op.SNE || op == Op.NE
+        val strict = op == Op.SEQ || op == Op.SNE
+        if (strict && (nullish(l) || nullish(r))) {
+            load(l, JT.ANY)
+            load(r, JT.ANY)
+            val same = Label()
+            val end = Label()
+            mv.visitJumpInsn(IF_ACMPEQ, same)
+            iconst(if (negated) 1 else 0)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(same)
+            iconst(if (negated) 0 else 1)
+            mv.visitLabel(end)
+            return done(i, JT.BOOL)
+        }
+        storePc(i)
+        if ((op == Op.EQ || op == Op.NE) && (nullish(l) || nullish(r))) {
+            load(if (nullish(l)) r else l, JT.ANY)
+            rt("looseNull", "($OBJ)Z")
+        } else {
+            load(l, JT.ANY)
+            load(r, JT.ANY)
+            rt(when (op) {
+                Op.SEQ, Op.SNE -> "strictEq"
+                Op.EQ, Op.NE -> "eqZ"
+                Op.LT -> "ltZ"
+                Op.GT -> "gtZ"
+                Op.LE -> "leZ"
+                else -> "geZ"
+            }, "($OBJ$OBJ)Z")
+        }
+        if (negated) {
+            iconst(1)
+            mv.visitInsn(IXOR)
+        }
+        done(i, JT.BOOL)
+    }
+
     /** JsIr.PREDICATE: Array.isArray or Object.is in place. (Methods of their own: [inst] stays under the size the JVM compiles.) */
     private fun predicate(i: Inst) {
         if (i.a == MathIntrinsic.IS_ARRAY) {
@@ -1362,7 +1476,11 @@ internal class JsCodegen(
         val kl = kindOf(l)
         val kr = kindOf(r)
         val cls = JT.binaryClass(op, kl, kr)
-        if (cls == JT.GENERIC) return false
+        if (cls == JT.GENERIC) {
+            if (!JT.isCompare(op)) return false
+            compareAny(i)
+            return true
+        }
         if (i.kind == JT.INT && (JsIr.intArith(op) || i.wraps)) {
             intBinary(i)
             return true
@@ -2170,7 +2288,7 @@ internal class JsCodegen(
                     mv.visitVarInsn(ILOAD, r)
                 }
             }
-            Op.MUL -> {
+            Op.MUL -> if (i.wraps) { ab(); mv.visitInsn(IMUL) } else {
                 // the exact product as a long: an int32 that is not -0 (0 of a negative operand)
                 val p = tempD()
                 mv.visitVarInsn(ILOAD, a)
@@ -2497,8 +2615,13 @@ internal class JsCodegen(
     }
 
     override fun allocateVirtual(em: Emit, v: Inst) {
-        // an object literal (NEW_OBJECT_LITERAL): its site, from the constants of its code
         em as JsEmit
+        if (v.op == JsIr.HELD_CHAR) return em.rt("heldChar", "($CONSTS_D)$OBJ")
+        if (v.op == JsIr.HELD_NUMBER) {
+            em.iconst(v.a)
+            return em.rt("heldNumber", "(${CONSTS_D}I)$OBJ")
+        }
+        // an object literal (NEW_OBJECT_LITERAL): its site, from the constants of its code
         constantsOf(em, ScalarReplacement.codeOf(g, v))
         em.iconst(v.a)
         em.mv.visitInsn(AALOAD)

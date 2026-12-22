@@ -36,11 +36,14 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
     override fun resultKind(i: Inst, kinds: Kinds): Byte {
         val op = i.op
         val inp = i.inputs
+        // (IrBuilder.lowBits)
+        if (i.wraps) return JT.INT
         return when (op) {
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR, Op.SHR,
             Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.SEQ, Op.SNE ->
                 // int32 arithmetic speculated (JsIr.intArith): an int of ints
                 if (i.state != null && JsIr.intArith(op) && kinds.of(inp[0]) == JT.INT && kinds.of(inp[1]) == JT.INT) JT.INT
+                else if (JT.isCompare(op)) JT.BOOL
                 else JT.binaryResult(op, JT.binaryClass(op, kinds.of(inp[0]), kinds.of(inp[1])), intKind)
             Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC ->
                 if (i.state != null && JsIr.intArith(op) && kinds.of(inp[0]) == JT.INT) JT.INT else unaryResult(op, kinds.of(inp[0]))
@@ -53,7 +56,13 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JsIr.CHECK_NUMBER -> JT.NUM
             Ir.IS_CLOSURE -> JT.BOOL
             JsIr.MATH -> if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IMUL) intKind else JT.NUM
-            JsIr.CHAR_CODE -> JT.NUM
+            // (with a state: an exit where the index is not one of the string)
+            JsIr.CHAR_CODE -> if (i.state != null) intKind else JT.NUM
+            JsIr.BUILTIN -> when (i.a) {
+                dev.mooner.neonjs.runtime.MathIntrinsic.ARRAY_PUSH -> JT.NUM
+                dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS, dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS -> JT.BOOL
+                else -> JT.ANY
+            }
             JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
             JsIr.LENGTH -> intKind
             JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF -> JT.INT

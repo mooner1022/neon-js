@@ -433,7 +433,7 @@ internal object ArrayBuiltins {
                 setLen(o, n)
                 n.toDouble()
             }
-        }
+        }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.ARRAY_PUSH
         for ((name, right) in listOf("reduce" to false, "reduceRight" to true)) {
             proto.method(realm, name, 1) { _, t, args, _ ->
                 val o = Ops.toObject(t)

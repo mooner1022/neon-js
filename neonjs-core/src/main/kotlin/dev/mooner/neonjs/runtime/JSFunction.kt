@@ -66,8 +66,19 @@ object MathIntrinsic {
     /** The getter of a typed array's `length` (JsIr.TYPED_LENGTH), never called as a function in place. */
     const val TYPED_LENGTH = 21
 
+    /** String.prototype.charAt (JsIr.CHAR_AT). */
+    const val CHAR_AT = 22
+    /** Builtins called in place without an argument array (JsIr.BUILTIN), as JitRt has them for the usual receiver. */
+    const val ARRAY_PUSH = 23
+    const val MAP_GET = 24
+    const val MAP_HAS = 25
+    const val MAP_SET = 26
+    const val SET_ADD = 27
+    const val SET_HAS = 28
+    fun isInPlace(id: Int) = id in ARRAY_PUSH..SET_HAS
+
     /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
-    fun arity(id: Int) = if (id == TYPED_LENGTH) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS) 2 else 1
+    fun arity(id: Int) = if (id == TYPED_LENGTH) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
 
     /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS

@@ -64,7 +64,8 @@ class ElementAccessTest {
         assertEquals(ElemForm.UINT8, form("[[new Uint8Array(2), 1]]"))
         assertEquals(ElemForm.INT16 or ElemForm.NATIVE or ElemForm.PART, form("[[new Int16Array(4).subarray(1), 1], [new Int16Array(4), 1]]"))
         assertEquals(ElemForm.ARRAY, form("[[[1, 2], 1], [['x'], 0]]"))
-        for (other in listOf("[[[1], 1]]", "[[[, 1], 0]]", "[[new Int8Array(1), 1]]", "[['x', 0]]", "[[[1], 0], [new Int8Array(1), 0]]", "[[[1], 'length']]",
+        assertEquals(ElemForm.STRING, form("[['xy', 1], ['x', 0]]"))
+        for (other in listOf("[[[1], 1]]", "[[[, 1], 0]]", "[[new Int8Array(1), 1]]", "[['x', 1]]", "[['x', 0], [['x'], 0]]", "[[[1], 0], [new Int8Array(1), 0]]", "[[[1], 'length']]",
             "[[new BigInt64Array(1), 0]]", "[[new Float16Array(1), 0]]", "[[new Int8Array(new SharedArrayBuffer(1)), 0]]",
             "[[new Int8Array(new ArrayBuffer(1, { maxByteLength: 2 })), 0]]")) assertEquals(ElemForm.NONE, form(other), other)
     }

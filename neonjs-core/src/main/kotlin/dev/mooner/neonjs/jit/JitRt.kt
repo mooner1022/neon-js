@@ -558,6 +558,44 @@ object JitRt {
     /** Argument [k] of [oddArgs]' [odd], not null. */
     @JvmStatic fun oddArg(odd: Any?, k: Int): Any? = (odd as Array<*>)[k]
 
+    // Builtins called in place (JsIr.BUILTIN): [fn] is the builtin; for its usual receiver what it does, else a call of it.
+    @JvmStatic fun arrayPush(fn: Any?, t: Any?, v: Any?, f: Frame): Double {
+        if (t is JSArray && t.lengthWritable && !t.sparse && t.extensible && t.length == t.denseLen.toLong() && t.protoChainClean()) {
+            t.pushInit(v)
+            return t.length.toDouble()
+        }
+        return GENERIC.direct1(f, fn, t, v) as Double
+    }
+    @JvmStatic fun mapGet(fn: Any?, t: Any?, k: Any?, f: Frame): Any? =
+        if (t is dev.mooner.neonjs.builtins.JSMapObject && !t.isSet) t.table.get(k) else GENERIC.direct1(f, fn, t, k)
+    @JvmStatic fun mapHas(fn: Any?, t: Any?, k: Any?, f: Frame): Boolean =
+        if (t is dev.mooner.neonjs.builtins.JSMapObject && !t.isSet) t.table.has(k) else GENERIC.direct1(f, fn, t, k) as Boolean
+    @JvmStatic fun setHas(fn: Any?, t: Any?, k: Any?, f: Frame): Boolean =
+        if (t is dev.mooner.neonjs.builtins.JSMapObject && t.isSet) t.table.has(k) else GENERIC.direct1(f, fn, t, k) as Boolean
+    @JvmStatic fun mapSet(fn: Any?, t: Any?, k: Any?, v: Any?, f: Frame): Any? {
+        if (t !is dev.mooner.neonjs.builtins.JSMapObject || t.isSet) return GENERIC.direct2(f, fn, t, k, v)
+        t.table.set(k, v)
+        return t
+    }
+    @JvmStatic fun setAdd(fn: Any?, t: Any?, v: Any?, f: Frame): Any? {
+        if (t !is dev.mooner.neonjs.builtins.JSMapObject || !t.isSet) return GENERIC.direct1(f, fn, t, v)
+        t.table.add(v)
+        return t
+    }
+
+    /** `===`, and `==` with null or undefined, of values of any kind, as the optimizing tier branches on them. */
+    @JvmStatic fun strictEq(a: Any?, b: Any?): Boolean = a === b && a !is Double || Ops.strictEquals(a, b)
+    @JvmStatic fun looseNull(a: Any?): Boolean = a === Undefined || a === Null || a is JSObject && a.special and JSObject.HTMLDDA != 0
+
+    /** At an exit: the number [op] gives of [v]'s two, which the code had the low bits of (JsIr.HELD_NUMBER). */
+    @JvmStatic fun heldNumber(v: Array<Any?>, op: Int): Any? {
+        val a = v[0] as Double
+        val b = v[1] as Double
+        return if (op == Op.ADD) a + b else if (op == Op.SUB) a - b else a * b
+    }
+    /** At an exit: the character whose code unit is [v]'s one, "" for the NaN of none (JsIr.HELD_CHAR). */
+    @JvmStatic fun heldChar(v: Array<Any?>): Any? = (v[0] as Double).let { if (it.isNaN()) "" else Ops.charString(it.toInt().toChar()) }
+
     /** The frame of a direct call of [fn] from [f] where the one used last ([Frame.next]) is not one of [fn]'s. */
     @JvmStatic fun directFrame(f: Frame, fn: JSClosure): Frame {
         val code = fn.code

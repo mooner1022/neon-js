@@ -13,6 +13,7 @@ import dev.mooner.neonjs.runtime.PropIC
 import dev.mooner.neonjs.runtime.GlobalSite
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.PropSite
+import dev.mooner.neonjs.runtime.MathIntrinsic
 import dev.mooner.neonjs.runtime.Undefined
 
 /**
@@ -82,6 +83,8 @@ internal class IrBuilder(
     }
 
     override fun refineKinds(kinds: Kinds) {
+        if (speculate && compareCharacters()) kinds.infer(g)
+        if (ints && lowBits(kinds)) kinds.infer(g)
         if (demandInts()) kinds.infer(g)
         if (preferDoubles()) kinds.infer(g)
         intArith(kinds)
@@ -206,7 +209,7 @@ internal class IrBuilder(
                 JT.isBitwise(i.op) || i.op == Op.BNOT -> asInt.addAll(i.inputs)
                 JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) asInt.addAll(i.inputs)
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
-                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY -> asInt.add(i.inputs[1])
+                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> asInt.add(i.inputs[1])
                 i.op == JsIr.ELEM_STORE -> {
                     asInt.add(i.inputs[1])
                     if (ElemForm.isInteger(i.a)) asInt.add(i.inputs[2])
@@ -236,7 +239,7 @@ internal class IrBuilder(
         }
         for (b in g.blocks) for (i in b.insts) when {
             JT.isBitwise(i.op) || i.op == Op.BNOT -> i.inputs.forEach { demand(it) }
-            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY -> demand(i.inputs[1])
+            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> demand(i.inputs[1])
             i.op == JsIr.ELEM_STORE -> {
                 demand(i.inputs[1])
                 if (ElemForm.isInteger(i.a)) demand(i.inputs[2])
@@ -264,11 +267,7 @@ internal class IrBuilder(
      * stays the int of the same bits (Inst.wraps).
      */
     private fun intArith(kinds: Kinds) {
-        val uses = HashMap<Value, ArrayList<Any>>()
-        for (b in g.blocks) {
-            for (p in b.phis) for (v in p.inputs) uses.getOrPut(v) { ArrayList() }.add(p)
-            for (i in b.insts) for (v in i.inputs) uses.getOrPut(v) { ArrayList() }.add(i)
-        }
+        val uses = users()
         fun truncated(v: Inst) = uses[v]?.all {
             it is Inst && (JT.isBitwise(it.op) || (it.op == JsIr.ELEM_STORE && ElemForm.truncates(it.a) && it.inputs[1] !== v))
         } == true
@@ -279,12 +278,152 @@ internal class IrBuilder(
                     i.wraps = true
                     i.state = null
                 }
+            } else if (i.op == JsIr.ELEM_STORE && i.a == ElemForm.ARRAY) {
+                // an element that was only checked to be a number, stored in another: the box it has
+                val c = i.inputs[2]
+                if (c is Inst && (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32)) c.inputs[0].let {
+                    if (it is Inst && it.op == JsIr.ELEM_LOAD && it.a == ElemForm.ARRAY) i.inputs[2] = it
+                }
             } else if (i.op == Op.SHR && ints && i.inputs.all { JT.isNum(kinds.of(it)) } && truncated(i)) {
                 i.kind = JT.INT
                 i.wraps = true
             }
         }
         boundedSteps(kinds)
+    }
+
+    /** The instructions that read each value (phis too); not the states of exits. */
+    private fun users(): HashMap<Value, ArrayList<Any>> {
+        val uses = HashMap<Value, ArrayList<Any>>()
+        for (b in g.blocks) {
+            for (p in b.phis) for (v in p.inputs) uses.getOrPut(v) { ArrayList() }.add(p)
+            for (i in b.insts) for (v in i.inputs) uses.getOrPut(v) { ArrayList() }.add(i)
+        }
+        return uses
+    }
+
+    /**
+     * The exits' states, and the values held where an exit cannot make them (a loop header's registers, which on-stack
+     * replacement fills; what an inlined call's records hold).
+     */
+    private inner class Held {
+        val states = HashSet<FrameState>()
+        val fixed = HashSet<Value>()
+
+        init {
+            val sites = HashSet<InlineSite>()
+            fun site(s0: InlineSite?) {
+                var s = s0
+                while (s != null && sites.add(s)) {
+                    fixed.addAll(s.values())
+                    s = s.parent
+                }
+            }
+            for (b in g.blocks) {
+                b.entryRegs?.let { fixed.addAll(it) }
+                site(b.site)
+                for (i in b.insts) i.state?.let {
+                    states.add(it)
+                    site(it.site)
+                }
+            }
+        }
+
+        /** The states that hold a key of [made] hold its value instead. */
+        fun replace(made: Map<out Value, Value>) {
+            if (made.isNotEmpty()) for (s in states) for (k in s.values.indices) made[s.values[k]]?.let { s.values[k] = it }
+        }
+    }
+
+    /** A virtual instruction [op] (Inst.virtual: made by the exits that hold it) after [i]. */
+    private fun virtual(op: Int, a: Int, i: Inst, vararg inputs: Value): Inst {
+        val e = Inst(op, arrayOf(*inputs), a, 0, 0, i.pc, i.stmt)
+        e.hasResult = true
+        e.virtual = true
+        e.kind = JT.ANY
+        val b = i.block!!
+        e.block = b
+        b.insts.add(b.insts.indexOf(i) + 1, e)
+        return e
+    }
+
+    /**
+     * Characters (`s[i]`, `s.charAt(i)`) only compared with characters, constant ones or others such: as code units
+     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any).
+     * An exit whose state holds one makes the string. Returns whether there were any (the kinds are inferred again then).
+     */
+    private fun compareCharacters(): Boolean {
+        val found = LinkedHashSet<Inst>()
+        for (b in g.blocks) for (i in b.insts)
+            if (i.op == JsIr.CHAR_AT && JsIr.isString(i.inputs[0]) && (i.a != 1 || i.state != null)) found.add(i)
+        if (found.isEmpty()) return false
+        val uses = users()
+        val held = Held()
+        found.removeAll { it in held.fixed }
+        fun character(v: Value) = v in found || v is Const && (v.value as? String)?.length == 1
+        fun compared(c: Inst) = uses[c]?.all {
+            it is Inst && JT.isCompare(it.op) && character(it.inputs[0]) && character(it.inputs[1]) &&
+                (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE || it.inputs.all { v -> v is Const || (v as Inst).a == 1 })
+        } == true
+        while (found.removeAll { !compared(it) }) Unit
+        val strings = HashMap<Value, Value>()
+        for (c in found) {
+            c.op = JsIr.CHAR_CODE
+            for (u in uses[c]!!) (u as Inst).inputs.let { inputs ->
+                for (k in inputs.indices) ((inputs[k] as? Const)?.value as? String)?.let { inputs[k] = Const(it[0].code.toDouble()) }
+            }
+            if (held.states.any { s -> s.values.any { it === c } }) strings[c] = virtual(JsIr.HELD_CHAR, 0, c, c)
+        }
+        held.replace(strings)
+        return found.isNotEmpty()
+    }
+
+    /**
+     * Additions, subtractions and products of int32s of which only the low 32 bits are used in the end, by a bitwise
+     * operator (`h * 31 + c | 0`, `(h << 5) - h + c | 0`): made on ints that wrap around (Inst.wraps), without a check.
+     * As doubles they are exact while no value on the way can pass 2^53, so their low bits are the ints'. The interpreter
+     * may use a value on the way otherwise (`h * 31 + c` where c turns out a string): an exit whose state holds one
+     * makes the exact number. Returns whether there were any (the kinds are inferred again then).
+     */
+    private fun lowBits(kinds: Kinds): Boolean {
+        val found = LinkedHashSet<Inst>()
+        for (b in g.blocks) for (i in b.insts)
+            if ((i.op == Op.ADD || i.op == Op.SUB || i.op == Op.MUL) && i.inputs.all { JT.isNum(kinds.of(it)) }) found.add(i)
+        if (found.isEmpty()) return false
+        val uses = users()
+        val held = Held()
+        val bounds = HashMap<Value, Double>()
+        // the largest magnitude [v] can have, infinite where it may not be an integer
+        fun bound(v: Value): Double = bounds.getOrPut(v) {
+            if (v is Inst && v in found) {
+                val (l, r) = bound(v.inputs[0]) to bound(v.inputs[1])
+                if (v.op == Op.MUL) l * r else l + r
+            } else if (kinds.of(v) != JT.INT) Double.POSITIVE_INFINITY
+            else if (v is Const) Math.abs(v.value as Double)
+            else 2147483648.0
+        }
+        fun bitwise(u: Any, v: Value) = u is Inst && (JT.isBitwise(u.op) || u.op == Op.BNOT ||
+            u.op == JsIr.ELEM_STORE && ElemForm.truncates(u.a) && u.inputs[1] !== v)
+        found.removeAll(found.filter { !(bound(it) <= 9007199254740992.0) }.toSet())
+        fun low(i: Inst): Boolean {
+            val us = uses[i] ?: return false
+            return us.all { bitwise(it, i) || it is Inst && it in found } && (i !in held.fixed || us.all { bitwise(it, i) }) &&
+                i.inputs.all { it in found || kinds.of(it) == JT.INT }
+        }
+        while (found.removeAll { !low(it) }) Unit
+        val exact = HashMap<Value, Inst>()
+        fun exactly(i: Inst): Inst = exact.getOrPut(i) {
+            virtual(JsIr.HELD_NUMBER, i.op, i, *Array(2) { k -> i.inputs[k].let { if (it is Inst && it in found) exactly(it) else it } })
+        }
+        val inStates = HashSet<Value>()
+        for (s in held.states) inStates.addAll(s.values)
+        for (i in found) {
+            i.wraps = true
+            i.state = null
+            if (i in inStates && !uses[i]!!.all { bitwise(it, i) }) exactly(i)
+        }
+        held.replace(exact)
+        return found.isNotEmpty()
     }
 
     /**
@@ -583,6 +722,7 @@ internal class IrBuilder(
                 Op.GET_PROP -> {
                     val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
                     if (ic == null && typedLength(at, code.constants[a])) return false
+                    if (ic == null && stringMethod(at, code.constants[a])) return false
                     if (ic == null && ints && speculate && !code.t2FailedAt(pc) && (code.constants[a] as? PropSite)?.key == "length" &&
                         (jcode.profile?.values?.get(pc)?.toInt() ?: 0) and 0xFF == ValueProfile.INT) {
                         // an array's or a string's length, read in place
@@ -699,23 +839,8 @@ internal class IrBuilder(
                 }
                 Op.CALL -> {
                     val target = inlineTarget(pc)
-                    val intrinsic = if (target == null) intrinsicAt(pc, a) else 0
-                    if (intrinsic != 0) {
-                        // a Math builtin the feedback saw called there: computed in place behind a guard that
-                        // leaves before the call for anything else
-                        val n = a + 2
-                        if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                        val fn = stack[stack.size - n]
-                        val thisV = stack[stack.size - n + 1]
-                        val args = Array(a) { stack[stack.size - a + it] }
-                        add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), intrinsic, 0, 0, pc, stmt)).state = state(pc)
-                        repeat(n) { stack.removeAt(stack.size - 1) }
-                        val r = if (intrinsic == dev.mooner.neonjs.runtime.MathIntrinsic.CHAR_CODE_AT) {
-                            Inst(JsIr.CHAR_CODE, arrayOf(thisV, args[0]), intrinsic, 0, 0, pc, stmt)
-                        } else if (dev.mooner.neonjs.runtime.MathIntrinsic.isPredicate(intrinsic)) {
-                            Inst(JsIr.PREDICATE, args, intrinsic, 0, 0, pc, stmt)
-                        } else Inst(JsIr.MATH, args, intrinsic, 0, 0, pc, stmt)
-                        stack.add(add(cur, r.also { it.hasResult = true }))
+                    if (target == null && builtin(at, a)) {
+                        // computed in place
                     } else if (target == null || stack.size < a + 2) {
                         val n = a + 2
                         if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -757,6 +882,46 @@ internal class IrBuilder(
         }
 
         /**
+         * The CALL of [argc] arguments where the feedback saw one builtin called (MathIntrinsic): computed in place behind
+         * a guard that leaves before the call for anything else. False where it is to be made as a call.
+         */
+        private fun builtin(at: At, argc: Int): Boolean {
+            with(at) {
+                val id = intrinsicAt(pc, argc)
+                if (id == 0) return false
+                val n = argc + 2
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                val fn = stack[stack.size - n]
+                val code = id == MathIntrinsic.CHAR_CODE_AT
+                // (a method read of a string: its `this` is one; charAt in place only of such)
+                val ofString = (code || id == MathIntrinsic.CHAR_AT) && (fn as? Inst)?.op == JsIr.STRING_SLOT
+                if (id == MathIntrinsic.CHAR_AT && !ofString) return false
+                val thisV = stack[stack.size - n + 1]
+                val args = Array(argc) { stack[stack.size - argc + it] }
+                val before = state(pc)
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), id, 0, 0, pc, stmt)).state = before
+                val r = when {
+                    ofString -> {
+                        val string = add(cur, Inst(JsIr.CHECK_STRING, arrayOf(thisV), 0, 0, 0, pc, stmt))
+                        string.hasResult = true
+                        string.state = before
+                        Inst(if (code) JsIr.CHAR_CODE else JsIr.CHAR_AT, arrayOf(string, args[0]), 0, 0, 0, pc, stmt).also {
+                            // (of a site that gave code units only: an int, leaving for the NaN past the ends)
+                            if (code && ints && (jcode.profile?.values?.get(pc)?.toInt() ?: 0) and 0xFF == ValueProfile.INT) it.state = before
+                        }
+                    }
+                    code -> Inst(JsIr.CHAR_CODE, arrayOf(thisV, args[0]), 0, 0, 0, pc, stmt)
+                    MathIntrinsic.isInPlace(id) -> Inst(JsIr.BUILTIN, arrayOf(fn, thisV, *args), id, 0, 0, pc, stmt)
+                    MathIntrinsic.isPredicate(id) -> Inst(JsIr.PREDICATE, args, id, 0, 0, pc, stmt)
+                    else -> Inst(JsIr.MATH, args, id, 0, 0, pc, stmt)
+                }
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                stack.add(add(cur, r.also { it.hasResult = true }))
+                return true
+            }
+        }
+
+        /**
          * The form ([ElemForm]) of the elements the GET_ELEM or PUT_ELEM at [pc] reads or writes, where the interpreter
          * saw one only and the code may rely on it (no such speculation failed at [at] before); 0 otherwise.
          */
@@ -773,6 +938,13 @@ internal class IrBuilder(
                 val n = if (store) 3 else 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val ops = Array(n) { stack[stack.size - n + it] }
+                if (form == ElemForm.STRING) {
+                    val s = add(cur, before(Inst(JsIr.CHECK_STRING, arrayOf(ops[0]), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
+                    val c = add(cur, before(Inst(JsIr.CHAR_AT, arrayOf(s, ops[1]), 1, 0, 0, pc, stmt))).also { it.hasResult = true }
+                    repeat(n) { stack.removeAt(stack.size - 1) }
+                    stack.add(c)
+                    return
+                }
                 fun made(op: Int, a: Int, vararg inputs: Value): Inst =
                     add(cur, before(Inst(op, arrayOf(*inputs), a, 0, 0, pc, stmt))).also { it.hasResult = op != JsIr.ELEM_STORE }
                 val obj = made(JsIr.ELEM_OBJ, form and ElemForm.CODE, ops[0])
@@ -788,13 +960,29 @@ internal class IrBuilder(
         private fun elemKey(at: At): Boolean {
             with(at) {
                 val form = if (bc.size > pc + 2 && bc[pc + 1] == Op.DUP2 && bc[pc + 2] == Op.GET_ELEM) elemForm(pc + 2, pc) else 0
-                if (form == 0 || stack.size < 2) return false
+                if (form == 0 || form == ElemForm.STRING || stack.size < 2) return false
                 val o = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(stack[stack.size - 2]), form and ElemForm.CODE, 0, 0, pc, stmt)))
                 o.hasResult = true
                 val k = add(cur, before(Inst(JsIr.ELEM_KEY, arrayOf(o, stack.last()), form, 0, 0, pc, stmt)))
                 k.hasResult = true
                 pop()
                 stack.add(k)
+                return true
+            }
+        }
+
+        /** GET_PROP of property site [site] where it reads String.prototype's own of a string (a method; false: not so). */
+        private fun stringMethod(at: At, site: Any?): Boolean {
+            with(at) {
+                val e = (site as? PropSite)?.entry ?: return false
+                if (!speculate || !exits || code.t2FailedAt(pc) || e.link != null || e.kind != PropCache.DATA) return false
+                val chain = e.chain
+                if (e.shape.ownerClass !== CharSequence::class.java || chain == null || chain.size != 1 || !chain[0].cacheable) return false
+                val s = add(cur, before(Inst(JsIr.CHECK_STRING, arrayOf(stack.last()), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
+                val m = add(cur, before(Inst(JsIr.STRING_SLOT, arrayOf(s), g.dataIndex(chain[0]), e.slot, 0, pc, stmt)))
+                m.hasResult = true
+                pop()
+                stack.add(m)
                 return true
             }
         }
@@ -808,7 +996,7 @@ internal class IrBuilder(
                 val obj = stack.last()
                 val get = add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(obj), g.dataIndex(e.shape), e.slot, g.dataIndex(e.chain), pc, stmt)))
                 get.hasResult = true
-                val l = add(cur, before(Inst(JsIr.TYPED_LENGTH, arrayOf(obj, get), dev.mooner.neonjs.runtime.MathIntrinsic.TYPED_LENGTH, 0, 0, pc, stmt)))
+                val l = add(cur, before(Inst(JsIr.TYPED_LENGTH, arrayOf(obj, get), MathIntrinsic.TYPED_LENGTH, 0, 0, pc, stmt)))
                 l.hasResult = true
                 pop()
                 stack.add(l)
@@ -1092,7 +1280,7 @@ internal class IrBuilder(
         private fun intrinsicAt(pc: Int, argc: Int): Int {
             if (!speculate || code.t2FailedAt(pc)) return 0
             val id = jcode.callFeedback?.getOrNull(pc)?.intrinsic ?: return 0
-            return if (id > 0 && dev.mooner.neonjs.runtime.MathIntrinsic.arity(id) == argc) id else 0
+            return if (id > 0 && MathIntrinsic.arity(id) == argc) id else 0
         }
 
         /**

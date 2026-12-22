@@ -404,7 +404,8 @@ internal object CollectionBuiltins {
             Undefined
         }
         proto.method(realm, "delete", 1) { _, t, args, _ -> foreign(t)?.mapDelete(args.arg(0)) ?: thisMap(t, "delete").table.delete(args.arg(0)) }
-        proto.method(realm, "has", 1) { _, t, args, _ -> foreign(t)?.mapHas(args.arg(0)) ?: thisMap(t, "has").table.has(args.arg(0)) }
+        proto.method(realm, "has", 1) { _, t, args, _ -> foreign(t)?.mapHas(args.arg(0)) ?: thisMap(t, "has").table.has(args.arg(0)) }.intrinsic =
+            if (isSet) dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS else dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS
         proto.method(realm, "forEach", 1) { _, t, args, _ ->
             val fm = foreign(t)
             if (fm != null) {
@@ -448,14 +449,14 @@ internal object CollectionBuiltins {
                 val v = args.arg(0)
                 m.table.add(v)
                 m
-            }
+            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.SET_ADD
             val values = proto.method(realm, "values", 0) { _, t, _, _ -> CollectionIterator(iterProto, thisMap(t, "values").table.cursor(), 0) }
             proto.defineOwn("keys", values, Attr.WC)
             proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
             proto.method(realm, "entries", 0) { _, t, _, _ -> CollectionIterator(iterProto, thisMap(t, "entries").table.cursor(), 2) }
             SetMethods.install(realm, proto)
         } else {
-            proto.method(realm, "get", 1) { _, t, args, _ -> foreign(t)?.mapGet(args.arg(0)) ?: thisMap(t, "get").table.get(args.arg(0)) }
+            proto.method(realm, "get", 1) { _, t, args, _ -> foreign(t)?.mapGet(args.arg(0)) ?: thisMap(t, "get").table.get(args.arg(0)) }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_GET
             proto.method(realm, "set", 2) { _, t, args, _ ->
                 val fm = foreign(t)
                 if (fm != null) {
@@ -465,7 +466,7 @@ internal object CollectionBuiltins {
                 val m = thisMap(t, "set")
                 m.table.set(args.arg(0), args.arg(1))
                 m
-            }
+            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_SET
             proto.method(realm, "getOrInsert", 2) { _, t, args, _ ->
                 val fm = foreign(t)
                 if (fm != null) {
