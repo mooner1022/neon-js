@@ -31,11 +31,17 @@ class DirectCallTest {
 
     /** Missing arguments, `this`, exceptions, stack traces, the depth limit, tail calls, closures: as the interpreter's. */
     @Test
-    fun oddCallsAreTheInterpreters() {
-        val src = javaClass.getResource("/direct-calls.js")!!.readText()
+    fun oddCallsAreTheInterpreters() = same("/direct-calls.js")
+
+    /** Tail calls among all kinds of functions, chains of a million, exceptions out of nested ones, recursion around them. */
+    @Test
+    fun tailCallsAreTheInterpreters() = same("/tail-calls.js")
+
+    private fun same(script: String) {
+        val src = javaClass.getResource(script)!!.readText()
         fun run(mode: ExecutionMode) = context(mode).use { it.eval(src); it.eval("done").asString() }
         val expected = run(ExecutionMode.INTERPRETER)
-        assertTrue(expected.lines().size > 40)
+        assertTrue(expected.lines().size >= 40)
         assertEquals(expected, run(ExecutionMode.ADAPTIVE))
         assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
     }

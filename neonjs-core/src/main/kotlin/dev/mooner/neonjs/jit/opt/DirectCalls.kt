@@ -72,7 +72,7 @@ internal object DirectCalls {
         /** Whether the code reads arguments from its frame (those closures capture), which gets an array of them. */
         private val storesArgs = has(cb) { it == Op.LOAD_ARG }
         private val tailCalls = tailCalls(cb)
-        private val caller = em.temp()
+        val caller = em.temp()
         private var orRun = false
 
         /**
@@ -203,6 +203,13 @@ internal object DirectCalls {
                 mv.visitVarInsn(ALOAD, caller)
                 mv.visitJumpInsn(IFNULL, ordinary)
             }
+            pop()
+            if (tailCalls) tail(ordinary)
+            mv.visitLabel(ordinary)
+        }
+
+        /** Out of the call's frame. */
+        private fun pop() {
             if (storesThis) clear("thisValue", OBJ)
             if (storesEnv) clear("env", ENV_D)
             if (storesArgs) clear("args", CONSTS_D, "ARGS_NOT_KEPT")
@@ -210,16 +217,55 @@ internal object DirectCalls {
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitVarInsn(ALOAD, caller)
             mv.visitFieldInsn(PUTFIELD, AGENT, "topFrame", FRAME_D)
-            if (tailCalls) {
-                // (the call it ends in replaces it: made once the frame is left)
-                mv.visitInsn(DUP)
-                em.getstatic("dev/mooner/neonjs/vm/Interpreter", "TAIL", OBJ)
-                mv.visitJumpInsn(IF_ACMPNE, ordinary)
-                mv.visitInsn(POP)
-                em.frame()
-                em.rt("directTail", "($FRAME_D)$OBJ")
-            }
-            mv.visitLabel(ordinary)
+        }
+
+        /**
+         * The frame left, with the result on the stack: a tail call asked for (Interpreter.TAIL) is made here, unless the
+         * call was itself a nested tail call (Frame.tails): then by the first of those. Goes on at [done] otherwise.
+         */
+        private fun tail(done: Label) {
+            mv.visitInsn(DUP)
+            em.getstatic("dev/mooner/neonjs/vm/Interpreter", "TAIL", OBJ)
+            mv.visitJumpInsn(IF_ACMPNE, done)
+            mv.visitVarInsn(ALOAD, caller)
+            mv.visitFieldInsn(GETFIELD, FRAME, "tails", "I")
+            mv.visitJumpInsn(IFNE, done)
+            mv.visitInsn(POP)
+            mv.visitVarInsn(ALOAD, caller)
+            em.rt("directTail", "($FRAME_D)$OBJ")
+        }
+
+        /**
+         * A tail call made in place of the call whose frame the code is in, outside the range of [thrown]: the frame is
+         * left, and [call] calls from the caller's. The nested call counted in Frame.tails even where it throws.
+         */
+        fun tailCall(call: () -> Unit) {
+            val from = Label()
+            val to = Label()
+            val handler = Label()
+            val done = Label()
+            pop()
+            nested(IADD)
+            mv.visitLabel(from)
+            call()
+            mv.visitLabel(to)
+            nested(ISUB)
+            tail(done)
+            mv.visitLabel(done)
+            mv.visitInsn(ARETURN)
+            mv.visitTryCatchBlock(from, to, handler, "java/lang/Throwable")
+            mv.visitLabel(handler)
+            nested(ISUB)
+            mv.visitInsn(ATHROW)
+        }
+
+        private fun nested(op: Int) {
+            mv.visitVarInsn(ALOAD, caller)
+            mv.visitInsn(DUP)
+            mv.visitFieldInsn(GETFIELD, FRAME, "tails", "I")
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(op)
+            mv.visitFieldInsn(PUTFIELD, FRAME, "tails", "I")
         }
 
         /** The handler of what the code from [from] to [to] throws, the method's last (after every handler of JS). */

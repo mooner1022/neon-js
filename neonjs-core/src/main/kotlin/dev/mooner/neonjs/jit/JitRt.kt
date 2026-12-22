@@ -573,17 +573,42 @@ object JitRt {
         agent.checkInterrupt()
     }
 
-    /** The call the function of [f], a direct call's frame that was left, ended in (Interpreter.TAIL). */
-    @JvmStatic fun directTail(f: Frame): Any? {
-        val e = f.ext!!
-        val fn = e.tailFn!!
-        val t = e.tailThis
-        val args = e.tailArgs!!
-        e.tailFn = null
-        e.tailThis = null
-        e.tailArgs = null
-        // (Interpreter.invokeClosure makes the tail calls after it in a loop)
-        return Interpreter.callClosure(fn, t, args)
+    /**
+     * What the code running [f] makes a tail call of [fn] with once it left [f], from its caller's frame [caller] (a direct
+     * call's; null: not one): the function's code, or null where the call is asked of the caller (Interpreter.TAIL). Each
+     * call made so nests on the JVM's stack though not on the frames': [TAILS] of them at most, and none deep down.
+     */
+    @JvmStatic fun tailTarget(fn: Any?, f: Frame, caller: Frame?): dev.mooner.neonjs.jit.opt.T2Code? {
+        if (caller == null || fn !is JSClosure || fn.realm !== f.realm) return null
+        val c = fn.code.compiled
+        return if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct && caller.tails < TAILS && f.realm.agent.depth < TAILS_DEPTH) c else null
+    }
+    private const val TAILS = 8
+    private const val TAILS_DEPTH = 256
+
+    /**
+     * The tail call a direct call from [caller] ended in, and those that ends in, one after the other: by the first of
+     * the calls that replaced one another in [caller] (Frame.tails 0), the others having returned to it.
+     */
+    @JvmStatic fun directTail(caller: Frame): Any? {
+        val agent = caller.realm.agent
+        while (true) {
+            val fn = agent.tailFn!!
+            val c = fn.code.compiled
+            if (c !is dev.mooner.neonjs.jit.opt.T2Code || !c.direct || fn.realm !== caller.realm) return Interpreter.callTail(agent)
+            val t = agent.tailThis
+            val args = agent.tailArgs!!
+            agent.tailFn = null
+            agent.tailThis = null
+            agent.tailArgs = null
+            caller.tails = 1
+            val r = try {
+                callDirect(c, caller, fn, t, args)
+            } finally {
+                caller.tails = 0
+            }
+            if (r !== Interpreter.TAIL) return r
+        }
     }
 
     /** [t] leaving a direct call's frame [f] to its caller's, [caller]. */

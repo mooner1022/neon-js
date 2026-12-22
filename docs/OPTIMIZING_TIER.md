@@ -578,8 +578,11 @@ the one the last direct call from the same caller used (`Frame.next`), and only 
 - A handler around the code restores the depth and the top frame. ART does not optimize loops in a method with a
   handler, so code with loops is a method of its own (`Graph.body`) that the direct one calls.
 - Code that reads `arguments` or a rest parameter, constructs, suspends or has more than 4 parameters is called as
-  before. A tail call is made once the frame is left; `Interpreter.invokeClosure` runs such code by `run`, so that a
-  chain of tail calls does not nest.
+  before.
+- A tail call is made from the caller's frame once the call's own is left (`Activation.tailCall`). It nests on the JVM's
+  stack, so at most 8 do (`Frame.tails`, `JitRt.tailTarget`), and none past a depth of 256: the next one returns
+  `Interpreter.TAIL` to the first of them, which goes on in a loop (`JitRt.directTail`). `return this.n.f(x)` in a class:
+  198 -> 72 ns on ART.
 - Builtins that call back (`map`, `sort`) call directly as well (`Interpreter.callClosure`).
 
 On ART (redroid, API 30) `fib` went from 35 to 19 ns a call, a call with small ints from 43 to 21, `binaryTrees` of

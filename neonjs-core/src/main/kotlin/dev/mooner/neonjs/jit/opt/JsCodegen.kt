@@ -1017,6 +1017,18 @@ internal class JsCodegen(
         // the baseline's code for the instruction, with Object operands
         storePc(i)
         if (op == Op.CALL && i.a <= DirectCalls.MAX_ARGS && DirectCalls.ENABLED && !g.baselineCode) return directCall(i)
+        if (op == Op.TAIL_CALL && i.a <= DirectCalls.MAX_ARGS && frames != null && curSite == null) {
+            // the callee's code called in this call's place (after the method's other code: [end])
+            val made = Label()
+            load(i.inputs[0], JT.ANY)
+            frame()
+            mv.visitVarInsn(ALOAD, frames!!.caller)
+            rt("tailTarget", "($OBJ$FRAME_D$FRAME_D)L$SUPER;")
+            mv.visitInsn(DUP)
+            mv.visitVarInsn(ASTORE, tailTarget)
+            mv.visitJumpInsn(IFNONNULL, made)
+            tails.add(made to i)
+        }
         for (v in i.inputs) load(v, JT.ANY)
         if (!emitHelper(op, i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
         if (i.hasResult) done(i, JT.ANY)
@@ -1054,8 +1066,13 @@ internal class JsCodegen(
         }
         if (g.body) return
         frames = DirectCalls.Activation(this, g.code as dev.mooner.neonjs.compiler.CodeBlock, params).also { it.enter(orRun = true) }
+        if (g.tailCalls) tailTarget = temp()
         mv.visitLabel(guarded)
     }
+
+    /** The tail calls made here (the label of each), and the local with the code each calls. */
+    private val tails = ArrayList<Pair<Label, Inst>>()
+    private var tailTarget = -1
 
     override fun returnValue() = if (frames == null) super.returnValue() else mv.visitJumpInsn(GOTO, epilogue)
 
@@ -1070,6 +1087,15 @@ internal class JsCodegen(
         a.leave()
         mv.visitInsn(ARETURN)
         a.thrown(guarded, end)
+        for ((l, i) in tails) {
+            mv.visitLabel(l)
+            a.tailCall {
+                mv.visitVarInsn(ALOAD, tailTarget)
+                mv.visitVarInsn(ALOAD, a.caller)
+                for (v in i.inputs) load(v, JT.ANY)
+                mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, "direct${i.a}", directDesc(i.a), false)
+            }
+        }
     }
 
     /**

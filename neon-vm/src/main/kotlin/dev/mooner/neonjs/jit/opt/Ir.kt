@@ -45,7 +45,7 @@ class Graph(
      */
     @JvmField var direct = -1
     @JvmField var body = false
-    /** Whether the code may end in a tail call (T2Code.tailCalls). */
+    /** Whether the code may end in a tail call. */
     @JvmField var tailCalls = false
     val codeMethod: String get() = if (direct < 0) "run" else if (body) "body" else "direct$direct"
 

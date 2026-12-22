@@ -25,7 +25,7 @@ object Interpreter {
 
     /**
      * Returned by [run] / compiled code for a proper tail call: the frame is finished and its caller must call
-     * [Frame.tailFn] with [Frame.tailThis] / [Frame.tailArgs] instead (see [callClosure]).
+     * [Agent.tailFn] with [Agent.tailThis] / [Agent.tailArgs] instead (see [callClosure]).
      */
     @JvmField val TAIL = Any()
 
@@ -33,9 +33,10 @@ object Interpreter {
     @JvmStatic
     fun tailCall(f: Frame, fnv: Any?, thisV: Any?, args: Array<Any?>): Any? {
         if (fnv is JSClosure && fnv.code.flags and (CodeBlock.CLASS_CTOR or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0) {
-            f.tailFn = fnv
-            f.tailThis = thisV
-            f.tailArgs = args
+            val agent = f.realm.agent
+            agent.tailFn = fnv
+            agent.tailThis = thisV
+            agent.tailArgs = args
             return TAIL
         }
         // other callees run in the calling function's realm context (e.g. the TypeError of a revoked proxy)
@@ -47,11 +48,11 @@ object Interpreter {
 
     @JvmStatic
     fun callClosure(fn: JSClosure, thisArg: Any?, args: Array<Any?>): Any? {
-        // the optimizing tier's code: called as its own calls do, from the frame running (a builtin's caller, say); not
-        // code that ends in tail calls, which invokeClosure makes in a loop. (Here, not there: the helpers of compiled
-        // code's calls, which it is copied into, are slower on ART for every line.)
+        // the optimizing tier's code: called as its own calls do, from the frame running (a builtin's caller, say). (Here,
+        // not in invokeClosure: the helpers of compiled code's calls, which it is copied into, are slower on ART for every
+        // line.)
         val c = fn.code.compiled
-        if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct && !c.tailCalls) {
+        if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct) {
             val realm = fn.realm
             val top = realm.agent.topFrame
             if (top != null && top.realm === realm && realm.agent.currentRealm === realm) {
@@ -59,6 +60,18 @@ object Interpreter {
             }
         }
         return invokeClosure(fn, thisArg, args)
+    }
+
+    /** Makes the tail call [agent]'s last frame ended in ([TAIL]), and those that ends in, one after the other. */
+    @JvmStatic
+    fun callTail(agent: Agent): Any? {
+        val fn = agent.tailFn!!
+        val t = agent.tailThis
+        val args = agent.tailArgs!!
+        agent.tailFn = null
+        agent.tailThis = null
+        agent.tailArgs = null
+        return invokeClosure(fn, t, args)
     }
 
     /**
@@ -106,9 +119,13 @@ object Interpreter {
                 }
                 return r
             }
-            fn = frame.tailFn!!
-            thisArg = frame.tailThis
-            args = frame.tailArgs!!
+            fn = agent.tailFn!!
+            thisArg = agent.tailThis
+            args = agent.tailArgs!!
+            agent.tailFn = null
+            agent.tailThis = null
+            agent.tailArgs = null
+            if (compiled != null) pool(frame, compiled)
         }
     }
 
@@ -159,7 +176,7 @@ object Interpreter {
         val compiled = compiledFor(code, realm)
         val frame = constructFrame(fn, code, realm, obj, args, newTarget, compiled)
         var r = execute(frame, compiled)
-        if (r === TAIL) r = callClosure(frame.tailFn!!, frame.tailThis, frame.tailArgs!!)
+        if (r === TAIL) r = callTail(realm.agent)
         else pool(frame, compiled)
         return r as? JSObject ?: obj
     }

@@ -27,8 +27,6 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
      * their number): [f] is the caller's frame, [fn] the function called, [t] its `this`; the code makes its own frame.
      */
     @JvmField var direct = false
-    /** Whether the code may end in a tail call (the language's loop that makes those calls calls it by [run]). */
-    @JvmField var tailCalls = false
     open fun direct0(f: VmFrame, fn: Any?, t: Any?): Any? = throw IllegalStateException()
     open fun direct1(f: VmFrame, fn: Any?, t: Any?, a: Any?): Any? = throw IllegalStateException()
     open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Any? = throw IllegalStateException()

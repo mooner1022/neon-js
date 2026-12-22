@@ -100,7 +100,7 @@ object Deopt {
         // a call of its own completes once the frame is on the agent's frame chain (Interpreter.run)
         if (c.inner != null) g.deoptCall = c.inner
         val r0 = Interpreter.execute(g, null)
-        val r = if (r0 === Interpreter.TAIL) Interpreter.callClosure(g.tailFn!!, g.tailThis, g.tailArgs!!) else r0
+        val r = if (r0 === Interpreter.TAIL) Interpreter.callTail(g.realm.agent) else r0
         // (as Interpreter.constructClosure: a derived constructor's result with its checks, else `this` unless the
         // body returned an object)
         return if (newTarget == null) r

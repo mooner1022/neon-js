@@ -44,6 +44,9 @@ open class Frame(
      */
     @JvmField var next: Frame? = null
 
+    /** Tail calls directly nested in the call this frame is making (JitRt.tailTarget): each replaced the one before. */
+    @JvmField var tails = 0
+
     override fun interpreted() {
         val p = parent
         if (p != null && p.next === this) p.next = null
@@ -101,16 +104,6 @@ open class Frame(
         get() = ext?.awaitPc ?: 0
         set(v) { ext().awaitPc = v }
 
-    /** Proper tail call request (see [Interpreter.TAIL]). */
-    var tailFn: JSClosure?
-        get() = ext?.tailFn
-        set(v) { ext().tailFn = v }
-    var tailThis: Any?
-        get() = ext?.tailThis
-        set(v) { ext().tailThis = v }
-    var tailArgs: Array<Any?>?
-        get() = ext?.tailArgs
-        set(v) { ext().tailArgs = v }
     /** Set by instructions outside the main loop that requested a tail call. */
     var tailPending: Boolean
         get() = ext?.tailPending ?: false
@@ -168,9 +161,6 @@ open class Frame(
         @JvmField var suspendValue: Any? = null
         @JvmField var generator: Any? = null
         @JvmField var awaitPc = 0
-        @JvmField var tailFn: JSClosure? = null
-        @JvmField var tailThis: Any? = null
-        @JvmField var tailArgs: Array<Any?>? = null
         @JvmField var tailPending = false
         @JvmField var homeObject: JSObject? = null
         @JvmField var deoptCall: Any? = null

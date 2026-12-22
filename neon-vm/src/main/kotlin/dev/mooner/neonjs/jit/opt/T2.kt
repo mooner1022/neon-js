@@ -331,7 +331,6 @@ object T2 {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
         code.direct = g.direct >= 0
-        code.tailCalls = g.tailCalls
         code.resumer = g.dialect.resumer
         code.definer = definer
         return code

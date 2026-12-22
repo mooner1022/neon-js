@@ -62,6 +62,13 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     @JvmField val argsPool = Array(5) { arrayOfNulls<Array<Any?>>(ARGS_POOL) }
     @JvmField val argsPoolSize = IntArray(5)
     /**
+     * The proper tail call a frame ended in (Interpreter.TAIL): the function to call, its `this` and its arguments, taken
+     * by what called the frame before anything else runs.
+     */
+    @JvmField var tailFn: dev.mooner.neonjs.vm.JSClosure? = null
+    @JvmField var tailThis: Any? = null
+    @JvmField var tailArgs: Array<Any?>? = null
+    /**
      * Set by compiled code's element fast paths (JitRt.elemNumI and the like) when they do not apply; the generated code
      * clears it and takes the full [[Get]]. A stale true only costs a slow path.
      */
