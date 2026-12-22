@@ -6,14 +6,26 @@ import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 
 /**
- * Insertion-ordered hash table with tombstones. Live iterators are tracked weakly and re-indexed on compaction, so
- * iteration observes additions and deletions as the spec requires.
+ * Insertion-ordered hash table with tombstones, a Map's or (without [hasValues]) a Set's: the entries in arrays, in the
+ * order they were added, chained by index within a bucket. Live iterators are tracked weakly and re-indexed on
+ * compaction, so iteration observes additions and deletions as the spec requires.
  */
-class OrderedTable {
-    private val keys = ArrayList<Any?>()
-    private val values = ArrayList<Any?>()
-    private val index = HashMap<MapKey, Int>()
+class OrderedTable(private val hasValues: Boolean) {
+    /** The keys as [canon] gives them, [Tomb] where the entry was deleted. */
+    private var keys: Array<Any?> = NONE
+    private var values: Array<Any?> = NONE
+    /** Of entry i its key's hash at 2i, and at 2i + 1 the next entry of its bucket + 1 (0: none). */
+    private var links: IntArray = NO_BUCKETS
+    /** The first entry of each bucket + 1 (0: none); a power of two, twice the entries the arrays have room for. */
+    private var buckets: IntArray = NO_BUCKETS
+    /** Entries used, the deleted ones with them. */
+    private var used = 0
     private var tombstones = 0
+    /**
+     * Whether keys go by [seededHash]: from the first chain longer than [MAX_CHAIN] on. Keys of one hash are easy to
+     * make (strings of "Aa" and "BB"), and n of them in one chain take n^2 steps.
+     */
+    private var seeded = false
     /**
      * The cursors still going over the table (weakly: an iterator may be dropped half way), whose positions a compaction
      * moves; a cursor knows its place here ([TableCursor.slot]) and leaves when it reaches the end. Cleared references
@@ -21,85 +33,171 @@ class OrderedTable {
      * iteration of a small Set or Map cost the number of iterators made since the last garbage collection: 10 µs and
      * more for three elements, where an array took 0.1 µs.
      */
-    private val iterators = ArrayList<WeakReference<TableCursor>>()
+    private val iterators = ArrayList<WeakReference<TableCursor>>(0)
     private var sweepAt = 64
 
     private object Tomb
 
-    val size: Int get() = index.size
+    val size: Int get() = used - tombstones
 
-    fun find(k: Any?): Int = index[MapKey.of(k)] ?: -1
+    private fun hash(k: Any?): Int {
+        if (seeded) return seededHash(k)
+        val h = when (k) {
+            is String -> k.hashCode()
+            // (small integers by their value: the bits of their doubles differ in the high ones only)
+            is Double -> { val i = k.toInt(); if (i.toDouble() == k) i else k.hashCode() }
+            null -> 0
+            else -> k.hashCode()
+        } * -0x61c88647
+        return h xor (h ushr 15)
+    }
+
+    /** The entry of key [k] ([canon]), whose hash is [h], or -1. */
+    private fun find(k: Any?, h: Int): Int {
+        val links = links
+        var i = buckets[h and (buckets.size - 1)] - 1
+        while (i >= 0) {
+            if (links[2 * i] == h) {
+                val key = keys[i]
+                if (key === k || same(key, k)) return i
+            }
+            i = links[2 * i + 1] - 1
+        }
+        return -1
+    }
+
+    fun find(k: Any?): Int = canon(k).let { find(it, hash(it)) }
 
     fun get(k: Any?): Any? {
         val i = find(k)
-        return if (i < 0) Undefined else values[i]
+        return if (i < 0) Undefined else valueAt(i)
     }
+
+    private fun valueAt(i: Int): Any? = if (hasValues) values[i] else keys[i]
 
     fun has(k: Any?): Boolean = find(k) >= 0
 
+    /** Sets the value of [k] (a Set's: adds [k], whatever [v] is). */
     fun set(k: Any?, v: Any?) {
-        val key = if (k is Double && k == 0.0) 0.0 else if (k is CharSequence) k.toString() else k
-        val mk = MapKey.of(key)
-        val i = index[mk]
-        if (i != null) {
-            values[i] = v
-            return
+        val key = canon(k)
+        val h = hash(key)
+        val i = find(key, h)
+        if (i < 0) append(key, h, v) else if (hasValues) values[i] = v
+    }
+
+    /** A Set's add. */
+    fun add(k: Any?) = set(k, k)
+
+    private fun append(key: Any?, hash: Int, v: Any?) {
+        var h = hash
+        if (!seeded && longChain(h)) {
+            seeded = true
+            for (i in 0 until used) if (keys[i] !== Tomb) links[2 * i] = hash(keys[i])
+            relink()
+            h = hash(key)
         }
-        index[mk] = keys.size
-        keys.add(key)
-        values.add(v)
+        if (used == keys.size) resize(maxOf(4, used * 2))
+        val n = used++
+        keys[n] = key
+        if (hasValues) values[n] = v
+        link(n, h)
+    }
+
+    private fun link(i: Int, h: Int) {
+        val b = h and (buckets.size - 1)
+        links[2 * i] = h
+        links[2 * i + 1] = buckets[b]
+        buckets[b] = i + 1
+    }
+
+    private fun longChain(h: Int): Boolean {
+        var i = buckets[h and (buckets.size - 1)]
+        var n = 0
+        while (i != 0) {
+            if (++n > MAX_CHAIN) return true
+            i = links[2 * i - 1]
+        }
+        return false
+    }
+
+    /** Room for [n] entries, those there kept in their places. */
+    private fun resize(n: Int) {
+        if (n > MAX_CAPACITY) throw JSException.rangeError("${if (hasValues) "Map" else "Set"} maximum size exceeded")
+        keys = keys.copyOf(n)
+        if (hasValues) values = values.copyOf(n)
+        links = links.copyOf(2 * n)
+        buckets = IntArray(2 * n)
+        relink()
+    }
+
+    /** Fills the buckets anew by the entries' hashes in [links]. */
+    private fun relink() {
+        buckets.fill(0)
+        for (i in 0 until used) if (keys[i] !== Tomb) link(i, links[2 * i])
     }
 
     fun delete(k: Any?): Boolean {
-        val mk = MapKey.of(k)
-        val i = index.remove(mk) ?: return false
+        val i = find(k)
+        if (i < 0) return false
+        val b = links[2 * i] and (buckets.size - 1)
+        if (buckets[b] == i + 1) buckets[b] = links[2 * i + 1]
+        else {
+            var p = buckets[b] - 1
+            while (links[2 * p + 1] != i + 1) p = links[2 * p + 1] - 1
+            links[2 * p + 1] = links[2 * i + 1]
+        }
         keys[i] = Tomb
-        values[i] = null
+        if (hasValues) values[i] = null
         tombstones++
-        maybeCompact()
+        if (tombstones >= 16 && tombstones * 2 >= used) compact()
         return true
     }
 
     fun clear() {
-        for (i in keys.indices) {
-            if (keys[i] !== Tomb) {
-                keys[i] = Tomb
-                values[i] = null
-                tombstones++
-            }
-        }
-        index.clear()
-        maybeCompact(force = true)
+        for (r in iterators) r.get()?.pos = 0
+        sweep()
+        keys = NONE
+        values = NONE
+        links = NO_BUCKETS
+        buckets = NO_BUCKETS
+        used = 0
+        tombstones = 0
     }
 
-    private fun maybeCompact(force: Boolean = false) {
-        if (!force && (tombstones < 16 || tombstones * 2 < keys.size)) return
-        // map old -> new positions
-        val live = IntArray(keys.size + 1)
+    /** Moves the entries over the deleted ones, and the live cursors with them. */
+    private fun compact() {
+        // old positions -> new ones
+        val live = IntArray(used + 1)
         var n = 0
-        for (i in keys.indices) {
+        for (i in 0 until used) {
             live[i] = n
             if (keys[i] !== Tomb) n++
         }
-        live[keys.size] = n
+        live[used] = n
         for (r in iterators) {
             val c = r.get() ?: continue
-            c.pos = live[minOf(c.pos, keys.size)]
+            c.pos = live[minOf(c.pos, used)]
         }
         sweep()
-        val nk = ArrayList<Any?>(n)
-        val nv = ArrayList<Any?>(n)
-        for (i in keys.indices) {
-            if (keys[i] !== Tomb) {
-                nk.add(keys[i])
-                nv.add(values[i])
-            }
+        var room = 4
+        while (room <= n) room *= 2
+        val ks = arrayOfNulls<Any?>(room)
+        val vs = if (hasValues) arrayOfNulls<Any?>(room) else NONE
+        val ls = IntArray(2 * room)
+        for (i in 0 until used) {
+            if (keys[i] === Tomb) continue
+            val to = live[i]
+            ks[to] = keys[i]
+            if (hasValues) vs[to] = values[i]
+            ls[2 * to] = links[2 * i]
         }
-        keys.clear(); keys.addAll(nk)
-        values.clear(); values.addAll(nv)
-        index.clear()
-        for (i in keys.indices) index[MapKey.of(keys[i])] = i
+        keys = ks
+        values = vs
+        links = ls
+        buckets = IntArray(2 * room)
+        used = n
         tombstones = 0
+        relink()
     }
 
     fun cursor(): TableCursor {
@@ -141,11 +239,11 @@ class OrderedTable {
     /** Advances [c]; returns false when exhausted. */
     fun advance(c: TableCursor): Boolean {
         if (c.done) return false
-        while (c.pos < keys.size) {
+        while (c.pos < used) {
             val i = c.pos++
             if (keys[i] !== Tomb) {
                 c.key = keys[i]
-                c.value = values[i]
+                c.value = valueAt(i)
                 return true
             }
         }
@@ -157,6 +255,48 @@ class OrderedTable {
     inline fun forEachLive(f: (Any?, Any?) -> Unit) {
         val c = cursor()
         while (advance(c)) f(c.key, c.value)
+    }
+
+    private companion object {
+        /** Entries of one bucket after which the keys go by [seededHash] (a table has at most one for two buckets). */
+        const val MAX_CHAIN = 64
+        const val MAX_CAPACITY = 1 shl 29
+        val NONE = arrayOfNulls<Any?>(0)
+        /** The one bucket of a table without entries: never written. */
+        val NO_BUCKETS = IntArray(1)
+        val SEED = java.security.SecureRandom().nextInt()
+
+        /** The key kept for [k]: +0 for -0, a string's characters in a String. */
+        fun canon(k: Any?): Any? = when (k) {
+            is String -> k
+            is Double -> if (k == 0.0) 0.0 else k
+            is CharSequence -> k.toString()
+            else -> k
+        }
+
+        /** SameValueZero of two keys ([canon]). */
+        fun same(a: Any?, b: Any?): Boolean = when (a) {
+            is String -> b is String && a == b
+            is Double, is java.math.BigInteger -> Ops.sameValueZero(a, b)
+            else -> a !== Tomb && Ops.sameValueZero(a, b)
+        }
+
+        /** A hash of [k] no script can predict, by the process's seed. */
+        fun seededHash(k: Any?): Int {
+            var h = SEED
+            when (k) {
+                is String -> for (i in 0 until k.length) h = mix(h, k[i].code)
+                is Double -> { val b = java.lang.Double.doubleToLongBits(k); h = mix(mix(h, b.toInt()), (b ushr 32).toInt()) }
+                is java.math.BigInteger -> for (b in k.toByteArray()) h = mix(h, b.toInt())
+                null -> {}
+                else -> h = mix(h, k.hashCode())
+            }
+            h = (h xor (h ushr 16)) * -0x7a143595
+            h = (h xor (h ushr 13)) * -0x3d4d51cb
+            return h xor (h ushr 16)
+        }
+
+        private fun mix(h: Int, v: Int): Int = (h xor v) * -0x61c88647 + (h ushr 15)
     }
 }
 
@@ -170,7 +310,7 @@ class TableCursor(@JvmField val table: OrderedTable) {
 }
 
 class JSMapObject(proto: JSObject?, @JvmField val isSet: Boolean) : JSObject(proto) {
-    @JvmField val table = OrderedTable()
+    @JvmField val table = OrderedTable(!isSet)
 }
 
 class CollectionIterator(proto: JSObject?, @JvmField var cursor: TableCursor?, @JvmField val kind: Int) : JSObject(proto)
@@ -306,7 +446,7 @@ internal object CollectionBuiltins {
             proto.method(realm, "add", 1) { _, t, args, _ ->
                 val m = thisMap(t, "add")
                 val v = args.arg(0)
-                if (!m.table.has(v)) m.table.set(v, v)
+                m.table.add(v)
                 m
             }
             val values = proto.method(realm, "values", 0) { _, t, _, _ -> CollectionIterator(iterProto, thisMap(t, "values").table.cursor(), 0) }
@@ -581,7 +721,7 @@ internal object SetMethods {
 
     private fun copy(realm: Realm, s: JSMapObject): JSMapObject {
         val r = newSet(realm)
-        s.table.forEachLive { k, _ -> r.table.set(k, k) }
+        s.table.forEachLive { k, _ -> r.table.add(k) }
         return r
     }
 
@@ -597,7 +737,7 @@ internal object SetMethods {
                 val v = Iteration.stepValue(it)
                 if (v === NotFound) break
                 val c = canon(v)
-                if (!r.table.has(c)) r.table.set(c, c)
+                r.table.add(c)
             }
             r
         }
@@ -610,7 +750,7 @@ internal object SetMethods {
                 val cur = s.table.cursor()
                 while (s.table.advance(cur)) {
                     val e = cur.key
-                    if (Ops.toBoolean(other.has.call(other.obj, arrayOf(e)))) if (!r.table.has(e)) r.table.set(e, e)
+                    if (Ops.toBoolean(other.has.call(other.obj, arrayOf(e)))) r.table.add(e)
                 }
             } else {
                 val it = keysIter(other)
@@ -618,7 +758,7 @@ internal object SetMethods {
                     val v = Iteration.stepValue(it)
                     if (v === NotFound) break
                     val c = canon(v)
-                    if (s.table.has(c) && !r.table.has(c)) r.table.set(c, c)
+                    if (s.table.has(c)) r.table.add(c)
                 }
             }
             r
@@ -653,7 +793,7 @@ internal object SetMethods {
                 val v = Iteration.stepValue(it)
                 if (v === NotFound) break
                 val c = canon(v)
-                if (s.table.has(c)) r.table.delete(c) else if (!r.table.has(c)) r.table.set(c, c)
+                if (s.table.has(c)) r.table.delete(c) else r.table.add(c)
             }
             r
         }

@@ -512,7 +512,8 @@ class MapKey private constructor(@JvmField val value: Any?) : Comparable<MapKey>
 
     override fun equals(other: Any?): Boolean = other is MapKey && Ops.sameValueZero(value, other.value)
     override fun hashCode(): Int = when (val v = value) {
-        is Double -> if (v == 0.0) 0 else v.hashCode()
+        // (small integers by their value: the bits of their doubles differ in the high ones only)
+        is Double -> { val i = v.toInt(); if (i.toDouble() == v) i else v.hashCode() }
         is CharSequence -> v.toString().hashCode()
         null -> 0
         else -> v.hashCode()
