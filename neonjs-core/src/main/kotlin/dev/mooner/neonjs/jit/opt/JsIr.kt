@@ -150,6 +150,33 @@ object JsIr {
     const val DERIVED_RESULT = 2032
     /** (fn) the home object of closure fn (a method's, for `super`), undefined where it has none: LOAD_HOME in a call compiled inlined. */
     const val CLOSURE_HOME = 2033
+    /**
+     * Element accesses in place, of the form [Inst.a] the profile saw ([dev.mooner.neonjs.compiler.ElemForm]: an
+     * array's dense elements, or a typed array's of one type). Each exits to its state, before the bytecode's
+     * instruction, where the access is not of that form; none runs code, so what they read of the array itself moves
+     * out of loops.
+     * - (obj) ELEM_OBJ: obj, an array (a typed array of the element type).
+     * - (obj') ELEM_DATA: the Java array that holds its elements.
+     * - (obj') ELEM_LEN, ELEM_OFF: for a view of a part of its buffer, its length and the index of its first element in
+     *   that array (of its first byte where the buffer holds bytes).
+     * - (data, key[, length, offset]) ELEM_LOAD: the element at key, a number; one that is not there (a hole, an index
+     *   out of range) exits.
+     * - (data, key, value[, length, offset]) ELEM_STORE: value (a number, for a typed array) written there; past a typed
+     *   array's end nothing, past an array's elements an exit.
+     * - (obj', key) ELEM_KEY: TO_KEY_FOR_BASE of a number key: the number.
+     */
+    const val ELEM_OBJ = 2034
+    const val ELEM_DATA = 2035
+    const val ELEM_LEN = 2036
+    const val ELEM_OFF = 2037
+    const val ELEM_LOAD = 2038
+    const val ELEM_STORE = 2039
+    const val ELEM_KEY = 2040
+    /**
+     * (obj, accessor) `obj.length` of a typed array, the property's accessor read as LOAD_SLOT reads a prototype's
+     * slot: its getter must be the builtin one; anything else exits to [Inst.state], before the instruction.
+     */
+    const val TYPED_LENGTH = 2041
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -214,6 +241,14 @@ object JsIr {
         CHECK_UNINIT -> "CheckUninit"
         DERIVED_RESULT -> "DerivedResult"
         CLOSURE_HOME -> "ClosureHome"
+        ELEM_OBJ -> "ElemObj"
+        ELEM_DATA -> "ElemData"
+        ELEM_LEN -> "ElemLen"
+        ELEM_OFF -> "ElemOff"
+        ELEM_LOAD -> "ElemLoad"
+        ELEM_STORE -> "ElemStore"
+        ELEM_KEY -> "ElemKey"
+        TYPED_LENGTH -> "TypedLength"
         else -> if (op in 0 until Op.COUNT) Op.names[op] else Ir.name(op)
     }
 }

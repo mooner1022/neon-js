@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.compiler.CodeBlock
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.Inlining
 import dev.mooner.neonjs.jit.JT
@@ -90,7 +91,38 @@ internal class IrBuilder(
     override fun afterFacts(kinds: Kinds) = foldChecks(kinds)
 
     override fun finish(kinds: Kinds) {
-        if (speculate) fuseAdds(kinds)
+        if (speculate) {
+            shareElems(kinds)
+            fuseAdds(kinds)
+        }
+    }
+
+    /**
+     * What element accesses read of the array itself (ELEM_OBJ, ELEM_DATA...) read again of the same array: the value
+     * read before, in the block or in the only one before it, unless an instruction since may have changed it. Not
+     * across a loop's header or into the block made before a loop (Licm): on-stack replacement there makes the values
+     * the loop uses again from the registers.
+     */
+    private fun shareElems(kinds: Kinds) {
+        val out = HashMap<Block, HashMap<List<Any>, Inst>>()
+        val entries = g.blocks.mapNotNullTo(HashSet()) { it.loopEntry }
+        var shared = false
+        for (b in g.blocks) {
+            val before = if (b.loopHeader || b.catchEntry || b.resumeEntry || b in entries) null else b.preds.singleOrNull()
+            val known = out[before]?.let { HashMap(it) } ?: HashMap()
+            for (i in b.insts) {
+                if (i.op in JsIr.ELEM_OBJ..JsIr.ELEM_OFF || i.op == JsIr.TYPED_LENGTH) {
+                    for (k in i.inputs.indices) i.inputs[k] = resolve(i.inputs[k])
+                    val held = known.putIfAbsent(listOf(i.op, i.a, i.inputs[0]), i)
+                    if (held != null) {
+                        replaced[i] = held
+                        shared = true
+                    }
+                } else if (!g.ops.clean(i, kinds)) known.keys.removeIf { it[0] == JsIr.ELEM_DATA || it[0] == JsIr.TYPED_LENGTH }
+            }
+            out[b] = known
+        }
+        if (shared) resolveAll()
     }
 
     /**
@@ -174,7 +206,11 @@ internal class IrBuilder(
                 JT.isBitwise(i.op) || i.op == Op.BNOT -> asInt.addAll(i.inputs)
                 JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) asInt.addAll(i.inputs)
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
-                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE -> asInt.add(i.inputs[1])
+                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY -> asInt.add(i.inputs[1])
+                i.op == JsIr.ELEM_STORE -> {
+                    asInt.add(i.inputs[1])
+                    if (ElemForm.isInteger(i.a)) asInt.add(i.inputs[2])
+                }
             }
         }
         var changed = false
@@ -200,13 +236,17 @@ internal class IrBuilder(
         }
         for (b in g.blocks) for (i in b.insts) when {
             JT.isBitwise(i.op) || i.op == Op.BNOT -> i.inputs.forEach { demand(it) }
-            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE -> demand(i.inputs[1])
+            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY -> demand(i.inputs[1])
+            i.op == JsIr.ELEM_STORE -> {
+                demand(i.inputs[1])
+                if (ElemForm.isInteger(i.a)) demand(i.inputs[2])
+            }
             i.op == Op.MOD && i.state != null && i.kind == JT.INT -> demand(i)
         }
         while (work.isNotEmpty()) {
             when (val v = work.removeLast()) {
                 is Phi -> v.inputs.forEach { demand(it) }
-                is Inst -> if (JsIr.intArith(v.op) || v.op == Op.TO_NUMERIC) v.inputs.forEach { demand(it) }
+                is Inst -> if (v.op == JsIr.ELEM_KEY) demand(v.inputs[1]) else if (JsIr.intArith(v.op) || v.op == Op.TO_NUMERIC) v.inputs.forEach { demand(it) }
             }
         }
         var changed = false
@@ -229,7 +269,9 @@ internal class IrBuilder(
             for (p in b.phis) for (v in p.inputs) uses.getOrPut(v) { ArrayList() }.add(p)
             for (i in b.insts) for (v in i.inputs) uses.getOrPut(v) { ArrayList() }.add(i)
         }
-        fun truncated(v: Inst) = uses[v]?.all { it is Inst && JT.isBitwise(it.op) } == true
+        fun truncated(v: Inst) = uses[v]?.all {
+            it is Inst && (JT.isBitwise(it.op) || (it.op == JsIr.ELEM_STORE && ElemForm.truncates(it.a) && it.inputs[1] !== v))
+        } == true
         for (b in g.blocks) for (i in b.insts) {
             if (JsIr.intArith(i.op) && i.state != null) {
                 if (i.kind != JT.INT) i.state = null
@@ -298,6 +340,12 @@ internal class IrBuilder(
     private fun foldChecks(kinds: Kinds) {
         var folded = false
         for (b in g.blocks) for (i in b.insts) {
+            // (a number key is itself; the access it is for checks the array)
+            if (i.op == JsIr.ELEM_KEY && JT.isNum(kinds.of(i.inputs[1]))) {
+                replaced[i] = i.inputs[1]
+                folded = true
+                continue
+            }
             if (i.op != JsIr.CHECK_NUMBER && i.op != JsIr.CHECK_INT32) continue
             val k = kinds.of(i.inputs[0])
             if (!JT.isNum(k) || (i.op == JsIr.CHECK_INT32 && k != JT.INT)) continue
@@ -401,7 +449,8 @@ internal class IrBuilder(
                     if (s != null) s.args.let { for (k in a until it.size) inst(Op.ARRAY_PUSH, arrayOf(pop(), it[k]), result = true) }
                 }
                 Op.TO_KEY_FOR_BASE -> {
-                    // (obj key -- obj key')
+                    // (obj key -- obj key'); of the array the GET_ELEM after it reads, a number stays itself
+                    if (elemKey(at)) return false
                     val key = pop()
                     val obj = pop()
                     stack.add(obj)
@@ -533,6 +582,7 @@ internal class IrBuilder(
                 }
                 Op.GET_PROP -> {
                     val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
+                    if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && ints && speculate && !code.t2FailedAt(pc) && (code.constants[a] as? PropSite)?.key == "length" &&
                         (jcode.profile?.values?.get(pc)?.toInt() ?: 0) and 0xFF == ValueProfile.INT) {
                         // an array's or a string's length, read in place
@@ -679,6 +729,15 @@ internal class IrBuilder(
                     }
                 }
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
+                Op.GET_ELEM, Op.PUT_ELEM -> {
+                    val form = elemForm(pc, pc)
+                    if (form == 0) generic(at)
+                    else {
+                        element(at, form)
+                        // (a typed array's element is a number as it is)
+                        if (form != ElemForm.ARRAY) return false
+                    }
+                }
                 else -> generic(at)
             }
             // a load whose values were only numbers: a number from here on, or an exit after the load
@@ -695,6 +754,66 @@ internal class IrBuilder(
                 }
             }
             false
+        }
+
+        /**
+         * The form ([ElemForm]) of the elements the GET_ELEM or PUT_ELEM at [pc] reads or writes, where the interpreter
+         * saw one only and the code may rely on it (no such speculation failed at [at] before); 0 otherwise.
+         */
+        private fun elemForm(pc: Int, at: Int): Int {
+            if (!speculate || !exits || code.t2FailedAt(at)) return 0
+            val f = (jcode.profile?.elems ?: return 0)[pc].toInt() and 0xFF
+            return if (f == ElemForm.NONE) 0 else f
+        }
+
+        /** GET_ELEM or PUT_ELEM of elements of [form], in place (JsIr.ELEM_OBJ...). */
+        private fun element(at: At, form: Int) {
+            with(at) {
+                val store = op == Op.PUT_ELEM
+                val n = if (store) 3 else 2
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                val ops = Array(n) { stack[stack.size - n + it] }
+                fun made(op: Int, a: Int, vararg inputs: Value): Inst =
+                    add(cur, before(Inst(op, arrayOf(*inputs), a, 0, 0, pc, stmt))).also { it.hasResult = op != JsIr.ELEM_STORE }
+                val obj = made(JsIr.ELEM_OBJ, form and ElemForm.CODE, ops[0])
+                val data = made(JsIr.ELEM_DATA, form, obj)
+                val view = if (ElemForm.isPart(form)) arrayOf<Value>(made(JsIr.ELEM_LEN, form, obj), made(JsIr.ELEM_OFF, form, obj)) else NO_VALUES
+                val access = if (store) made(JsIr.ELEM_STORE, form, data, ops[1], ops[2], *view) else made(JsIr.ELEM_LOAD, form, data, ops[1], *view)
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                stack.add(if (store) ops[2] else access)
+            }
+        }
+
+        /** TO_KEY_FOR_BASE of the key of the array the GET_ELEM after it reads in place (JsIr.ELEM_KEY); false: not so. */
+        private fun elemKey(at: At): Boolean {
+            with(at) {
+                val form = if (bc.size > pc + 2 && bc[pc + 1] == Op.DUP2 && bc[pc + 2] == Op.GET_ELEM) elemForm(pc + 2, pc) else 0
+                if (form == 0 || stack.size < 2) return false
+                val o = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(stack[stack.size - 2]), form and ElemForm.CODE, 0, 0, pc, stmt)))
+                o.hasResult = true
+                val k = add(cur, before(Inst(JsIr.ELEM_KEY, arrayOf(o, stack.last()), form, 0, 0, pc, stmt)))
+                k.hasResult = true
+                pop()
+                stack.add(k)
+                return true
+            }
+        }
+
+        /** GET_PROP of property site [site] where it reads `length` of typed arrays through its getter (false: not so). */
+        private fun typedLength(at: At, site: Any?): Boolean {
+            with(at) {
+                if ((site as? PropSite)?.key != "length" || !exits || code.t2FailedAt(pc)) return false
+                val e = monomorphic(site, PropCache.GETTER) ?: return false
+                if (e.chain == null || e.shape.ownerClass !== dev.mooner.neonjs.builtins.JSTypedArray::class.java) return false
+                val obj = stack.last()
+                val get = add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(obj), g.dataIndex(e.shape), e.slot, g.dataIndex(e.chain), pc, stmt)))
+                get.hasResult = true
+                val l = add(cur, before(Inst(JsIr.TYPED_LENGTH, arrayOf(obj, get), dev.mooner.neonjs.runtime.MathIntrinsic.TYPED_LENGTH, 0, 0, pc, stmt)))
+                l.hasResult = true
+                pop()
+                stack.add(l)
+                return true
+            }
         }
 
         /** An instruction built as it is: its operands from the stack, its result pushed. */

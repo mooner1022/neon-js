@@ -69,11 +69,11 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 
-        /** LICM moves it: never; always (its inputs invariant); with numbers for inputs; with them and no exit. */
+        /** LICM moves it: never; always (its inputs invariant); with numbers for inputs (a builtin; arithmetic). */
         const val HOIST_NEVER = 0
         const val HOIST_ALWAYS = 1
         const val HOIST_NUMERIC = 2
-        const val HOIST_NUMERIC_NO_EXIT = 3
+        const val HOIST_NUMERIC_ARITH = 3
         /** A load: out of a loop that writes nothing ([OpTable.clean]). */
         const val HOIST_LOAD = 4
         /** A load of a [location]: out of a loop that writes nothing but other locations. */

@@ -120,7 +120,8 @@ class Shape private constructor(
          */
         @JvmStatic
         fun emptyShapeOf(o: JSObject): Shape? {
-            if (o.special and SPECIAL_ACCESS != 0) return UNCACHEABLE
+            // (a typed array is exotic in its numeric keys only, which no cache takes: JSTypedArray.icSafeKey)
+            if (o.special and SPECIAL_ACCESS != 0 && o !is dev.mooner.neonjs.builtins.JSTypedArray) return UNCACHEABLE
             val p = o.proto ?: return null
             val c = p.childShapes
             val cls = o.javaClass

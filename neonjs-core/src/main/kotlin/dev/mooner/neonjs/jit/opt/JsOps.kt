@@ -10,7 +10,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC_NO_EXIT
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC_ARITH
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_SLOT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.LICM_BARRIER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.NUMERIC_PURE
@@ -46,6 +46,7 @@ internal object JsOps : OpTable {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE -> " ${i.a}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
+        i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
         else -> ""
     }
 
@@ -67,10 +68,10 @@ internal object JsOps : OpTable {
 
     init {
         // arithmetic, comparisons and conversions: numbers only compute (no valueOf, no BigInt mixing); arithmetic
-        // without an exit moves out of loops, comparisons and steps do not (they stay with their branch)
+        // moves out of loops, comparisons and steps do not (they stay with their branch)
         val moved = intArrayOf(Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR,
             Op.SHR, Op.NEG, Op.BNOT, Op.TO_NUMERIC, Op.TO_NUMBER)
-        for (op in moved) def(op, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC_NO_EXIT)
+        for (op in moved) def(op, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC_ARITH)
         for (op in intArrayOf(Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.INC, Op.DEC)) def(op, ANYTHING or NUMERIC_PURE)
         def(JsIr.MATH, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC)
         // Object.is only computes; Array.isArray throws for a revoked proxy
@@ -143,6 +144,13 @@ internal object JsOps : OpTable {
         def(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
+        // elements in place: the array and its view are for good, what holds the elements changes where code runs; a
+        // store writes elements only, which no instruction moved reads
+        for (op in intArrayOf(JsIr.ELEM_OBJ, JsIr.ELEM_LEN, JsIr.ELEM_OFF)) def(op, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.ELEM_DATA, REMOVABLE, HOIST_LOAD)
+        def(JsIr.TYPED_LENGTH, REMOVABLE, HOIST_LOAD)
+        for (op in intArrayOf(JsIr.ELEM_LOAD, JsIr.ELEM_KEY)) def(op, REMOVABLE)
+        def(JsIr.ELEM_STORE, 0)
         // (a host object's bound method: made once per object, nothing else)
         def(JsIr.HOST_METHOD, REMOVABLE)
 

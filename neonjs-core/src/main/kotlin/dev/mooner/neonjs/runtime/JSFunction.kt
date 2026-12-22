@@ -63,8 +63,11 @@ object MathIntrinsic {
     const val IS_ARRAY = 19
     const val OBJECT_IS = 20
 
-    /** The number of arguments of intrinsic [id]. */
-    fun arity(id: Int) = if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS) 2 else 1
+    /** The getter of a typed array's `length` (JsIr.TYPED_LENGTH), never called as a function in place. */
+    const val TYPED_LENGTH = 21
+
+    /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
+    fun arity(id: Int) = if (id == TYPED_LENGTH) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS) 2 else 1
 
     /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS

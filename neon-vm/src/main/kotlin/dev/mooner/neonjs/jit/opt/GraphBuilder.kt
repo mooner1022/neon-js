@@ -592,7 +592,7 @@ abstract class GraphBuilder(
     /** Phis replaced by the one value they merge. */
     protected val replaced = HashMap<Value, Value>()
 
-    private fun resolve(v: Value): Value {
+    protected fun resolve(v: Value): Value {
         var x = v
         while (true) x = replaced[x] ?: return x
     }

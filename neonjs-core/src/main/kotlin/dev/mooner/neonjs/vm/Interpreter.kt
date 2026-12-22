@@ -472,6 +472,7 @@ object Interpreter {
                             val key = s[--sp]
                             s[sp] = null
                             val o = s[sp - 1]
+                            prof?.recordElem(opStart, o, key, true)
                             s[sp - 1] = Rt.getElem(realm, o, key)
                             prof?.record(opStart, s[sp - 1])
                         }
@@ -480,6 +481,7 @@ object Interpreter {
                             val key = s[--sp]
                             s[sp] = null; s[sp + 1] = null
                             val o = s[sp - 1]
+                            prof?.recordElem(opStart, o, key, false)
                             Rt.putElem(realm, o, key, v, strict || cb.strictAt(opStart))
                             s[sp - 1] = v
                         }

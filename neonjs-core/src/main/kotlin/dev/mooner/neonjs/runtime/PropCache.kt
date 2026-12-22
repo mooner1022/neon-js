@@ -216,8 +216,8 @@ object PropCache {
     }
 
     private fun cacheableFor(h: JSObject, key: Any, hs: Shape?): Boolean =
-        hs != null && hs.cacheable && h.special and SPECIAL_ACCESS == 0 &&
-            (h.special and JSObject.EXOTIC_OWN == 0 || h.icSafeKey(key))
+        hs != null && hs.cacheable && if (h.special and SPECIAL_ACCESS == 0) h.special and JSObject.EXOTIC_OWN == 0 || h.icSafeKey(key)
+        else h is dev.mooner.neonjs.builtins.JSTypedArray && h.icSafeKey(key)
 
     /** Computes the entry describing how `[[Get]]` of [key] resolves on [o], without running any guest code. */
     private fun buildGet(o: JSObject, key: Any, sh: Shape): PropIC? {

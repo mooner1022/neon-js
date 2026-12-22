@@ -119,6 +119,77 @@ class CallFeedback {
 }
 
 /**
+ * How an element access reads or writes memory, as compiled code does it in place: the element's code (an array's dense
+ * element, or a typed array's element type), whether the typed array's buffer holds its elements as such
+ * (JSArrayBuffer.store) or as bytes, and whether the view covers all of it.
+ */
+internal object ElemForm {
+    /** The element's code: ElementType's ordinal plus 1 (JSTypedArray.elemCode), or [ARRAY]. */
+    const val CODE = 15
+    /** An element of a JSArray within its dense elements, no hole. */
+    const val ARRAY = 13
+    /** The buffer holds elements of the type (always bytes for the types of one byte). */
+    const val NATIVE = 16
+    /** The view starts past its buffer's start, or ends before its end. */
+    const val PART = 32
+    /** Anything else, or more than one. */
+    const val NONE = 0xFF
+
+    const val INT8 = 1
+    const val UINT8 = 2
+    const val UINT8C = 3
+    const val INT16 = 4
+    const val UINT16 = 5
+    const val INT32 = 6
+    const val UINT32 = 7
+    const val FLOAT32 = 9
+    const val FLOAT64 = 10
+
+    fun code(form: Int) = form and CODE
+    fun isNative(form: Int) = form and NATIVE != 0
+    fun isPart(form: Int) = form and PART != 0
+    /** The element size's shift of a typed array's form. */
+    fun shift(form: Int) = when (code(form)) {
+        INT8, UINT8, UINT8C -> 0
+        INT16, UINT16 -> 1
+        FLOAT64 -> 3
+        else -> 2
+    }
+    /** Whether a store of an int into such an element keeps the int's low bits (as a bitwise operator would). */
+    fun truncates(form: Int) = code(form).let { it == INT8 || it == UINT8 || it in INT16..UINT32 }
+    fun isInteger(form: Int) = code(form) in INT8..UINT32
+
+    /** The form of an access of [o] at [key]; a typed array's store past its end counts (it does nothing), a [load] does not. */
+    fun of(o: Any?, key: Any?, load: Boolean): Int {
+        val i = when (key) {
+            is Double -> key.toInt().also { if (it.toDouble() != key) return NONE }
+            is Int -> key
+            else -> return NONE
+        }
+        if (o is dev.mooner.neonjs.runtime.JSArray) {
+            val d = o.dense
+            if (i < 0 || i >= d.size) return NONE
+            val v = d[i]
+            return if (v == null || v === dev.mooner.neonjs.runtime.Hole) NONE else ARRAY
+        }
+        if (o !is dev.mooner.neonjs.builtins.JSTypedArray || o.elemCode == 0) return NONE
+        val n = o.fixedLength
+        if (load && (i < 0 || i >= n)) return NONE
+        return when (val s = o.buffer.store) {
+            is ByteArray -> o.elemCode or (if (s.size == n shl o.type.shift) 0 else PART)
+            is DoubleArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
+            is FloatArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
+            is IntArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
+            is ShortArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
+            else -> NONE
+        }
+    }
+
+    /** The form of accesses of forms [a] and [b], neither [NONE]: [NONE] but where only [PART] differs. */
+    fun join(a: Int, b: Int): Int = if (a or PART == b or PART) a or PART else NONE
+}
+
+/**
  * Kinds of the values the interpreter saw a code block produce, for the optimizing tier's speculation
  * (docs/OPTIMIZING_TIER.md, "Feedback"): at the pc of each GET_PROP, GET_ELEM, CALL and LOAD_ENV, and for each formal
  * parameter at entry, a set of [kindOf] bits. Written without synchronization: a lost bit only means a speculation
@@ -132,6 +203,18 @@ class ValueProfile(codeSize: Int, params: Int) {
         val k = kindOf(v)
         val old = values[pc].toInt()
         if (old and k != k) values[pc] = (old or k).toByte()
+    }
+
+    /** What each GET_ELEM and PUT_ELEM reads and writes ([ElemForm]), 0 where none ran; null before the first. */
+    @JvmField var elems: ByteArray? = null
+
+    /** GET_ELEM ([load]) or PUT_ELEM at [pc] of [o] and [key]. */
+    fun recordElem(pc: Int, o: Any?, key: Any?, load: Boolean) {
+        val e = elems ?: ByteArray(values.size).also { elems = it }
+        val old = e[pc].toInt() and 0xFF
+        if (old == ElemForm.NONE) return
+        val f = ElemForm.of(o, key, load)
+        if (old != f) e[pc] = (if (old == 0) f else ElemForm.join(old, f)).toByte()
     }
 
     fun recordArgs(args: Array<Any?>) {

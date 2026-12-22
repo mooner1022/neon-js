@@ -83,7 +83,7 @@ abstract class IrCodegen(
         prologue()
         osrEntries()
         for (b in g.blocks) emitBlock(b)
-        for ((n, e) in exits.withIndex()) emitExit(n, e)
+        emitExits()
     }
 
     // ------------------------------------------------------------------ exits
@@ -94,16 +94,51 @@ abstract class IrCodegen(
      * for it) boxes them into the interpreter's registers and stack and leaves for the interpreter: T2Code.exit for an
      * assumption that failed (counted against the code), JitRt.deopt for the stress mode's.
      */
-    private fun emitExit(n: Int, e: Exit) {
-        mv.visitLabel(e.label)
+    private fun emitExit(n: Int, e: Exit, spec: Int = -1) {
         val params = expand(e.state.values.asList() + (e.state.site?.values() ?: emptyList()) + (e.suspend?.inputs?.asList() ?: emptyList()))
         mv.visitVarInsn(ALOAD, 0)
         frame()
         for (v in params) load(v, v.kind)
-        val desc = "($frameDesc" + params.joinToString("") { typeOf(it.kind) } + ")$OBJ"
+        if (spec >= 0) mv.visitVarInsn(ILOAD, spec)
+        val desc = "($frameDesc" + params.joinToString("") { typeOf(it.kind) } + (if (spec >= 0) "I" else "") + ")$OBJ"
         mv.visitMethodInsn(INVOKESPECIAL, className, "exit$n", desc, false)
         mv.visitInsn(ARETURN)
-        exitMethod(n, e, params, desc)
+        exitMethod(n, e, params, desc, spec >= 0)
+    }
+
+    /** What makes the exits of failed assumptions the same but for the assumption: the state, by its values. */
+    private class ExitState(private val s: FrameState) {
+        override fun hashCode(): Int = s.values.fold(s.pc) { h, v -> h * 31 + System.identityHashCode(v) }
+        override fun equals(other: Any?): Boolean = other is ExitState && s.pc == other.s.pc && s.site === other.s.site &&
+            s.values.size == other.s.values.size && s.values.indices.all { s.values[it] === other.s.values[it] }
+    }
+
+    /**
+     * Every exit's code. Those to one state (the guards moved before a loop, the checks of one element access) share
+     * it, the assumption that failed passed as a number: the code at an exit loads the whole state, and `run` must stay
+     * within the size the platform compiles.
+     */
+    private fun emitExits() {
+        val groups = LinkedHashMap<Any, ArrayList<Exit>>()
+        for (e in exits) groups.getOrPut(if (e.counted && e.suspend == null && !e.tierUp) ExitState(e.state) else e) { ArrayList() }.add(e)
+        var spec = -1
+        for ((n, g) in groups.values.withIndex()) {
+            if (g.size == 1) {
+                mv.visitLabel(g[0].label)
+                emitExit(n, g[0])
+                continue
+            }
+            if (spec < 0) spec = temp()
+            val all = Label()
+            for ((k, e) in g.withIndex()) {
+                mv.visitLabel(e.label)
+                iconst(e.spec)
+                if (k < g.size - 1) mv.visitJumpInsn(GOTO, all)
+            }
+            mv.visitLabel(all)
+            mv.visitVarInsn(ISTORE, spec)
+            emitExit(n, g[0], spec)
+        }
     }
 
     /** [values] without constants, a virtual allocation standing for its inputs (recursively), each once. */
@@ -119,7 +154,7 @@ abstract class IrCodegen(
 
     private fun typeOf(kind: Byte) = ks.rep(kind).desc
 
-    private fun exitMethod(n: Int, e: Exit, params: List<Value>, desc: String) {
+    private fun exitMethod(n: Int, e: Exit, params: List<Value>, desc: String, specParam: Boolean) {
         val m = cw.visitMethod(ACC_PRIVATE or ACC_FINAL, "exit$n", desc, null, null)
         m.visitCode()
         val slot = HashMap<Value, Int>()
@@ -128,6 +163,8 @@ abstract class IrCodegen(
             slot[v] = next
             next += ks.rep(v.kind).slots
         }
+        val specLocal = next
+        if (specParam) next++
         val firstFree = next
         val em = newEmitter(m, firstFree)
         val made = HashMap<Value, Int>()
@@ -215,7 +252,7 @@ abstract class IrCodegen(
         array(s.values)
         m.visitVarInsn(ALOAD, inner)
         if (e.counted) {
-            em.iconst(e.spec)
+            if (specParam) m.visitVarInsn(ILOAD, specLocal) else em.iconst(e.spec)
             m.visitMethodInsn(INVOKESTATIC, SUPER, "exit", "(L$SUPER;${VM_FRAME_D}I$CONSTS_D${OBJ}I)$OBJ", false)
         } else stressExit(em)
         m.visitInsn(ARETURN)
@@ -238,10 +275,65 @@ abstract class IrCodegen(
             // a move to the tier's code at a loop header passes the header's registers as each back edge gives them
             if (g.tierUp && b.site == null && b.loopHeader) b.entryRegs?.let { regs -> for (p in b.preds) used.addAll(edgeRegs(p, b, regs)) }
         }
+        // a value read in its own block only shares its local with others of the block (an instruction on a local past
+        // the first 256 takes 4 bytes, and `run` must stay within the size the platform compiles)
+        val last = blockLocals(used)
         for (b in g.blocks) {
             for (p in b.phis) local[p] = slotFor(p.kind)
-            for (i in b.insts) if (i.hasResult && i in used && !i.virtual) local[i] = slotFor(i.kind)
+            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last) local[i] = slotFor(i.kind)
         }
+        val base = next
+        var end = base
+        for (b in g.blocks) {
+            next = base
+            val free = Array(3) { ArrayList<Int>() }
+            val held = ArrayList<Inst>()
+            for ((k, i) in b.insts.withIndex()) {
+                // (kept past its last reader and the instruction after that: what one computes may be emitted with the next)
+                val it = held.iterator()
+                while (it.hasNext()) {
+                    val v = it.next()
+                    if (last[v]!! + 1 >= k) continue
+                    free[ks.rep(v.kind).slots].add(local[v]!!)
+                    it.remove()
+                }
+                if (i !in last) continue
+                local[i] = free[ks.rep(i.kind).slots].removeLastOrNull() ?: slotFor(i.kind)
+                held.add(i)
+            }
+            end = maxOf(end, next)
+        }
+        next = end
+    }
+
+    /**
+     * Of the values [used], those only their own block reads (its instructions, their exits, the copies into the next
+     * block's phis at its end), with the index of the last instruction that does. Not a value a register of a block's
+     * start or a record of an inlined call holds: other code reads those.
+     */
+    private fun blockLocals(used: Set<Value>): Map<Inst, Int> {
+        val last = HashMap<Inst, Int>()
+        val shared = HashSet<Value>()
+        val at = HashMap<Value, Block>()
+        for (b in g.blocks) for (i in b.insts) if (i.hasResult && i in used && !i.virtual) at[i] = b
+        fun read(v: Value, b: Block, k: Int) {
+            if (v !is Inst) return
+            if (at[v] === b) last.merge(v, k, ::maxOf) else shared.add(v)
+        }
+        for (b in g.blocks) {
+            b.entryRegs?.let { shared.addAll(expand(it.asList())) }
+            b.site?.let { shared.addAll(expand(it.values())); shared.addAll(siteLocals(it)) }
+            for (p in b.phis) for ((k, v) in p.inputs.withIndex()) read(v, b.preds[k], b.preds[k].insts.size)
+            for ((k, i) in b.insts.withIndex()) {
+                for (v in expand(i.inputs.asList())) read(v, b, k)
+                i.state?.let { s ->
+                    for (v in expand(s.values.asList())) read(v, b, k)
+                    s.site?.let { shared.addAll(expand(it.values())) }
+                }
+            }
+        }
+        last.keys.removeAll(shared)
+        return last
     }
 
     protected fun slotFor(kind: Byte): Int = alloc(ks.rep(kind).slots)
@@ -497,9 +589,12 @@ abstract class IrCodegen(
         storedPc = -2
         curSite = b.site
         for (i in b.insts) {
+            // (the temporaries of an instruction are the next one's)
+            val temps = next
             if (i.isTerminator) terminator(b, i)
             else if (i.op == Ir.RESUME_SLOT) resumeSlot(i)
             else inst(i)
+            next = temps
         }
         mv.visitLabel(endLabel[b])
     }

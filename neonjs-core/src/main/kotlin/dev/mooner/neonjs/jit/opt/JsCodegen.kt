@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
 import dev.mooner.neonjs.runtime.MathIntrinsic
@@ -12,6 +13,8 @@ import org.objectweb.asm.Opcodes.*
 private const val GLOBAL_ENV = "dev/mooner/neonjs/runtime/GlobalEnv"
 private const val NATIVE = "dev/mooner/neonjs/runtime/NativeFunction"
 private const val ARRAY = "dev/mooner/neonjs/runtime/JSArray"
+private const val TYPED = "dev/mooner/neonjs/builtins/JSTypedArray"
+private const val BUFFER = "dev/mooner/neonjs/builtins/JSArrayBuffer"
 private const val HOST_INVOKER = "dev/mooner/neonjs/interop/HostInvoker"
 private const val HOST_METHOD_FN = "dev/mooner/neonjs/interop/HostMethodFunction"
 private const val HOST_OBJECT = "dev/mooner/neonjs/interop/HostObject"
@@ -50,6 +53,8 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, L_FRAME)
         mv.visitTypeInsn(CHECKCAST, FRAME)
         mv.visitVarInsn(ASTORE, L_FRAME)
+        // (not an instruction's: those are used again by the next, IrCodegen.emitBlock)
+        if (g.blocks.any { it.catchEntry }) caught = temp()
     }
 
     override fun loadConstants() {
@@ -198,6 +203,7 @@ internal class JsCodegen(
         val op = i.op
         if (i.virtual) return // allocated by the exits that need it
         if (i in elemsAsNumbers) return // read by the check after it
+        if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH) return elements(i)
         when (op) {
             JsIr.PARAM -> {
                 // f.args[a], undefined past its end (JitRt.arg, without a call: ART does not inline helpers here)
@@ -473,50 +479,7 @@ internal class JsCodegen(
                 addSlot(i)
                 return
             }
-            JsIr.LOAD_SLOT, JsIr.STORE_SLOT -> {
-                // the receiver's property map has the shape the cache saw (then the prototypes' do), else an exit
-                val l = Label()
-                val holder = temp()
-                receiver(i, holder, l)
-                if (i.c >= 0) {
-                    // the prototypes up to the holder, each with the shape the cache saw (where not known already)
-                    val chain = g.data[i.c] as Array<*>
-                    val check = i.known and KnownShapes.CHAIN == 0
-                    for (k in chain.indices) {
-                        mv.visitVarInsn(ALOAD, holder)
-                        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
-                        if (!check) {
-                            mv.visitVarInsn(ASTORE, holder)
-                            continue
-                        }
-                        mv.visitInsn(DUP)
-                        mv.visitVarInsn(ASTORE, holder)
-                        mv.visitJumpInsn(IFNULL, l)
-                        mv.visitVarInsn(ALOAD, dataLocal)
-                        iconst(i.c)
-                        mv.visitInsn(AALOAD)
-                        mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
-                        iconst(k)
-                        mv.visitInsn(AALOAD)
-                        val t = temp()
-                        mv.visitVarInsn(ASTORE, t)
-                        shapeCheckWith(holder, t, l)
-                    }
-                }
-                mv.visitVarInsn(ALOAD, holder)
-                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
-                mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
-                iconst(i.b)
-                if (op == JsIr.LOAD_SLOT) {
-                    mv.visitInsn(AALOAD)
-                    done(i, JT.ANY)
-                } else {
-                    load(i.inputs[1], JT.ANY)
-                    mv.visitInsn(AASTORE)
-                }
-                if (i.state != null) exits.add(specExit(l, i))
-                return
-            }
+            JsIr.LOAD_SLOT, JsIr.STORE_SLOT -> return slot(i)
             JsIr.LOAD_GLOBAL_LEX, JsIr.LOAD_GLOBAL_SLOT -> {
                 // the checks GlobalCache.load makes, against the entry the site's cache held; else an exit
                 val l = Label()
@@ -1641,6 +1604,333 @@ internal class JsCodegen(
         return a
     }
 
+    // ------------------------------------------------------------------ elements in place (JsIr.ELEM_OBJ...)
+
+    /** The Java array that holds elements of [form], as a type's internal name. */
+    private fun dataType(form: Int): String = when {
+        form == ElemForm.ARRAY -> CONSTS_D
+        !ElemForm.isNative(form) -> "[B"
+        else -> when (ElemForm.code(form)) {
+            ElemForm.FLOAT64 -> "[D"
+            ElemForm.FLOAT32 -> "[F"
+            ElemForm.INT32, ElemForm.UINT32 -> "[I"
+            else -> "[S"
+        }
+    }
+
+    private fun elements(i: Inst) {
+        val exit = Label()
+        val form = i.a
+        val typed = form != ElemForm.ARRAY
+        when (i.op) {
+            JsIr.ELEM_OBJ -> {
+                val cls = if (typed) TYPED else ARRAY
+                val t = temp()
+                load(i.inputs[0], JT.ANY)
+                mv.visitVarInsn(ASTORE, t)
+                mv.visitVarInsn(ALOAD, t)
+                mv.visitTypeInsn(INSTANCEOF, cls)
+                mv.visitJumpInsn(IFEQ, exit)
+                mv.visitVarInsn(ALOAD, t)
+                mv.visitTypeInsn(CHECKCAST, cls)
+                if (typed) {
+                    val o = temp()
+                    mv.visitVarInsn(ASTORE, o)
+                    mv.visitVarInsn(ALOAD, o)
+                    mv.visitFieldInsn(GETFIELD, TYPED, "elemCode", "I")
+                    iconst(form)
+                    mv.visitJumpInsn(IF_ICMPNE, exit)
+                    mv.visitVarInsn(ALOAD, o)
+                }
+                done(i, JT.ANY)
+            }
+            JsIr.ELEM_DATA -> {
+                load(i.inputs[0], JT.ANY)
+                if (!typed) {
+                    // (none where the array is sparse)
+                    mv.visitTypeInsn(CHECKCAST, ARRAY)
+                    mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                    done(i, JT.ANY)
+                    return
+                }
+                val o = temp()
+                val s = temp()
+                val d = temp()
+                mv.visitTypeInsn(CHECKCAST, TYPED)
+                mv.visitVarInsn(ASTORE, o)
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitFieldInsn(GETFIELD, TYPED, "buffer", "L$BUFFER;")
+                mv.visitFieldInsn(GETFIELD, BUFFER, "store", OBJ)
+                mv.visitVarInsn(ASTORE, s)
+                mv.visitVarInsn(ALOAD, s)
+                mv.visitTypeInsn(INSTANCEOF, dataType(form))
+                mv.visitJumpInsn(IFEQ, exit)
+                if (ElemForm.isPart(form)) {
+                    mv.visitVarInsn(ALOAD, o)
+                    mv.visitFieldInsn(GETFIELD, TYPED, "buffer", "L$BUFFER;")
+                    mv.visitFieldInsn(GETFIELD, BUFFER, "detached", "Z")
+                    mv.visitJumpInsn(IFNE, exit)
+                    mv.visitVarInsn(ALOAD, s)
+                    mv.visitTypeInsn(CHECKCAST, dataType(form))
+                } else {
+                    // all of the buffer: the Java array's own bounds are the view's
+                    mv.visitVarInsn(ALOAD, s)
+                    mv.visitTypeInsn(CHECKCAST, dataType(form))
+                    mv.visitVarInsn(ASTORE, d)
+                    mv.visitVarInsn(ALOAD, d)
+                    mv.visitInsn(ARRAYLENGTH)
+                    mv.visitVarInsn(ALOAD, o)
+                    mv.visitFieldInsn(GETFIELD, TYPED, "fixedLength", "I")
+                    if (!ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
+                        iconst(ElemForm.shift(form))
+                        mv.visitInsn(ISHL)
+                    }
+                    mv.visitJumpInsn(IF_ICMPNE, exit)
+                    mv.visitVarInsn(ALOAD, d)
+                }
+                done(i, JT.ANY)
+            }
+            JsIr.ELEM_LEN -> {
+                // (ELEM_DATA leaves where the buffer is detached)
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, TYPED)
+                mv.visitFieldInsn(GETFIELD, TYPED, "fixedLength", "I")
+                done(i, JT.INT)
+                return
+            }
+            JsIr.ELEM_OFF -> {
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, TYPED)
+                mv.visitFieldInsn(GETFIELD, TYPED, "byteOffset", "I")
+                if (ElemForm.isNative(form)) {
+                    iconst(ElemForm.shift(form))
+                    mv.visitInsn(ISHR)
+                }
+                done(i, JT.INT)
+                return
+            }
+            JsIr.ELEM_KEY -> {
+                val k = kindOf(i.inputs[1])
+                if (JT.isNum(k)) {
+                    load(i.inputs[1], k)
+                    done(i, k)
+                    return
+                }
+                val t = elemIndex(i.inputs[1], exit)
+                mv.visitVarInsn(ILOAD, t)
+                mv.visitInsn(I2D)
+                done(i, JT.NUM)
+            }
+            JsIr.TYPED_LENGTH -> {
+                val n = temp()
+                load(i.inputs[0], JT.ANY)
+                load(i.inputs[1], JT.ANY)
+                iconst(form)
+                rt("typedLength", "($OBJ${OBJ}I)I")
+                mv.visitVarInsn(ISTORE, n)
+                mv.visitVarInsn(ILOAD, n)
+                mv.visitJumpInsn(IFLT, exit)
+                mv.visitVarInsn(ILOAD, n)
+                if (!ints) mv.visitInsn(I2D)
+                done(i, intKind)
+            }
+            JsIr.ELEM_LOAD -> elemLoad(i, exit)
+            JsIr.ELEM_STORE -> elemStore(i, exit)
+        }
+        exits.add(specExit(exit, i))
+    }
+
+    /** Key [v] as an int index in a new local; anything but a number that is an int32 (a -0 is 0) jumps to [exit]. */
+    private fun elemIndex(v: Value, exit: Label): Int {
+        val t = temp()
+        when (kindOf(v)) {
+            JT.INT -> {
+                load(v, JT.INT)
+                mv.visitVarInsn(ISTORE, t)
+            }
+            JT.NUM -> {
+                load(v, JT.NUM)
+                mv.visitInsn(D2I)
+                mv.visitVarInsn(ISTORE, t)
+                mv.visitVarInsn(ILOAD, t)
+                mv.visitInsn(I2D)
+                load(v, JT.NUM)
+                mv.visitInsn(DCMPL)
+                mv.visitJumpInsn(IFNE, exit)
+            }
+            else -> {
+                load(v, JT.ANY)
+                rt("elemIndex", "($OBJ)I")
+                mv.visitVarInsn(ISTORE, t)
+                mv.visitVarInsn(ILOAD, t)
+                mv.visitLdcInsn(Int.MIN_VALUE)
+                mv.visitJumpInsn(IF_ICMPEQ, exit)
+            }
+        }
+        return t
+    }
+
+    /** Jumps to [out] unless index [k] (local) is one of the elements of [form] in [data] (or of the view of length [len]). */
+    private fun elemBounds(form: Int, k: Int, data: Value, len: Value?, out: Label) {
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitJumpInsn(IFLT, out)
+        mv.visitVarInsn(ILOAD, k)
+        if (len != null) load(len, JT.INT)
+        else {
+            load(data, JT.ANY)
+            mv.visitInsn(ARRAYLENGTH)
+            if (form != ElemForm.ARRAY && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
+                iconst(ElemForm.shift(form))
+                mv.visitInsn(ISHR)
+            }
+        }
+        mv.visitJumpInsn(IF_ICMPGE, out)
+    }
+
+    /** Pushes the Java array [data] and the index in it of element [k] (local) of a view starting at [off]. */
+    private fun elemAt(form: Int, k: Int, data: Value, off: Value?) {
+        load(data, JT.ANY)
+        mv.visitVarInsn(ILOAD, k)
+        if (form != ElemForm.ARRAY && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
+            iconst(ElemForm.shift(form))
+            mv.visitInsn(ISHL)
+        }
+        if (off != null) {
+            load(off, JT.INT)
+            mv.visitInsn(IADD)
+        }
+    }
+
+    private fun elemLoad(i: Inst, exit: Label) {
+        val form = i.a
+        val data = i.inputs[0]
+        val k = elemIndex(i.inputs[1], exit)
+        val part = i.inputs.size > 2
+        elemBounds(form, k, data, if (part) i.inputs[2] else null, exit)
+        elemAt(form, k, data, if (part) i.inputs[3] else null)
+        if (form == ElemForm.ARRAY) {
+            // (null past the dense elements, a hole within them)
+            val v = temp()
+            mv.visitInsn(AALOAD)
+            mv.visitVarInsn(ASTORE, v)
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitJumpInsn(IFNULL, exit)
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+            mv.visitJumpInsn(IF_ACMPEQ, exit)
+            mv.visitVarInsn(ALOAD, v)
+            done(i, JT.ANY)
+            return
+        }
+        val native = ElemForm.isNative(form)
+        val code = ElemForm.code(form)
+        when (code) {
+            ElemForm.INT8 -> mv.visitInsn(BALOAD)
+            ElemForm.UINT8, ElemForm.UINT8C -> {
+                mv.visitInsn(BALOAD)
+                iconst(255)
+                mv.visitInsn(IAND)
+            }
+            ElemForm.INT16, ElemForm.UINT16 -> {
+                if (native) mv.visitInsn(SALOAD) else rt("bytesI16", "([BI)I")
+                if (code == ElemForm.UINT16) {
+                    iconst(0xFFFF)
+                    mv.visitInsn(IAND)
+                }
+            }
+            ElemForm.INT32, ElemForm.UINT32 -> if (native) mv.visitInsn(IALOAD) else rt("bytesI32", "([BI)I")
+            ElemForm.FLOAT32 -> {
+                if (native) mv.visitInsn(FALOAD) else rt("bytesF32", "([BI)F")
+                mv.visitInsn(F2D)
+            }
+            ElemForm.FLOAT64 -> if (native) mv.visitInsn(DALOAD) else rt("bytesF64", "([BI)D")
+        }
+        if (code == ElemForm.UINT32) {
+            mv.visitInsn(I2L)
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+            mv.visitInsn(L2D)
+        } else if (code < ElemForm.UINT32 && !ints) mv.visitInsn(I2D)
+        done(i, i.kind)
+    }
+
+    private fun elemStore(i: Inst, exit: Label) {
+        val form = i.a
+        val data = i.inputs[0]
+        val value = i.inputs[2]
+        val k = elemIndex(i.inputs[1], exit)
+        val part = i.inputs.size > 3
+        val off = if (part) i.inputs[4] else null
+        if (form == ElemForm.ARRAY) {
+            elemBounds(form, k, data, null, exit)
+            val v = temp()
+            elemAt(form, k, data, null)
+            mv.visitInsn(AALOAD)
+            mv.visitVarInsn(ASTORE, v)
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitJumpInsn(IFNULL, exit)
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+            mv.visitJumpInsn(IF_ACMPEQ, exit)
+            elemAt(form, k, data, null)
+            load(value, JT.ANY)
+            mv.visitInsn(AASTORE)
+            return
+        }
+        // the value as a number (a value of another type is converted first, which may run code: an exit)
+        var vk = kindOf(value)
+        var box = -1
+        if (vk == JT.ANY) {
+            box = tempD()
+            load(value, JT.ANY)
+            mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+            mv.visitJumpInsn(IFEQ, exit)
+            load(value, JT.ANY)
+            unboxNum()
+            mv.visitVarInsn(DSTORE, box)
+            vk = JT.NUM
+        }
+        val end = Label()
+        elemBounds(form, k, data, if (part) i.inputs[3] else null, end)
+        elemAt(form, k, data, off)
+        if (box >= 0) mv.visitVarInsn(DLOAD, box) else load(value, vk)
+        val native = ElemForm.isNative(form)
+        when (ElemForm.code(form)) {
+            ElemForm.INT8, ElemForm.UINT8 -> {
+                toInt32(vk)
+                mv.visitInsn(I2B)
+                mv.visitInsn(BASTORE)
+            }
+            ElemForm.UINT8C -> {
+                if (vk == JT.NUM) rt("clampD", "(D)I") else rt("clampI", "(I)I")
+                mv.visitInsn(I2B)
+                mv.visitInsn(BASTORE)
+            }
+            ElemForm.INT16, ElemForm.UINT16 -> {
+                toInt32(vk)
+                if (native) {
+                    mv.visitInsn(I2S)
+                    mv.visitInsn(SASTORE)
+                } else rt("bytesI16", "([BII)V")
+            }
+            ElemForm.INT32, ElemForm.UINT32 -> {
+                toInt32(vk)
+                if (native) mv.visitInsn(IASTORE) else rt("bytesI32", "([BII)V")
+            }
+            ElemForm.FLOAT32 -> {
+                // (an int32 through a double, as Math.fround rounds it)
+                if (vk != JT.NUM) mv.visitInsn(I2D)
+                mv.visitInsn(D2F)
+                if (native) mv.visitInsn(FASTORE) else rt("bytesF32", "([BIF)V")
+            }
+            ElemForm.FLOAT64 -> {
+                if (vk != JT.NUM) mv.visitInsn(I2D)
+                if (native) mv.visitInsn(DASTORE) else rt("bytesF64", "([BID)V")
+            }
+        }
+        mv.visitLabel(end)
+    }
+
     /** [v] (a number) as an int in a new local. */
     private fun intLocal(v: Value): Int {
         val t = temp()
@@ -1814,9 +2104,63 @@ internal class JsCodegen(
     private val landings = HashMap<Block, Label>()
     private fun landing(h: Block): Label = landings.getOrPut(h) { Label() }
     private var caught = -1
-    private fun caughtLocal(): Int {
-        if (caught < 0) caught = temp()
-        return caught
+    private fun caughtLocal(): Int = caught
+
+    /** LOAD_SLOT and STORE_SLOT: a property's slot, read or written once the shapes its cache saw are checked. */
+    private fun slot(i: Inst) {
+        // the receiver's property map has the shape the cache saw (then the prototypes' do), else an exit
+        val l = Label()
+        if (i.op == JsIr.LOAD_SLOT && i.c < 0 && i.known and KnownShapes.SHAPE != 0) {
+            // (nothing to check: the slot at once)
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
+            mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
+            mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
+            iconst(i.b)
+            mv.visitInsn(AALOAD)
+            done(i, JT.ANY)
+            if (i.state != null) exits.add(specExit(l, i))
+            return
+        }
+        val holder = temp()
+        receiver(i, holder, l)
+        if (i.c >= 0) {
+            // the prototypes up to the holder, each with the shape the cache saw (where not known already)
+            val chain = g.data[i.c] as Array<*>
+            val check = i.known and KnownShapes.CHAIN == 0
+            for (k in chain.indices) {
+                mv.visitVarInsn(ALOAD, holder)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
+                if (!check) {
+                    mv.visitVarInsn(ASTORE, holder)
+                    continue
+                }
+                mv.visitInsn(DUP)
+                mv.visitVarInsn(ASTORE, holder)
+                mv.visitJumpInsn(IFNULL, l)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.c)
+                mv.visitInsn(AALOAD)
+                mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
+                iconst(k)
+                mv.visitInsn(AALOAD)
+                val t = temp()
+                mv.visitVarInsn(ASTORE, t)
+                shapeCheckWith(holder, t, l)
+            }
+        }
+        mv.visitVarInsn(ALOAD, holder)
+        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
+        mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
+        iconst(i.b)
+        if (i.op == JsIr.LOAD_SLOT) {
+            mv.visitInsn(AALOAD)
+            done(i, JT.ANY)
+        } else {
+            load(i.inputs[1], JT.ANY)
+            mv.visitInsn(AASTORE)
+        }
+        if (i.state != null) exits.add(specExit(l, i))
     }
 
     override fun otherTerminator(i: Inst): Boolean {

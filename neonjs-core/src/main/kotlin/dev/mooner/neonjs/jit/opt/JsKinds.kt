@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.JT
 import dev.mooner.neonjs.jit.JitInput
@@ -55,7 +56,14 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JsIr.CHAR_CODE -> JT.NUM
             JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
             JsIr.LENGTH -> intKind
-            JsIr.CHECK_INT32 -> JT.INT
+            JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF -> JT.INT
+            JsIr.TYPED_LENGTH -> intKind
+            JsIr.ELEM_LOAD -> when (ElemForm.code(i.a)) {
+                ElemForm.ARRAY -> JT.ANY
+                ElemForm.UINT32, ElemForm.FLOAT32, ElemForm.FLOAT64 -> JT.NUM
+                else -> intKind
+            }
+            JsIr.ELEM_KEY -> kinds.of(inp[1]).let { if (JT.isNum(it)) it else JT.NUM }
             // (a number stays the key it is)
             Op.TO_KEY_FOR_BASE -> kinds.of(inp[1]).let { if (JT.isNum(it)) it else JT.ANY }
             Op.PUT_ELEM -> {

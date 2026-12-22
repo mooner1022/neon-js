@@ -18,6 +18,19 @@ class JSTypedArray internal constructor(
         special = special or SPECIAL_ALL
     }
 
+    /**
+     * How compiled code may read and write the elements in place ([ElemForm]): the element type's code, or 0 where only
+     * the methods here do it (BigInt and Float16 elements; shared, resizable and immutable buffers). Of a view with a
+     * code, only detaching the buffer, or its bytes being taken ([JSArrayBuffer.data]), changes the array that holds
+     * the elements.
+     */
+    @JvmField internal val elemCode: Int =
+        if (type.isBigInt || type == ElementType.FLOAT16 || fixedLength < 0 || buffer.isShared || !buffer.isFixedLength || buffer.immutable) 0
+        else type.ordinal + 1
+
+    /** (only its canonical numeric keys are not an ordinary object's) */
+    override fun icSafeKey(key: Any): Boolean = key is JSSymbol || (key is String && stringIndex(key) == NOT_NUMERIC)
+
     override val className: String get() = type.ctorName
 
     /** TypedArrayLength, or -1 when IsTypedArrayOutOfBounds (which includes a detached buffer). */
@@ -424,7 +437,7 @@ internal object TypedArrayBuiltins {
             val ta = thisTA(t, "byteOffset")
             if (ta.lengthOrOOB() < 0) 0.0 else ta.byteOffset.toDouble()
         }
-        proto.getter(realm, "length") { _, t, _, _ -> maxOf(thisTA(t, "length").lengthOrOOB(), 0).toDouble() }
+        proto.getter(realm, "length") { _, t, _, _ -> maxOf(thisTA(t, "length").lengthOrOOB(), 0).toDouble() }.intrinsic = MathIntrinsic.TYPED_LENGTH
         proto.getter(realm, JSSymbol.toStringTag) { _, t, _, _ -> if (t is JSTypedArray) t.type.ctorName else Undefined }
 
         proto.method(realm, "at", 1) { _, t, args, _ ->

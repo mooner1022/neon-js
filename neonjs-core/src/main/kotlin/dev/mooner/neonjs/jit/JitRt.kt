@@ -871,6 +871,37 @@ object JitRt {
     @JvmStatic fun sneDA(a: Double, b: Any?): Boolean = !seqDA(a, b)
     @JvmStatic fun sneAD(a: Any?, b: Double): Boolean = !seqAD(a, b)
 
+    // element accesses in place (JsCodegen.elements)
+
+    /** Key [v] as an index: an int32's value (Double, or the Int TO_KEY_FOR_BASE makes); Int.MIN_VALUE for anything else. */
+    @JvmStatic fun elemIndex(v: Any?): Int {
+        if (v is Double) {
+            val i = v.toInt()
+            return if (i.toDouble() == v) i else Int.MIN_VALUE
+        }
+        return if (v is Int) v else Int.MIN_VALUE
+    }
+
+    /** The length of [o], a typed array, where [accessor] has builtin [intrinsic] (MathIntrinsic.TYPED_LENGTH) for its getter; else -1. */
+    @JvmStatic fun typedLength(o: Any?, accessor: Any?, intrinsic: Int): Int {
+        val g = (accessor as? dev.mooner.neonjs.runtime.Accessor)?.getter
+        if (o !is JSTypedArray || g !is dev.mooner.neonjs.runtime.NativeFunction || g.intrinsic != intrinsic) return -1
+        return maxOf(o.lengthOrOOB(), 0)
+    }
+
+    @JvmStatic fun clampD(d: Double): Int = BufferOps.clamp(d)
+    @JvmStatic fun clampI(v: Int): Int = if (v < 0) 0 else if (v > 255) 255 else v
+
+    // elements of more than a byte in a buffer of bytes, at byte index i
+    @JvmStatic fun bytesI16(a: ByteArray, i: Int): Int = BufferOps.getI16(a, i, true).toInt()
+    @JvmStatic fun bytesI16(a: ByteArray, i: Int, v: Int) = BufferOps.setI16(a, i, v.toShort(), true)
+    @JvmStatic fun bytesI32(a: ByteArray, i: Int): Int = BufferOps.getI32(a, i, true)
+    @JvmStatic fun bytesI32(a: ByteArray, i: Int, v: Int) = BufferOps.setI32(a, i, v, true)
+    @JvmStatic fun bytesF32(a: ByteArray, i: Int): Float = java.lang.Float.intBitsToFloat(BufferOps.getI32(a, i, true))
+    @JvmStatic fun bytesF32(a: ByteArray, i: Int, v: Float) = BufferOps.setI32(a, i, java.lang.Float.floatToRawIntBits(v), true)
+    @JvmStatic fun bytesF64(a: ByteArray, i: Int): Double = java.lang.Double.longBitsToDouble(BufferOps.getI64(a, i, true))
+    @JvmStatic fun bytesF64(a: ByteArray, i: Int, v: Double) = BufferOps.setI64(a, i, java.lang.Double.doubleToRawLongBits(v), true)
+
     /** `o[key]` with a number key; the integer-index fast paths are Rt.getElem's. */
     @JvmStatic fun getElemD(o: Any?, key: Double, f: Frame): Any? {
         val i = key.toInt()

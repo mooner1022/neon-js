@@ -6,7 +6,7 @@ package dev.mooner.neonjs.jit.opt
  * [Block.loopEntry]), which runs once each time the loop is entered instead of once per iteration.
  *
  * - Moved: shape-guarded slot loads, global loads, number checks, closure guards, closure environments and `this` bound
- *   without allocating, loads of the header's own environment, and arithmetic of numbers without an exit, from the
+ *   without allocating, loads of the header's own environment, and arithmetic of numbers, from the
  *   blocks that run on every iteration (those dominating every back edge).
  * - Loads move only out of loops whose instructions cannot run code of their own nor write anything but slots through
  *   a shape ([clean]): there, shapes do not change, so a slot load stays only where the loop stores into the same slot
@@ -67,8 +67,9 @@ internal object Licm {
         fun movable(i: Inst, b: Block): Boolean = when (ops.info(i.op).hoistOf(i)) {
             OpInfo.HOIST_ALWAYS -> true
             OpInfo.HOIST_NUMERIC -> ops.numeric(i, kinds)
-            // numbers of numbers, without an exit (ART does not move them where an exit's call is in the loop)
-            OpInfo.HOIST_NUMERIC_NO_EXIT -> i.state == null && ops.numeric(i, kinds)
+            // numbers of numbers (ART does not move them where an exit's call is in the loop); an exit of theirs (an int32
+            // overflow) is a guard like any other
+            OpInfo.HOIST_NUMERIC_ARITH -> ops.numeric(i, kinds)
             OpInfo.HOIST_LOAD -> !opaque
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
             // its environment: the header's body's, the same where no instruction of the loop changes the frame's

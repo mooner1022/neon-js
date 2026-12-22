@@ -189,7 +189,7 @@ internal object ToyKinds : KindSystem {
 
 /** What the passes know of the toy ops: `+` and `<` of numbers only compute, `+` moves out of loops. */
 internal object ToyOps : OpTable {
-    private val add = OpInfo("Add", OpInfo.ANYTHING or OpInfo.NUMERIC_PURE, OpInfo.HOIST_NUMERIC_NO_EXIT)
+    private val add = OpInfo("Add", OpInfo.ANYTHING or OpInfo.NUMERIC_PURE, OpInfo.HOIST_NUMERIC_ARITH)
     private val lt = OpInfo("Lt", OpInfo.ANYTHING or OpInfo.NUMERIC_PURE)
     private val arg = OpInfo("Arg", 0)
     private val control = OpInfo("Control", 0)
