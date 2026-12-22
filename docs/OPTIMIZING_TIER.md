@@ -542,6 +542,22 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - parameters with default values, patterns and rest parameters: `LOAD_ARG` of an inlined body is the call's
     argument, and a rest parameter is an array made of those left. HotSpot, ns a call: `({ x, y }) => ...` 39 -> 4.2,
     `(a, b = 2) => ...` 34 -> 7.5, `(...a) => ...` 51 -> 18.
+  - elements in place (`ElemObj`, `ElemData`, `ElemLen`, `ElemOff`, `ElemLoad`, `ElemStore`, `ElemKey`, `TypedLength`):
+    the interpreter records what each GET_ELEM and PUT_ELEM saw (`ElemForm`: a dense array, or a typed array's type and
+    how its buffer is held), and the tier emits the object's check, the array that holds the elements, the length and
+    the access apart. The first ones leave the loop where nothing in it runs code (a call may detach the buffer); the
+    access is one load or store the JVM still checks the bounds of. Another form, a detached buffer or one turned into
+    bytes since exits. ART (redroid, API 30): a matrix product 265 -> 15 ms, a sieve 117 -> 25.
+  - number properties in place (PropertyMap.NumberCell): a STORE_SLOT of a number over a number changes the slot's cell
+    instead of allocating a box, and a LOAD_SLOT that a number check follows reads it. No other instruction sees a cell
+    (it changes with the next write): any other LOAD_SLOT gives the number's box, and leaves it in the slot. ART:
+    `o.x = o.x + 0.5` 18.1 -> 8.4 ns, `nbody` 2.3 times as fast; objects read and never written so pay the test of each
+    slot read (`binaryTrees` 3-4%).
+  - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
+    share locals, a block reads an object's slots array once.
+  - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART), and entry points that take and
+    return unboxed numbers: on ART a call costs 41-47 ns, of which the box of a double argument is 6; the rest is the
+    call's record (frame, depth, stack trace, exits), which such an entry needs as well.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has

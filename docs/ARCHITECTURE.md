@@ -373,7 +373,10 @@ are shared by contexts running on different threads; shapes belong to one contex
 contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 
 **Invariant:** never write `PropertyMap.keys`/`flags` directly (they may be a shared layout) — use `add`, `setFlags`, `removeAt`
-(`JSObject.defineOwn`, `defineOwnProperty`...). Writing `values[i]` for an existing data slot is fine.
+(`JSObject.defineOwn`, `defineOwnProperty`...). Writing `slots[i]` for an existing data slot is fine; reading a value
+goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
+again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves
+the map: `at` gives the number and puts its box back, a copied map gets boxes. Only the tier's code makes cells.
 
 ## Environments
 
@@ -487,6 +490,11 @@ A Java `Map` under map access is a foreign hash map in the same way:
 - `Map.prototype` is its prototype (`JSObject.FOREIGN_MAP`).
 - `Map.prototype`'s methods reach its entries through `ForeignMap`. Iteration runs over a snapshot of the keys,
   skipping removed ones.
+
+The buffer a typed array's constructor makes for elements of more than a byte holds them as a `double[]`, `float[]`,
+`int[]` or `short[]` (`JSArrayBuffer.store`): ART has no fast view of a `byte[]`. Whatever needs the bytes (`data`:
+another view, DataView, Atomics, the host, a transfer) turns them into a `byte[]` once, for good. Shared, resizable and
+immutable buffers and those of BigInt arrays are bytes from the start.
 
 A host `ByteBuffer` under buffer access is a `ForeignBuffer`: the TypedArray and DataView constructors take the
 ArrayBuffer it gives (`ArrayBufferBuiltins.overHostBuffer`). That ArrayBuffer shares a writable heap buffer's array
