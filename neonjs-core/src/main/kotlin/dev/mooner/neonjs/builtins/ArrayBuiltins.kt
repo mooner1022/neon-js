@@ -61,11 +61,11 @@ internal object ArrayBuiltins {
         if (own != null && own.find("constructor") >= 0) return false
         val app = realm.arrayPrototype.props ?: return false
         val i = app.find("constructor")
-        if (i < 0 || app.values[i] !== realm.arrayConstructor || app.flags[i] and Attr.ACCESSOR != 0) return false
+        if (i < 0 || app.at(i) !== realm.arrayConstructor || app.flags[i] and Attr.ACCESSOR != 0) return false
         val cp = realm.arrayConstructor.props ?: return false
         val j = cp.find(JSSymbol.species)
         if (j < 0) return false
-        val acc = cp.values[j] as? Accessor ?: return false
+        val acc = cp.at(j) as? Accessor ?: return false
         return realm.arraySpeciesGetter != null && acc.getter === realm.arraySpeciesGetter
     }
 
@@ -146,7 +146,7 @@ internal object ArrayBuiltins {
         realm.arrayConstructor = ctor
         realm.global("Array", ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
-        realm.arraySpeciesGetter = ctor.props?.let { pm -> (pm.values[pm.find(JSSymbol.species)] as? Accessor)?.getter }
+        realm.arraySpeciesGetter = ctor.props?.let { pm -> (pm.at(pm.find(JSSymbol.species)) as? Accessor)?.getter }
         ctor.method(realm, "isArray", 1) { _, _, args, _ -> Ops.isArray(args.arg(0)) }.intrinsic = MathIntrinsic.IS_ARRAY
         ctor.method(realm, "of", 0) { f, t, args, _ ->
             val a: JSObject = if (Ops.isConstructor(t)) (t as JSObject).construct(arrayOf(args.size.toDouble()), t) as JSObject

@@ -23,7 +23,7 @@ object Rt {
         val pm = g.props
         if (pm != null) {
             val i = pm.find(name)
-            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) return pm.values[i]
+            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) return pm.at(i)
         }
         val v = g.getOwnValue(name, g)
         if (v !== NotFound) return v
@@ -49,7 +49,7 @@ object Rt {
         if (pm != null) {
             val i = pm.find(name)
             if (i >= 0 && pm.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) == Attr.WRITABLE) {
-                pm.values[i] = value
+                pm.slots[i] = value
                 return
             }
         }
@@ -735,12 +735,11 @@ object Rt {
                 return true
             }
         }
-        val values = p.values
         val slots = e.slots
         for (i in 0 until n) {
             val k = keys[i]
             if (ex != null && ex.has(k)) continue
-            target.createDataPropertyOrThrow(k, values[slots[i]])
+            target.createDataPropertyOrThrow(k, p.at(slots[i]))
         }
         return true
     }

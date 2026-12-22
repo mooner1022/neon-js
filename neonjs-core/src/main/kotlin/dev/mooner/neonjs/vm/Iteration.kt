@@ -284,13 +284,13 @@ object Iteration {
         val aip = realm.arrayIteratorPrototype.props ?: return false
         val values = realm.arrayValues ?: return false
         if (ap.shape === realm.iterApShape && aip.shape === realm.iterAipShape &&
-            ap.values[realm.iterApSlot] === values && aip.values[realm.iterAipSlot] === realm.arrayIteratorNext) return true
+            ap.at(realm.iterApSlot) === values && aip.at(realm.iterAipSlot) === realm.arrayIteratorNext) return true
         // (an uncacheable shape stays the same object as properties change: never trusted)
         if (!ap.shape.cacheable || !aip.shape.cacheable) return false
         val s1 = ap.find(JSSymbol.iterator)
         val s2 = aip.find("next")
         if (s1 < 0 || s2 < 0 || ap.flags[s1] and Attr.ACCESSOR != 0 || aip.flags[s2] and Attr.ACCESSOR != 0) return false
-        if (ap.values[s1] !== values || aip.values[s2] !== realm.arrayIteratorNext) return false
+        if (ap.at(s1) !== values || aip.at(s2) !== realm.arrayIteratorNext) return false
         realm.iterApShape = ap.shape
         realm.iterApSlot = s1
         realm.iterAipShape = aip.shape
@@ -448,10 +448,10 @@ object Iteration {
         val ap = realm.arrayPrototype
         val app = ap.props ?: return false
         val i = app.find(JSSymbol.iterator)
-        if (i < 0 || app.values[i] !== realm.arrayProtoValues || app.flags[i] and Attr.ACCESSOR != 0) return false
+        if (i < 0 || app.at(i) !== realm.arrayProtoValues || app.flags[i] and Attr.ACCESSOR != 0) return false
         val aip = realm.arrayIteratorPrototype.props ?: return false
         val j = aip.find("next")
-        return j >= 0 && aip.values[j] === realm.arrayIteratorNext && arr.protoChainClean()
+        return j >= 0 && aip.at(j) === realm.arrayIteratorNext && arr.protoChainClean()
     }
 
     /** Iterates an iterable into a list (host helper). */

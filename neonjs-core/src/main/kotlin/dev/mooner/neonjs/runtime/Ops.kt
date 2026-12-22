@@ -881,7 +881,7 @@ object Ops {
                 if (pm != null) {
                     val i = pm.find("constructor")
                     if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) {
-                        val c = pm.values[i]
+                        val c = pm.at(i)
                         if (c is JSFunction) {
                             val n = c.debugName()
                             if (n.isNotEmpty()) return n

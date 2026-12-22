@@ -201,7 +201,7 @@ internal object ObjectBuiltins {
                             }
                         }
                         while (done < ks.size && from.props === p && p.shape === shape) {
-                            to.setOrThrow(ks[done], p.values[e.slots[done]])
+                            to.setOrThrow(ks[done], p.at(e.slots[done]))
                             done++
                         }
                     }
@@ -442,13 +442,13 @@ internal object ObjectBuiltins {
         val e = EnumCache.of(o)
         if (e != null && (kind == 0 || !e.hasAccessor)) {
             val n = e.keys.size
-            val vals = o.props?.values
+            val vals = o.props
             val out = ArrayList<Any?>(n)
             for (j in 0 until n) {
                 when (kind) {
                     0 -> out.add(e.keys[j])
-                    1 -> out.add(vals!![e.slots[j]])
-                    else -> out.add(Builtins.arrayOf(realm, listOf(e.keys[j], vals!![e.slots[j]])))
+                    1 -> out.add(vals!!.at(e.slots[j]))
+                    else -> out.add(Builtins.arrayOf(realm, listOf(e.keys[j], vals!!.at(e.slots[j]))))
                 }
             }
             return Builtins.arrayOf(realm, out)
@@ -662,7 +662,7 @@ internal object ErrorBuiltins {
                 val pm = o.props
                 if (pm != null) {
                     val i = pm.find(k)
-                    if (i >= 0) return if (pm.flags[i] and Attr.ACCESSOR == 0 && pm.values[i] is CharSequence) pm.values[i].toString() else null
+                    if (i >= 0) return if (pm.flags[i] and Attr.ACCESSOR == 0 && pm.at(i) is CharSequence) pm.at(i).toString() else null
                 }
                 if (o.special and JSObject.SPECIAL_ALL != 0) return null
                 o = o.proto

@@ -27,6 +27,7 @@ private const val ARRAY_ITER = "dev/mooner/neonjs/builtins/ArrayIteratorObject"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val PMAP_D = "L$PMAP;"
+private const val NUMBER_CELL = "$PMAP\$NumberCell"
 private const val SUPER = IrCodegen.SUPER
 
 /**
@@ -435,6 +436,7 @@ internal class JsCodegen(
             JsIr.CHECK_NUMBER, JsIr.CHECK_INT32 -> {
                 val v = i.inputs[0]
                 if (v in elemsAsNumbers) return elemNumber(v as Inst, i)
+                if (v in slotsAsNumbers) return slotNumber(v as Inst, i)
                 val l = Label()
                 val vk = kindOf(v)
                 if (JT.isNum(vk)) {
@@ -519,9 +521,12 @@ internal class JsCodegen(
                     shapeCheck(g0, i.a, l)
                     mv.visitVarInsn(ALOAD, g0)
                     mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
-                    mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
+                    mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
+                    mv.visitVarInsn(ASTORE, g0)
+                    mv.visitVarInsn(ALOAD, g0)
                     iconst(i.b)
                     mv.visitInsn(AALOAD)
+                    slotValue { mv.visitVarInsn(ALOAD, g0); iconst(i.b) }
                 }
                 done(i, JT.ANY)
                 exits.add(specExit(l, i))
@@ -1498,12 +1503,18 @@ internal class JsCodegen(
      * leaves with the element on the stack): the check reads the element, unboxed ([elemNumber]).
      */
     private val elemsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
+        readByNextOnly { e, c ->
+            (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && c.state != null && e.op == Op.GET_ELEM && JT.isNum(kindOf(e.inputs[1]))
+        }
+    }
+
+    /** The instructions that only the one after them reads (its input, and its exit's state), where the two [match]. */
+    private inline fun readByNextOnly(match: (Inst, Inst) -> Boolean): Set<Inst> {
         val found = HashMap<Value, Inst>()
         for (b in g.blocks) for (k in 1 until b.insts.size) {
             val c = b.insts[k]
             val e = b.insts[k - 1]
-            if ((c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && c.state != null && e.op == Op.GET_ELEM &&
-                c.inputs[0] === e && JT.isNum(kindOf(e.inputs[1]))) found[e] = c
+            if (c.inputs.isNotEmpty() && c.inputs[0] === e && match(e, c)) found[e] = c
         }
         if (found.isNotEmpty()) for (b in g.blocks) {
             for (p in b.phis) p.inputs.forEach { found.remove(it) }
@@ -1517,7 +1528,7 @@ internal class JsCodegen(
                 }
             }
         }
-        found.keys.mapTo(HashSet()) { it as Inst }
+        return found.keys.mapTo(HashSet()) { it as Inst }
     }
 
     /**
@@ -2106,61 +2117,165 @@ internal class JsCodegen(
     private var caught = -1
     private fun caughtLocal(): Int = caught
 
+    /**
+     * The values arrays (PropertyMap.slots) of the block's objects that a later slot access of the block reads again:
+     * the local that holds it, while nothing can give the object another array ([afterInst]).
+     */
+    private val slotArrays = HashMap<Value, Int>()
+
+    override fun beginBlock(b: Block) = slotArrays.clear()
+
+    /** An instruction that may add properties or run code ends what [slotArrays] knows. */
+    override fun afterInst(i: Inst) {
+        if (slotArrays.isNotEmpty() && i.op != JsIr.STORE_SLOT && !g.ops.keepsObjects(i, kinds)) slotArrays.clear()
+    }
+
+    /** Whether a slot access of [i]'s object after [i] in its block, its shape still known, finds the same array. */
+    private fun slotsReadAgain(i: Inst): Boolean {
+        val insts = i.block!!.insts
+        val obj = i.inputs[0]
+        for (k in insts.indexOf(i) + 1 until insts.size) {
+            val n = insts[k]
+            if ((n.op == JsIr.LOAD_SLOT || n.op == JsIr.STORE_SLOT) && n.c < 0 && n.inputs[0] === obj) return n.known and KnownShapes.SHAPE != 0
+            if (n.op != JsIr.STORE_SLOT && !g.ops.keepsObjects(n, kinds)) return false
+        }
+        return false
+    }
+
     /** LOAD_SLOT and STORE_SLOT: a property's slot, read or written once the shapes its cache saw are checked. */
     private fun slot(i: Inst) {
         // the receiver's property map has the shape the cache saw (then the prototypes' do), else an exit
         val l = Label()
-        if (i.op == JsIr.LOAD_SLOT && i.c < 0 && i.known and KnownShapes.SHAPE != 0) {
-            // (nothing to check: the slot at once)
-            load(i.inputs[0], JT.ANY)
-            mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
-            mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
-            mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
-            iconst(i.b)
-            mv.visitInsn(AALOAD)
-            done(i, JT.ANY)
-            if (i.state != null) exits.add(specExit(l, i))
-            return
-        }
-        val holder = temp()
-        receiver(i, holder, l)
-        if (i.c >= 0) {
-            // the prototypes up to the holder, each with the shape the cache saw (where not known already)
-            val chain = g.data[i.c] as Array<*>
-            val check = i.known and KnownShapes.CHAIN == 0
-            for (k in chain.indices) {
+        val own = i.c < 0
+        val held = if (own && i.known and KnownShapes.SHAPE != 0) slotArrays[i.inputs[0]] else null
+        val again = own && held == null && slotsReadAgain(i)
+        val slots = held ?: if (again) keptTemp() else temp()
+        if (held == null) {
+            if (own) ownMap(i, l)
+            else {
+                val holder = temp()
+                receiver(i, holder, l)
+                holderOf(i, holder, l)
                 mv.visitVarInsn(ALOAD, holder)
-                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
-                if (!check) {
-                    mv.visitVarInsn(ASTORE, holder)
-                    continue
-                }
-                mv.visitInsn(DUP)
-                mv.visitVarInsn(ASTORE, holder)
-                mv.visitJumpInsn(IFNULL, l)
-                mv.visitVarInsn(ALOAD, dataLocal)
-                iconst(i.c)
-                mv.visitInsn(AALOAD)
-                mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
-                iconst(k)
-                mv.visitInsn(AALOAD)
-                val t = temp()
-                mv.visitVarInsn(ASTORE, t)
-                shapeCheckWith(holder, t, l)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
             }
+            mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
+            mv.visitVarInsn(ASTORE, slots)
+            if (again) slotArrays[i.inputs[0]] = slots
         }
-        mv.visitVarInsn(ALOAD, holder)
-        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
-        mv.visitFieldInsn(GETFIELD, PMAP, "values", CONSTS_D)
+        mv.visitVarInsn(ALOAD, slots)
         iconst(i.b)
         if (i.op == JsIr.LOAD_SLOT) {
             mv.visitInsn(AALOAD)
+            // (its number check right after takes the cell or the box)
+            if (i !in slotsAsNumbers) slotValue { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
             done(i, JT.ANY)
+        } else if (kindOf(i.inputs[1]) == JT.NUM) {
+            load(i.inputs[1], JT.NUM)
+            mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber", "($CONSTS_D" + "ID)V", false)
         } else {
             load(i.inputs[1], JT.ANY)
             mv.visitInsn(AASTORE)
         }
         if (i.state != null) exits.add(specExit(l, i))
+    }
+
+    /**
+     * The property map of the receiver of [i], an own property's access, on the stack: of the shape the cache saw (where
+     * not known already), else to [exit]. (An object without a map has no property: never that shape.)
+     */
+    private fun ownMap(i: Inst, exit: Label) {
+        val known = i.known and KnownShapes.SHAPE != 0
+        load(i.inputs[0], JT.ANY)
+        if (!known) {
+            mv.visitTypeInsn(INSTANCEOF, "dev/mooner/neonjs/runtime/JSObject")
+            mv.visitJumpInsn(IFEQ, exit)
+            load(i.inputs[0], JT.ANY)
+        }
+        mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
+        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
+        if (known) return
+        val map = temp()
+        mv.visitVarInsn(ASTORE, map)
+        mv.visitVarInsn(ALOAD, map)
+        mv.visitJumpInsn(IFNULL, exit)
+        mv.visitVarInsn(ALOAD, map)
+        mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.a)
+        mv.visitInsn(AALOAD)
+        mv.visitJumpInsn(IF_ACMPNE, exit)
+        mv.visitVarInsn(ALOAD, map)
+    }
+
+    /** What a slot holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell) for the cell. */
+    private inline fun slotValue(slot: () -> Unit) {
+        val value = Label()
+        mv.visitInsn(DUP)
+        mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
+        mv.visitJumpInsn(IFEQ, value)
+        mv.visitInsn(POP)
+        slot()
+        mv.visitMethodInsn(INVOKESTATIC, PMAP, "cellAt", "($CONSTS_D" + "I)$OBJ", false)
+        mv.visitLabel(value)
+    }
+
+    /** From the receiver of LOAD_SLOT [i] in local [holder] to the prototype that holds the property, each with the shape the cache saw (where not known already). */
+    private fun holderOf(i: Inst, holder: Int, l: Label) {
+        val chain = g.data[i.c] as Array<*>
+        val check = i.known and KnownShapes.CHAIN == 0
+        for (k in chain.indices) {
+            mv.visitVarInsn(ALOAD, holder)
+            mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
+            if (!check) {
+                mv.visitVarInsn(ASTORE, holder)
+                continue
+            }
+            mv.visitInsn(DUP)
+            mv.visitVarInsn(ASTORE, holder)
+            mv.visitJumpInsn(IFNULL, l)
+            mv.visitVarInsn(ALOAD, dataLocal)
+            iconst(i.c)
+            mv.visitInsn(AALOAD)
+            mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
+            iconst(k)
+            mv.visitInsn(AALOAD)
+            val t = temp()
+            mv.visitVarInsn(ASTORE, t)
+            shapeCheckWith(holder, t, l)
+        }
+    }
+
+    /**
+     * The LOAD_SLOTs whose only use is the CHECK_NUMBER right after them (and its exit): their local holds what the slot
+     * does, a cell or a box, and the check takes either ([slotNumber]). A cell changes with the next write of the slot,
+     * so no other instruction may see it.
+     */
+    private val slotsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
+        readByNextOnly { e, c -> c.op == JsIr.CHECK_NUMBER && c.state != null && e.op == JsIr.LOAD_SLOT }
+    }
+
+    /** CHECK_NUMBER [c] of LOAD_SLOT [e], one of [slotsAsNumbers]. */
+    private fun slotNumber(e: Inst, c: Inst) {
+        val l = Label()
+        val box = Label()
+        val have = Label()
+        load(e, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
+        mv.visitJumpInsn(IFEQ, box)
+        load(e, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, NUMBER_CELL)
+        mv.visitFieldInsn(GETFIELD, NUMBER_CELL, "value", "D")
+        mv.visitJumpInsn(GOTO, have)
+        mv.visitLabel(box)
+        load(e, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+        mv.visitJumpInsn(IFEQ, l)
+        load(e, JT.ANY)
+        unboxNum()
+        mv.visitLabel(have)
+        done(c, JT.NUM)
+        exits.add(specExit(l, c))
     }
 
     override fun otherTerminator(i: Inst): Boolean {

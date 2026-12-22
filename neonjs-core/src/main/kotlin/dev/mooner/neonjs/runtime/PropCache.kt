@@ -88,13 +88,13 @@ object PropCache {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.values[e.slot]
+                    val v = pm!!.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
                 val h = walk(o, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.values[e.slot]
+                    val v = h.props!!.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
             }
@@ -118,7 +118,7 @@ object PropCache {
                 val h = walkFrom(realm.stringPrototype, e.chain!!)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val x = h.props!!.values[e.slot]
+                    val x = h.props!!.at(e.slot)
                     return if (e.kind == DATA) x else callGetter(x, v)
                 }
             }
@@ -179,13 +179,13 @@ object PropCache {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.values[e.slot]
+                    val v = pm!!.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
                 val h = walk(base, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.values[e.slot]
+                    val v = h.props!!.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
             }
@@ -271,7 +271,7 @@ object PropCache {
             if (e.shape === sh) {
                 when (e.kind) {
                     STORE -> {
-                        pm!!.values[e.slot] = v
+                        pm!!.slots[e.slot] = v
                         return true
                     }
                     ADD -> if (o.extensible) {
@@ -285,7 +285,7 @@ object PropCache {
                         val h = walk(o, e.chain!!)
                         if (h != null) {
                             // the setter itself can be replaced without a shape change
-                            val setter = h.props!!.values[e.slot].cast<Accessor>().setter
+                            val setter = h.props!!.at(e.slot).cast<Accessor>().setter
                             if (setter is JSObject) {
                                 setter.call(o, arrayOf(v))
                                 return true
@@ -331,7 +331,7 @@ object PropCache {
             if (j >= 0) {
                 val f = pp!!.flags[j]
                 if (f and Attr.ACCESSOR != 0) {
-                    val setter = pp.values[j].cast<Accessor>().setter
+                    val setter = pp.at(j).cast<Accessor>().setter
                     if (setter !is JSObject) return null
                     return PropIC(sh, chain.toTypedArray(), j, SETTER, null, null)
                 }
@@ -380,7 +380,7 @@ object GlobalCache {
                 }
             } else {
                 val pm = ge.global.props
-                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.values[ic.slot]
+                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.at(ic.slot)
             }
         }
         fill(ge, site, false)
@@ -403,7 +403,7 @@ object GlobalCache {
             } else {
                 val pm = ge.global.props
                 if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
-                    pm.values[ic.slot] = value
+                    pm.slots[ic.slot] = value
                     return
                 }
             }

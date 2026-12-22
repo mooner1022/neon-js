@@ -584,18 +584,34 @@ abstract class IrCodegen(
 
     // ------------------------------------------------------------------ blocks
 
+    /** Where the temporaries of an instruction start: past the locals kept to the end of the block ([keptTemp]). */
+    private var kept = 0
+
+    /** A local the rest of the block keeps (taken before the instruction's own temporaries, which it is past). */
+    protected fun keptTemp(): Int = temp().also { kept = next }
+
+    /** Before the instructions of [b]. */
+    protected open fun beginBlock(b: Block) {}
+
+    /** After the code of [i]. */
+    protected open fun afterInst(i: Inst) {}
+
     private fun emitBlock(b: Block) {
         mv.visitLabel(label[b])
         storedPc = -2
         curSite = b.site
+        val blockTemps = next
+        kept = next
+        beginBlock(b)
         for (i in b.insts) {
-            // (the temporaries of an instruction are the next one's)
-            val temps = next
             if (i.isTerminator) terminator(b, i)
             else if (i.op == Ir.RESUME_SLOT) resumeSlot(i)
             else inst(i)
-            next = temps
+            afterInst(i)
+            // (the temporaries of an instruction are the next one's)
+            next = kept
         }
+        next = blockTemps
         mv.visitLabel(endLabel[b])
     }
 

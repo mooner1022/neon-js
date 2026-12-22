@@ -103,9 +103,9 @@ open class JSObject(@JvmField var proto: JSObject?) {
         if (i < 0) return null
         val f = p.flags[i]
         return if (f and Attr.ACCESSOR != 0) {
-            val a = p.values[i].cast<Accessor>()
+            val a = p.at(i).cast<Accessor>()
             PropertyDescriptor.accessor(a.getter, a.setter, f)
-        } else PropertyDescriptor.data(p.values[i], f)
+        } else PropertyDescriptor.data(p.at(i), f)
     }
 
     /** Fast own-value lookup used by `[[Get]]`: returns [NotFound] when absent; invokes getters with [receiver]. */
@@ -120,11 +120,11 @@ open class JSObject(@JvmField var proto: JSObject?) {
         val i = p.find(key)
         if (i < 0) return NotFound
         if (p.flags[i] and Attr.ACCESSOR != 0) {
-            val g = p.values[i].cast<Accessor>().getter
+            val g = p.at(i).cast<Accessor>().getter
             if (g is JSObject) return g.call(receiver, EMPTY_ARGS)
             return Undefined
         }
-        return p.values[i]
+        return p.at(i)
     }
 
     /**
@@ -174,30 +174,30 @@ open class JSObject(@JvmField var proto: JSObject?) {
             if (desc.hasEnumerable && desc.enumerable != curEnumerable) return false
             if (!desc.isGeneric && desc.isAccessor != curAccessor) return false
             if (curAccessor) {
-                val a = p.values[i].cast<Accessor>()
+                val a = p.at(i).cast<Accessor>()
                 if (desc.hasGet && !Ops.sameValue(desc.getter, a.getter)) return false
                 if (desc.hasSet && !Ops.sameValue(desc.setter, a.setter)) return false
             } else if (f and Attr.WRITABLE == 0) {
                 if (desc.hasWritable && desc.writable) return false
-                if (desc.hasValue && !Ops.sameValue(desc.value, p.values[i])) return false
+                if (desc.hasValue && !Ops.sameValue(desc.value, p.at(i))) return false
             }
         }
         val configurable = if (desc.hasConfigurable) desc.configurable else curConfigurable
         val enumerable = if (desc.hasEnumerable) desc.enumerable else curEnumerable
         val ce = (if (configurable) Attr.CONFIGURABLE else 0) or (if (enumerable) Attr.ENUMERABLE else 0)
         if (!curAccessor && desc.isAccessor) {
-            p.values[i] = Accessor(if (desc.hasGet) desc.getter else Undefined, if (desc.hasSet) desc.setter else Undefined)
+            p.slots[i] = Accessor(if (desc.hasGet) desc.getter else Undefined, if (desc.hasSet) desc.setter else Undefined)
             p.setFlags(i, Attr.ACCESSOR or ce)
         } else if (curAccessor && desc.isData) {
-            p.values[i] = if (desc.hasValue) desc.value else Undefined
+            p.slots[i] = if (desc.hasValue) desc.value else Undefined
             p.setFlags(i, ce or (if (desc.hasWritable && desc.writable) Attr.WRITABLE else 0))
         } else if (curAccessor) {
-            val a = p.values[i].cast<Accessor>()
+            val a = p.at(i).cast<Accessor>()
             if (desc.hasGet) a.getter = desc.getter
             if (desc.hasSet) a.setter = desc.setter
             p.setFlags(i, Attr.ACCESSOR or ce)
         } else {
-            if (desc.hasValue) p.values[i] = desc.value
+            if (desc.hasValue) p.slots[i] = desc.value
             val w = if (desc.hasWritable) desc.writable else f and Attr.WRITABLE != 0
             p.setFlags(i, ce or (if (w) Attr.WRITABLE else 0))
         }
@@ -246,14 +246,14 @@ open class JSObject(@JvmField var proto: JSObject?) {
                 if (i >= 0) {
                     val f = p!!.flags[i]
                     if (f and Attr.ACCESSOR != 0) {
-                        val s = p.values[i].cast<Accessor>().setter
+                        val s = p.at(i).cast<Accessor>().setter
                         if (s !is JSObject) return false
                         s.call(receiver, arrayOf(value))
                         return true
                     }
                     if (f and Attr.WRITABLE == 0) return false
                     if (receiver === o) {
-                        p.values[i] = value
+                        p.slots[i] = value
                         return true
                     }
                     return setOnReceiver(key, value, receiver)
@@ -287,7 +287,7 @@ open class JSObject(@JvmField var proto: JSObject?) {
             if (i >= 0) {
                 val f = p!!.flags[i]
                 if (f and Attr.ACCESSOR != 0 || f and Attr.WRITABLE == 0) return false
-                p.values[i] = value
+                p.slots[i] = value
                 return true
             }
             if (!receiver.isExtensible()) return false
@@ -361,7 +361,7 @@ open class JSObject(@JvmField var proto: JSObject?) {
         val p = ensureProps()
         val i = p.find(key)
         if (i >= 0) {
-            p.values[i] = value
+            p.slots[i] = value
             p.setFlags(i, attrs)
         } else p.add(key, value, attrs)
     }
@@ -371,7 +371,7 @@ open class JSObject(@JvmField var proto: JSObject?) {
         val i = p.find(key)
         val a = Accessor(getter ?: Undefined, setter ?: Undefined)
         if (i >= 0) {
-            p.values[i] = a
+            p.slots[i] = a
             p.setFlags(i, attrs or Attr.ACCESSOR)
         } else p.add(key, a, attrs or Attr.ACCESSOR)
     }

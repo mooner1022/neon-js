@@ -181,7 +181,7 @@ object Interpreter {
         val pm = fn.props
         val at = fn.code.prototypeSlot
         if (pm != null && at != null && pm.shape === at.shape) {
-            val p = pm.values[at.slot]
+            val p = pm.at(at.slot)
             if (p is JSObject) return p
         }
         val p = Ops.getPrototypeFromConstructor(fn) { it.objectPrototype }

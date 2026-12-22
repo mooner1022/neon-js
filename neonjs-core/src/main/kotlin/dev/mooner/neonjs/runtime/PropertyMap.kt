@@ -24,7 +24,11 @@ class PropertyMap private constructor(
      */
     @JvmField var shape: Shape,
     @JvmField var keys: Array<Any?>,
-    @JvmField var values: Array<Any?>,
+    /**
+     * The entries' values, but for a [NumberCell]: read through [at] only (and by the optimizing tier's slot
+     * instructions, which know the cells). A value written replaces a cell as any other value.
+     */
+    @JvmField var slots: Array<Any?>,
     @JvmField var flags: IntArray,
     /** Key hash codes (parallel to [keys]) so that mismatching keys are rejected without a virtual equals call. */
     private var hashes: IntArray,
@@ -54,6 +58,12 @@ class PropertyMap private constructor(
     @JvmField var hasIndexKeys = false
 
     private object Deleted
+
+    /** The value of entry [i]. */
+    fun at(i: Int): Any? {
+        val v = slots[i]
+        return if (v is NumberCell) number(slots, i, v) else v
+    }
 
     fun find(key: Any): Int {
         val idx = index
@@ -159,9 +169,9 @@ class PropertyMap private constructor(
         flags = l.flags
         hashes = l.hashes
         if (l.hasIndexKeys) hasIndexKeys = true
-        if (used == values.size) values = values.copyOf(maxOf(4, values.size * 2))
+        if (used == slots.size) slots = slots.copyOf(maxOf(4, slots.size * 2))
         val i = used++
-        values[i] = value
+        slots[i] = value
         count++
         shape = next
         return i
@@ -176,12 +186,22 @@ class PropertyMap private constructor(
     fun copyOfShared(): PropertyMap? {
         val s = shape
         if (!s.shared || used != s.size || count != used) return null
-        val m = if (layoutShared) PropertyMap(s, keys, values.copyOf(maxOf(4, used)), flags, hashes, used, true)
-        else PropertyMap(s, keys.copyOf(), values.copyOf(), flags.copyOf(), hashes.copyOf(), used, false)
+        val m = if (layoutShared) PropertyMap(s, keys, ownValues(maxOf(4, used)), flags, hashes, used, true)
+        else PropertyMap(s, keys.copyOf(), ownValues(slots.size), flags.copyOf(), hashes.copyOf(), used, false)
         m.index = index?.copyOf()
         m.seeded = seeded
         m.hasIndexKeys = hasIndexKeys
         return m
+    }
+
+    /** The values for another map ([n] of them): a cell belongs to one slot. */
+    private fun ownValues(n: Int): Array<Any?> {
+        val vs = slots.copyOf(n)
+        for (i in vs.indices) {
+            val v = vs[i]
+            if (v is NumberCell) vs[i] = Ops.num(v.value)
+        }
+        return vs
     }
 
     /** Copies a shared layout before it is changed. */
@@ -226,7 +246,7 @@ class PropertyMap private constructor(
         ownLayout()
         val i = used++
         keys[i] = key
-        values[i] = value
+        slots[i] = value
         flags[i] = attrs
         hashes[i] = keyHash(key)
         count++
@@ -277,9 +297,9 @@ class PropertyMap private constructor(
             compact()
             if (used < keys.size) return
         }
-        val n = maxOf(4, keys.size * 2, values.size)
+        val n = maxOf(4, keys.size * 2, slots.size)
         keys = keys.copyOf(n)
-        values = values.copyOf(n)
+        slots = slots.copyOf(n)
         flags = flags.copyOf(n)
         hashes = hashes.copyOf(n)
         layoutShared = false
@@ -291,14 +311,14 @@ class PropertyMap private constructor(
             val k = keys[i]
             if (k !== Deleted) {
                 keys[j] = k
-                values[j] = values[i]
+                slots[j] = slots[i]
                 flags[j] = flags[i]
                 hashes[j] = hashes[i]
                 j++
             }
         }
         for (i in j until used) {
-            keys[i] = null; values[i] = null
+            keys[i] = null; slots[i] = null
         }
         used = j
         if (shape.cacheable) shape = Shape.unique()
@@ -311,10 +331,10 @@ class PropertyMap private constructor(
         ownLayout()
         if (shape.cacheable) shape = Shape.unique()
         keys[i] = Deleted
-        values[i] = null
+        slots[i] = null
         count--
         if (count == 0) {
-            for (j in 0 until used) { keys[j] = null; values[j] = null }
+            for (j in 0 until used) { keys[j] = null; slots[j] = null }
             used = 0
             index = null
         }
@@ -337,7 +357,38 @@ class PropertyMap private constructor(
         @JvmField val hasIndexKeys: Boolean,
     )
 
+    /**
+     * A number property written again and again by the optimizing tier's code: the slot holds this, and the writes that
+     * follow change [value] instead of allocating a box each. It belongs to one slot of one map and nothing else ever
+     * sees it: whoever reads the slot as a value ([at]) gets the number, and the slot holds its box from then on, so
+     * that reading it again allocates nothing (one box per write at most, as without cells).
+     */
+    class NumberCell(@JvmField var value: Double)
+
     companion object {
+        /** `-Dneonjs.jit.numberCells=false`: every number written is a box. */
+        @JvmField val CELLS = System.getProperty("neonjs.jit.numberCells") != "false"
+
+        /** Slot [i] of [slots], which holds cell [c], read as a value. */
+        @JvmStatic
+        fun number(slots: Array<Any?>, i: Int, c: NumberCell): Any {
+            val v = Ops.num(c.value)
+            slots[i] = v
+            return v
+        }
+
+        /** [number] for compiled code: slot [i] of [slots] holds a cell. */
+        @JvmStatic
+        fun cellAt(slots: Array<Any?>, i: Int): Any = number(slots, i, slots[i] as NumberCell)
+
+        /** Writes the number [d] to slot [i] of [slots]: into its cell, which a slot gets when it held a number before. */
+        @JvmStatic
+        fun putNumber(slots: Array<Any?>, i: Int, d: Double) {
+            val v = slots[i]
+            if (v is NumberCell) v.value = d
+            else slots[i] = if (v is Double && CELLS) NumberCell(d) else Ops.num(d)
+        }
+
         /** Probes after which an index goes by [seededHash] (a table half full has runs of a few tens at most). */
         private const val MAX_PROBES = 128
         private val SEED = java.security.SecureRandom().nextInt()

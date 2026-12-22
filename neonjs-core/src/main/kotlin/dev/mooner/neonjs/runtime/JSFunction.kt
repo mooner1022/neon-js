@@ -13,7 +13,7 @@ abstract class JSFunction(@JvmField val realm: Realm, proto: JSObject?) : JSObje
         val p = props ?: return ""
         val i = p.find("name")
         if (i < 0 || p.flags[i] and Attr.ACCESSOR != 0) return ""
-        val v = p.values[i]
+        val v = p.at(i)
         return if (v is CharSequence) v.toString() else ""
     }
 

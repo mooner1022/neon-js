@@ -51,7 +51,7 @@ object Inspector {
         val i = pm.find(key)
         if (i < 0) return NotFound
         // an accessor's record itself (never called): see [accessorText]
-        return pm.values[i]
+        return pm.at(i)
     }
 
     private fun accessorText(a: Accessor): String {

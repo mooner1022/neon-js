@@ -218,11 +218,11 @@ internal object RegExpBuiltins {
         realm.agent.regexpFactory = ::literal
         val pm = proto.props!!
         proto.originals = Array(KEYS.size) {
-            val v = pm.values[pm.find(KEYS[it])]
+            val v = pm.at(pm.find(KEYS[it]))
             if (it < ACCESSORS) (v as Accessor).getter else v
         }
         val cm = ctor.props!!
-        proto.species = (cm.values[cm.find(JSSymbol.species)] as Accessor).getter
+        proto.species = (cm.at(cm.find(JSSymbol.species)) as Accessor).getter
     }
 
     /**
@@ -239,14 +239,13 @@ internal object RegExpBuiltins {
         val pm = p.props ?: return false
         if (pm.shape !== p.shape && !locate(p, pm)) return false
         // (redefining a getter changes its Accessor in place, the shape stays: the getters are compared each time)
-        val vs = pm.values
         val sl = p.slots
         val og = p.originals
         for (i in 0 until ACCESSORS) {
-            val v = vs[sl[i]]
+            val v = pm.at(sl[i])
             if (v !is Accessor || v.getter !== og[i]) return false
         }
-        for (i in ACCESSORS until KEYS.size) if (vs[sl[i]] !== og[i]) return false
+        for (i in ACCESSORS until KEYS.size) if (pm.at(sl[i]) !== og[i]) return false
         return true
     }
 
@@ -258,7 +257,7 @@ internal object RegExpBuiltins {
         val cm = (p.originals[CONSTRUCTOR] as JSObject).props ?: return false
         val i = cm.find(JSSymbol.species)
         if (i < 0) return false
-        val v = cm.values[i]
+        val v = cm.at(i)
         return v is Accessor && v.getter === p.species
     }
 
