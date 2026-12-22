@@ -39,6 +39,17 @@ open class Frame(
     @JvmField var activation = 0
 
     /**
+     * The frame of the calls compiled code makes directly from this one (T2Code.direct), one after the other, whose
+     * [parent] is this frame for good; null before the first, and once such a frame is not to be used again.
+     */
+    @JvmField var next: Frame? = null
+
+    override fun interpreted() {
+        val p = parent
+        if (p != null && p.next === this) p.next = null
+    }
+
+    /**
      * The frame of a returned call of compiled code (from Agent.framePool) made the frame of a new one, as the
      * constructor makes it for compiled code (nothing else holds a frame once its call returned: the stack traces
      * captured are strings, error objects hold a frame weakly with its activation, arguments objects hold the
@@ -65,6 +76,7 @@ open class Frame(
         env = null
         slots = NO_SLOTS
         parent = null
+        next = null
         inlineFn = null
         inlinePc = 0
     }
@@ -176,6 +188,8 @@ open class Frame(
     companion object {
         /** VmFrame.NO_SLOTS (the code generated reads it here). */
         @JvmField val NO_SLOTS: Array<Any?> = VmFrame.NO_SLOTS
+        /** The [args] of a directly called frame (T2Code.direct), whose function reads none from there. */
+        @JvmField val ARGS_NOT_KEPT: Array<Any?> = arrayOfNulls(0)
         const val SUSPEND_YIELD = 1
         const val SUSPEND_AWAIT = 2
         const val SUSPEND_INITIAL = 3

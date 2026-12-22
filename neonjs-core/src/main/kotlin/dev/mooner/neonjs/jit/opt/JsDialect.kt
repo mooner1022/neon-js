@@ -39,6 +39,13 @@ internal object JsDialect : Dialect {
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
         JsCodegen(g, mv, kinds, (g.kindSystem as JsKinds).ints, cw, className)
 
+    override fun directParams(g: Graph): Int {
+        g.tailCalls = DirectCalls.tailCalls(g.code as CodeBlock)
+        return DirectCalls.params(g.code as CodeBlock)
+    }
+
+    override fun directEntries(g: Graph, cw: ClassWriter, name: String) = DirectCalls.entries(g, cw, name)
+
     /**
      * The baseline compiler's (T1), or, for generators and async functions, the tier's pipeline's; code with strict regions
      * inside sloppy code ([CodeBlock.strictPcs]) is rare, and stays interpreted.

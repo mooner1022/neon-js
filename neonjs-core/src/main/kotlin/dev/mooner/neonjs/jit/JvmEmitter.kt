@@ -43,12 +43,14 @@ internal interface JsEmit : Emit {
         mv.visitInsn(AALOAD)
     }
     fun pushUndefined() = getstatic("dev/mooner/neonjs/runtime/Undefined", "INSTANCE", "Ldev/mooner/neonjs/runtime/Undefined;")
+    /** Returns the value on the stack from the method. */
+    fun returnTail() = mv.visitInsn(ARETURN)
     fun returnIfTail() {
         mv.visitInsn(DUP)
         getstatic("dev/mooner/neonjs/vm/Interpreter", "TAIL", OBJ)
         val cont = Label()
         mv.visitJumpInsn(IF_ACMPNE, cont)
-        mv.visitInsn(ARETURN)
+        returnTail()
         mv.visitLabel(cont)
     }
     fun box(kind: Byte) {

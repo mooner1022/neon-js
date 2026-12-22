@@ -519,6 +519,118 @@ object JitRt {
         return t
     }
 
+    // ------------------------------------------------------------------ direct calls (T2Code.direct)
+
+    /** Calls through call0..call4 for functions without code to call directly. */
+    @JvmField val GENERIC: dev.mooner.neonjs.jit.opt.T2Code = GenericCall()
+
+    /** What compiled code running [f] calls [fn] with: its code, taking the arguments as JVM parameters, or [GENERIC]. */
+    @JvmStatic fun directTarget(fn: Any?, f: Frame): dev.mooner.neonjs.jit.opt.T2Code {
+        if (fn is JSClosure && fn.realm === f.realm) {
+            val c = fn.code.compiled
+            if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct) return c
+        }
+        return GENERIC
+    }
+
+    /** The direct call of [fn], whose code [c] is, from [f] with [args] (none past the fourth is a parameter). */
+    @JvmStatic fun callDirect(c: dev.mooner.neonjs.jit.opt.T2Code, f: Frame, fn: JSClosure, t: Any?, args: Array<Any?>): Any? = when (args.size) {
+        0 -> c.direct0(f, fn, t)
+        1 -> c.direct1(f, fn, t, args[0])
+        2 -> c.direct2(f, fn, t, args[0], args[1])
+        3 -> c.direct3(f, fn, t, args[0], args[1], args[2])
+        else -> c.direct4(f, fn, t, args[0], args[1], args[2], args[3])
+    }
+
+    /** The frame of a direct call of [fn] from [f] where the one used last ([Frame.next]) is not one of [fn]'s. */
+    @JvmStatic fun directFrame(f: Frame, fn: JSClosure): Frame {
+        val code = fn.code
+        var n = f.next
+        if (n == null) {
+            val agent = f.realm.agent
+            if (agent.framePoolSize > 0) {
+                n = agent.framePool[--agent.framePoolSize]!!
+                n.reuse(fn, code, fn.realm, Undefined, Frame.ARGS_NOT_KEPT, Undefined, fn.env)
+            } else n = Frame(fn, code, fn.realm, Undefined, Frame.ARGS_NOT_KEPT, Undefined, fn.env, GENERIC)
+            n.parent = f
+            f.next = n
+            return n
+        }
+        n.fn = fn
+        n.code = code
+        n.realm = fn.realm
+        n.env = fn.env
+        n.sp = code.numRegs
+        return n
+    }
+
+    /** The depth limit or the call budget ran out at a direct call (as Interpreter.runFrame checks them). */
+    @JvmStatic fun directLimits(agent: Agent) {
+        if (agent.depth >= agent.maxDepth) throw JSException.rangeError("Maximum call stack size exceeded")
+        agent.callBudget = 1024
+        // the frames of deeper calls that returned are not kept for good
+        agent.topFrame?.next?.next = null
+        agent.checkInterrupt()
+    }
+
+    /** The call the function of [f], a direct call's frame that was left, ended in (Interpreter.TAIL). */
+    @JvmStatic fun directTail(f: Frame): Any? {
+        val e = f.ext!!
+        val fn = e.tailFn!!
+        val t = e.tailThis
+        val args = e.tailArgs!!
+        e.tailFn = null
+        e.tailThis = null
+        e.tailArgs = null
+        // (Interpreter.invokeClosure makes the tail calls after it in a loop)
+        return Interpreter.callClosure(fn, t, args)
+    }
+
+    /** [t] leaving a direct call's frame [f] to its caller's, [caller]. */
+    @JvmStatic fun directThrown(t: Throwable, f: Frame, caller: Frame): Throwable {
+        val e = leaveCompiled(t, f)
+        val agent = caller.realm.agent
+        agent.depth--
+        agent.topFrame = caller
+        return e
+    }
+
+    /** [f] and the frames of direct calls from it back to the pool, their caller's frame having returned. */
+    @JvmStatic fun poolDirect(agent: Agent, f: Frame) {
+        var n: Frame? = f
+        while (n != null && agent.framePoolSize < dev.mooner.neonjs.runtime.FRAME_POOL) {
+            val m = n.next
+            val keep = n.ext == null
+            n.release()
+            if (keep) agent.framePool[agent.framePoolSize++] = n
+            n = m
+        }
+    }
+
+    private class GenericCall : dev.mooner.neonjs.jit.opt.T2Code(EMPTY_ARGS, CodeBlock("", dev.mooner.neonjs.parser.FunctionKind.NORMAL)) {
+        override fun run(f: dev.mooner.neonjs.vm.VmFrame): Any? = throw IllegalStateException()
+        override fun direct0(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?): Any? {
+            f as Frame
+            return if (f.inlineFn != null) icall0(fn, t, f, f.inlinePc) else call0(fn, t, f, f.pc)
+        }
+        override fun direct1(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?): Any? {
+            f as Frame
+            return if (f.inlineFn != null) icall1(fn, t, a, f, f.inlinePc) else call1(fn, t, a, f, f.pc)
+        }
+        override fun direct2(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Any? {
+            f as Frame
+            return if (f.inlineFn != null) icall2(fn, t, a, b, f, f.inlinePc) else call2(fn, t, a, b, f, f.pc)
+        }
+        override fun direct3(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?): Any? {
+            f as Frame
+            return if (f.inlineFn != null) icall3(fn, t, a, b, c, f, f.inlinePc) else call3(fn, t, a, b, c, f, f.pc)
+        }
+        override fun direct4(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?, d: Any?): Any? {
+            f as Frame
+            return if (f.inlineFn != null) icall4(fn, t, a, b, c, d, f, f.inlinePc) else call4(fn, t, a, b, c, d, f, f.pc)
+        }
+    }
+
     // calls from an inlined body: the frame's pc stays at the inlined call, and the body's position is inlinePc
     @JvmStatic fun icall(fnv: Any?, thisV: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
         f.inlinePc = pc

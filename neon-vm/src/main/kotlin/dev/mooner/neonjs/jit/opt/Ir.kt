@@ -38,6 +38,16 @@ class Graph(
     @JvmField var unswitched = false
     /** Whether the graph is made into a baseline (T2.compileBaselines): its class is shared by its bytes. */
     @JvmField var baselineCode = false
+    /**
+     * The number of parameters of a function whose code other compiled code calls with JVM parameters (T2Code.direct), or
+     * -1: its code is then the method [codeMethod], which `run` calls: the direct call's own, given a null function, or,
+     * with [body] (code with loops), one the frame made is passed to, with the parameters.
+     */
+    @JvmField var direct = -1
+    @JvmField var body = false
+    /** Whether the code may end in a tail call (T2Code.tailCalls). */
+    @JvmField var tailCalls = false
+    val codeMethod: String get() = if (direct < 0) "run" else if (body) "body" else "direct$direct"
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {

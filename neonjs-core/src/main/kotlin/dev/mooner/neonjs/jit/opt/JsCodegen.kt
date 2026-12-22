@@ -54,6 +54,7 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, L_FRAME)
         mv.visitTypeInsn(CHECKCAST, FRAME)
         mv.visitVarInsn(ASTORE, L_FRAME)
+        if (g.direct >= 0) directEntry()
         // (not an instruction's: those are used again by the next, IrCodegen.emitBlock)
         if (g.blocks.any { it.catchEntry }) caught = temp()
     }
@@ -207,6 +208,11 @@ internal class JsCodegen(
         if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH) return elements(i)
         when (op) {
             JsIr.PARAM -> {
+                if (g.direct >= 0) {
+                    if (i.a < g.direct) mv.visitVarInsn(ALOAD, params[i.a]) else pushUndefined()
+                    done(i, JT.ANY)
+                    return
+                }
                 // f.args[a], undefined past its end (JitRt.arg, without a call: ART does not inline helpers here)
                 val none = Label()
                 val end = Label()
@@ -1010,9 +1016,60 @@ internal class JsCodegen(
         }
         // the baseline's code for the instruction, with Object operands
         storePc(i)
+        if (op == Op.CALL && i.a <= DirectCalls.MAX_ARGS && DirectCalls.ENABLED && !g.baselineCode) return directCall(i)
         for (v in i.inputs) load(v, JT.ANY)
         if (!emitHelper(op, i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
         if (i.hasResult) done(i, JT.ANY)
+    }
+
+    // ------------------------------------------------------------------ direct calls
+
+    /** In a method with a direct entry: the locals of its parameters, and what makes the call's frame (no [Graph.body]). */
+    private val params = IntArray(maxOf(g.direct, 0))
+    private var frames: DirectCalls.Activation? = null
+    private val epilogue = Label()
+    private val guarded = Label()
+
+    /** CALL with a JS function's arguments as JVM parameters: JitRt.directTarget(fn, f).directN(f, fn, this, args...). */
+    private fun directCall(i: Inst) {
+        frame()
+        iconst(i.pc)
+        mv.visitFieldInsn(PUTFIELD, FRAME, if (curSite != null) "inlinePc" else "pc", "I")
+        load(i.inputs[0], JT.ANY)
+        frame()
+        rt("directTarget", "($OBJ$FRAME_D)L$SUPER;")
+        frame()
+        for (v in i.inputs) load(v, JT.ANY)
+        mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, "direct${i.a}", directDesc(i.a), false)
+        if (i.hasResult) done(i, JT.ANY)
+    }
+
+    /** The start of a method with a direct entry: its parameters to locals of their own, then the call's frame made. */
+    private fun directEntry() {
+        val first = if (g.body) 2 else 4
+        for (k in params.indices) {
+            params[k] = temp()
+            mv.visitVarInsn(ALOAD, first + k)
+            mv.visitVarInsn(ASTORE, params[k])
+        }
+        if (g.body) return
+        frames = DirectCalls.Activation(this, g.code as dev.mooner.neonjs.compiler.CodeBlock, params).also { it.enter(orRun = true) }
+        mv.visitLabel(guarded)
+    }
+
+    override fun returnValue() = if (frames == null) super.returnValue() else mv.visitJumpInsn(GOTO, epilogue)
+
+    override fun returnTail() = returnValue()
+
+    /** With a direct entry: where every return goes, and what an exception leaves through (after every handler of JS). */
+    override fun end() {
+        val a = frames ?: return
+        val end = Label()
+        mv.visitLabel(end)
+        mv.visitLabel(epilogue)
+        a.leave()
+        mv.visitInsn(ARETURN)
+        a.thrown(guarded, end)
     }
 
     /**

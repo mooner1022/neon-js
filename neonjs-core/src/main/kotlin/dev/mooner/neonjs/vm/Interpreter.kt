@@ -46,7 +46,20 @@ object Interpreter {
     // ------------------------------------------------------------------ calls
 
     @JvmStatic
-    fun callClosure(fn0: JSClosure, thisArg0: Any?, args0: Array<Any?>): Any? = invokeClosure(fn0, thisArg0, args0)
+    fun callClosure(fn: JSClosure, thisArg: Any?, args: Array<Any?>): Any? {
+        // the optimizing tier's code: called as its own calls do, from the frame running (a builtin's caller, say); not
+        // code that ends in tail calls, which invokeClosure makes in a loop. (Here, not there: the helpers of compiled
+        // code's calls, which it is copied into, are slower on ART for every line.)
+        val c = fn.code.compiled
+        if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct && !c.tailCalls) {
+            val realm = fn.realm
+            val top = realm.agent.topFrame
+            if (top != null && top.realm === realm && realm.agent.currentRealm === realm) {
+                return dev.mooner.neonjs.jit.JitRt.callDirect(c, top, fn, thisArg, args)
+            }
+        }
+        return invokeClosure(fn, thisArg, args)
+    }
 
     /**
      * [callClosure]'s steps, inline: the calls of compiled code (JitRt.call0..call4) include them and [execute]'s, so a
@@ -86,8 +99,10 @@ object Interpreter {
                 // back to the pool, unless it has extra state (tail call, deoptimization, inlined calls' stack) or a
                 // debugger hook may have kept it
                 if (FRAME_POOLING && compiled != null && frame.ext == null && agent.debuggerHook == null && agent.framePoolSize < FRAME_POOL) {
+                    val next = frame.next
                     frame.release()
                     agent.framePool[agent.framePoolSize++] = frame
+                    if (next != null) dev.mooner.neonjs.jit.JitRt.poolDirect(agent, next)
                 }
                 return r
             }
@@ -206,8 +221,10 @@ object Interpreter {
     private fun pool(f: Frame, compiled: dev.mooner.neonjs.jit.CompiledCode?) {
         val agent = f.realm.agent
         if (FRAME_POOLING && compiled != null && f.ext == null && agent.debuggerHook == null && agent.framePoolSize < FRAME_POOL) {
+            val next = f.next
             f.release()
             agent.framePool[agent.framePoolSize++] = f
+            if (next != null) dev.mooner.neonjs.jit.JitRt.poolDirect(agent, next)
         }
     }
 
@@ -222,7 +239,9 @@ object Interpreter {
                 return executeSuspendable(f, c as dev.mooner.neonjs.jit.CompiledCode)
             }
         }
-        return execute(f, if (f.isCompiled) f.code.compiled as dev.mooner.neonjs.jit.CompiledCode else null)
+        val r = execute(f, if (f.isCompiled) f.code.compiled as dev.mooner.neonjs.jit.CompiledCode else null)
+        f.next = null // (a suspended frame lives on)
+        return r
     }
 
     /**
@@ -262,6 +281,7 @@ object Interpreter {
             agent.depth--
             agent.topFrame = prevTop
             agent.currentRealm = prevRealm
+            f.next = null
         }
     }
 
@@ -350,7 +370,7 @@ object Interpreter {
         var opStart = pc
         var budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
         var pendingThrow: Throwable? = null
-        if (prof != null && pc == 0) prof.recordArgs(f.args)
+        if (prof != null && pc == 0 && f.args !== Frame.ARGS_NOT_KEPT) prof.recordArgs(f.args)
         val ext = f.ext
         if (ext != null) {
             if (ext.resumeMode == Frame.MODE_THROW && ext.suspendKind == Frame.SUSPEND_AWAIT) {

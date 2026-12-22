@@ -22,6 +22,19 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     /** The loop headers the code can be entered at by on-stack replacement, sorted. */
     @JvmField var osrPcs: IntArray = IntArray(0)
 
+    /**
+     * Whether other compiled code may call the block with its arguments as JVM parameters ([direct0] to [direct4], by
+     * their number): [f] is the caller's frame, [fn] the function called, [t] its `this`; the code makes its own frame.
+     */
+    @JvmField var direct = false
+    /** Whether the code may end in a tail call (the language's loop that makes those calls calls it by [run]). */
+    @JvmField var tailCalls = false
+    open fun direct0(f: VmFrame, fn: Any?, t: Any?): Any? = throw IllegalStateException()
+    open fun direct1(f: VmFrame, fn: Any?, t: Any?, a: Any?): Any? = throw IllegalStateException()
+    open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Any? = throw IllegalStateException()
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?): Any? = throw IllegalStateException()
+    open fun direct4(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?, d: Any?): Any? = throw IllegalStateException()
+
     fun hasEntry(pc: Int): Boolean = java.util.Arrays.binarySearch(osrPcs, pc) >= 0
 
     /**

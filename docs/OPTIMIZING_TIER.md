@@ -565,6 +565,28 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
 
 Total about 15K lines over several months; P0 and P1 are pure infrastructure with no speed-up of their own.
 
+## Direct calls
+
+A call the tier does not inline, to a function whose code is the tier's too, passes the arguments as JVM parameters
+(`T2Code.direct0`..`direct4`, `DirectCalls`): the call site asks `JitRt.directTarget` for the callee's code (or one that
+makes the generic call) and calls it with its own frame. The code called makes its activation itself. The frame is a
+`Frame` as before, so exits, stack traces, the depth limit, interrupts and debugger hooks work on it unchanged; it is
+the one the last direct call from the same caller used (`Frame.next`), and only what differs is stored.
+
+- A frame that must not be used again leaves its caller's `next`: one an exit gave slots (`Frame.interpreted`), all of
+  them where a debugger hook runs (`Agent.onDebugger`), a suspended frame's.
+- A handler around the code restores the depth and the top frame. ART does not optimize loops in a method with a
+  handler, so code with loops is a method of its own (`Graph.body`) that the direct one calls.
+- Code that reads `arguments` or a rest parameter, constructs, suspends or has more than 4 parameters is called as
+  before. A tail call is made once the frame is left; `Interpreter.invokeClosure` runs such code by `run`, so that a
+  chain of tail calls does not nest.
+- Builtins that call back (`map`, `sort`) call directly as well (`Interpreter.callClosure`).
+
+On ART (redroid, API 30) `fib` went from 35 to 19 ns a call, a call with small ints from 43 to 21, `binaryTrees` of
+`compare.js` is 1.16 times as fast, `functional` and `polymorphic` 1.1; on HotSpot `functional` 1.8, `binaryTrees` and
+`regex` 1.3. Boxed arguments and results are about a third of what is left (measured by hand: 17 ns boxed, 11 not).
+`-Dneonjs.jit.directCalls=false` turns them off.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's

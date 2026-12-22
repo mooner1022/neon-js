@@ -37,6 +37,12 @@ interface Dialect {
     /** The generator of the `run` method of [g]'s class [className], written to [mv] (exit methods to [cw]). */
     fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen
 
+    /** The parameters of [g]'s function where compiled code may call it directly (Graph.direct), or -1. */
+    fun directParams(g: Graph): Int = -1
+
+    /** Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod. */
+    fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
+
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
 

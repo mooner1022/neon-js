@@ -45,6 +45,7 @@ object VmDeopt {
         var s = f.slots
         if (s === VmFrame.NO_SLOTS) {
             s = VmFrame.slotsFor(code)
+            f.interpreted()
             f.slots = s
         }
         values.copyInto(s)

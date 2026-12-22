@@ -150,7 +150,14 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     }
 
     fun onDebugger(f: Frame) {
-        debuggerHook?.invoke(f)
+        val h = debuggerHook ?: return
+        // (the hook may keep the frames: none is used again for another call)
+        var p: Frame? = f
+        while (p != null) {
+            p.next = null
+            p = p.parent
+        }
+        h(f)
     }
 
     fun enqueueJob(job: Runnable) {

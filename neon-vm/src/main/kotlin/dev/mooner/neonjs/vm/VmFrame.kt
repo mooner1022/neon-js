@@ -30,6 +30,9 @@ abstract class VmFrame(
     /** Whether compiled code runs this frame: it was made for compiled code and not deoptimized since. */
     val isCompiled: Boolean get() = slots === NO_SLOTS
 
+    /** The frame gets slots, an exit's: it is the interpreter's from here on (not used again for another call). */
+    open fun interpreted() {}
+
     companion object {
         /** The slots of a frame compiled code runs. */
         @JvmField val NO_SLOTS = arrayOfNulls<Any?>(0)

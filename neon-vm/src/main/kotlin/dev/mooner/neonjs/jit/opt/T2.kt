@@ -248,8 +248,15 @@ object T2 {
         var g = g0
         val t1 = System.nanoTime()
         val bytes = try {
+            var direct = true
             fun generate(): ByteArray {
                 g.baselineCode = baseline
+                if (!baseline && direct) {
+                    g.direct = g.dialect.directParams(g)
+                    // (a handler around the whole code keeps ART from optimizing its loops)
+                    g.body = g.blocks.any { it.loopHeader }
+                }
+                else g.direct = -1
                 return IrCodegen.generate(g, name, definer.classFileVersion)
             }
             var bytes = try {
@@ -258,14 +265,19 @@ object T2 {
                 if (!g.unswitched) throw e
                 null
             }
+            // a direct entry's code made it too large: without one
+            if (bytes != null && g.direct >= 0 && IrCodegen.codeLength(bytes, g.codeMethod) > MAX_CODE) {
+                direct = false
+                bytes = generate()
+            }
             // loops copied made the method too large: again without copies
-            if (g.unswitched && (bytes == null || IrCodegen.codeLength(bytes, "run") > MAX_CODE)) {
+            if (g.unswitched && (bytes == null || IrCodegen.codeLength(bytes, g.codeMethod) > MAX_CODE)) {
                 g = again()
                 bytes = generate()
             }
-            val size = IrCodegen.codeLength(bytes!!, "run")
+            val size = IrCodegen.codeLength(bytes!!, g.codeMethod)
             // past the size every platform compiles, the platform decides (ART by the dex code a definer makes)
-            if (size > MAX_CODE && (MAX_CODE_SET || !definer.compilesMethod(name, bytes, "run", size))) {
+            if (size > MAX_CODE && (MAX_CODE_SET || !definer.compilesMethod(name, bytes, g.codeMethod, size))) {
                 throw JitBailout("code of $size bytes: past what the JVM compiles")
             }
             bytes
@@ -318,6 +330,8 @@ object T2 {
     private fun instantiate(cls: Class<*>, g: Graph, cb: CodeUnit, definer: CodeDefiner): T2Code {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
+        code.direct = g.direct >= 0
+        code.tailCalls = g.tailCalls
         code.resumer = g.dialect.resumer
         code.definer = definer
         return code

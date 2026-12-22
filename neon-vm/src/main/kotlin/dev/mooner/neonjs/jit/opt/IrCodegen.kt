@@ -30,7 +30,8 @@ abstract class IrCodegen(
     private val cw: org.objectweb.asm.ClassWriter,
     private val className: String,
 ) : JvmEmitter(mv) {
-    private var next = L_REGS
+    // (a direct entry's parameters come in the first locals)
+    private var next = firstLocal(g)
     override fun alloc(n: Int): Int = next.also { next += n }
 
     protected val local = HashMap<Value, Int>()
@@ -84,7 +85,14 @@ abstract class IrCodegen(
         osrEntries()
         for (b in g.blocks) emitBlock(b)
         emitExits()
+        end()
     }
+
+    /** Returns the value on the stack from the function compiled. */
+    protected open fun returnValue() = mv.visitInsn(ARETURN)
+
+    /** After all other code of the method. */
+    protected open fun end() {}
 
     // ------------------------------------------------------------------ exits
 
@@ -102,7 +110,7 @@ abstract class IrCodegen(
         if (spec >= 0) mv.visitVarInsn(ILOAD, spec)
         val desc = "($frameDesc" + params.joinToString("") { typeOf(it.kind) } + (if (spec >= 0) "I" else "") + ")$OBJ"
         mv.visitMethodInsn(INVOKESPECIAL, className, "exit$n", desc, false)
-        mv.visitInsn(ARETURN)
+        returnValue()
         exitMethod(n, e, params, desc, spec >= 0)
     }
 
@@ -705,7 +713,7 @@ abstract class IrCodegen(
             }
             Ir.RETURN -> {
                 load(i.inputs[0], ks.any)
-                mv.visitInsn(ARETURN)
+                returnValue()
             }
             // (its target, where the activation resumes, is entered by the entry dispatch only)
             Ir.SUSPEND -> {
@@ -824,6 +832,15 @@ abstract class IrCodegen(
 
     companion object {
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
+        /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */
+        private fun firstLocal(g: Graph) = if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + g.direct)
+
+        /** The descriptor of T2Code.direct[n]: the caller's frame, the function, `this`, [n] arguments. */
+        fun directDesc(n: Int) = "($VM_FRAME_D$OBJ$OBJ" + OBJ.repeat(n) + ")$OBJ"
+
+        /** The descriptor of a method with [n] parameters whose frame is made already (Graph.body). */
+        fun bodyDesc(n: Int) = "($VM_FRAME_D" + OBJ.repeat(n) + ")$OBJ"
+
         const val SUPER = "dev/mooner/neonjs/jit/opt/T2Code"
         private const val INIT_D = "([Ljava/lang/Object;$CODE_UNIT_D)V"
 
@@ -851,13 +868,15 @@ abstract class IrCodegen(
             init.visitMaxs(0, 0)
             init.visitEnd()
             // run is made in a tree first, to number its locals by use (renumber)
-            val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+            val desc = if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g.direct) else directDesc(g.direct)
+            val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, g.codeMethod, desc, null, null)
             mv.visitCode()
             g.dialect.codegen(g, mv, Kinds(g.kindSystem), cw, name).emit()
             mv.visitMaxs(0, 0)
             mv.visitEnd()
-            renumber(mv, L_REGS)
+            renumber(mv, firstLocal(g))
             mv.accept(cw)
+            if (g.direct >= 0) g.dialect.directEntries(g, cw, name)
             cw.visitEnd()
             return cw.toByteArray()
         }
