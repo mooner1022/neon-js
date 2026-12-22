@@ -162,7 +162,13 @@ object Rt {
                     if (v !== NotFound) return v
                 }
             }
-            return o.get(Ops.toPropertyKey(key), o)
+            val pk = if (key is String) PK.fromString(key) else Ops.toPropertyKey(key)
+            // an own data property of an ordinary object (one used as a dictionary), without the general steps' calls
+            if (o.shape != null && o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET) == 0) {
+                val i = o.find(pk)
+                if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) return o.at(i)
+            }
+            return o.get(pk, o)
         }
         if (o === Undefined || o === Null) {
             throw JSException.typeError("Cannot read properties of ${Ops.toDisplayString(o)} (reading '${if (key is JSSymbol) key.toString() else Ops.toDisplayString(key)}')")
