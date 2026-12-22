@@ -1621,6 +1621,15 @@ object JvmCompiler {
                     mv.visitVarInsn(ASTORE, t4); mv.visitVarInsn(ASTORE, t3); mv.visitVarInsn(ASTORE, t2); mv.visitVarInsn(ASTORE, t1)
                     for (t in intArrayOf(t4, t1, t2, t3)) mv.visitVarInsn(ALOAD, t)
                 }
+                Op.LOAD_ARG -> {
+                    val inl = inl
+                    if (inl == null) emitHelper(op, pc, a, b, c)
+                    else if (a < inl.argLocals.size) {
+                        // (an inlined body: the call's argument, undefined past them)
+                        loadTemp(inl.argKinds[a], inl.argLocals[a])
+                        convert(inl.argKinds[a], JT.ANY)
+                    } else pushUndefined()
+                }
                 Op.LOAD_REG -> mv.visitVarInsn(ALOAD, reg(a))
                 Op.STORE_REG -> mv.visitVarInsn(ASTORE, reg(a))
                 Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ -> {

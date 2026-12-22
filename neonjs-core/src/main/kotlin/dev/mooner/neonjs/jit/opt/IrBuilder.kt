@@ -391,6 +391,15 @@ internal class IrBuilder(
                 Op.CHECK_REG_TDZ -> add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(regs[a]!!), bb, 0, 0, pc, stmt))
                 // an inlined body's `this` was bound when it was entered
                 Op.LOAD_THIS -> site.let { s -> if (s != null) stack.add(s.thisValue) else inst(op, NO_VALUES, result = true) }
+                // an inlined body's arguments are the call's: undefined past them, those left in an array (a rest parameter)
+                Op.LOAD_ARG -> site.let { s ->
+                    if (s == null) inst(op, NO_VALUES, result = true)
+                    else stack.add(s.args.let { if (a < it.size) it[a] else dead() })
+                }
+                Op.CREATE_REST -> site.let { s ->
+                    inst(if (s == null) op else Op.NEW_ARRAY, NO_VALUES, result = true)
+                    if (s != null) s.args.let { for (k in a until it.size) inst(Op.ARRAY_PUSH, arrayOf(pop(), it[k]), result = true) }
+                }
                 Op.TO_KEY_FOR_BASE -> {
                     // (obj key -- obj key')
                     val key = pop()

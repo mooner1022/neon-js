@@ -36,6 +36,8 @@ internal object Inlining {
             Op.LOAD_REG, Op.STORE_REG, Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ,
             Op.LOAD_ENV, Op.STORE_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ,
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL, Op.LOAD_THIS,
+            // (a parameter with a default value or a pattern: the call's argument)
+            Op.LOAD_ARG, Op.REQUIRE_COERCIBLE,
             Op.GET_PROP, Op.PUT_PROP, Op.GET_ELEM, Op.PUT_ELEM,
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
             Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN,
@@ -49,8 +51,8 @@ internal object Inlining {
 
     /**
      * Whether [callee] can be inlined into [caller]: an ordinary function (not a generator, async function or class
-     * constructor), no exception handlers, its parameters in registers, and only [ALLOWED] instructions: none that
-     * reads the callee's own frame (`arguments`, `new.target`, the function itself), creates scopes or closures, or
+     * constructor), no exception handlers, and only [ALLOWED] instructions: none that reads the callee's own frame but
+     * for its arguments one by one (not `arguments`, `new.target`, the function itself), creates scopes or closures, or
      * resolves names dynamically. `this` is bound when the body is entered, as a call binds it (JitRt.inlineThis). A
      * callee of the other strictness (class methods are strict, scripts mostly sloppy) is inlined as any other: the
      * helpers that behave differently in strict code (a failed assignment throws) read the strictness of the innermost
@@ -70,7 +72,7 @@ internal object Inlining {
     fun constructible(callee: CodeBlock, maxCode: Int): Boolean {
         val f = callee.flags
         if (f and CodeBlock.CONSTRUCTOR == 0 || f and (CodeBlock.DERIVED or CodeBlock.DEFAULT_CTOR or CodeBlock.NO_JIT) != 0) return false
-        return bodyEligible(callee, maxCode)
+        return bodyEligible(callee, maxCode, CONSTRUCTOR_ALLOWED)
     }
 
     /**
@@ -86,7 +88,8 @@ internal object Inlining {
 
     /**
      * [eligible] for the optimizing tier, whose inlined bodies may also read `super.name` (the home object is the
-     * callee closure's: JsIr.CLOSURE_HOME).
+     * callee closure's: JsIr.CLOSURE_HOME) and have a rest parameter (an array of the arguments left, whose number the
+     * call gives).
      */
     fun eligibleInTier(callee: CodeBlock, maxCode: Int): Boolean {
         val f = callee.flags
@@ -95,18 +98,20 @@ internal object Inlining {
     }
 
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST)) a[op] = true
     }
 
+    private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a -> a[Op.CREATE_REST] = true }
+
     private val DERIVED_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN, Op.CREATE_REST)) a[op] = true
     }
 
     private fun bodyEligible(callee: CodeBlock, maxCode: Int, allowed: BooleanArray = ALLOWED): Boolean {
         if (callee.strictPcs != null || callee.handlers.isNotEmpty()) return false
         val code = callee.code
         if (code.size > maxCode) return false
-        // null: no parameter in a register (none at all, or ones read with LOAD_ARG, which is not allowed)
+        // null: no parameter in a register (none at all, or ones read with LOAD_ARG)
         callee.paramRegs?.let { pr -> for (r in pr) if (r < 0) return false }
         var pc = 0
         while (pc < code.size) {
