@@ -570,20 +570,24 @@ internal object StringBuiltins {
         realm.intrinsics["%StringIteratorPrototype%"] = sip
         sip.method(realm, "next", 0) { f, t, _, _ ->
             val it = t as? StringIteratorObject ?: typeErr("next method called on incompatible receiver")
-            val s = it.s
-            if (s == null || it.pos >= s.length) {
-                it.s = null
-                Iteration.createIterResult(f.realm, Undefined, true)
-            } else {
-                val cp = s.codePointAt(it.pos)
-                val n = Character.charCount(cp)
-                val r = if (n == 1) Ops.charString(s[it.pos]) else s.substring(it.pos, it.pos + n)
-                it.pos += n
-                Iteration.createIterResult(f.realm, r, false)
-            }
-        }
+            val v = step(it)
+            if (v === NotFound) Iteration.createIterResult(f.realm, Undefined, true) else Iteration.createIterResult(f.realm, v, false)
+        }.also { realm.stringIteratorNext = it }
         sip.value(JSSymbol.toStringTag, "String Iterator", Attr.CONFIGURABLE)
         proto.method(realm, JSSymbol.iterator, 0) { _, t, _, _ -> StringIteratorObject(sip, thisStr(t, "[Symbol.iterator]")) }
+    }
+
+    /** A step of string iterator [it]: its next code point as a string, or NotFound at the end (for good). */
+    fun step(it: StringIteratorObject): Any? {
+        val s = it.s
+        val i = it.pos
+        if (s == null || i >= s.length) {
+            it.s = null
+            return NotFound
+        }
+        val n = Character.charCount(s.codePointAt(i))
+        it.pos = i + n
+        return if (n == 1) Ops.charString(s[i]) else s.substring(i, i + n)
     }
 
     private val collator: java.text.Collator = java.text.Collator.getInstance(java.util.Locale.ROOT).also {

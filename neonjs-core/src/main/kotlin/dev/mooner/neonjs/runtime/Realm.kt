@@ -92,6 +92,13 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var regExpLiteralProto: JSObject? = null
     @JvmField var regExpLiteralLayout: PropertyMap.Layout? = null
 
+    /** The layout of iterator results (`value`, `done`), which Iteration.createIterResult makes them with. */
+    @JvmField var iterResultLayout: PropertyMap.Layout? = null
+    /** The original `next` of string, Map and Set iterators, whose steps Iteration.stepValue makes without a result object. */
+    @JvmField var stringIteratorNext: JSObject? = null
+    @JvmField var mapIteratorNext: JSObject? = null
+    @JvmField var setIteratorNext: JSObject? = null
+
     fun intrinsic(name: String): JSObject = intrinsics[name] ?: throw IllegalStateException("missing intrinsic $name")
 
     fun newError(kind: ErrorKind, message: String): JSErrorObject {

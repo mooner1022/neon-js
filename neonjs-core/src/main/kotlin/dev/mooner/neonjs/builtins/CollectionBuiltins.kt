@@ -204,6 +204,20 @@ internal object CollectionBuiltins {
         installFinalization(realm)
     }
 
+    /** A step of Map or Set iterator [it] ([realm]: its next's): the next key, value or entry, or NotFound at the end (for good). */
+    fun step(realm: Realm, it: CollectionIterator): Any? {
+        val c = it.cursor
+        if (c == null || !c.table.advance(c)) {
+            it.cursor = null
+            return NotFound
+        }
+        return when (it.kind) {
+            0 -> c.key
+            1 -> c.value
+            else -> JSArray.of(realm.arrayPrototype, arrayOf(c.key, c.value))
+        }
+    }
+
     private fun installMapSet(realm: Realm, isSet: Boolean) {
         val name = if (isSet) "Set" else "Map"
         val proto = JSObject(realm.objectPrototype)
@@ -284,19 +298,9 @@ internal object CollectionBuiltins {
                 return@method Iteration.createIterResult(f.realm, v, false)
             }
             val it = t as? CollectionIterator ?: typeErr("next method called on incompatible receiver")
-            val c = it.cursor
-            if (c == null || !c.table.advance(c)) {
-                it.cursor = null
-                Iteration.createIterResult(f.realm, Undefined, true)
-            } else {
-                val v: Any? = when (it.kind) {
-                    0 -> c.key
-                    1 -> c.value
-                    else -> Builtins.arrayOf(f.realm, listOf(c.key, c.value))
-                }
-                Iteration.createIterResult(f.realm, v, false)
-            }
-        }
+            val v = step(f.realm, it)
+            if (v === NotFound) Iteration.createIterResult(f.realm, Undefined, true) else Iteration.createIterResult(f.realm, v, false)
+        }.also { if (isSet) realm.setIteratorNext = it else realm.mapIteratorNext = it }
         iterProto.value(JSSymbol.toStringTag, "$name Iterator", Attr.CONFIGURABLE)
         if (isSet) {
             proto.method(realm, "add", 1) { _, t, args, _ ->

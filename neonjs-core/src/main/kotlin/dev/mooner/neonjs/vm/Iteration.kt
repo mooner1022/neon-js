@@ -2,6 +2,10 @@ package dev.mooner.neonjs.vm
 
 import dev.mooner.neonjs.builtins.ArrayBuiltins
 import dev.mooner.neonjs.builtins.ArrayIteratorObject
+import dev.mooner.neonjs.builtins.CollectionBuiltins
+import dev.mooner.neonjs.builtins.CollectionIterator
+import dev.mooner.neonjs.builtins.StringBuiltins
+import dev.mooner.neonjs.builtins.StringIteratorObject
 import dev.mooner.neonjs.runtime.*
 
 /** Iterator Record. */
@@ -164,6 +168,11 @@ object Iteration {
             it.rawResult = null
             return resultValue(rec, raw)
         }
+        if (it is StringIteratorObject || it is CollectionIterator) {
+            val v = builtinStep(it, nm)
+            if (v === NotFound) rec.done = true
+            if (v != null) return v
+        }
         // A native next (or one bound, or behind a proxy) checks nothing, and neither do the loops consuming it (spread,
         // new Set, Promise.all, …): a matchAll or a segmenter's iterator would run them past every limit.
         agentOf(rec)?.tick()
@@ -175,6 +184,24 @@ object Iteration {
             throw e
         }
         return resultValue(rec, r)
+    }
+
+    /**
+     * A step of string, Map or Set iterator [it] whose next method [nm] is the intrinsic one, of the current realm: its
+     * result object would be fresh, reading it unobservable. The value, NotFound at the end; null where [nm] is another.
+     */
+    private fun builtinStep(it: JSObject, nm: Any?): Any? {
+        if (nm !is NativeFunction) return null
+        val realm = nm.realm
+        if (realm.agent.currentRealm !== realm) return null
+        if (it is StringIteratorObject) {
+            if (nm !== realm.stringIteratorNext) return null
+            realm.agent.tick()
+            return StringBuiltins.step(it)
+        }
+        if (nm !== realm.mapIteratorNext && nm !== realm.setIteratorNext) return null
+        realm.agent.tick()
+        return CollectionBuiltins.step(realm, it as CollectionIterator)
     }
 
     /**
@@ -447,6 +474,17 @@ object Iteration {
     @JvmStatic
     fun createIterResult(realm: Realm, value: Any?, done: Boolean): JSObject {
         val o = JSObject(realm.objectPrototype)
+        // both properties at once, from the layout kept for the prototype's empty shape
+        val root = Shape.emptyShapeOf(o)
+        var l = realm.iterResultLayout
+        if (l == null || l.root !== root) {
+            l = PropertyMap.layoutOf(root, arrayOf("value", "done"))
+            if (l != null) realm.iterResultLayout = l
+        }
+        if (l != null) {
+            o.props = PropertyMap.withLayout(l, arrayOf(value, done))
+            return o
+        }
         val pm = o.ensureProps()
         pm.add("value", value, Attr.ALL)
         pm.add("done", done, Attr.ALL)
