@@ -1195,7 +1195,12 @@ class HostBridge @JvmOverloads constructor(
 
     fun hostError(t: Throwable): Throwable = when (t) {
         is JSException, is TerminationException -> t
-        is StackOverflowError, is OutOfMemoryError -> t
+        is StackOverflowError -> {
+            // (in the host's own code, unless a call it made into JS noted its depth first)
+            Agent.current.get()?.stackRanOutUncounted()
+            t
+        }
+        is OutOfMemoryError -> t
         else -> HostException(t)
     }
 }

@@ -121,7 +121,18 @@ and pins the time zone to UTC and the default locale to `en-US`. `timeZone(...)`
 explicitly; without either, scripts can observe the host's time zone and locale.
 
 **Robustness.** Deeply nested source code, runaway recursion and pathological regular expressions end in catchable
-`SyntaxError`/`RangeError`s or termination, never in a crashed host thread. A mutation fuzzer over the Test262 corpus
+`SyntaxError`/`RangeError`s or termination, never in a crashed host thread. Recursion past `maxCallDepth` is a
+catchable `RangeError`; running out of the thread's stack first (a `StackOverflowError`, from wherever in native code
+it happens) ends the evaluation with `NeonResourceLimitException("Maximum call stack size exceeded")`, which scripts
+cannot catch: the engine may have been halfway through updating its state, and on ART building the error alone can
+take a second. That end is the last resort, and the engine works to make it rare. Values nested in values (arrays
+joined or flattened, JSON text and the values it is made from, `structuredClone`, proxies of proxies, bound functions
+of bound functions, iterator helpers of iterator helpers) count against `maxCallDepth` as calls do, so walking them
+ends in the `RangeError` too. And a thread whose stack ran out is held, for the next minute, to half the depth it
+ran out at (see Thread stack size below): the first recursion with no end on a thread too small for `maxCallDepth`
+ends its evaluation, the ones after it get their `RangeError` (after one more such end, where their calls take over
+twice the stack the first one's did). Source text nested too deep for the parser, and recursion in the host's own
+code, still end the evaluation. A mutation fuzzer over the Test262 corpus
 (`dev.mooner.neonjs.test262.FuzzKt`) checks for engine-internal exceptions, runs that escape the time limit, and
 differences between the interpreter and compiled code. Classes used on error paths are initialized eagerly so that a
 `StackOverflowError` cannot poison class initialization for the whole JVM. On ART, which (unlike HotSpot) does not
@@ -130,6 +141,14 @@ them; `-Dneonjs.preinit=all|errors` chooses): a script recursing to the end of a
 callback could otherwise make a class's first use fail there, and with it every context of the process. Classes of
 the platform and of other libraries are not covered: give threads running untrusted scripts a stack larger than the
 call depth needs (see below).
+
+**Fewer globals.** `SandboxPolicy.Builder.omitGlobals(...)` deletes globals from every realm of a context, the
+realms `new ShadowRealm()` makes included. `SandboxPolicy.OPTIONAL_GLOBALS` names the ones most untrusted scripts do
+not need: `ShadowRealm`, `SharedArrayBuffer`, `Atomics`, `WeakRef`, `FinalizationRegistry` and `Temporal`.
+`widgetProfile()` omits those and sets limits for small widgets (500 ms, call depth 1,000, 1 Mi-character strings,
+64 MB allocated per evaluation, 64 timers). Omitting `Temporal` also removes `Date.prototype.toTemporalInstant`.
+Otherwise only the global's name goes: an object of that kind that the host, or another global it didn't omit,
+hands to a script stays usable.
 
 ## Host responsibilities
 
@@ -149,9 +168,33 @@ call depth needs (see below).
   swallow it; the engine re-raises the condition at the next check, but avoid catching `Throwable`/
   `RuntimeException` around callbacks into JS.
 - **Thread stack size.** The engine bounds JS recursion with `maxCallDepth`, but the JVM stack of the calling
-  thread must be large enough to reach that depth (deep recursion otherwise ends in a `RangeError` from a
-  `StackOverflowError`, which is safe but earlier than configured). The CLI uses `-Xss16m`; give embedding
-  threads a few MB of stack for the default depth.
+  thread must be large enough to reach that depth; otherwise deep recursion runs out of the thread's stack first and
+  ends the evaluation (see Robustness) earlier than configured, and with a slow `StackOverflowError` on ART. Run
+  untrusted scripts on threads the engine makes: `engine.newThread(name, runnable)`, or
+  `engine.threadFactory(namePrefix)` for an executor. Their stack is `engine.threadStackSize`
+  (`NeonEngine.stackSizeFor(maxCallDepth)`): 8 KB a call and 1 MB besides, about 25 MB for the default depth of 3,000
+  and 9 MB for 1,000, which is address space reserved, not memory used. The figure is from HotSpot (JDK 25), where
+  the calls that take the most (a generator resuming a generator, a callback of `replace`, a `JSON.parse` reviver)
+  took up to 4.7 KB each in a JVM just started and 0.7 to 2.8 KB once it had compiled the engine's code; a plain
+  call took 2.4 KB and then 0.1 to 0.7 KB. ART's calls were not measured, and its default thread stack of 1 MB ran
+  out before a depth of 1,000: check on the devices you ship to that deep recursion ends in the `RangeError` of
+  `maxCallDepth`, not in the termination, and pass a larger size to `Thread(null, runnable, name, stackBytes)` if
+  it does not. The CLI uses `-Xss16m`.
+
+  On any other thread (a platform's default stack is 512 KB to 1 MB, as a rule) the engine fits the depth to the
+  stack after the fact. When a thread's stack runs out under a script, that evaluation ends, and for the next minute
+  scripts on that thread, in any context, are refused calls past half the depth it ran out at, with the `RangeError`
+  of `maxCallDepth`. Half, because calls differ in what they take of the stack (a callback of `sort` took 1.6 times
+  a plain call's, a callback of `replace` 3.8 times): a recursion of a heavier kind may run out once more, and
+  halves the limit again. So may the same recursion while the JVM is compiling the engine's code: a 2 MB thread ran
+  out at 2,700 plain calls in a JVM just started and at 930 moments later. A minute, because the depth a stack holds
+  is not a constant: a 1 MB thread that held 500 calls early in a JVM's life held 2,300 once the JVM had compiled
+  the engine's code, so a limit kept for good would refuse, from then on, calls the thread holds. After the minute
+  the next recursion with no end measures the stack again, ending its evaluation: a script that recurses without end
+  each time it runs ends that way once a minute, where it did every time before. A script can lower, for that
+  minute, the depth of the scripts that share its thread, to no less than 32 calls and only by recursing itself to
+  the end of the stack. Overflows that say nothing of the calls are not used: ones in the parser, in the regular
+  expression compiler, in the host's own code, or under fewer than 64 calls.
 - **Allocation budget** counts the thread's allocations with HotSpot's per-thread counter
   (`com.sun.management.ThreadMXBean`). Where there is none (ART), it is the heap's growth since the evaluation started,
   sampled with the time checks and before large allocations: what other threads allocate meanwhile counts too, the

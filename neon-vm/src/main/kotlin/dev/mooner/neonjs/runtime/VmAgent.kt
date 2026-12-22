@@ -24,7 +24,8 @@ open class VmConfig {
     /**
      * Whether the optimizing tier is on (docs/OPTIMIZING_TIER.md; NeonEngine.Builder.optimizingTier, or
      * `-Dneonjs.jit.tier2=true`): an interpreter may record value profiles in adaptive mode, and each block whose
-     * baseline is installed is compiled again by the tier in the background (JitQueue).
+     * baseline is installed is compiled again by the tier in the background (JitQueue). A block of a language whose
+     * code does not speculate is compiled once, with the tier's passes (Dialect.speculates).
      */
     @JvmField var tier2 = java.lang.Boolean.getBoolean("neonjs.jit.tier2")
     /** Whether code is compiled by background threads (dev.mooner.neonjs.jit.JitQueue) rather than the calling thread. */
@@ -44,7 +45,38 @@ open class VmConfig {
 open class VmAgent(config: VmConfig) {
     open val config: VmConfig = config
     @JvmField var depth = 0
+    /**
+     * The depth at which a call is refused with the language's stack overflow error: the configuration's
+     * [VmConfig.maxCallDepth], or less where the thread running the agent is known to hold fewer calls (the host
+     * sets it on entering; NeonContext, [fitDepth]).
+     */
     @JvmField var maxDepth = config.maxCallDepth
+    /**
+     * The deepest [depth] at which the thread's stack ran out since the host last looked (0: it did not), noted by
+     * [stackRanOut]. A real StackOverflowError ends the execution, wherever in native code it was thrown; the depth it
+     * came at tells how many calls that thread's stack holds, so that the next deep recursion there ends at
+     * [maxDepth], in a call, with the error the language's code can catch. [UNCOUNTED] where it ran out in code
+     * whose own recursion no depth counts ([stackRanOutUncounted]).
+     */
+    @JvmField var overflowDepth = 0
+
+    /**
+     * Notes [depth] as one the thread's stack did not hold: called where a StackOverflowError passes a call on its
+     * way out, before the call's depth is given back. The innermost call it passes is the deepest, and what it does
+     * is little, as the stack is all but used up there.
+     */
+    fun stackRanOut() {
+        if (depth > overflowDepth) overflowDepth = depth
+    }
+
+    /**
+     * Notes that the thread's stack ran out in code that recurses with no depth counted (a parser in text nested too
+     * deep, the host's own code), where no call under that code noted its depth first: the depth of the calls above
+     * says nothing of how many the stack holds, and is not taken for it.
+     */
+    fun stackRanOutUncounted() {
+        if (overflowDepth == 0) overflowDepth = UNCOUNTED
+    }
     @Volatile @JvmField var interruptRequested = false
     /** Calls left before the next interrupt check at function entry. */
     @JvmField var callBudget = 1024
@@ -62,14 +94,22 @@ open class VmAgent(config: VmConfig) {
     /**
      * Charges a large allocation of about [bytes] against the allocation budget *before* it happens. The budget is
      * otherwise only sampled periodically, so a few huge allocations between two checks could exhaust the heap.
+     *
+     * Filling what is reserved takes time too, so a reservation of 64 KB or more is also charged as [work] of a unit
+     * per 8 bytes, whether or not a memory limit is set: against the call budget, and through it the instruction
+     * budget. The memory limit's refusal is an [AllocationLimitException]; the other limits that [work] reaches throw
+     * their usual exceptions.
      */
     fun reserveAllocation(bytes: Long) {
-        if (bytes < 65536 || config.maxAllocatedBytes <= 0) return
+        if (bytes < 65536) return
+        // filling what is allocated takes time too: a byte is an eighth of an element's work
+        work(bytes ushr 3)
+        if (config.maxAllocatedBytes <= 0) return
         if (threadMX == null) {
             checkHeap(bytes)
             return
         }
-        if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw ResourceLimitException("Memory allocation limit exceeded")
+        if (threadAllocatedBytes() - allocationBase + bytes > config.maxAllocatedBytes) throw AllocationLimitException()
     }
 
     /** When the heap was last collected by [checkHeap] (nanoTime). */
@@ -91,7 +131,7 @@ open class VmAgent(config: VmConfig) {
             Runtime.getRuntime().gc()
             if (!overHeap(extra)) return
         }
-        throw ResourceLimitException("Memory allocation limit exceeded")
+        throw AllocationLimitException()
     }
 
     private fun overHeap(extra: Long): Boolean {
@@ -112,13 +152,26 @@ open class VmAgent(config: VmConfig) {
         }
     }
 
+    /** Units of [work] counted since the clock was last read by it. */
+    private var workSinceClock = 0L
+
     /**
      * Counts work over about [n] elements (characters scanned or copied, array elements moved) that is about to run with
      * no check inside, as [tick] counts a call: 4,096 elements are one call, so the limits are checked at least once per
      * about four million elements, and before every operation larger than that. Without it a loop of such operations on
      * a large operand ran thousands of them (seconds each 4,096 back-edges) between two checks.
+     *
+     * Whatever the counters say, the clock and interrupts are also checked once per [CLOCK_EVERY] units, small calls
+     * added up: an element can cost far more than a back edge (a BigInt digit, a code point encoded, a cloned
+     * object), so the counters alone let some loops run seconds past the deadline. Long native loops call it as they
+     * go, a chunk at a time ([workStep]), rather than once up front for the whole operation.
      */
     fun work(n: Long) {
+        val since = workSinceClock + n
+        if (since >= CLOCK_EVERY) {
+            workSinceClock = 0
+            checkWaitLimits()
+        } else workSinceClock = since
         if (n < 4096) return
         val units = n ushr 12
         if (units >= callBudget) {
@@ -127,6 +180,17 @@ open class VmAgent(config: VmConfig) {
         } else {
             callBudget -= units.toInt()
         }
+    }
+
+    /**
+     * For the [i]th step of a native loop (from 0): charges [WORK_CHUNK] units of [work] once per that many steps, each
+     * step about an element's worth of work. Cheap enough to call on every step.
+     *
+     * A chunk is under the 4,096 units at which [work] starts to take from the call budget, so this reads the clock
+     * and checks interrupts but charges no instructions: a policy with only `maxStatements` is not met by it.
+     */
+    fun workStep(i: Int) {
+        if (i and (WORK_CHUNK - 1) == WORK_CHUNK - 1) work(WORK_CHUNK.toLong())
     }
 
     /**
@@ -205,9 +269,34 @@ open class VmAgent(config: VmConfig) {
         if (deadlineNanos != 0L && System.nanoTime() > deadlineNanos) throw ExecutionTimeoutException("Execution time limit exceeded")
     }
 
-    private companion object {
+    companion object {
+        /** Overflows at fewer calls than this are not taken for the stack's size ([fitDepth]). */
+        const val MIN_FITTED_DEPTH = 64
+        /** [overflowDepth] of an overflow that tells nothing of the calls ([stackRanOutUncounted]). */
+        const val UNCOUNTED = Int.MAX_VALUE
+
+        /**
+         * The depth limit for a thread whose stack ran out at [overflowDepth] calls above where it entered, given its
+         * limit so far [limit]: half that depth. The same recursion then ends in a call the next time, and so does
+         * one whose calls take up to twice the stack: a call through a native (a callback of `map` or `sort`, a
+         * proxy's trap, a generator) took 1.4 to 2 times a plain call's when measured, a callback of `replace` 3.8
+         * times, and such a recursion runs out once more, halving the limit again. So does the same recursion while
+         * the JVM compiles the engine's code, where a call's share of the stack grew threefold for a time (a 2 MB
+         * thread ran out at 2,700 plain calls in a JVM just started and at 930 moments later). An overflow at under
+         * [MIN_FITTED_DEPTH] calls says nothing of the calls (native code recursed with no call counted) and leaves
+         * the limit as it is.
+         */
+        @JvmStatic
+        fun fitDepth(limit: Int, overflowDepth: Int): Int =
+            if (overflowDepth < MIN_FITTED_DEPTH) limit else minOf(limit, overflowDepth / 2)
+
+        /** Units of [work] between two readings of the clock, however the instruction counters stand. */
+        const val CLOCK_EVERY = 16384L
+        /** Steps of a native loop charged at once by [workStep] (a power of two). */
+        const val WORK_CHUNK = 1024
+
         /** HotSpot's per-thread allocation counter; none on ART, or with `-Dneonjs.allocationCounter=heap` (tests). */
-        val threadMX: com.sun.management.ThreadMXBean? = if (System.getProperty("neonjs.allocationCounter") == "heap") null else try {
+        private val threadMX: com.sun.management.ThreadMXBean? = if (System.getProperty("neonjs.allocationCounter") == "heap") null else try {
             (java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean)?.also {
                 if (it.isThreadAllocatedMemorySupported && !it.isThreadAllocatedMemoryEnabled) it.isThreadAllocatedMemoryEnabled = true
             }
@@ -224,5 +313,8 @@ open class VmAgent(config: VmConfig) {
 open class TerminationException(message: String) : RuntimeException(message)
 
 class ExecutionTimeoutException(message: String) : TerminationException(message)
-class ResourceLimitException(message: String) : TerminationException(message)
+open class ResourceLimitException(message: String) : TerminationException(message)
+
+/** The memory allocation limit refusing an allocation [VmAgent.reserveAllocation] was asked for before it happened. */
+class AllocationLimitException : ResourceLimitException("Memory allocation limit exceeded")
 class InterruptedExecutionException(message: String) : TerminationException(message)

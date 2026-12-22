@@ -42,6 +42,12 @@ interface CodeDefiner {
      */
     fun compilesMethod(name: String, bytes: ByteArray, method: String, codeLength: Int): Boolean = codeLength <= HOTSPOT_MAX
 
+    /**
+     * Whether [compilesMethod] is worth asking of a method past the size every platform compiles: false where the
+     * platform compiles none (the optimizing tier then splits such a method without writing its class to ask).
+     */
+    fun compilesLargeMethods(): Boolean = true
+
     companion object {
         /** The largest method HotSpot compiles by default (`-XX:+DontCompileHugeMethods`). */
         const val HOTSPOT_MAX = 8000
@@ -59,6 +65,8 @@ open class JvmCodeDefiner : CodeDefiner {
     /** HotSpot compiles methods of any size where `-XX:-DontCompileHugeMethods` is given. */
     override fun compilesMethod(name: String, bytes: ByteArray, method: String, codeLength: Int): Boolean =
         codeLength <= CodeDefiner.HOTSPOT_MAX || HUGE_METHODS_COMPILED
+
+    override fun compilesLargeMethods(): Boolean = HUGE_METHODS_COMPILED
 
     override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
         if (name.startsWith(JIT_PACKAGE) && parent === JvmCodeDefiner::class.java.classLoader) {

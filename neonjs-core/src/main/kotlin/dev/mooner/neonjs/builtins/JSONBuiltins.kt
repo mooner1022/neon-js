@@ -69,8 +69,9 @@ internal object JSONBuiltins {
         private fun value(): Node {
             if (i >= s.length) err("Unexpected end of JSON input")
             return when (s[i]) {
-                '{' -> obj()
-                '[' -> arr()
+                // (a level of the call depth for each level of nesting: Agent.nested)
+                '{' -> realm.agent.nested { obj() }
+                '[' -> realm.agent.nested { arr() }
                 '"' -> {
                     val st = i
                     val str = string()
@@ -238,8 +239,10 @@ internal object JSONBuiltins {
         private fun value(): Any? {
             if (i >= s.length) err("Unexpected end of JSON input")
             return when (s[i]) {
-                '{' -> obj()
-                '[' -> arr()
+                // (a level of the call depth for each level of nesting: text nested deeper than the thread's stack
+                // holds otherwise ended the evaluation; Agent.nested)
+                '{' -> realm.agent.nested { obj() }
+                '[' -> realm.agent.nested { arr() }
                 '"' -> string()
                 't' -> lit("true", true)
                 'f' -> lit("false", false)
@@ -547,7 +550,8 @@ internal object JSONBuiltins {
             is BigInteger -> throw JSException.typeError("Do not know how to serialize a BigInt")
             is JSObject -> {
                 if (value.isCallable) return false
-                if (Ops.isArray(value)) serializeArray(st, value, sb) else serializeObject(st, value, sb)
+                // (a level of the call depth, within the 5,000 levels of enter: Agent.nested)
+                st.realm.agent.nested { if (Ops.isArray(value)) serializeArray(st, value, sb) else serializeObject(st, value, sb) }
                 return true
             }
             else -> return false

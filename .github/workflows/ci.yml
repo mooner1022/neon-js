@@ -19,6 +19,8 @@ env:
   NODE_COMMIT: 364593d0631def13e3043dd84f77ebca2c767ce5
   # WebAssembly/spec at its tag wg-2.0, whose core tests neonwasm is tested against (third_party/wasm-spec locally)
   WASM_SPEC_COMMIT: fffc6e12fa454e475455a7b58d3b5dc343980c10
+  # WebAssembly/tail-call, the tail call proposal, whose return_call tests are run besides (third_party/wasm-spec-tail-call)
+  WASM_TAIL_CALL_COMMIT: a6003d06aefef41e20a3e36fe2e500062555c895
   # the wasm-tools release that converts them (tools/wasm-spec.sh)
   WASM_TOOLS_VERSION: 1.263.0
   # WebAssembly/wasi-testsuite's prod/testsuite-base (prebuilt preview 1 tests), which neonwasm's WASI is tested
@@ -53,7 +55,9 @@ jobs:
           git -C third_party/test262 fetch -q --depth 1 https://github.com/tc39/test262.git "$TEST262_COMMIT"
           git -C third_party/test262 checkout -q FETCH_HEAD
       - name: Test262, interpreter
-        run: neonjs-test262/build/install/neonjs-test262/bin/neonjs-test262 --root third_party/test262 --mode interpreter
+        # 30 s a test, not the runner's 10: built-ins/decodeURI/S15.1.3.1_A2.5_T1.js takes about 5 s on two cores with
+        # four threads, and ran past 10 s in five runs here
+        run: neonjs-test262/build/install/neonjs-test262/bin/neonjs-test262 --root third_party/test262 --mode interpreter --timeout 30000
       - name: Test262, compiled
         run: neonjs-test262/build/install/neonjs-test262/bin/neonjs-test262 --root third_party/test262 --mode compiled
       - name: Test262, adaptive

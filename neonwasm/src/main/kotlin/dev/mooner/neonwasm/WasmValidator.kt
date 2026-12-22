@@ -6,11 +6,15 @@ import dev.mooner.neonwasm.ValType.FUNCREF
 import dev.mooner.neonwasm.ValType.I32
 import dev.mooner.neonwasm.ValType.I64
 import dev.mooner.neonwasm.ValType.UNKNOWN
+import dev.mooner.neonwasm.ValType.V128
 
 /**
  * Validation (§3, with the algorithm of its appendix A.3) of a decoded module, compiling each function body to the
  * interpreter's [Code] as it goes: validation knows the operand stack's height at every instruction, so each branch
  * gets its target position and the height its values move to.
+ *
+ * Heights, and the locals' places, are in slots of the frame: a value is one, a v128 two ([ValType.slots]), and what
+ * moves a v128 is emitted as what moves two numbers.
  */
 internal class WasmValidator(private val m: WasmModule) {
     /** C.refs: the functions a ref.func may name (those in element segments, globals' initializers and exports). */
@@ -87,6 +91,7 @@ internal class WasmValidator(private val m: WasmModule) {
             ConstExpr.I64_CONST -> I64
             ConstExpr.F32_CONST -> F32
             ConstExpr.F64_CONST -> F64
+            ConstExpr.V128_CONST -> V128
             ConstExpr.REF_NULL -> e.imm.toInt()
             ConstExpr.REF_FUNC -> {
                 if (e.imm >= m.funcTypes.size) invalid("unknown function ${e.imm}")
@@ -110,20 +115,35 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
     private val body = body
     private val nParams = type.params.size
     private val nLocals = nParams + body.localCount
+    /** the slots of the frame the locals take: as many as there are locals, but for v128s */
+    private val nLocalSlots = type.paramSlots + body.slotCount
+    /** each parameter's slot, where one is a v128 (null: its index) */
+    private val paramSlot: IntArray? = if (type.paramSlots == nParams) null else IntArray(nParams).also { p ->
+        var k = 0
+        for (i in 0 until nParams) { p[i] = k; k += ValType.slots(type.params[i]) }
+    }
 
     private fun localType(x: Int): Int = if (x < nParams) type.params[x] else body.localType(x - nParams)
+
+    /** The slot of the frame local [x] is at: its first, of a v128's two. */
+    private fun localSlot(x: Int): Int =
+        if (x < nParams) (if (paramSlot == null) x else paramSlot[x]) else type.paramSlots + body.slotOf(x - nParams)
     private val out = IntList(maxOf(16, (body.codeEnd - body.codeStart) * 2))
 
     // the operand stack's types
     private var vals = IntArray(32)
     private var vsp = 0
-    private var maxVsp = 0
+    /** the slots the operands take, and the most they took */
+    private var ssp = 0
+    private var maxSsp = 0
 
     // the control stack
     private var cKind = IntArray(16)
     private var cStart = arrayOfNulls<IntArray>(16)
     private var cEnd = arrayOfNulls<IntArray>(16)
     private var cHeight = IntArray(16)
+    /** the slots of the operands below the frame's ([cHeight] of them) */
+    private var cSlots = IntArray(16)
     private var cUnreachable = BooleanArray(16)
     /** whether no code is emitted in the frame at all (it began in unreachable code) */
     private var cDead = BooleanArray(16)
@@ -138,7 +158,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
         while (csp > 0) instruction()
         if (!r.atEnd) malformed("section size mismatch")
         val refLocals = body.hasRefLocals || type.params.any { ValType.isRef(it) }
-        return Code(type, out.toArray(), nLocals, refLocals, nLocals + maxVsp + 1, index)
+        return Code(type, out.toArray(), nLocalSlots, refLocals, nLocalSlots + maxSsp + 1, index)
     }
 
     // ------------------------------------------------------------------ the validation algorithm (appendix A.3)
@@ -146,7 +166,8 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
     private fun push(t: Int) {
         if (vsp == vals.size) vals = vals.copyOf(vsp * 2)
         vals[vsp++] = t
-        if (vsp > maxVsp) maxVsp = vsp
+        ssp += if (t == V128) 2 else 1
+        if (ssp > maxSsp) maxSsp = ssp
     }
 
     private fun pop(): Int {
@@ -155,7 +176,9 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
             if (cUnreachable[top]) return UNKNOWN
             invalid("type mismatch")
         }
-        return vals[--vsp]
+        val t = vals[--vsp]
+        ssp -= if (t == V128) 2 else 1
+        return t
     }
 
     private fun pop(expect: Int): Int {
@@ -176,12 +199,14 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
         if (csp == cKind.size) {
             val n = csp * 2
             cKind = cKind.copyOf(n); cStart = cStart.copyOf(n); cEnd = cEnd.copyOf(n); cHeight = cHeight.copyOf(n)
+            cSlots = cSlots.copyOf(n)
             cUnreachable = cUnreachable.copyOf(n); cDead = cDead.copyOf(n); cTarget = cTarget.copyOf(n); cElse = cElse.copyOf(n)
         }
         cKind[csp] = kind
         cStart[csp] = start
         cEnd[csp] = end
         cHeight[csp] = vsp
+        cSlots[csp] = ssp
         cUnreachable[csp] = false
         cDead[csp] = csp > 0 && !live()
         cTarget[csp] = if (kind == LOOP) out.size else -1
@@ -203,6 +228,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
     private fun setUnreachable() {
         val top = csp - 1
         vsp = cHeight[top]
+        ssp = cSlots[top]
         cUnreachable[top] = true
     }
 
@@ -238,9 +264,9 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
 
     /** A branch to [frame] from the current height: a jump, or a move of its values and a jump. */
     private fun emitBranch(frame: Int, op: Int, plainOp: Int) {
-        val arity = labelTypes(frame).size
-        val height = nLocals + cHeight[frame]
-        if (nLocals + vsp == height + arity) {
+        val arity = ValType.slots(labelTypes(frame))
+        val height = nLocalSlots + cSlots[frame]
+        if (nLocalSlots + ssp == height + arity) {
             emit(plainOp)
             emitTarget(frame)
         } else {
@@ -258,7 +284,6 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
         val b = r.b[r.pos].toInt() and 0xFF
         if (b == 0x40) { r.pos++; return EMPTY to EMPTY }
         if (ValType.isValue(b)) { r.pos++; return EMPTY to intArrayOf(b) }
-        if (b == ValType.V128) malformed("SIMD is not supported")
         val x = r.s33()
         if (x < 0 || x >= m.types.size) invalid("unknown type")
         val t = m.types[x.toInt()]
@@ -386,30 +411,58 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                 pushAll(t.results)
                 if (live()) { emit(Op.CALL_INDIRECT); emit(y); emit(x) }
             }
+            // the tail call proposal: a call whose results are the function's, in the activation's place
+            0x12 -> {
+                val x = r.u32()
+                if (x >= m.funcTypes.size) invalid("unknown function $x")
+                val t = m.funcType(x)
+                if (!t.results.contentEquals(type.results)) invalid("type mismatch")
+                popAll(t.params)
+                if (live()) { emit(Op.RETURN_CALL); emit(x) }
+                setUnreachable()
+            }
+            0x13 -> {
+                val y = r.u32()
+                val x = r.u32()
+                val tt = table(x)
+                if (y >= m.types.size) invalid("unknown type")
+                if (tt.elemType != FUNCREF) invalid("type mismatch")
+                val t = m.types[y]
+                if (!t.results.contentEquals(type.results)) invalid("type mismatch")
+                pop(I32)
+                popAll(t.params)
+                if (live()) { emit(Op.RETURN_CALL_INDIRECT); emit(y); emit(x) }
+                setUnreachable()
+            }
             0x1A -> {
-                pop()
-                if (live()) emit(Op.DROP)
+                val t = pop()
+                if (live()) {
+                    emit(Op.DROP)
+                    if (t == V128) emit(Op.DROP)
+                }
             }
             0x1B -> {
                 pop(I32)
                 val t1 = pop()
                 val t2 = pop()
-                if (!(ValType.isNum(t1) || t1 == UNKNOWN) || !(ValType.isNum(t2) || t2 == UNKNOWN)) invalid("type mismatch")
+                // (the numbers and the vectors: a reference is selected by the instruction that names its type)
+                fun selectable(t: Int) = ValType.isNum(t) || t == V128 || t == UNKNOWN
+                if (!selectable(t1) || !selectable(t2)) invalid("type mismatch")
                 if (t1 != t2 && t1 != UNKNOWN && t2 != UNKNOWN) invalid("type mismatch")
-                push(if (t1 == UNKNOWN) t2 else t1)
-                if (live()) emit(Op.SELECT)
+                val t = if (t1 == UNKNOWN) t2 else t1
+                push(t)
+                if (live()) emit(if (t == V128) Op.SELECT_V128 else Op.SELECT)
             }
             0x1C -> {
                 val n = r.u32()
                 if (n != 1) invalid("invalid result arity")
                 val t = r.u8()
-                if (t == ValType.V128) malformed("SIMD is not supported")
                 if (!ValType.isValue(t)) malformed("malformed value type")
                 pop(I32)
                 pop(t)
                 pop(t)
                 push(t)
-                if (live()) emit(if (ValType.isRef(t)) Op.SELECT_REF else Op.SELECT)
+                if (live()) emit(if (ValType.isRef(t)) Op.SELECT_REF else if (t == V128) Op.SELECT_V128 else Op.SELECT)
             }
             0x20, 0x21, 0x22 -> {
                 val x = r.u32()
@@ -421,13 +474,23 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                     else -> { pop(t); push(t) }
                 }
                 if (live()) {
-                    val ref = ValType.isRef(t)
-                    emit(when (op) {
-                        0x20 -> if (ref) Op.LOCAL_GET_REF else Op.LOCAL_GET
-                        0x21 -> if (ref) Op.LOCAL_SET_REF else Op.LOCAL_SET
-                        else -> if (ref) Op.LOCAL_TEE_REF else Op.LOCAL_TEE
-                    })
-                    emit(x)
+                    val k = localSlot(x)
+                    if (t == V128) {
+                        // a v128's two slots, the high one on top of the stack
+                        when (op) {
+                            0x20 -> { emit(Op.LOCAL_GET); emit(k); emit(Op.LOCAL_GET); emit(k + 1) }
+                            0x21 -> { emit(Op.LOCAL_SET); emit(k + 1); emit(Op.LOCAL_SET); emit(k) }
+                            else -> { emit(Op.LOCAL_SET); emit(k + 1); emit(Op.LOCAL_TEE); emit(k); emit(Op.LOCAL_GET); emit(k + 1) }
+                        }
+                    } else {
+                        val ref = ValType.isRef(t)
+                        emit(when (op) {
+                            0x20 -> if (ref) Op.LOCAL_GET_REF else Op.LOCAL_GET
+                            0x21 -> if (ref) Op.LOCAL_SET_REF else Op.LOCAL_SET
+                            else -> if (ref) Op.LOCAL_TEE_REF else Op.LOCAL_TEE
+                        })
+                        emit(k)
+                    }
                 }
             }
             0x23, 0x24 -> {
@@ -441,8 +504,10 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                 }
                 if (live()) {
                     val ref = ValType.isRef(g.valType)
+                    if (g.valType == V128 && op == 0x24) { emit(Op.GLOBAL_SET_HI); emit(x) }
                     emit(if (op == 0x23) (if (ref) Op.GLOBAL_GET_REF else Op.GLOBAL_GET) else (if (ref) Op.GLOBAL_SET_REF else Op.GLOBAL_SET))
                     emit(x)
+                    if (g.valType == V128 && op == 0x23) { emit(Op.GLOBAL_GET_HI); emit(x) }
                 }
             }
             0x25 -> {
@@ -531,7 +596,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                 if (live()) { emit(Op.REF_FUNC); emit(x) }
             }
             0xFC -> prefixed()
-            0xFD -> malformed("SIMD is not supported")
+            0xFD -> simd()
             else -> malformed("illegal opcode ${Integer.toHexString(op)}")
         }
     }
@@ -560,8 +625,8 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
             emit(n)
             for (f in labels + default) {
                 emitTarget(f)
-                emit(labelTypes(f).size)
-                emit(nLocals + cHeight[f])
+                emit(ValType.slots(labelTypes(f)))
+                emit(nLocalSlots + cSlots[f])
             }
         }
         for (f in labels) {
@@ -569,9 +634,10 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
             if (types.size != arity) invalid("type mismatch")
             // (each label's types checked against the operands, which unreachable code may leave unknown)
             val save = vsp
+            val saveSlots = ssp
             popAll(types)
             vsp = save
-            if (vsp < cHeight[csp - 1]) vsp = cHeight[csp - 1]
+            ssp = saveSlots
         }
         popAll(labelTypes(default))
         setUnreachable()
@@ -664,6 +730,89 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
                 if (live()) { emit(Op.TABLE_FILL); emit(x) }
             }
             else -> malformed("illegal opcode 0xfc $sub")
+        }
+    }
+
+    /**
+     * A vector instruction (0xFD and its opcode, [Simd]): the interpreter's is [Op.SIMD] + the opcode, with the
+     * offset of its access, its lane, or the 16 bytes of a constant or of a shuffle's lanes as four ints.
+     */
+    private fun simd() {
+        val sub = r.u32()
+        val kind = if (sub in 0..0xFF) Simd.KIND[sub].toInt() else 0
+        if (kind == 0) malformed("illegal opcode 0xfd $sub")
+        val op = Op.SIMD + sub
+        /** The lane of the instruction's immediate, which there has to be. */
+        fun lane(): Int {
+            val l = r.u8()
+            if (l >= 128 / Simd.LANE[sub]) invalid("invalid lane index")
+            return l
+        }
+        when (kind) {
+            Simd.LOAD, Simd.LOAD_EXT, Simd.LOAD_SPLAT, Simd.LOAD_ZERO -> {
+                val off = memarg(Simd.NATURAL[sub].toInt())
+                pop(I32)
+                push(V128)
+                if (live()) { emit(op); emit(off) }
+            }
+            Simd.STORE -> {
+                val off = memarg(Simd.NATURAL[sub].toInt())
+                pop(V128)
+                pop(I32)
+                if (live()) { emit(op); emit(off) }
+            }
+            Simd.LOAD_LANE, Simd.STORE_LANE -> {
+                val off = memarg(Simd.NATURAL[sub].toInt())
+                val l = lane()
+                pop(V128)
+                pop(I32)
+                if (kind == Simd.LOAD_LANE) push(V128)
+                if (live()) { emit(op); emit(off); emit(l) }
+            }
+            Simd.CONST -> {
+                val lo = r.f64Bits()
+                val hi = r.f64Bits()
+                push(V128)
+                if (live()) { emit(op); emit(lo.toInt()); emit((lo ushr 32).toInt()); emit(hi.toInt()); emit((hi ushr 32).toInt()) }
+            }
+            Simd.SHUFFLE -> {
+                // sixteen lanes of the two operands, one after the other
+                val words = IntArray(4)
+                for (k in 0 until 16) {
+                    val l = r.u8()
+                    if (l >= 32) invalid("invalid lane index")
+                    words[k shr 2] = words[k shr 2] or (l shl (8 * (k and 3)))
+                }
+                pop(V128)
+                pop(V128)
+                push(V128)
+                if (live()) { emit(op); for (w in words) emit(w) }
+            }
+            Simd.EXTRACT -> {
+                val l = lane()
+                pop(V128)
+                push(Simd.SCALAR[sub])
+                if (live()) { emit(op); emit(l) }
+            }
+            Simd.REPLACE -> {
+                val l = lane()
+                pop(Simd.SCALAR[sub])
+                pop(V128)
+                push(V128)
+                if (live()) { emit(op); emit(l) }
+            }
+            else -> {
+                when (kind) {
+                    Simd.SPLAT -> pop(Simd.SCALAR[sub])
+                    Simd.W1, Simd.LOW, Simd.HIGH, Simd.ZERO2, Simd.TEST -> pop(V128)
+                    Simd.SHIFT -> { pop(I32); pop(V128) }
+                    Simd.BITSELECT -> { pop(V128); pop(V128); pop(V128) }
+                    // (two vectors: W2, SWIZZLE, NARROW, MUL_LOW, MUL_HIGH)
+                    else -> { pop(V128); pop(V128) }
+                }
+                push(if (kind == Simd.TEST) I32 else V128)
+                if (live()) emit(op)
+            }
         }
     }
 

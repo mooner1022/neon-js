@@ -1,5 +1,6 @@
 package dev.mooner.neonwasm
 
+import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.runtime.VmAgent
 import dev.mooner.neonjs.runtime.VmConfig
 
@@ -17,8 +18,22 @@ fun interface WasmImports {
  * execution core's [VmAgent]: time, instructions counted at loops and calls, memory, interrupts, call depth). Not
  * thread-safe; instances of one context may import one another's exports.
  */
-class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
+class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
     @JvmField val agent = VmAgent(config)
+
+    /**
+     * Whether functions are compiled ([config]'s execution mode is not the interpreter's): calls then ask the JIT's
+     * policy for a function's code (Interpreter.enter), and loops go on in it (WasmRt.osr).
+     */
+    internal @JvmField val jit: Boolean
+
+    init {
+        MODE?.let { config.executionMode = it }
+        jit = config.executionMode != Jit.MODE_INTERPRETER
+    }
+
+    /** The frames compiled code runs, by call depth: an activation's is its own until it returns (WasmRt.frame). */
+    internal @JvmField var frames = arrayOfNulls<WasmFrame>(64)
 
     // the value stack all of this context's activations share: numbers' bits, and references in the slot beside them
     internal @JvmField var stack = LongArray(1024)
@@ -68,12 +83,22 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
         val fp = top
         val depth = agent.depth
         if (depth == 0) agent.startLimits()
-        ensure(fp + maxOf(t.params.size, t.results.size) + 1)
+        ensure(fp + maxOf(t.paramSlots, t.resultSlots) + 1)
+        var k = fp
         for (i in args.indices) {
-            if (ValType.isRef(t.params[i])) refs[fp + i] = args[i] else stack[fp + i] = args[i] as Long
+            val p = t.params[i]
+            if (ValType.isRef(p)) refs[k] = args[i]
+            else if (p == ValType.V128) {
+                val v = args[i] as V128
+                stack[k] = v.lo
+                stack[++k] = v.hi
+            } else stack[k] = args[i] as Long
+            k++
         }
         try {
-            Interpreter.run(this, f, fp)
+            Interpreter.enter(this, f, fp)
+        } catch (e: HostIndexException) {
+            throw e.thrown
         } catch (_: StackOverflowError) {
             throw WasmTrap("call stack exhausted")
         } catch (_: OutOfMemoryError) {
@@ -83,7 +108,12 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
             top = fp
         }
         val res = arrayOfNulls<Any>(t.results.size)
-        for (i in res.indices) res[i] = if (ValType.isRef(t.results[i])) refs[fp + i] else stack[fp + i]
+        k = fp
+        for (i in res.indices) {
+            val r = t.results[i]
+            res[i] = if (ValType.isRef(r)) refs[k] else if (r == ValType.V128) V128(stack[k], stack[++k]) else stack[k]
+            k++
+        }
         return res
     }
 
@@ -91,27 +121,74 @@ class WasmContext(@JvmField val config: VmConfig = VmConfig()) {
     internal fun callHost(f: WasmFunction, base: Int, sp: Int) {
         val t = f.type
         val args = arrayOfNulls<Any>(t.params.size)
-        for (i in args.indices) args[i] = if (ValType.isRef(t.params[i])) refs[base + i] else stack[base + i]
+        var k = base
+        for (i in args.indices) {
+            val p = t.params[i]
+            args[i] = if (ValType.isRef(p)) refs[k] else if (p == ValType.V128) V128(stack[k], stack[++k]) else stack[k]
+            k++
+        }
         val savedTop = top
         top = sp
         val res = try {
             f.invokeRaw(args)
+        } catch (e: IndexOutOfBoundsException) {
+            // (not an access of wasm's out of its memory's bounds, which compiled code throws as one: WasmRt.outOfBounds)
+            throw HostIndexException(e)
         } finally {
             top = savedTop
         }
-        ensure(base + res.size)
+        ensure(base + t.resultSlots)
+        k = base
         for (i in res.indices) {
-            if (ValType.isRef(t.results[i])) refs[base + i] = res[i] else stack[base + i] = res[i] as Long
+            val r = t.results[i]
+            if (ValType.isRef(r)) refs[k] = res[i]
+            else if (r == ValType.V128) {
+                val v = res[i] as V128
+                stack[k] = v.lo
+                stack[++k] = v.hi
+            } else stack[k] = res[i] as Long
+            k++
         }
     }
 
-    internal companion object {
-        const val LOOP_BUDGET = 4096
+    companion object {
+        /** Loop iterations between interrupt checks, where a loop may also move to compiled code (one with `-Dneonjs.jit.osrStress`). */
+        @JvmField internal val LOOP_BUDGET = if (Jit.OSR_STRESS) 1 else 4096
         /** Most slots of the value stack (16 bytes each: a number's bits and a reference). */
-        const val MAX_STACK = 1 shl 23
-        const val SLOT_BYTES = 16L
+        internal const val MAX_STACK = 1 shl 23
+        internal const val SLOT_BYTES = 16L
+
+        /**
+         * `-Dneonwasm.executionMode=interpreter|adaptive|compiled`: the execution mode of every context, whatever its
+         * configuration says (testing: the same suites in each mode).
+         */
+        private val MODE: Int? = when (val m = System.getProperty("neonwasm.executionMode")) {
+            null, "" -> null
+            "interpreter" -> Jit.MODE_INTERPRETER
+            "compiled" -> Jit.MODE_COMPILED
+            "adaptive" -> Jit.MODE_ADAPTIVE
+            else -> throw IllegalArgumentException("neonwasm.executionMode=$m")
+        }
+
+        /**
+         * The configuration of a context given none: functions are interpreted first and compiled once hot (the
+         * execution core's adaptive mode, as NeonJS's engines) with the optimizing tier's passes: the tier is on,
+         * and a function's first compiled code is its only one (WasmDialect.speculates).
+         * A context given a configuration runs as it says: a [VmConfig] as made is interpreted.
+         */
+        @JvmStatic
+        fun defaultConfig(): VmConfig = VmConfig().apply {
+            executionMode = Jit.MODE_ADAPTIVE
+            tier2 = true
+        }
     }
 }
+
+/**
+ * A host function's IndexOutOfBoundsException on its way through the wasm code that called the function: thrown on
+ * to the host that called that code as [thrown] itself ([WasmContext.invoke]).
+ */
+internal class HostIndexException(@JvmField val thrown: IndexOutOfBoundsException) : RuntimeException(null, thrown, false, false)
 
 /** An instance of a module (§4.2.5): its functions, tables, memory, globals and segments, and its exports. */
 class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmField val context: WasmContext) {
@@ -236,11 +313,16 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
     private fun evaluate(e: ConstExpr, into: WasmGlobal) {
         when (e.op) {
             ConstExpr.I32_CONST, ConstExpr.I64_CONST, ConstExpr.F32_CONST, ConstExpr.F64_CONST -> into.bits = e.imm
+            ConstExpr.V128_CONST -> {
+                into.bits = e.imm
+                into.hi = e.hi
+            }
             ConstExpr.REF_NULL -> into.ref = null
             ConstExpr.REF_FUNC -> into.ref = funcs[e.imm.toInt()]
             else -> {
                 val g = globals[e.imm.toInt()]
                 into.bits = g.bits
+                into.hi = g.hi
                 into.ref = g.ref
             }
         }

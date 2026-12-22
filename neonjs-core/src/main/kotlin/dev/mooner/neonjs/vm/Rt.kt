@@ -120,7 +120,11 @@ object Rt {
     @JvmStatic
     fun putPrimitive(realm: Realm, o: Any?, key: Any, v: Any?, strict: Boolean) {
         if (o === Undefined || o === Null) throw JSException.typeError("Cannot set properties of ${Ops.toDisplayString(o)} (setting '${Ops.describeKey(key)}')")
-        if (!Ops.putV(realm, o, key, v) && strict) throw JSException.typeError("Cannot create property '${Ops.describeKey(key)}' on ${Ops.typeOf(o)} '${Ops.toDisplayString(o)}'")
+        if (!Ops.putV(realm, o, key, v) && strict) {
+            // (a string shown in part: the whole of a long one was copied into every such error, uncharged)
+            val text = Ops.toDisplayString(o).let { if (it.length > 40) it.substring(0, 40) + "..." else it }
+            throw JSException.typeError("Cannot create property '${Ops.describeKey(key)}' on ${Ops.typeOf(o)} '$text'")
+        }
     }
 
     @JvmStatic
@@ -743,9 +747,15 @@ object Rt {
     @JvmStatic
     fun arraySpread(realm: Realm, arr: JSArray, v: Any?) {
         if (v is JSArray && v.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !v.sparse && Iteration.isPristineArrayIteration(realm, v)) {
-            val n = v.length.toInt()
-            realm.agent.work(n.toLong())
-            for (i in 0 until n) arr.pushInit(v.get(i, v))
+            // charged up front for the instruction budget as before; holes read through the prototype chain, element by
+            // element, so the clock is also read as the copy goes
+            val n = v.intLength()
+            val agent = realm.agent
+            agent.work(n.toLong())
+            for (i in 0 until n) {
+                agent.workStep(i)
+                arr.pushInit(v.get(i, v))
+            }
             return
         }
         val rec = Iteration.getIterator(realm, v, false)
@@ -950,6 +960,16 @@ object Rt {
     @JvmStatic
     fun notCallable(v: Any?, cb: CodeBlock, pc: Int): JSException = JSException.typeError("${calleeText(cb, pc, v)} is not a function")
 
+    /**
+     * What a StackOverflowError becomes: the end of the evaluation, as the limits' exceptions are, not a RangeError a
+     * script could catch. The thread's stack ran out somewhere in native code, maybe halfway through updating the
+     * engine's state, and on ART building the error alone takes up to a second; a script catching it and recursing
+     * again ran on in that state, a second each time. (Running out of maxCallDepth, which JS frames count, is still
+     * a RangeError: nothing native was cut short.)
+     */
+    @JvmStatic
+    fun stackOverflow(): ResourceLimitException = ResourceLimitException("Maximum call stack size exceeded")
+
     /** Converts a caught Throwable into the JS value seen by catch clauses. */
     @JvmStatic
     fun catchValue(t: Throwable, realm: Realm, f: Frame?, pc: Int): Any? {
@@ -959,7 +979,11 @@ object Rt {
                 return t.value
             }
             is TerminationException -> throw t
-            is StackOverflowError -> return realm.newError(ErrorKind.RANGE, "Maximum call stack size exceeded")
+            is StackOverflowError -> {
+                // (thrown in this call's own native code, with no call under it to note it)
+                realm.agent.stackRanOut()
+                throw stackOverflow()
+            }
             is OutOfMemoryError -> throw ResourceLimitException("Out of memory")
             is dev.mooner.neonjs.parser.JSSyntaxError -> return Evaluator.syntaxErrorObject(realm, t)
             is HostException -> return realm.agent.hostExceptionToJS(t, realm)

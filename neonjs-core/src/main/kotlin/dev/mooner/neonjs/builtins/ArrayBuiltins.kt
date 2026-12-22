@@ -353,7 +353,10 @@ internal object ArrayBuiltins {
             while (k < n) {
                 if (k > 0) sb.append(sep)
                 val e = o.get(key(k), o)
-                if (e !== Undefined && e !== Null) sb.append(Ops.toString(e))
+                // (an element that is an object is converted by a native as often as not, an array by this one: a level
+                // of the call depth, as deep as the arrays nest; Agent.nested)
+                if (e is JSObject) sb.append(f.realm.agent.nested { Ops.toString(e) })
+                else if (e !== Undefined && e !== Null) sb.append(Ops.toString(e))
                 if (sb.length > 65536) f.realm.agent.checkStringLength(sb.length.toLong())
                 k++
             }
@@ -635,7 +638,7 @@ internal object ArrayBuiltins {
             setLen(o, n - delCount + itemCount)
             a
         }
-        proto.method(realm, "toLocaleString", 0) { _, t, _, _ ->
+        proto.method(realm, "toLocaleString", 0) { f, t, _, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
             val sb = StringBuilder()
@@ -643,7 +646,8 @@ internal object ArrayBuiltins {
             while (k < n) {
                 if (k > 0) sb.append(',')
                 val e = o.get(key(k), o)
-                if (e !== Undefined && e !== Null) sb.append(Ops.toString(Ops.invoke(e, "toLocaleString", EMPTY_ARGS)))
+                // (a level of the call depth: an array's elements that are arrays, as deep as they nest; Agent.nested)
+                if (e !== Undefined && e !== Null) sb.append(Ops.toString(f.realm.agent.nested { Ops.invoke(e, "toLocaleString", EMPTY_ARGS) }))
                 k++
             }
             sb.toString()
@@ -833,7 +837,9 @@ internal object ArrayBuiltins {
                 if (depth > 0) shouldFlatten = Ops.isArray(el)
                 if (shouldFlatten) {
                     el as JSObject
-                    targetIndex = flatten(target, el, len(el), targetIndex, if (depth == Double.POSITIVE_INFINITY) depth else depth - 1, null, null)
+                    val elLen = len(el)
+                    // (a level of the call depth for each level of nesting: Agent.nested)
+                    targetIndex = agent.nested { flatten(target, el, elLen, targetIndex, if (depth == Double.POSITIVE_INFINITY) depth else depth - 1, null, null) }
                 } else {
                     if (targetIndex >= MAX_SAFE) typeErr("Invalid array length")
                     target.createDataPropertyOrThrow(key(targetIndex), el)

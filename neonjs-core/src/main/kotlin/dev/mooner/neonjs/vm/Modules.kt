@@ -578,12 +578,15 @@ object Modules {
         }
         if (src.type == "text") return SyntheticModule(realm, src.key, src.text)
         if (src.type == "bytes") return SyntheticModule(realm, src.key, dev.mooner.neonjs.builtins.BufferOps.immutableBytes(realm, src.bytes ?: src.text.toByteArray(Charsets.UTF_8)))
-        val prog = try {
-            Parser.parse(src.text, ParseOptions(isModule = true, sourceName = src.key))
-        } catch (e: JSSyntaxError) {
-            throw Evaluator.syntaxError(realm, e)
+        val cb = realm.agent.uncounted {
+            val prog = try {
+                Parser.parse(src.text, ParseOptions(isModule = true, sourceName = src.key))
+            } catch (e: JSSyntaxError) {
+                throw Evaluator.syntaxError(realm, e)
+            }
+            Compiler.compileModule(prog, Source(src.key, src.text))
         }
-        return SourceTextModule(realm, src.key, Compiler.compileModule(prog, Source(src.key, src.text)))
+        return SourceTextModule(realm, src.key, cb)
     }
 
     /** Loads [root] and all its dependencies (synchronously) into the realm's module map. */

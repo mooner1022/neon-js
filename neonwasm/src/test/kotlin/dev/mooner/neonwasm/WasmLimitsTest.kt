@@ -61,6 +61,16 @@ class WasmLimitsTest {
     }
 
     @Test
+    fun growEndsAtTheInstructionLimitRatherThanFailing() {
+        // the reservation's work can reach the instruction limit: that ends the execution, it is not a refused grow
+        val ctx = WasmContext(VmConfig().apply { maxStatements = 1 })
+        ctx.agent.startLimits()
+        val e = assertThrows(ResourceLimitException::class.java) { WasmMemory(MemType(Limits(0, -1))).grow(1024, ctx.agent) }
+        assertEquals("Instruction limit exceeded", e.message)
+        assertThrows(ResourceLimitException::class.java) { WasmTable(0x70, 0, -1).grow(9_000_000, null, ctx.agent) }
+    }
+
+    @Test
     fun declaredLocalsAreNotExpanded() {
         // 2,000 functions of 50,000 i32 locals each, 7 bytes apiece: 400 MB as arrays of their types
         val f = body(listOf(50_000 to I32), bytes(0x0B))

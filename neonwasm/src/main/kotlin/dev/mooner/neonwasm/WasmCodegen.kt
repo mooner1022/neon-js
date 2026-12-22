@@ -1,0 +1,897 @@
+package dev.mooner.neonwasm
+
+import dev.mooner.neonjs.jit.Emit
+import dev.mooner.neonjs.jit.JitBailout
+import dev.mooner.neonjs.jit.JvmEmitter
+import dev.mooner.neonjs.jit.L_AGENT
+import dev.mooner.neonjs.jit.L_FRAME
+import dev.mooner.neonjs.jit.VM_AGENT
+import dev.mooner.neonjs.jit.VM_AGENT_D
+import dev.mooner.neonjs.jit.opt.ANY_KIND
+import dev.mooner.neonjs.jit.opt.Const
+import dev.mooner.neonjs.jit.opt.FrameState
+import dev.mooner.neonjs.jit.opt.Graph
+import dev.mooner.neonjs.jit.opt.InlineSite
+import dev.mooner.neonjs.jit.opt.Inst
+import dev.mooner.neonjs.jit.opt.Ir
+import dev.mooner.neonjs.jit.opt.IrCodegen
+import dev.mooner.neonjs.jit.opt.Kinds
+import dev.mooner.neonjs.jit.opt.Value
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes.*
+
+/**
+ * The JVM code of a wasm function's graph. Its values are JVM locals of their kinds (an `int`, a `long`, an Object);
+ * the common integer instructions are the JVM's own, the floats' arithmetic is the JVM's on their bits converted, and
+ * the rest are calls: the accesses of memory and the calls ([WasmRt]), the instructions that trap or round ([Numeric],
+ * the interpreter's own functions). (An access of memory is not a call everywhere: the comment above [bytes].)
+ *
+ * Besides the core's locals the code keeps the context, where the frame starts on the value stack, the value stack's
+ * array (read again after each call, which may have grown it), and, where the function uses them, the memory and the
+ * globals.
+ */
+internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String) :
+    IrCodegen(g, mv, kinds, cw, className) {
+    private var lCtx = -1
+    private var lFp = -1
+    private var lStack = -1
+    private var lMem = -1
+    private var lGlobals = -1
+
+    override val frameClass: String get() = FRAME
+
+    override fun entry() {
+        opLine(59999)
+        mv.visitVarInsn(ALOAD, L_FRAME)
+        mv.visitTypeInsn(CHECKCAST, FRAME)
+        mv.visitVarInsn(ASTORE, L_FRAME)
+        lCtx = temp()
+        frame()
+        mv.visitFieldInsn(GETFIELD, FRAME, "ctx", CTX_D)
+        mv.visitVarInsn(ASTORE, lCtx)
+        lFp = temp()
+        frame()
+        mv.visitFieldInsn(GETFIELD, FRAME, "fp", "I")
+        mv.visitVarInsn(ISTORE, lFp)
+        lStack = temp()
+        loadStack()
+        var memory = false
+        var globals = false
+        for (b in g.blocks) for (i in b.insts) when (i.op) {
+            in Op.I32_LOAD..Op.MEMORY_GROW, Op.MEMORY_COPY, Op.MEMORY_FILL -> memory = true
+            Op.GLOBAL_GET, Op.GLOBAL_SET, Op.GLOBAL_GET_REF, Op.GLOBAL_SET_REF, Op.GLOBAL_GET_HI, Op.GLOBAL_SET_HI -> globals = true
+        }
+        if (memory) {
+            lMem = temp()
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "memory", "($FRAME_D)$MEM_D", false)
+            mv.visitVarInsn(ASTORE, lMem)
+        }
+        if (globals) {
+            lGlobals = temp()
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "globals", "($FRAME_D)[$GLOBAL_D", false)
+            mv.visitVarInsn(ASTORE, lGlobals)
+        }
+    }
+
+    /** The value stack's array into its local: at the start, and after whatever may have grown it. */
+    private fun loadStack() {
+        mv.visitVarInsn(ALOAD, lCtx)
+        mv.visitFieldInsn(GETFIELD, CTX, "stack", "[J")
+        mv.visitVarInsn(ASTORE, lStack)
+    }
+
+    override fun loadConstants() = mv.visitInsn(ACONST_NULL)
+
+    override fun loadAgent() {
+        mv.visitVarInsn(ALOAD, lCtx)
+        mv.visitFieldInsn(GETFIELD, CTX, "agent", VM_AGENT_D)
+    }
+
+    /** Pushes the index on the value stack of the frame's slot at [height]. */
+    private fun slot(height: Int) {
+        mv.visitVarInsn(ILOAD, lFp)
+        if (height != 0) {
+            iconst(height)
+            mv.visitInsn(IADD)
+        }
+    }
+
+    /** Writes [v] to the frame's slot at [height]: a number's bits on the value stack, a reference beside it. */
+    private fun toSlot(v: Value, height: Int) {
+        if (kindOf(v) == ANY_KIND) {
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($FRAME_D)[$OBJECT_D", false)
+            slot(height)
+            load(v, ANY_KIND)
+            mv.visitInsn(AASTORE)
+        } else {
+            mv.visitVarInsn(ALOAD, lStack)
+            slot(height)
+            load(v, I64)
+            mv.visitInsn(LASTORE)
+        }
+    }
+
+    /** Reads the frame's slot at [height] as a value of [type], the result of [i]. */
+    private fun fromSlot(i: Inst, height: Int, type: Int) {
+        if (ValType.isRef(type)) {
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, RT, "refs", "($FRAME_D)[$OBJECT_D", false)
+            slot(height)
+            mv.visitInsn(AALOAD)
+            done(i, ANY_KIND)
+        } else {
+            mv.visitVarInsn(ALOAD, lStack)
+            slot(height)
+            mv.visitInsn(LALOAD)
+            val k = WasmKinds.of(type)
+            if (k == I32) mv.visitInsn(L2I)
+            done(i, k)
+        }
+    }
+
+    private fun rt(name: String, desc: String) = mv.visitMethodInsn(INVOKESTATIC, RT, name, desc, false)
+
+    /** The call depth, one less: the activation is left. */
+    private fun leaveDepth() {
+        mv.visitVarInsn(ALOAD, L_AGENT)
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETFIELD, VM_AGENT, "depth", "I")
+        mv.visitInsn(ICONST_1)
+        mv.visitInsn(ISUB)
+        mv.visitFieldInsn(PUTFIELD, VM_AGENT, "depth", "I")
+    }
+
+    /** Pushes 1 where the jump [jump] of the operands on the JVM stack is taken, 0 where it is not. */
+    private fun bool(jump: Int) {
+        val yes = Label()
+        val end = Label()
+        mv.visitJumpInsn(jump, yes)
+        mv.visitInsn(ICONST_0)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(yes)
+        mv.visitInsn(ICONST_1)
+        mv.visitLabel(end)
+    }
+
+    private fun mem() = mv.visitVarInsn(ALOAD, lMem)
+
+    /**
+     * With `-Dneonwasm.jit.opLines`, an instruction's code has its opcode (and one more) as its line number, and the
+     * function's entry 60000: a profiler's samples of the code then say which instructions the time is in.
+     */
+    private fun opLine(op: Int) {
+        if (!OP_LINES) return
+        val l = Label()
+        mv.visitLabel(l)
+        mv.visitLineNumber(minOf(op + 1, 65535), l)
+    }
+
+    override fun inst(i: Inst) {
+        opLine(i.op)
+        val a = i.inputs
+        when (val op = i.op) {
+            WasmIr.ENTER -> {
+                frame()
+                rt("enter", "($FRAME_D)V")
+                loadStack()
+            }
+            WasmIr.PARAM -> fromSlot(i, i.a, i.c)
+            WasmIr.RESULT -> fromSlot(i, i.a, i.c)
+            WasmIr.LEAVE -> {
+                for ((k, v) in a.withIndex()) toSlot(v, k)
+                leaveDepth()
+            }
+            // a tail call: the arguments where a call has them, at the frame's start; the function is the result
+            Op.RETURN_CALL -> {
+                for ((k, v) in a.withIndex()) toSlot(v, k)
+                leaveDepth()
+                frame()
+                iconst(i.a)
+                rt("tailCallee", "(${FRAME_D}I)$FUNCTION_D")
+                done(i, ANY_KIND)
+            }
+            Op.RETURN_CALL_INDIRECT -> {
+                val n = a.size - 1
+                for (k in 0 until n) toSlot(a[k], k)
+                frame()
+                load(a[n], I32)
+                iconst(i.a)
+                iconst(i.b)
+                rt("tailCalleeIndirect", "(${FRAME_D}III)$FUNCTION_D")
+                leaveDepth()
+                done(i, ANY_KIND)
+            }
+            Op.CALL -> {
+                for ((k, v) in a.withIndex()) toSlot(v, i.c + k)
+                frame()
+                iconst(i.a)
+                slot(i.c)
+                rt("call", "(${FRAME_D}II)V")
+                loadStack()
+            }
+            Op.CALL_INDIRECT -> {
+                val n = a.size - 1
+                for (k in 0 until n) toSlot(a[k], i.c + k)
+                frame()
+                load(a[n], I32)
+                slot(i.c)
+                iconst(i.a)
+                iconst(i.b)
+                rt("callIndirect", "(${FRAME_D}IIII)V")
+                loadStack()
+            }
+            Op.SELECT, Op.SELECT_REF -> {
+                val other = Label()
+                val end = Label()
+                load(a[2], I32)
+                mv.visitJumpInsn(IFEQ, other)
+                load(a[0], i.kind)
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(other)
+                load(a[1], i.kind)
+                mv.visitLabel(end)
+                done(i, i.kind)
+            }
+            Op.GLOBAL_GET, Op.GLOBAL_GET_REF -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                if (op == Op.GLOBAL_GET_REF) {
+                    mv.visitFieldInsn(GETFIELD, GLOBAL, "ref", OBJECT_D)
+                    done(i, ANY_KIND)
+                } else {
+                    mv.visitFieldInsn(GETFIELD, GLOBAL, "bits", "J")
+                    val k = WasmKinds.of(i.c)
+                    if (k == I32) mv.visitInsn(L2I)
+                    done(i, k)
+                }
+            }
+            Op.GLOBAL_SET -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                load(a[0], I64)
+                mv.visitFieldInsn(PUTFIELD, GLOBAL, "bits", "J")
+            }
+            // the high word of a global's v128
+            Op.GLOBAL_GET_HI -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitFieldInsn(GETFIELD, GLOBAL, "hi", "J")
+                done(i, I64)
+            }
+            Op.GLOBAL_SET_HI -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                load(a[0], I64)
+                mv.visitFieldInsn(PUTFIELD, GLOBAL, "hi", "J")
+            }
+            Op.GLOBAL_SET_REF -> {
+                mv.visitVarInsn(ALOAD, lGlobals)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                load(a[0], ANY_KIND)
+                mv.visitFieldInsn(PUTFIELD, GLOBAL, "ref", OBJECT_D)
+            }
+            Op.TABLE_GET -> {
+                frame()
+                load(a[0], I32)
+                iconst(i.a)
+                rt("tableGet", "(${FRAME_D}II)$OBJECT_D")
+                done(i, ANY_KIND)
+            }
+            Op.TABLE_SET -> {
+                frame()
+                load(a[0], I32)
+                load(a[1], ANY_KIND)
+                iconst(i.a)
+                rt("tableSet", "(${FRAME_D}I${OBJECT_D}I)V")
+            }
+            in Op.I32_LOAD..Op.I64_LOAD32_U -> memoryLoad(i, op)
+            in Op.I32_STORE..Op.I64_STORE32 -> if (SITE_ACCESS) siteStore(i, op) else {
+                mem()
+                load(a[0], I32)
+                when (op) {
+                    Op.I64_STORE, Op.F64_STORE -> {
+                        load(a[1], I64)
+                        iconst(i.a)
+                        rt("store64", "(${MEM_D}IJI)V")
+                    }
+                    else -> {
+                        load(a[1], I32)
+                        iconst(i.a)
+                        rt(when (op) {
+                            Op.I32_STORE8, Op.I64_STORE8 -> "store8"
+                            Op.I32_STORE16, Op.I64_STORE16 -> "store16"
+                            else -> "store32"
+                        }, "(${MEM_D}III)V")
+                    }
+                }
+            }
+            Op.MEMORY_SIZE -> {
+                mem()
+                rt("memorySize", "($MEM_D)I")
+                done(i, I32)
+            }
+            Op.MEMORY_GROW -> {
+                frame()
+                mem()
+                load(a[0], I32)
+                rt("memoryGrow", "($FRAME_D${MEM_D}I)I")
+                done(i, I32)
+            }
+            Op.REF_IS_NULL -> {
+                load(a[0], ANY_KIND)
+                bool(IFNULL)
+                done(i, I32)
+            }
+            Op.REF_FUNC -> {
+                frame()
+                iconst(i.a)
+                rt("refFunc", "(${FRAME_D}I)$OBJECT_D")
+                done(i, ANY_KIND)
+            }
+            Op.MEMORY_INIT -> {
+                frame()
+                for (v in a) load(v, I32)
+                iconst(i.a)
+                rt("memoryInit", "(${FRAME_D}IIII)V")
+            }
+            Op.DATA_DROP -> {
+                frame()
+                iconst(i.a)
+                rt("dataDrop", "(${FRAME_D}I)V")
+            }
+            Op.MEMORY_COPY, Op.MEMORY_FILL -> {
+                mem()
+                for (v in a) load(v, I32)
+                rt(if (op == Op.MEMORY_COPY) "memoryCopy" else "memoryFill", "(${MEM_D}III)V")
+            }
+            Op.TABLE_INIT -> {
+                frame()
+                for (v in a) load(v, I32)
+                iconst(i.a)
+                iconst(i.b)
+                rt("tableInit", "(${FRAME_D}IIIII)V")
+            }
+            Op.ELEM_DROP -> {
+                frame()
+                iconst(i.a)
+                rt("elemDrop", "(${FRAME_D}I)V")
+            }
+            Op.TABLE_COPY -> {
+                frame()
+                for (v in a) load(v, I32)
+                iconst(i.a)
+                iconst(i.b)
+                rt("tableCopy", "(${FRAME_D}IIIII)V")
+            }
+            Op.TABLE_GROW -> {
+                frame()
+                load(a[0], ANY_KIND)
+                load(a[1], I32)
+                iconst(i.a)
+                rt("tableGrow", "($FRAME_D${OBJECT_D}II)I")
+                done(i, I32)
+            }
+            Op.TABLE_SIZE -> {
+                frame()
+                iconst(i.a)
+                rt("tableSize", "(${FRAME_D}I)I")
+                done(i, I32)
+            }
+            Op.TABLE_FILL -> {
+                frame()
+                load(a[0], I32)
+                load(a[1], ANY_KIND)
+                load(a[2], I32)
+                iconst(i.a)
+                rt("tableFill", "(${FRAME_D}I${OBJECT_D}II)V")
+            }
+            in 0x45..0xC4, in Op.TRUNC_SAT_BASE..Op.TRUNC_SAT_BASE + 7 -> numeric(i, op)
+            // a word of a vector instruction's result: the function of SimdOps that computes it, of the inputs
+            in Op.SIMD..Op.SIMD + 0xFF -> {
+                val sub = op - Op.SIMD
+                val d = Simd.descriptor(Simd.KIND[sub].toInt())
+                for (k in a.indices) load(a[k], if (d[1 + k] == 'I') I32 else I64)
+                mv.visitMethodInsn(INVOKESTATIC, SIMD_OPS, Simd.NAME[sub]!!, d, false)
+                done(i, if (d.endsWith(")I")) I32 else I64)
+            }
+            else -> throw JitBailout("wasm: no code for ${g.ops.info(op).name}")
+        }
+    }
+
+    private fun memoryLoad(i: Inst, op: Int) {
+        if (SITE_ACCESS) return siteLoad(i, op)
+        mem()
+        load(i.inputs[0], I32)
+        iconst(i.a)
+        val name = when (op) {
+            Op.I32_LOAD, Op.F32_LOAD, Op.I64_LOAD32_S, Op.I64_LOAD32_U -> "load32"
+            Op.I64_LOAD, Op.F64_LOAD -> "load64"
+            Op.I32_LOAD8_S, Op.I64_LOAD8_S -> "load8S"
+            Op.I32_LOAD8_U, Op.I64_LOAD8_U -> "load8U"
+            Op.I32_LOAD16_S, Op.I64_LOAD16_S -> "load16S"
+            else -> "load16U"
+        }
+        if (name == "load64") {
+            rt(name, "(${MEM_D}II)J")
+            return done(i, I64)
+        }
+        rt(name, "(${MEM_D}II)I")
+        if (op < Op.I64_LOAD8_S) return done(i, I32)
+        mv.visitInsn(I2L)
+        if (op == Op.I64_LOAD32_U) {
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+        }
+        done(i, I64)
+    }
+
+    // ------------------------------------------------------------------ memory, accessed where the instruction is
+    //
+    // HotSpot inlines a method's callees until the method and what was inlined into it reach 8,000 bytes
+    // (DesiredMethodLimit), and a function's code is cut into methods of nearly that (MethodSplitter): in those, a
+    // call of WasmRt.load32 stayed a call, 14 to 24% of the accesses of a large program by their counts. The JVM's
+    // own handles are not held to that limit (a VarHandle's code is inlined wherever its call is), so an access is
+    // the handle's call, on the memory's bytes and the address as an index of them, and the handle's check of the
+    // index is wasm's check of the address. An access of a byte is the array's own.
+    //
+    // That form is not the code's own everywhere: until the JVM has compiled the code, a handle's call is many times
+    // a plain call's cost, and code that runs a short while (a program that makes functions as it runs has much of
+    // it) ran slower with it; and in a function cut by size alone it gained nothing measurable. It pays where a
+    // function's blocks that ran most are one method (MethodSplitter's core, from an earlier run's counts): there
+    // the calls of WasmRt's loads and stores are changed to it ([AccessInPlace]). `-Dneonwasm.jit.siteAccess` makes
+    // it the form of every access, for testing.
+    //
+    // The index ([index]) is the address where the address is in an array's range and negative where it is not, so
+    // whatever is out of the memory's bounds fails the check: an IndexOutOfBoundsException, which the code's caller
+    // makes the trap (WasmRt.run, WasmRt.osr).
+
+    // (with the accesses in the code itself, a function's hot blocks gain by being one method: IrCodegen.hotCode)
+    override val hotCode: HotCode? get() = if (LE.USE_VAR_HANDLES) AccessInPlace else null
+
+    private fun bytes() {
+        mem()
+        mv.visitFieldInsn(GETFIELD, MEM, "bytes", "[B")
+    }
+
+    /**
+     * Pushes the index in the memory's bytes of an access of [n] bytes at [base] + [off] (both unsigned, the sum of
+     * 33 bits): the address where it and the access's last byte are below 2^31, a negative number or one past every
+     * array's last index otherwise.
+     */
+    private fun index(base: Value, off: Int, n: Int) {
+        val offset = off.toLong() and 0xFFFFFFFFL
+        if (base is Const) {
+            // (a constant without a value is a number's zero: pushConst)
+            val known = when (val c = base.value) {
+                null -> 0L
+                is Int -> c.toLong()
+                is Long -> c
+                else -> throw JitBailout("wasm: an address of ${c.javaClass.name}")
+            }
+            val ea = (known and 0xFFFFFFFFL) + offset
+            return iconst(if (ea + n > Int.MAX_VALUE) -1 else ea.toInt())
+        }
+        if (offset + n > Int.MAX_VALUE) return iconst(-1)
+        load(base, I32)
+        if (off == 0) return
+        // base + off as ints is the address where base is not negative (a sum past 2^31 is negative: out of bounds,
+        // as the address is); a negative base, 2^31 or more unsigned, makes the index negative whatever the sum is
+        iconst(off)
+        mv.visitInsn(IADD)
+        load(base, I32)
+        iconst(31)
+        mv.visitInsn(ISHR)
+        mv.visitInsn(IOR)
+    }
+
+    private fun view(name: String) = mv.visitFieldInsn(GETSTATIC, VIEWS, name, VAR_HANDLE_D)
+    private fun viewGet(desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, VAR_HANDLE, "get", desc, false)
+    private fun viewSet(desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, VAR_HANDLE, "set", desc, false)
+
+    private fun siteLoad(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        when (op) {
+            Op.I64_LOAD, Op.F64_LOAD -> {
+                view("I64")
+                bytes()
+                index(base, i.a, 8)
+                viewGet("([BI)J")
+                return done(i, I64)
+            }
+            Op.I32_LOAD, Op.F32_LOAD, Op.I64_LOAD32_S, Op.I64_LOAD32_U -> {
+                view("I32")
+                bytes()
+                index(base, i.a, 4)
+                viewGet("([BI)I")
+            }
+            Op.I32_LOAD16_S, Op.I32_LOAD16_U, Op.I64_LOAD16_S, Op.I64_LOAD16_U -> {
+                view("I16")
+                bytes()
+                index(base, i.a, 2)
+                viewGet("([BI)S")
+                if (op == Op.I32_LOAD16_U || op == Op.I64_LOAD16_U) {
+                    mv.visitLdcInsn(0xFFFF)
+                    mv.visitInsn(IAND)
+                }
+            }
+            else -> {
+                bytes()
+                index(base, i.a, 1)
+                mv.visitInsn(BALOAD)
+                if (op == Op.I32_LOAD8_U || op == Op.I64_LOAD8_U) {
+                    iconst(0xFF)
+                    mv.visitInsn(IAND)
+                }
+            }
+        }
+        if (op < Op.I64_LOAD8_S) return done(i, I32)
+        mv.visitInsn(I2L)
+        if (op == Op.I64_LOAD32_U) {
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+        }
+        done(i, I64)
+    }
+
+    private fun siteStore(i: Inst, op: Int) {
+        val base = i.inputs[0]
+        val v = i.inputs[1]
+        when (op) {
+            Op.I64_STORE, Op.F64_STORE -> {
+                view("I64")
+                bytes()
+                index(base, i.a, 8)
+                load(v, I64)
+                viewSet("([BIJ)V")
+            }
+            Op.I32_STORE, Op.F32_STORE, Op.I64_STORE32 -> {
+                view("I32")
+                bytes()
+                index(base, i.a, 4)
+                load(v, I32)
+                viewSet("([BII)V")
+            }
+            Op.I32_STORE16, Op.I64_STORE16 -> {
+                view("I16")
+                bytes()
+                index(base, i.a, 2)
+                load(v, I32)
+                mv.visitInsn(I2S)
+                viewSet("([BIS)V")
+            }
+            else -> {
+                bytes()
+                index(base, i.a, 1)
+                load(v, I32)
+                mv.visitInsn(BASTORE)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ the numeric instructions
+
+    private fun jdk(owner: String, name: String, desc: String) = mv.visitMethodInsn(INVOKESTATIC, owner, name, desc, false)
+    private fun float() = jdk("java/lang/Float", "intBitsToFloat", "(I)F")
+    private fun floatBits() = jdk("java/lang/Float", "floatToRawIntBits", "(F)I")
+    private fun double() = jdk("java/lang/Double", "longBitsToDouble", "(J)D")
+    private fun doubleBits() = jdk("java/lang/Double", "doubleToRawLongBits", "(D)J")
+
+    /**
+     * The jump that tests integer comparison [op] (0x45 to 0x5A) of its operands [a], taken where it holds (where it
+     * does not, [negate]): the operands are pushed, with what the jump needs between them and it.
+     */
+    private fun compare(op: Int, a: Array<Value>, negate: Boolean): Int {
+        val jump = when (op) {
+            0x45 -> {
+                load(a[0], I32)
+                IFEQ
+            }
+            0x50 -> {
+                load(a[0], I64)
+                mv.visitInsn(LCONST_0)
+                mv.visitInsn(LCMP)
+                IFEQ
+            }
+            in 0x46..0x4F -> {
+                load(a[0], I32)
+                load(a[1], I32)
+                when (op) {
+                    0x46 -> IF_ICMPEQ
+                    0x47 -> IF_ICMPNE
+                    0x48 -> IF_ICMPLT
+                    0x4A -> IF_ICMPGT
+                    0x4C -> IF_ICMPLE
+                    0x4E -> IF_ICMPGE
+                    else -> {
+                        jdk("java/lang/Integer", "compareUnsigned", "(II)I")
+                        when (op) {
+                            0x49 -> IFLT
+                            0x4B -> IFGT
+                            0x4D -> IFLE
+                            else -> IFGE
+                        }
+                    }
+                }
+            }
+            else -> {
+                load(a[0], I64)
+                load(a[1], I64)
+                if (op == 0x54 || op == 0x56 || op == 0x58 || op == 0x5A) jdk("java/lang/Long", "compareUnsigned", "(JJ)I")
+                else mv.visitInsn(LCMP)
+                when (op) {
+                    0x51 -> IFEQ
+                    0x52 -> IFNE
+                    0x53, 0x54 -> IFLT
+                    0x55, 0x56 -> IFGT
+                    0x57, 0x58 -> IFLE
+                    else -> IFGE
+                }
+            }
+        }
+        return if (negate) negated(jump) else jump
+    }
+
+    private fun negated(jump: Int): Int = when (jump) {
+        IFEQ -> IFNE
+        IFNE -> IFEQ
+        IFLT -> IFGE
+        IFGE -> IFLT
+        IFGT -> IFLE
+        IFLE -> IFGT
+        IF_ICMPEQ -> IF_ICMPNE
+        IF_ICMPNE -> IF_ICMPEQ
+        IF_ICMPLT -> IF_ICMPGE
+        IF_ICMPGE -> IF_ICMPLT
+        IF_ICMPGT -> IF_ICMPLE
+        IF_ICMPLE -> IF_ICMPGT
+        else -> throw JitBailout("wasm: jump $jump")
+    }
+
+    private fun numeric(i: Inst, op: Int) {
+        val a = i.inputs
+        val k = WasmKinds.numeric(op)
+        /** Both operands as [kind], then JVM instruction [insn]. */
+        fun binary(kind: Byte, insn: Int) {
+            load(a[0], kind)
+            load(a[1], kind)
+            mv.visitInsn(insn)
+        }
+        /** An i64 shift: the count as an int. */
+        fun shift(insn: Int) {
+            load(a[0], I64)
+            load(a[1], I32)
+            mv.visitInsn(insn)
+        }
+        fun f32(insn: Int) {
+            load(a[0], I32)
+            float()
+            load(a[1], I32)
+            float()
+            mv.visitInsn(insn)
+        }
+        fun f64(insn: Int) {
+            load(a[0], I64)
+            double()
+            load(a[1], I64)
+            double()
+            mv.visitInsn(insn)
+        }
+        when (op) {
+            in 0x45..0x5A -> bool(compare(op, a, negate = false))
+            // the floats' comparisons: false where an operand is a NaN, but `ne`
+            0x5B -> { f32(FCMPL); bool(IFEQ) }
+            0x5C -> { f32(FCMPL); bool(IFNE) }
+            0x5D -> { f32(FCMPG); bool(IFLT) }
+            0x5E -> { f32(FCMPL); bool(IFGT) }
+            0x5F -> { f32(FCMPG); bool(IFLE) }
+            0x60 -> { f32(FCMPL); bool(IFGE) }
+            0x61 -> { f64(DCMPL); bool(IFEQ) }
+            0x62 -> { f64(DCMPL); bool(IFNE) }
+            0x63 -> { f64(DCMPG); bool(IFLT) }
+            0x64 -> { f64(DCMPL); bool(IFGT) }
+            0x65 -> { f64(DCMPG); bool(IFLE) }
+            0x66 -> { f64(DCMPL); bool(IFGE) }
+            0x67 -> { load(a[0], I32); jdk("java/lang/Integer", "numberOfLeadingZeros", "(I)I") }
+            0x68 -> { load(a[0], I32); jdk("java/lang/Integer", "numberOfTrailingZeros", "(I)I") }
+            0x69 -> { load(a[0], I32); jdk("java/lang/Integer", "bitCount", "(I)I") }
+            0x6A -> binary(I32, IADD)
+            0x6B -> binary(I32, ISUB)
+            0x6C -> binary(I32, IMUL)
+            0x6D, 0x6E, 0x6F, 0x70 -> {
+                load(a[0], I32)
+                load(a[1], I32)
+                mv.visitMethodInsn(INVOKESTATIC, NUMERIC, DIVISIONS[op - 0x6D], "(II)I", false)
+            }
+            0x71 -> binary(I32, IAND)
+            0x72 -> binary(I32, IOR)
+            0x73 -> binary(I32, IXOR)
+            0x74 -> binary(I32, ISHL)
+            0x75 -> binary(I32, ISHR)
+            0x76 -> binary(I32, IUSHR)
+            0x77 -> { load(a[0], I32); load(a[1], I32); jdk("java/lang/Integer", "rotateLeft", "(II)I") }
+            0x78 -> { load(a[0], I32); load(a[1], I32); jdk("java/lang/Integer", "rotateRight", "(II)I") }
+            0x79 -> { load(a[0], I64); jdk("java/lang/Long", "numberOfLeadingZeros", "(J)I"); mv.visitInsn(I2L) }
+            0x7A -> { load(a[0], I64); jdk("java/lang/Long", "numberOfTrailingZeros", "(J)I"); mv.visitInsn(I2L) }
+            0x7B -> { load(a[0], I64); jdk("java/lang/Long", "bitCount", "(J)I"); mv.visitInsn(I2L) }
+            0x7C -> binary(I64, LADD)
+            0x7D -> binary(I64, LSUB)
+            0x7E -> binary(I64, LMUL)
+            0x7F, 0x80, 0x81, 0x82 -> {
+                load(a[0], I64)
+                load(a[1], I64)
+                mv.visitMethodInsn(INVOKESTATIC, NUMERIC, DIVISIONS[op - 0x7F], "(JJ)J", false)
+            }
+            0x83 -> binary(I64, LAND)
+            0x84 -> binary(I64, LOR)
+            0x85 -> binary(I64, LXOR)
+            0x86 -> shift(LSHL)
+            0x87 -> shift(LSHR)
+            0x88 -> shift(LUSHR)
+            0x89 -> { load(a[0], I64); load(a[1], I32); jdk("java/lang/Long", "rotateLeft", "(JI)J") }
+            0x8A -> { load(a[0], I64); load(a[1], I32); jdk("java/lang/Long", "rotateRight", "(JI)J") }
+            0x8B -> { load(a[0], I32); mv.visitLdcInsn(0x7FFFFFFF); mv.visitInsn(IAND) }
+            0x8C -> { load(a[0], I32); mv.visitLdcInsn(Int.MIN_VALUE); mv.visitInsn(IXOR) }
+            0x92 -> { f32(FADD); floatBits() }
+            0x93 -> { f32(FSUB); floatBits() }
+            0x94 -> { f32(FMUL); floatBits() }
+            0x95 -> { f32(FDIV); floatBits() }
+            0x99 -> { load(a[0], I64); mv.visitLdcInsn(Long.MAX_VALUE); mv.visitInsn(LAND) }
+            0x9A -> { load(a[0], I64); mv.visitLdcInsn(Long.MIN_VALUE); mv.visitInsn(LXOR) }
+            0xA0 -> { f64(DADD); doubleBits() }
+            0xA1 -> { f64(DSUB); doubleBits() }
+            0xA2 -> { f64(DMUL); doubleBits() }
+            0xA3 -> { f64(DDIV); doubleBits() }
+            0xAC -> { load(a[0], I32); mv.visitInsn(I2L) }
+            0xAD -> { load(a[0], I32); mv.visitInsn(I2L); mv.visitLdcInsn(0xFFFFFFFFL); mv.visitInsn(LAND) }
+            0xB2 -> { load(a[0], I32); mv.visitInsn(I2F); floatBits() }
+            0xB4 -> { load(a[0], I64); mv.visitInsn(L2F); floatBits() }
+            0xB6 -> { load(a[0], I64); double(); mv.visitInsn(D2F); floatBits() }
+            0xB7 -> { load(a[0], I32); mv.visitInsn(I2D); doubleBits() }
+            0xB9 -> { load(a[0], I64); mv.visitInsn(L2D); doubleBits() }
+            0xBB -> { load(a[0], I32); float(); mv.visitInsn(F2D); doubleBits() }
+            0xC0 -> { load(a[0], I32); mv.visitInsn(I2B) }
+            0xC1 -> { load(a[0], I32); mv.visitInsn(I2S) }
+            0xC2 -> { load(a[0], I32); mv.visitInsn(I2B); mv.visitInsn(I2L) }
+            0xC3 -> { load(a[0], I32); mv.visitInsn(I2S); mv.visitInsn(I2L) }
+            0xC4 -> { load(a[0], I32); mv.visitInsn(I2L) }
+            else -> {
+                // the interpreter's function of the operands' bits
+                iconst(op)
+                for (v in a) load(v, I64)
+                mv.visitMethodInsn(INVOKESTATIC, NUMERIC, if (a.size == 1) "un" else "bin", if (a.size == 1) "(IJ)J" else "(IJJ)J", false)
+                if (k == I32) mv.visitInsn(L2I)
+            }
+        }
+        done(i, k)
+    }
+
+    // ------------------------------------------------------------------ control
+
+    /** A branch tests the comparison it was built from ([Inst.a]) or its input against zero; [Inst.b] 1 negates it. */
+    override fun branch(i: Inst): Int {
+        opLine(if (i.a != 0) 3000 + i.a else Ir.BRANCH)
+        if (i.a != 0) return compare(i.a, i.inputs, negate = i.b == 1)
+        load(i.inputs[0], I32)
+        return if (i.b == 1) IFEQ else IFNE
+    }
+
+    override fun switchIndex(i: Inst) {
+        opLine(Ir.SWITCH)
+        load(i.inputs[0], I32)
+    }
+
+    override fun otherTerminator(i: Inst): Boolean {
+        if (i.op != Ir.THROW_ERROR) return false
+        rt("unreachable", "()Ldev/mooner/neonwasm/WasmTrap;")
+        mv.visitInsn(ATHROW)
+        return true
+    }
+
+    override fun pushConst(c: Const, want: Byte) {
+        when (val v = c.value) {
+            null -> if (want == ANY_KIND) mv.visitInsn(ACONST_NULL) else WasmKinds.rep(want).zero(mv)
+            is Int -> if (want == I64) long(v.toLong()) else {
+                iconst(v)
+                WasmKinds.convert(this, I32, want)
+            }
+            is Long -> if (want == I32) iconst(v.toInt()) else {
+                long(v)
+                WasmKinds.convert(this, I64, want)
+            }
+            else -> throw JitBailout("wasm: a constant of ${v.javaClass.name}")
+        }
+    }
+
+    private fun long(v: Long) {
+        when (v) {
+            0L -> mv.visitInsn(LCONST_0)
+            1L -> mv.visitInsn(LCONST_1)
+            else -> mv.visitLdcInsn(v)
+        }
+    }
+
+    // A loop that moves to a later version of the code passes its locals boxed (the core's exit methods): a constant
+    // as its box. Wasm's code has no other exits: no speculation, no call compiled inlined, no suspension.
+
+    override fun constObject(em: Emit, c: Const) {
+        when (val v = c.value) {
+            null -> em.mv.visitInsn(ACONST_NULL)
+            is Int -> {
+                em.iconst(v)
+                WasmKinds.convert(em, I32, ANY_KIND)
+            }
+            is Long -> {
+                em.mv.visitLdcInsn(v)
+                WasmKinds.convert(em, I64, ANY_KIND)
+            }
+            else -> throw JitBailout("wasm: a constant of ${v.javaClass.name}")
+        }
+    }
+
+    override fun allocateVirtual(em: Emit, v: Inst) = throw JitBailout("wasm: no virtual objects")
+    override fun inlinedRecord(em: Emit, site: InlineSite, state: FrameState, inner: Int, value: (Value) -> Unit, array: (Array<Value>) -> Unit) =
+        throw JitBailout("wasm: no inlining")
+    override fun stressExit(em: Emit) = throw JitBailout("wasm: no exits")
+    override fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit) = throw JitBailout("wasm: no suspensions")
+    override fun siteLocals(site: InlineSite): List<Value> = emptyList()
+    override fun newEmitter(m: MethodVisitor, first: Int): Emit = object : JvmEmitter(m) {
+        var top = first
+        override fun alloc(n: Int): Int = top.also { top += n }
+    }
+
+    override val deadValue: Any? get() = null
+
+    /** The loops' headers: where a backward branch goes (a LOOP, which the interpreter counts its iterations at). */
+    override fun backEdgeTargets(): IntArray = loopHeaders(g.code.code)
+
+    companion object {
+        const val RT = "dev/mooner/neonwasm/WasmRt"
+        private const val NUMERIC = "dev/mooner/neonwasm/Numeric"
+        private const val SIMD_OPS = "dev/mooner/neonwasm/SimdOps"
+        private const val FRAME = "dev/mooner/neonwasm/WasmFrame"
+        private const val FRAME_D = "L$FRAME;"
+        private const val CTX = "dev/mooner/neonwasm/WasmContext"
+        private const val CTX_D = "L$CTX;"
+        private const val MEM = "dev/mooner/neonwasm/WasmMemory"
+        private const val MEM_D = "L$MEM;"
+        private const val VIEWS = "dev/mooner/neonwasm/LEViews"
+        private const val VAR_HANDLE = "java/lang/invoke/VarHandle"
+        private const val VAR_HANDLE_D = "L$VAR_HANDLE;"
+        private const val GLOBAL = "dev/mooner/neonwasm/WasmGlobal"
+        private const val GLOBAL_D = "L$GLOBAL;"
+        private const val OBJECT_D = "Ljava/lang/Object;"
+        private const val FUNCTION_D = "Ldev/mooner/neonwasm/WasmFunction;"
+        private const val I32 = WasmKinds.I32
+        private const val I64 = WasmKinds.I64
+        private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")
+        private val OP_LINES = java.lang.Boolean.getBoolean("neonwasm.jit.opLines")
+
+        /**
+         * Whether every access of memory is code where the instruction is (the comment above [bytes]) and not a call
+         * of [WasmRt]'s: `-Dneonwasm.jit.siteAccess`, where [LE] reads through view handles (not on ART). Code made
+         * the one way and code made the other run together.
+         */
+        @JvmField val SITE_ACCESS: Boolean = LE.USE_VAR_HANDLES && java.lang.Boolean.getBoolean("neonwasm.jit.siteAccess")
+
+        /** The positions of the LOOPs of [code], sorted: every backward branch goes to one. */
+        fun loopHeaders(code: IntArray): IntArray {
+            val out = ArrayList<Int>()
+            var pc = 0
+            while (pc < code.size) {
+                if (code[pc] == Op.LOOP) out.add(pc)
+                pc += Op.length(code, pc)
+            }
+            return out.toIntArray()
+        }
+    }
+}

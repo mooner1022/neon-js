@@ -83,16 +83,119 @@ internal object BigInts {
         return BigInteger.ONE.shiftLeft(n)
     }
 
+    /**
+     * Numbers over this many ints are printed in pieces ([printDigits]), the others by BigInteger in one call, which
+     * takes a few ms on HotSpot at this size (about 40,000 decimal digits).
+     */
+    private const val PIECE_INTS = 4096L
+
+    /** BigInteger's printing time (ns) for an [n]-int number: recursive above schoolbook, dividing at each level. */
+    private fun printNanos(n: Long): Double {
+        val levels = maxOf(1.0, Math.log(n / 20.0) / Math.log(2.0))
+        return if (n < KARATSUBA) n.toDouble() * n * 0.25 else mulNanos(n, n) * levels
+    }
+
     fun toString(b: BigInteger, radix: Int = 10): String {
         val n = ints(b)
-        if (n > 16) {
-            val chars = (b.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
-            Agent.current.get()?.checkStringLength(chars)
-            // BigInteger prints recursively, dividing at each level
-            val levels = maxOf(1.0, Math.log(n / 20.0) / Math.log(2.0))
-            charge(chars * 16, if (n < KARATSUBA) n.toDouble() * n * 0.25 else mulNanos(n, n) * levels)
+        if (n <= 16) return b.toString(radix)
+        val chars = (b.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
+        val agent = Agent.current.get()
+        agent?.checkStringLength(chars)
+        if (Integer.bitCount(radix) == 1) return printPowerOfTwo(b, Integer.numberOfTrailingZeros(radix), chars, agent)
+        // the whole conversion, charged before it starts
+        charge(chars * 16, printNanos(n))
+        if (n <= PIECE_INTS || agent == null) return b.toString(radix)
+        // BigInteger prints recursively too, dividing by powers of the radix, but in one call: a million digits ran
+        // past the deadline whatever the estimate said. Here the deadline is checked before every division.
+        val sb = StringBuilder(chars.toInt())
+        if (b.signum() < 0) sb.append('-')
+        val powers = ArrayList<BigInteger>()
+        val cached = powerCache[radix]
+        if (cached != null) powers.addAll(cached) else powers.add(BigInteger.valueOf(radix.toLong()).pow(leafDigits(radix)))
+        val known = powers.size
+        printDigits(b.abs(), radix, sb, 0, powers, agent)
+        if (powers.size > known) {
+            val keep = powers.filter { it.bitLength() <= CACHED_POWER_BITS }
+            if (keep.size > (cached?.size ?: 0)) powerCache = powerCache.copyOf().also { it[radix] = keep.toTypedArray() }
         }
-        return b.toString(radix)
+        return sb.toString()
+    }
+
+    /** Digits of the first power of [radix] that divides a number printed in pieces: half a [PIECE_INTS] number's. */
+    private fun leafDigits(radix: Int): Int = (PIECE_INTS * 16 / (Math.log(radix.toDouble()) / Math.log(2.0))).toInt()
+
+    /** Powers of a radix kept between conversions, as BigInteger keeps its own: up to this size (bits). */
+    private const val CACHED_POWER_BITS = 1 shl 22
+
+    /** radix^(leafDigits * 2^i) for i = 0, 1, ..., by radix, of at most [CACHED_POWER_BITS] bits; replaced, never changed. */
+    @Volatile private var powerCache = arrayOfNulls<Array<BigInteger>>(37)
+
+    /**
+     * The time limit's exception at once when a step of about [nanos] of a conversion charged as a whole would end past
+     * the deadline, and the interrupt's when one was requested. The instruction budget was charged with the whole.
+     */
+    private fun beforeStep(a: Agent, nanos: Double) {
+        a.checkWaitLimits()
+        val deadline = a.deadlineNanos
+        if (deadline != 0L && System.nanoTime() + nanos.toLong() > deadline) throw ExecutionTimeoutException("Execution time limit exceeded")
+    }
+
+    /**
+     * Appends the digits of [x] (non-negative) to [sb], zero-padded to [pad] digits. [powers] are radix^(leafDigits
+     * * 2^i), made as needed.
+     */
+    private fun printDigits(x: BigInteger, radix: Int, sb: StringBuilder, pad: Int, powers: ArrayList<BigInteger>, a: Agent) {
+        if (x.bitLength() < powers[0].bitLength() * 2L) {
+            beforeStep(a, printNanos(ints(x)))
+            val s = x.toString(radix)
+            for (k in s.length until pad) sb.append('0')
+            sb.append(s)
+            return
+        }
+        // the power nearest the square root of x, as BigInteger splits (x has at least twice the first power's bits)
+        val i = Math.round(Math.log(x.bitLength() / 2.0 / powers[0].bitLength()) / Math.log(2.0)).toInt()
+        while (powers.size <= i) {
+            val p = powers[powers.size - 1]
+            beforeStep(a, mulNanos(ints(p), ints(p)))
+            powers.add(p.multiply(p))
+        }
+        val d = powers[i]
+        val digits = leafDigits(radix) shl i
+        beforeStep(a, divNanos(ints(x), ints(d)))
+        val qr = x.divideAndRemainder(d)
+        printDigits(qr[0], radix, sb, if (pad > 0) pad - digits else 0, powers, a)
+        printDigits(qr[1], radix, sb, digits, powers, a)
+    }
+
+    /**
+     * [b] in the radix 2^[bitsPerDigit], read off its bits: no division, linear time, charged as other linear work
+     * ([VmAgent.work]) and checking the clock as it goes.
+     */
+    private fun printPowerOfTwo(b: BigInteger, bitsPerDigit: Int, chars: Long, a: Agent?): String {
+        charge(chars * 16, 0.0)
+        a?.work(chars)
+        val mag = b.abs()
+        val digits = (mag.bitLength() + bitsPerDigit - 1) / bitsPerDigit
+        val bytes = mag.toByteArray()
+        val negative = b.signum() < 0
+        val out = CharArray(digits + if (negative) 1 else 0)
+        val mask = (1 shl bitsPerDigit) - 1
+        var acc = 0L
+        var accBits = 0
+        var k = bytes.size
+        var at = out.size
+        for (d in 0 until digits) {
+            if (d and 0xFFFF == 0xFFFF) a?.checkWaitLimits()
+            while (accBits < bitsPerDigit && k > 0) {
+                acc = acc or ((bytes[--k].toLong() and 0xFF) shl accBits)
+                accBits += 8
+            }
+            out[--at] = Character.forDigit((acc and mask.toLong()).toInt(), 1 shl bitsPerDigit)
+            acc = acc ushr bitsPerDigit
+            accBits -= bitsPerDigit
+        }
+        if (negative) out[0] = '-'
+        return String(out)
     }
 
     /**

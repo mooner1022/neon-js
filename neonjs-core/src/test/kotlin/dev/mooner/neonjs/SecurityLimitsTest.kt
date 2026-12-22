@@ -96,6 +96,51 @@ class SecurityLimitsTest {
 
     @Test
     @Timeout(120, unit = TimeUnit.SECONDS)
+    fun hugeBigIntsInMessagesAndComparisonsStopAtTheTimeLimit() {
+        // each hung or ran tens of seconds: the BigInt printed in a message (thrown uncaught: after the evaluation),
+        // compared with a fraction through BigDecimal, or printed in one call of BigInteger.toString
+        for (code in listOf(
+            "throw 1n << 100000000n",
+            "try { [].map(1n << 100000000n) } catch (e) {}",
+            "(1n << 100000000n) < 0.5",
+            "for (;;) (10n ** 1000000n).toString()",
+            // refused at once, as its estimate is past the deadline
+            "var b = 10n ** 3000000n; b.toString()",
+            // mid-size numbers, each conversion short but charged as a whole
+            "var b = 10n ** 30000n - 1n; for (;;) b.toString()",
+            "var b = 10n ** 30000n - 1n; for (;;) b.toLocaleString()",
+            "var b = 10n ** 30000n - 1n, s; for (;;) s = `\${b}`",
+            "var b = 10n ** 30000n - 1n; for (;;) [b, b, b, b].join()",
+            "var b = 7n ** 40000n; for (;;) b.toString(16)",
+        )) assertEndsWithin(2000, code)
+        // and against the instruction budget: on its own, it ends a loop of them after a few dozen
+        ctx(SandboxPolicy.builder().maxStatements(1_000_000).maxExecutionTime(20_000).build()).use { c ->
+            assertThrows<NeonResourceLimitException> { c.eval("var b = 10n ** 10000n - 1n, k = 0; for (;;) { b.toString(); k++ }") }
+            val k = c.eval("k").asInt()
+            assertTrue(k < 1000, "$k conversions")
+        }
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("true,false,true,false,true", c.eval("[(1n << 2000n) > 0.5, -(1n << 2000n) > -1e308, 3n > 2.5, 3n < 2.5, 2.5 < 3n].join()").asString())
+            assertEquals("<100000001-bit BigInt> is not a function", c.eval("try { [].map(1n << 100000000n) } catch (e) { e.message }").asString())
+            // the same digits as BigInteger's, whether it prints them in one call, in pieces, or (radixes that are
+            // powers of two) read off the bits
+            for (b in listOf("7n ** 20000n - 3n", "7n ** 200000n - 3n")) {
+                c.eval("var b = $b")
+                assertEquals("true,true,true,true,true,true", c.eval("""[BigInt(b.toString()) === b, BigInt((-b).toString()) === -b, BigInt('0x' + b.toString(16)) === b,
+                    BigInt('0o' + b.toString(8)) === b, BigInt('0b' + b.toString(2)) === b, (-b).toString(32) === '-' + b.toString(32)].join()""").asString(), b)
+                for (radix in listOf(7, 32, 36)) {
+                    assertEquals("true", c.eval("var r = ${radix}n, s = b.toString($radix), n = BigInt(s.length); String(s.slice(-5) === (b % r ** 5n).toString($radix).padStart(5, '0') && s.slice(0, 5) === (b / r ** (n - 5n)).toString($radix))").asString(), "$b, $radix")
+                }
+            }
+            for (digits in listOf(5000, 200000)) {
+                assertEquals("true", c.eval("var x = 10n ** ${digits}n; String(String(x) === '1' + '0'.repeat($digits) && String(-x - 1n) === '-1' + '0'.repeat(${digits - 1}) + '1')").asString(), "$digits")
+            }
+            assertEquals("ff,-1${"0".repeat(1024)}", c.eval("[255n.toString(16), (-(1n << 1024n)).toString(2)].join()").asString())
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
     fun iterationConsumersCheckTheLimitsOfNativeIterators() {
         val source = "'a'.repeat(2 ** 23).matchAll(/a/g)"
         val consumers = listOf(
@@ -247,6 +292,40 @@ class SecurityLimitsTest {
         }
     }
 
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun typedArrayAndHoleyArrayCopiesStopAtTheTimeLimit() {
+        for (code in listOf(
+            "var f = new Float64Array(4e6), u = new Uint8Array(4e6); for (;;) f.set(u)",
+            "for (;;) new Uint8Array({length: 16e6})",
+            "var f = new Float32Array(4e6); for (;;) new Float64Array(f)",
+            "var a = Array(4e6).fill(1); var t = new Uint8Array(4e6); for (;;) t.set(a)",
+            "var a = []; a.length = 2 ** 31 - 1; [...a]",
+            "var a = []; a.length = 2 ** 31 - 1; new AggregateError(a)",
+            "Int8Array.from({length: 6e7})",
+        )) assertEndsWithin(2000, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("1,2,3,4,0,0", c.eval("var f = new Float64Array(6); f.set(new Uint8Array([1, 2, 3, 4])); [...f].join()").asString())
+            assertEquals("5000000,1,,3", c.eval("var a = [1, , 3]; var b = Array(5e6).fill(0); [[...b].length, ...a].join()").asString())
+            // every pair of Number types, over more than one chunk: a bulk copy converts as element-by-element assignment does
+            assertEquals("", c.eval("""
+                var types = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array];
+                var vals = [0, -0, 1.5, -1.5, 2.5, 127, 128, 255.5, 256, -129, 65535.7, 65536, -32769, 2147483648, 4294967295, -4294967297, 1e20, -1e20, 0.1, NaN, Infinity, -Infinity];
+                var bad = [];
+                for (var S of types) for (var T of types) {
+                    var s = new S(vals.length * 400);
+                    for (var i = 0; i < s.length; i++) s[i] = vals[i % vals.length];
+                    var a = new T(s.length); a.set(s);
+                    var b = new T(s);
+                    var e = new T(s.length); for (var i = 0; i < s.length; i++) e[i] = s[i];
+                    for (var i = 0; i < e.length; i++) if (!Object.is(a[i], e[i]) || !Object.is(b[i], e[i])) { bad.push(S.name + '>' + T.name + '@' + i); break; }
+                }
+                bad.join()
+            """.trimIndent()).asString())
+            assertEquals("18446744073709551615,-1", c.eval("var x = new BigUint64Array(5000); x.set(new BigInt64Array(5000).fill(-1n)); var y = new BigInt64Array(x); x[4999] + ',' + y[4999]").asString())
+        }
+    }
+
     private fun budget() = SandboxPolicy.builder().maxExecutionTime(500).maxAllocatedBytes(64L shl 20).build()
 
     @Test
@@ -302,6 +381,27 @@ class SecurityLimitsTest {
                 val ms = timed(c, code)
                 assertTrue(ms < 3000, "optimizing tier, took $ms ms: $code")
             }
+        }
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun proxyPrototypeCyclesAreCountedAsCalls() {
+        // [[Set]] through the cycle recursed in native code until the thread's stack overflowed, unchecked: a loop of
+        // them ran 23-40 s past a 500 ms limit
+        for (code in listOf(
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x = 1 } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { p.x } catch (e) {} }",
+            "var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); for (;;) { try { 'x' in p } catch (e) {} }",
+            // calling and constructing through a chain of function proxies forward the same way
+            "var f = function () { return 1 }; for (var i = 0; i < 1e5; i++) f = new Proxy(f, {}); for (;;) { try { f() } catch (e) {} }",
+            "var f = function () { this.a = 1 }; for (var i = 0; i < 1e5; i++) f = new Proxy(f, {}); for (;;) { try { new f() } catch (e) {} }",
+        )) assertEndsWithin(1500, code)
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("RangeError", c.eval("var t = {}; var p = new Proxy(t, {}); Object.setPrototypeOf(t, p); try { p.x = 1 } catch (e) { e.name }").asString())
+            assertEquals("7,true", c.eval("var q = { y: 7 }; for (var i = 0; i < 500; i++) q = new Proxy(q, {}); [q.y, 'y' in q].join()").asString())
+            assertEquals("1,1", c.eval("var f = function () { this.a = 1; return 1 }; for (var i = 0; i < 500; i++) f = new Proxy(f, {}); [f(), new f().a].join()").asString())
+            assertEquals("RangeError", c.eval("var g = function () {}; for (var i = 0; i < 1e5; i++) g = new Proxy(g, {}); try { g() } catch (e) { e.name }").asString())
         }
     }
 
@@ -378,6 +478,16 @@ class SecurityLimitsTest {
             assertEquals("SyntaxError", c.eval("var s = 'var x;' + '{'.repeat(20000) + 'x;'.repeat(900000) + '}'.repeat(20000); try { (0, eval)(s); 'parsed' } catch (e) { e.name }").asString())
             assertTrue((System.nanoTime() - start) / 1_000_000 < 5000)
             assertEquals("ok", c.eval("(0, eval)('function f(){'.repeat(1000) + '}'.repeat(1000)); 'ok'").asString())
+        }
+    }
+
+    @Test
+    @Timeout(60, unit = TimeUnit.SECONDS)
+    fun errorsAboutALongStringShowPartOfIt() {
+        // found by the fuzzer: each TypeError copied the whole string into its message, 1 MB per error, uncharged
+        assertEndsWithin(1500, "'use strict'; var s = ','.repeat(1e6); for (;;) { try { s.then = 1 } catch (e) {} }")
+        ctx(timeLimit(10_000)).use { c ->
+            assertEquals("Cannot create property 'x' on string '${"a".repeat(40)}...'", c.eval("'use strict'; try { 'a'.repeat(100).x = 1 } catch (e) { e.message }").asString())
         }
     }
 }

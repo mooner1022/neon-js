@@ -2,10 +2,13 @@ package dev.mooner.neonwasm
 
 /**
  * A constant expression (§3.3.10): in WebAssembly 2.0 one instruction (`*.const`, `ref.null`, `ref.func`, `global.get`
- * of an imported global). [op] is its opcode, [imm] its immediate (a value's bits, a reference type, an index).
+ * of an imported global). [op] is its opcode, [imm] its immediate (a value's bits, a reference type, an index); a
+ * `v128.const`'s bits are [imm], the low 64, and [hi].
  */
-class ConstExpr(@JvmField val op: Int, @JvmField val imm: Long) {
+class ConstExpr(@JvmField val op: Int, @JvmField val imm: Long, @JvmField val hi: Long = 0L) {
     companion object {
+        /** (0xFD 0x0C) */
+        const val V128_CONST = 0xFD0C
         const val I32_CONST = 0x41
         const val I64_CONST = 0x42
         const val F32_CONST = 0x43
@@ -64,6 +67,46 @@ class FuncBody(@JvmField val localCounts: IntArray, @JvmField val localKinds: In
 
     /** Whether a declared local holds a reference. */
     val hasRefLocals: Boolean get() = localKinds.indices.any { localCounts[it] > 0 && ValType.isRef(localKinds[it]) }
+
+    // A v128 takes two slots of a frame (ValType.slots), so a function with one has its locals at other slots than
+    // their indices.
+
+    /** Whether a declared local is a v128. */
+    internal val hasV128: Boolean = localKinds.indices.any { localCounts[it] > 0 && localKinds[it] == ValType.V128 }
+
+    /** The slots before the end of each run ([ends] where no local is a v128). */
+    private val slotEnds: IntArray = if (!hasV128) ends else IntArray(localCounts.size).also { e ->
+        var t = 0
+        for (g in localCounts.indices) { t += localCounts[g] * ValType.slots(localKinds[g]); e[g] = t }
+    }
+
+    /** The slots the declared locals take. */
+    internal val slotCount: Int get() = if (slotEnds.isEmpty()) 0 else slotEnds[slotEnds.size - 1]
+
+    /** The first run of [ends] that ends past [i]. */
+    private fun run(ends: IntArray, i: Int): Int {
+        var lo = 0
+        var hi = ends.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (ends[mid] > i) hi = mid else lo = mid + 1
+        }
+        return lo
+    }
+
+    /** The slot, among the declared locals', of declared local [i]: its first, of a v128's two. */
+    internal fun slotOf(i: Int): Int {
+        if (!hasV128) return i
+        val g = run(ends, i)
+        return if (g == 0) i * ValType.slots(localKinds[0]) else slotEnds[g - 1] + (i - ends[g - 1]) * ValType.slots(localKinds[g])
+    }
+
+    /** The type of the declared locals' slot [s]: its local's, an i64 for either half of a v128. */
+    internal fun slotType(s: Int): Int {
+        if (!hasV128) return localType(s)
+        val t = localKinds[run(slotEnds, s)]
+        return if (t == ValType.V128) ValType.I64 else t
+    }
 }
 
 /**
@@ -111,6 +154,7 @@ class WasmModule internal constructor(
         fun decode(bytes: ByteArray): WasmModule {
             val m = WasmDecoder(bytes).decode()
             WasmValidator(m).validate()
+            for ((i, c) in m.codes.withIndex()) c.unit = WasmUnit(m, c, m.bodies[i])
             return m
         }
     }

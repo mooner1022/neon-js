@@ -166,16 +166,17 @@ object Jit {
         cb.compiled == null && !cb.jitFailed && cb.jitTask == null && canCompile(cb)
 
     /**
-     * Blocks of more instructions than this are not compiled (`-Dneonjs.jit.maxCodeSize`). Their classes would exceed
+     * Blocks of more instructions than this are not compiled (`-Dneonjs.jit.maxCodeSize`), unless their language sets
+     * a limit of its own (Dialect.maxCodeSize). Their classes would exceed
      * the JVM's 64 KB a method (a block of 27,000 instructions already did), found only after up to three attempts at
      * them, and compiling takes time that grows faster than the block: in compiled mode, on the calling thread with no
      * check inside, a script could make it take as long as it liked.
      */
     @JvmField val MAX_CODE_SIZE: Int = Integer.getInteger("neonjs.jit.maxCodeSize", 32768)
 
-    /** Whether some tier compiles [cb], as its language says (Dialect.canCompile), and it is not too large. */
+    /** Whether some tier compiles [cb], as its language says (Dialect.canCompile), and it is not too large for it (Dialect.maxCodeSize). */
     @JvmStatic
-    fun canCompile(cb: CodeUnit): Boolean = cb.code.size <= MAX_CODE_SIZE && dev.mooner.neonjs.jit.opt.Dialects.of(cb).canCompile(cb)
+    fun canCompile(cb: CodeUnit): Boolean = dev.mooner.neonjs.jit.opt.Dialects.of(cb).let { cb.code.size <= it.maxCodeSize && it.canCompile(cb) }
 
     /** Compiled code for [cb] now: compiled on this thread, taken over from the queue, or awaited from a worker. */
     private fun compileNow(cb: CodeUnit, agent: VmAgent): CompiledCode? {

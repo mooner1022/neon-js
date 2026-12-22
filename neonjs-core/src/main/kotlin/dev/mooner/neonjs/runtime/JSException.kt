@@ -21,15 +21,19 @@ class JSException(@JvmField val value: Any?) : RuntimeException(null, null, fals
             try {
                 val name = v.get("name", v)
                 val msg = v.get("message", v)
-                val n = if (name === Undefined) "Error" else Ops.toDisplayString(name)
-                val m = if (msg === Undefined) "" else Ops.toDisplayString(msg)
+                val n = if (name === Undefined) "Error" else display(name)
+                val m = if (msg === Undefined) "" else display(msg)
                 return if (m.isEmpty()) n else if (n.isEmpty()) m else "$n: $m"
             } catch (_: Throwable) {
                 return "[object]"
             }
         }
-        return try { Ops.toDisplayString(v) } catch (_: Throwable) { "<value>" }
+        return try { display(v) } catch (_: Throwable) { "<value>" }
     }
+
+    /** (made outside the evaluation's limits, by the host: a huge BigInt shown by its size, not millions of digits) */
+    private fun display(x: Any?): String =
+        if (x is java.math.BigInteger && x.bitLength() > 1024) Ops.describeBigInt(x) else Ops.toDisplayString(x)
 
     /** JS stack trace string if the thrown value is an error object with a captured stack. */
     val jsStack: String?

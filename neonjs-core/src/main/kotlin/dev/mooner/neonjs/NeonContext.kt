@@ -60,6 +60,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         cfg.maxAllocatedBytes = p.maxAllocatedBytes
         cfg.limitsPerTask = p.limitsPerTask
         cfg.maxTimers = p.maxTimers
+        cfg.omittedGlobals = p.omittedGlobals
         cfg.allowCodeGeneration = p.allowEval
         cfg.timeZone = p.timeZone
         cfg.defaultLocale = p.defaultLocale
@@ -87,6 +88,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             if (p.exposePrint) realm.enter { installPrint(realm) }
             if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
             for (e in engine.extensions) realm.enter { e.install(realm) }
+            Builtins.omitGlobals(realm)
         }
         realm = r!!
         bridge = br!!
@@ -122,6 +124,15 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         ts.agent = agent
         val prevRealm = agent.currentRealm
         agent.currentRealm = realm
+        // The call depth this thread's stack holds, where it is known to hold less than the policy's: counted from the
+        // depth of the calls other threads left running under this one (releasing), which are on their stacks.
+        val baseDepth = agent.depth
+        val outerMaxDepth = agent.maxDepth
+        val outerOverflow = agent.overflowDepth
+        val fitted = ts.currentDepthLimit()
+        agent.maxDepth = if (fitted == Int.MAX_VALUE) agent.config.maxCallDepth
+            else minOf(agent.config.maxCallDepth.toLong(), baseDepth.toLong() + fitted).toInt()
+        agent.overflowDepth = 0
         try {
             val top = depth == 0
             if (top) agent.startLimits()
@@ -133,6 +144,10 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             } catch (e: TerminationException) {
                 if (top) terminated()
                 throw e
+            } catch (e: StackOverflowError) {
+                // (reaching here without passing a script's catch, which would have made it a TerminationException)
+                if (top) terminated()
+                throw e
             } catch (e: OutOfMemoryError) {
                 if (top) terminated()
                 throw e
@@ -140,6 +155,12 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
                 depth--
             }
         } finally {
+            // the thread's stack ran out under this entry: the next deep recursion on this thread ends at a depth it
+            // holds, with a RangeError the script can catch, not with the end of the evaluation again
+            val ranOutAt = agent.overflowDepth
+            if (ranOutAt != 0 && ranOutAt != VmAgent.UNCOUNTED) ts.stackRanOutAt(ranOutAt - baseDepth)
+            agent.overflowDepth = outerOverflow
+            agent.maxDepth = outerMaxDepth
             agent.currentRealm = prevRealm
             ts.agent = outerAgent
             ts.context = outerContext
@@ -180,6 +201,9 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         check(lock.isHeldByCurrentThread) { "releasing outside the context" }
         val holds = lock.holdCount
         val realm = agent.currentRealm
+        // (the depth limit is this thread's stack's: a thread entering meanwhile sets its own, and may still be in its
+        // calls, having let go in turn, when this one goes on)
+        val maxDepth = agent.maxDepth
         release(holds, callsRunning = true)
         val result = try {
             block()
@@ -187,6 +211,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             reacquire()
             repeat(holds - 1) { lock.lock() }
             agent.currentRealm = realm
+            agent.maxDepth = maxDepth
         }
         check(!closed) { "context is closed" }
         return result
@@ -271,8 +296,9 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             throw NeonInterruptedException(e.message ?: "interrupted")
         } catch (e: HostException) {
             throw NeonException("Host exception: ${e.hostCause}", e.hostCause)
-        } catch (e: StackOverflowError) {
-            throw NeonException("Maximum call stack size exceeded", e)
+        } catch (_: StackOverflowError) {
+            // (as a script's catch sees it, Rt.stackOverflow: the evaluation ends)
+            throw NeonResourceLimitException("Maximum call stack size exceeded")
         } catch (_: OutOfMemoryError) {
             // (as a script's catch sees it, Rt.catchValue: the evaluation ends, not the host's thread)
             throw NeonResourceLimitException("Out of memory")
@@ -462,6 +488,10 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
                 // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an
                 // internal one
                 throw HostException(e)
+            } catch (e: StackOverflowError) {
+                // (in the host's own code, unless a call it made into JS noted its depth first)
+                agent.stackRanOutUncounted()
+                throw e
             }
         })
         NeonValue(this, f)
@@ -553,6 +583,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         val interrupts = agent.interruptCount
         val deadline = if (agent.config.limitsPerTask) 0L else agent.deadlineNanos
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val maxDepth = agent.maxDepth
         depth = 0
         release(1, callsRunning = false)
         try {
@@ -571,6 +602,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             reacquire()
             depth = 1
             agent.currentRealm = realm
+            agent.maxDepth = maxDepth
             agent.restoreLimits(limits)
         }
         if (agent.interruptCount != interrupts) throw InterruptedExecutionException("Execution interrupted")
