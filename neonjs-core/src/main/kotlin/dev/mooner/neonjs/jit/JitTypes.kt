@@ -79,7 +79,7 @@ internal object JT {
         Op.PUSH_WITH, Op.GET_PROP, Op.TO_STRING, Op.TYPEOF, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.TO_PROPERTY_KEY,
         Op.RETURN, Op.THROW, Op.DELETE_PROP, Op.GET_ITERATOR, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.GET_SUPER_BASE,
         Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> 1
-        Op.PUT_PROP, Op.GET_ELEM, Op.CONCAT, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
+        Op.PUT_PROP, Op.GET_ELEM, Op.TO_KEY_FOR_BASE, Op.CONCAT, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
         Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
         Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE -> 2
         Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD -> 3
@@ -289,6 +289,14 @@ internal class TypeAnalysis(
             }
             Op.JUMP -> merge(a, regs, s.toArray(), work)
             Op.GET_ELEM -> { s.pop(); s.pop(); s.push(JT.ANY); next() }
+            // (obj key -- obj key'): a number stays the number it is
+            Op.TO_KEY_FOR_BASE -> {
+                val k = s.pop()
+                s.pop()
+                s.push(JT.ANY)
+                s.push(if (JT.isNum(k)) k else JT.ANY)
+                next()
+            }
             Op.RETURN, Op.THROW, Op.THROW_ERROR -> {}
             else -> generic(pc, op, len, a, b, regs, s, work)
         }

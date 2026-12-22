@@ -1430,6 +1430,18 @@ object JvmCompiler {
                         return
                     }
                 }
+                Op.TO_KEY_FOR_BASE -> {
+                    val key = st.peek(0)
+                    if (JT.isNum(key)) {
+                        // (obj key -- obj key): only the base is checked
+                        convertTo(st.toArray().also { it[it.size - 2] = JT.ANY })
+                        val t = storeTemp(key)
+                        mv.visitInsn(DUP)
+                        loadTemp(key, t)
+                        if (key == JT.INT) rt("keyForBaseI", "(${OBJ}I)I") else rt("keyForBaseD", "(${OBJ}D)D")
+                        return
+                    }
+                }
                 Op.PUT_ELEM -> {
                     val key = st.peek(1)
                     val stored = ta.putElemResult(key, st.peek(0))

@@ -197,6 +197,7 @@ internal class JsCodegen(
     override fun inst(i: Inst) {
         val op = i.op
         if (i.virtual) return // allocated by the exits that need it
+        if (i in elemsAsNumbers) return // read by the check after it
         when (op) {
             JsIr.PARAM -> {
                 // f.args[a], undefined past its end (JitRt.arg, without a call: ART does not inline helpers here)
@@ -427,6 +428,7 @@ internal class JsCodegen(
             }
             JsIr.CHECK_NUMBER, JsIr.CHECK_INT32 -> {
                 val v = i.inputs[0]
+                if (v in elemsAsNumbers) return elemNumber(v as Inst, i)
                 val l = Label()
                 val vk = kindOf(v)
                 if (JT.isNum(vk)) {
@@ -849,10 +851,15 @@ internal class JsCodegen(
             }
             Op.TO_KEY_FOR_BASE -> {
                 storePc(i)
+                val key = kinds.result(i)
                 load(i.inputs[0], JT.ANY)
-                load(i.inputs[1], JT.ANY)
-                rt("keyForBase", "($OBJ$OBJ)$OBJ")
-                done(i, JT.ANY)
+                load(i.inputs[1], key)
+                when (key) {
+                    JT.INT -> rt("keyForBaseI", "(${OBJ}I)I")
+                    JT.NUM -> rt("keyForBaseD", "(${OBJ}D)D")
+                    else -> rt("keyForBase", "($OBJ$OBJ)$OBJ")
+                }
+                done(i, key)
                 return
             }
             Op.SET_FUNCTION_NAME -> {
@@ -1521,6 +1528,93 @@ internal class JsCodegen(
         iconst(i.a)
         rt("inlineEnter", "($FRAME_D$CLOSURE_D" + "I)V")
         mv.visitLabel(done)
+    }
+
+    /**
+     * The GET_ELEMs with a number key whose only use is the number check right after them (and that check's exit, which
+     * leaves with the element on the stack): the check reads the element, unboxed ([elemNumber]).
+     */
+    private val elemsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
+        val found = HashMap<Value, Inst>()
+        for (b in g.blocks) for (k in 1 until b.insts.size) {
+            val c = b.insts[k]
+            val e = b.insts[k - 1]
+            if ((c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && c.state != null && e.op == Op.GET_ELEM &&
+                c.inputs[0] === e && JT.isNum(kindOf(e.inputs[1]))) found[e] = c
+        }
+        if (found.isNotEmpty()) for (b in g.blocks) {
+            for (p in b.phis) p.inputs.forEach { found.remove(it) }
+            b.entryRegs?.forEach { found.remove(it) }
+            b.site?.values()?.forEach { found.remove(it) }
+            for (i in b.insts) {
+                for (v in i.inputs) if (found[v] !== i) found.remove(v)
+                i.state?.let { s ->
+                    for (v in s.values) if (found[v] !== i) found.remove(v)
+                    s.site?.values()?.forEach { found.remove(it) }
+                }
+            }
+        }
+        found.keys.mapTo(HashSet()) { it as Inst }
+    }
+
+    /**
+     * GET_ELEM [e] and the number check [c] of its value as one: a number element of a typed array or of an array's
+     * dense part is read without a box (JitRt.elemOrMissI and the like); for anything else the [[Get]] as it is, its
+     * value then checked: [e]'s local holds it where the check exits, and only there.
+     */
+    private fun elemNumber(e: Inst, c: Inst) {
+        storePc(e)
+        val key = kindOf(e.inputs[1])
+        val o = temp()
+        val k = if (key == JT.INT) temp() else tempD()
+        val d = tempD()
+        val have = Label()
+        val exit = Label()
+        load(e.inputs[0], JT.ANY)
+        mv.visitVarInsn(ASTORE, o)
+        load(e.inputs[1], key)
+        mv.visitVarInsn(if (key == JT.INT) ISTORE else DSTORE, k)
+        fun operands() {
+            mv.visitVarInsn(ALOAD, o)
+            mv.visitVarInsn(if (key == JT.INT) ILOAD else DLOAD, k)
+        }
+        operands()
+        rt(if (key == JT.INT) "elemOrMissI" else "elemOrMissD", if (key == JT.INT) "(${OBJ}I)D" else "(${OBJ}D)D")
+        mv.visitVarInsn(DSTORE, d)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
+        mv.visitLdcInsn(dev.mooner.neonjs.jit.JitRt.ELEM_MISS)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFNE, have)
+        operands()
+        frame()
+        if (key == JT.INT) rt("getElemI", "(${OBJ}I$FRAME_D)$OBJ") else rt("getElemD", "(${OBJ}D$FRAME_D)$OBJ")
+        done(e, JT.ANY)
+        load(e, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+        mv.visitJumpInsn(IFEQ, exit)
+        load(e, JT.ANY)
+        unboxNum()
+        mv.visitVarInsn(DSTORE, d)
+        mv.visitLabel(have)
+        if (c.op == JsIr.CHECK_INT32) {
+            val int = Label()
+            mv.visitVarInsn(DLOAD, d)
+            rt("isInt32", "(D)Z")
+            mv.visitJumpInsn(IFNE, int)
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
+            done(e, JT.ANY)
+            mv.visitJumpInsn(GOTO, exit)
+            mv.visitLabel(int)
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitInsn(D2I)
+            done(c, JT.INT)
+        } else {
+            mv.visitVarInsn(DLOAD, d)
+            done(c, JT.NUM)
+        }
+        exits.add(specExit(exit, c))
     }
 
     /**

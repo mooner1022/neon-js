@@ -174,7 +174,7 @@ internal class IrBuilder(
                 JT.isBitwise(i.op) || i.op == Op.BNOT -> asInt.addAll(i.inputs)
                 JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) asInt.addAll(i.inputs)
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
-                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM -> asInt.add(i.inputs[1])
+                i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE -> asInt.add(i.inputs[1])
             }
         }
         var changed = false
@@ -200,7 +200,7 @@ internal class IrBuilder(
         }
         for (b in g.blocks) for (i in b.insts) when {
             JT.isBitwise(i.op) || i.op == Op.BNOT -> i.inputs.forEach { demand(it) }
-            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM -> demand(i.inputs[1])
+            i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE -> demand(i.inputs[1])
             i.op == Op.MOD && i.state != null && i.kind == JT.INT -> demand(i)
         }
         while (work.isNotEmpty()) {

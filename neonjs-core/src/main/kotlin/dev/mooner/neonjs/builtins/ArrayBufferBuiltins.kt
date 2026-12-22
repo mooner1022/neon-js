@@ -178,16 +178,20 @@ internal object BufferOps {
 
     fun getI32(a: ByteArray, i: Int, le: Boolean): Int {
         if (USE_VAR_HANDLES) return ByteViews.getI32(a, i, le)
-        var r = 0
-        for (k in 0 until 4) r = r or ((a[i + (if (le) k else 3 - k)].toInt() and 0xFF) shl (8 * k))
-        return r
+        // (written out: this is the path of ART, which neither unrolls the loop nor takes the order's test out of it)
+        val r = (a[i].toInt() and 0xFF) or ((a[i + 1].toInt() and 0xFF) shl 8) or
+            ((a[i + 2].toInt() and 0xFF) shl 16) or (a[i + 3].toInt() shl 24)
+        return if (le) r else Integer.reverseBytes(r)
     }
 
     fun getI64(a: ByteArray, i: Int, le: Boolean): Long {
         if (USE_VAR_HANDLES) return ByteViews.getI64(a, i, le)
-        var r = 0L
-        for (k in 0 until 8) r = r or ((a[i + (if (le) k else 7 - k)].toLong() and 0xFF) shl (8 * k))
-        return r
+        val lo = (a[i].toInt() and 0xFF) or ((a[i + 1].toInt() and 0xFF) shl 8) or
+            ((a[i + 2].toInt() and 0xFF) shl 16) or (a[i + 3].toInt() shl 24)
+        val hi = (a[i + 4].toInt() and 0xFF) or ((a[i + 5].toInt() and 0xFF) shl 8) or
+            ((a[i + 6].toInt() and 0xFF) shl 16) or (a[i + 7].toInt() shl 24)
+        val r = (lo.toLong() and 0xFFFFFFFFL) or (hi.toLong() shl 32)
+        return if (le) r else java.lang.Long.reverseBytes(r)
     }
 
     fun setI16(a: ByteArray, i: Int, v: Short, le: Boolean) {
@@ -199,12 +203,26 @@ internal object BufferOps {
 
     fun setI32(a: ByteArray, i: Int, v: Int, le: Boolean) {
         if (USE_VAR_HANDLES) return ByteViews.setI32(a, i, v, le)
-        for (k in 0 until 4) a[i + (if (le) k else 3 - k)] = (v shr (8 * k)).toByte()
+        val x = if (le) v else Integer.reverseBytes(v)
+        a[i] = x.toByte()
+        a[i + 1] = (x shr 8).toByte()
+        a[i + 2] = (x shr 16).toByte()
+        a[i + 3] = (x shr 24).toByte()
     }
 
     fun setI64(a: ByteArray, i: Int, v: Long, le: Boolean) {
         if (USE_VAR_HANDLES) return ByteViews.setI64(a, i, v, le)
-        for (k in 0 until 8) a[i + (if (le) k else 7 - k)] = (v shr (8 * k)).toByte()
+        val x = if (le) v else java.lang.Long.reverseBytes(v)
+        val lo = x.toInt()
+        val hi = (x shr 32).toInt()
+        a[i] = lo.toByte()
+        a[i + 1] = (lo shr 8).toByte()
+        a[i + 2] = (lo shr 16).toByte()
+        a[i + 3] = (lo shr 24).toByte()
+        a[i + 4] = hi.toByte()
+        a[i + 5] = (hi shr 8).toByte()
+        a[i + 6] = (hi shr 16).toByte()
+        a[i + 7] = (hi shr 24).toByte()
     }
 
     /** RawBytesToNumeric for a 64-bit pattern. */

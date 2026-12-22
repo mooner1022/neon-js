@@ -56,6 +56,8 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
             JsIr.LENGTH -> intKind
             JsIr.CHECK_INT32 -> JT.INT
+            // (a number stays the key it is)
+            Op.TO_KEY_FOR_BASE -> kinds.of(inp[1]).let { if (JT.isNum(it)) it else JT.ANY }
             Op.PUT_ELEM -> {
                 val k = kinds.of(inp[1])
                 val v = kinds.of(inp[2])

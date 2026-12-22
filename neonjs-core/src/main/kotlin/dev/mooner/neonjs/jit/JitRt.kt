@@ -673,6 +673,15 @@ object JitRt {
     @JvmStatic fun deleteElem(o: Any?, key: Any?, f: Frame): Any? = Rt.deleteProp(f.realm, o, Ops.toPropertyKey(Rt.keyForBase(o, key)), strict(f))
     @JvmStatic fun toPropertyKey(v: Any?): Any? = Ops.toPropertyKey(v)
     @JvmStatic fun keyForBase(o: Any?, k: Any?): Any? = Rt.keyForBase(o, k)
+    /** [keyForBase] of a number key, which stays one: only the base is checked. */
+    @JvmStatic fun keyForBaseD(o: Any?, k: Double): Double {
+        if (o === Undefined || o === Null) Rt.keyForBase(o, k) // throws
+        return k
+    }
+    @JvmStatic fun keyForBaseI(o: Any?, k: Int): Int {
+        if (o === Undefined || o === Null) Rt.keyForBase(o, k.toDouble()) // throws
+        return k
+    }
     @JvmStatic fun getSuper(thisV: Any?, key: Any?, base: Any?, f: Frame): Any? = Rt.getSuper(f.realm, thisV, Ops.toPropertyKey(key), base)
     @JvmStatic fun putSuper(thisV: Any?, key: Any?, base: Any?, v: Any?, f: Frame): Any? {
         Rt.putSuper(f.realm, thisV, Ops.toPropertyKey(key), base, v, strict(f))
@@ -890,6 +899,36 @@ object JitRt {
         if (i.toDouble() == key) return elemNumI(o, i, ag)
         ag.elemMiss = true
         return 0.0
+    }
+
+    /**
+     * What [elemOrMissI] and [elemOrMissD] return for anything but a number: a NaN no arithmetic gives. An element that
+     * holds this very NaN (written through another view of its buffer) is taken for a miss and read again, as any other.
+     */
+    const val ELEM_MISS = 0x7ff8_6e65_6f6e_6a73L
+    @JvmField val ELEM_MISS_VALUE: Double = java.lang.Double.longBitsToDouble(ELEM_MISS)
+
+    // A GET_ELEM of the optimizing tier whose value is taken as a number at once (JsCodegen.elemNumber): a Number element
+    // of a typed array within its length, or a dense element of an array that is a number, without a box; else ELEM_MISS,
+    // and the code then does the whole [[Get]]. Only checks and reads happen here.
+    @JvmStatic fun elemOrMissI(o: Any?, key: Int): Double {
+        if (key >= 0) {
+            if (o is JSArray) {
+                // (not getIndexFast: a hole's [[Get]] may find a getter on the prototype chain)
+                if (!o.sparse && key < o.denseLen) {
+                    val v = o.dense[key]
+                    if (v is Double) return v
+                }
+            } else if (o is JSTypedArray) {
+                val t = o.type
+                if (!t.isBigInt && key < o.lengthOrOOB()) return BufferOps.loadNumber(o.buffer.data, o.byteOffset + (key shl t.shift), t)
+            }
+        }
+        return ELEM_MISS_VALUE
+    }
+    @JvmStatic fun elemOrMissD(o: Any?, key: Double): Double {
+        val i = key.toInt()
+        return if (i.toDouble() == key) elemOrMissI(o, i) else ELEM_MISS_VALUE
     }
 
     /** [elemNumI] for an element whose only use is a bitwise operator: its ToInt32. */
