@@ -1,5 +1,6 @@
 package dev.mooner.neonjs
 
+import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.runtime.Attr
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.PropertyMap
@@ -18,17 +19,20 @@ class NumberCellTest {
     @Test
     fun aSlotReadAsAValueHoldsTheNumberAgain() {
         val m = PropertyMap(Shape.unique())
+        val o = JSObject(null)
+        o.props = m
         val i = m.add("x", 0.5, Attr.ALL)
-        PropertyMap.putNumber(m.slots, i, 1.5)
+        assertFalse(m.cells)
+        PropertyMap.putNumber(m.slots, i, 1.5, o)
         val cell = m.slots[i]
         assertTrue(cell is PropertyMap.NumberCell)
-        PropertyMap.putNumber(m.slots, i, -0.0)
+        PropertyMap.putNumber(m.slots, i, -0.0, o)
         assertSame(cell, m.slots[i])
         assertEquals(-0.0, m.at(i))
         assertEquals(-0.0, m.slots[i])
         // (what the slot held was no number: a value, not a cell)
         m.slots[i] = "s"
-        PropertyMap.putNumber(m.slots, i, 2.5)
+        PropertyMap.putNumber(m.slots, i, 2.5, o)
         assertEquals(2.5, m.slots[i])
     }
 
@@ -36,9 +40,9 @@ class NumberCellTest {
     fun aCopiedMapHasValuesOfItsOwn() = context(ExecutionMode.INTERPRETER).use { ctx ->
         val o = ctx.eval("({ x: 0.5, y: 1 })").raw as JSObject
         val m = o.props!!
-        PropertyMap.putNumber(m.slots, 0, 1.5)
+        PropertyMap.putNumber(m.slots, 0, 1.5, o)
         val copy = m.copyOfShared()!!
-        PropertyMap.putNumber(m.slots, 0, 2.5)
+        PropertyMap.putNumber(m.slots, 0, 2.5, o)
         assertEquals(1.5, copy.at(0))
         assertEquals(2.5, m.at(0))
     }
@@ -50,6 +54,31 @@ class NumberCellTest {
         assertEquals(2500.5, ctx.eval("o.x").asDouble())
     }
 
+    /** Entered in the middle of nested loops (on-stack replacement), where the checks moved out of them are made again. */
+    @Test
+    fun loopsEnteredInTheMiddle() {
+        val src = """
+            function P(x, v, m) { this.x = x; this.v = v; this.m = m }
+            function run(n) {
+              var b = [new P(0, 0.5, 2), new P(3, -0.25, 1), new P(-4, 0.125, 0.5)], i, j, p, q, d;
+              for (var s = 0; s < n; s++) {
+                for (i = 0; i < b.length; i++) {
+                  p = b[i];
+                  for (j = i + 1; j < b.length; j++) { q = b[j]; d = (p.x - q.x) * 0.001; p.v -= d * q.m; q.v += d * p.m }
+                }
+                for (i = 0; i < b.length; i++) { p = b[i]; p.x += p.v * 0.01 }
+              }
+              return JSON.stringify(b);
+            }
+            run(20000)
+        """
+        val expected = context(ExecutionMode.INTERPRETER).use { it.eval(src).asString() }
+        val before = T2.compiledCount.get()
+        assertEquals(expected, context(ExecutionMode.ADAPTIVE).use { it.eval(src).asString() })
+        assertTrue(T2.compiledCount.get() > before)
+        assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
+    }
+
     /** Fields written in loops of many shapes and read in every way there is, objects aliased and copied. */
     @Test
     fun asTheInterpreter() {
@@ -57,6 +86,8 @@ class NumberCellTest {
             val src = "var SHARDS = 40, SHARD = $shard;" + SCRIPT
             val expected = context(ExecutionMode.INTERPRETER).use { it.eval(src).asString() }
             assertEquals(expected, context(ExecutionMode.ADAPTIVE).use { it.eval(src).asString() })
+            // (code the JVM refused would only have been slower)
+            assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
         }
     }
 

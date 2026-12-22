@@ -551,7 +551,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - number properties in place (PropertyMap.NumberCell): a STORE_SLOT of a number over a number changes the slot's cell
     instead of allocating a box, and a LOAD_SLOT that a number check follows reads it. No other instruction sees a cell
     (it changes with the next write): any other LOAD_SLOT gives the number's box, and leaves it in the slot. ART:
-    `o.x = o.x + 0.5` 18.1 -> 8.4 ns, `nbody` 2.3 times as fast; objects read and never written so pay the test of each
+    `o.x = o.x + 0.5` 18.1 -> 8.4 ns, `nbody` 2.6 times as fast; objects read and never written so pay the test of each
     slot read (`binaryTrees` 3-4%).
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's slots array once.

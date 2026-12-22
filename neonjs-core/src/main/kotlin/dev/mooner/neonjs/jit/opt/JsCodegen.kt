@@ -526,7 +526,7 @@ internal class JsCodegen(
                     mv.visitVarInsn(ALOAD, g0)
                     iconst(i.b)
                     mv.visitInsn(AALOAD)
-                    slotValue { mv.visitVarInsn(ALOAD, g0); iconst(i.b) }
+                    slotValue(-1) { mv.visitVarInsn(ALOAD, g0); iconst(i.b) }
                 }
                 done(i, JT.ANY)
                 exits.add(specExit(l, i))
@@ -2150,6 +2150,7 @@ internal class JsCodegen(
         val held = if (own && i.known and KnownShapes.SHAPE != 0) slotArrays[i.inputs[0]] else null
         val again = own && held == null && slotsReadAgain(i)
         val slots = held ?: if (again) keptTemp() else temp()
+        val map = if (held == null && i.op == JsIr.LOAD_SLOT && i !in slotsAsNumbers) temp() else -1
         if (held == null) {
             if (own) ownMap(i, l)
             else {
@@ -2158,6 +2159,10 @@ internal class JsCodegen(
                 holderOf(i, holder, l)
                 mv.visitVarInsn(ALOAD, holder)
                 mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "props", PMAP_D)
+            }
+            if (map >= 0) {
+                mv.visitVarInsn(ASTORE, map)
+                mv.visitVarInsn(ALOAD, map)
             }
             mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
             mv.visitVarInsn(ASTORE, slots)
@@ -2168,11 +2173,12 @@ internal class JsCodegen(
         if (i.op == JsIr.LOAD_SLOT) {
             mv.visitInsn(AALOAD)
             // (its number check right after takes the cell or the box)
-            if (i !in slotsAsNumbers) slotValue { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
+            if (i !in slotsAsNumbers) slotValue(map) { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
             done(i, JT.ANY)
         } else if (kindOf(i.inputs[1]) == JT.NUM) {
             load(i.inputs[1], JT.NUM)
-            mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber", "($CONSTS_D" + "ID)V", false)
+            load(i.inputs[0], JT.ANY)
+            mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber", "($CONSTS_D" + "ID$OBJ)V", false)
         } else {
             load(i.inputs[1], JT.ANY)
             mv.visitInsn(AASTORE)
@@ -2208,9 +2214,17 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, map)
     }
 
-    /** What a slot holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell) for the cell. */
-    private inline fun slotValue(slot: () -> Unit) {
+    /**
+     * What a slot holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell) for the cell. Tested first
+     * where the map is in local [map] (not -1): whether it has cells at all.
+     */
+    private inline fun slotValue(map: Int, slot: () -> Unit) {
         val value = Label()
+        if (map >= 0) {
+            mv.visitVarInsn(ALOAD, map)
+            mv.visitFieldInsn(GETFIELD, PMAP, "cells", "Z")
+            mv.visitJumpInsn(IFEQ, value)
+        }
         mv.visitInsn(DUP)
         mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
         mv.visitJumpInsn(IFEQ, value)
@@ -2275,7 +2289,9 @@ internal class JsCodegen(
         unboxNum()
         mv.visitLabel(have)
         done(c, JT.NUM)
-        exits.add(specExit(l, c))
+        // (where the read may exit, to its state before it: the interpreter reads the slot again, and the two exits
+        // share their code)
+        exits.add(specExit(l, c, e.state ?: c.state!!))
     }
 
     override fun otherTerminator(i: Inst): Boolean {

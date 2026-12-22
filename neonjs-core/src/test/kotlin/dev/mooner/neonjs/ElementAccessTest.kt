@@ -5,6 +5,7 @@ import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.opt.IrBuilder
 import dev.mooner.neonjs.jit.opt.IrPrinter
+import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -75,6 +76,8 @@ class ElementAccessTest {
             val src = "var SHARDS = 80, SHARD = $shard;" + SCRIPT
             val expected = context(ExecutionMode.INTERPRETER, 1).use { it.eval(src).asString() }
             assertEquals(expected, context(ExecutionMode.ADAPTIVE, 6).use { it.eval(src).asString() })
+            // (code the JVM refused would only have been slower)
+            assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
         }
     }
 

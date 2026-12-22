@@ -377,6 +377,7 @@ contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
 again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves
 the map: `at` gives the number and puts its box back, a copied map gets boxes. Only the tier's code makes cells.
+`PropertyMap.cells` says whether a map ever had one, which is all other maps' reads test.
 
 ## Environments
 

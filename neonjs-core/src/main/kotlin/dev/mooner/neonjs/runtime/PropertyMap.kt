@@ -59,8 +59,13 @@ class PropertyMap private constructor(
 
     private object Deleted
 
+    /** Whether a slot ever held a [NumberCell] (few maps' do, and reading this costs less than the value's class). */
+    @JvmField var cells = false
+
     /** The value of entry [i]. */
-    fun at(i: Int): Any? {
+    fun at(i: Int): Any? = if (cells) valueAt(i) else slots[i]
+
+    private fun valueAt(i: Int): Any? {
         val v = slots[i]
         return if (v is NumberCell) number(slots, i, v) else v
     }
@@ -197,6 +202,7 @@ class PropertyMap private constructor(
     /** The values for another map ([n] of them): a cell belongs to one slot. */
     private fun ownValues(n: Int): Array<Any?> {
         val vs = slots.copyOf(n)
+        if (!cells) return vs
         for (i in vs.indices) {
             val v = vs[i]
             if (v is NumberCell) vs[i] = Ops.num(v.value)
@@ -381,12 +387,19 @@ class PropertyMap private constructor(
         @JvmStatic
         fun cellAt(slots: Array<Any?>, i: Int): Any = number(slots, i, slots[i] as NumberCell)
 
-        /** Writes the number [d] to slot [i] of [slots]: into its cell, which a slot gets when it held a number before. */
+        /** Writes the number [d] to slot [i] of [slots], [o]'s: into its cell, which a slot gets when it held a number before. */
         @JvmStatic
-        fun putNumber(slots: Array<Any?>, i: Int, d: Double) {
+        fun putNumber(slots: Array<Any?>, i: Int, d: Double, o: Any) {
             val v = slots[i]
-            if (v is NumberCell) v.value = d
-            else slots[i] = if (v is Double && CELLS) NumberCell(d) else Ops.num(d)
+            if (v is NumberCell) v.value = d else newNumber(slots, i, d, o)
+        }
+
+        // (apart, so that ART inlines putNumber and at into their callers)
+        private fun newNumber(slots: Array<Any?>, i: Int, d: Double, o: Any) {
+            if (CELLS && slots[i] is Double) {
+                (o as JSObject).props!!.cells = true
+                slots[i] = NumberCell(d)
+            } else slots[i] = Ops.num(d)
         }
 
         /** Probes after which an index goes by [seededHash] (a table half full has runs of a few tens at most). */

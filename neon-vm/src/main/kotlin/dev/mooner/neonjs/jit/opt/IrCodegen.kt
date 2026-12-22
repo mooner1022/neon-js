@@ -55,9 +55,9 @@ abstract class IrCodegen(
     )
 
     /** The exit of a speculation [i] makes (counted, and noted where it failed: T2Code.exit). */
-    protected fun specExit(l: Label, i: Inst): Exit {
+    protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
-        return Exit(l, i.state!!, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc)))
+        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc)))
     }
     protected val exits = ArrayList<Exit>()
 
@@ -513,12 +513,15 @@ abstract class IrCodegen(
             fun again(e: Block, b: Block) {
                 val regs = b.entryRegs!!
                 val state = FrameState(b.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Const || local[v] != null) v else Const(deadValue) } }, b.site)
+                // (all of them first: an instruction may exit to the state of the one before it)
+                val own = e.insts.map { it.state }
+                for (i in e.insts) if (i.state != null) i.state = state
+                beginBlock(e)
                 for (i in e.insts) if (!i.isTerminator) {
-                    val s = i.state
-                    if (s != null) i.state = state
                     inst(i)
-                    i.state = s
+                    afterInst(i)
                 }
+                for ((k, i) in e.insts.withIndex()) i.state = own[k]
             }
             /** Into header [b]: what LICM moved before the loop, its exits resuming at the header with the registers loaded. */
             fun enter(b: Block) {
