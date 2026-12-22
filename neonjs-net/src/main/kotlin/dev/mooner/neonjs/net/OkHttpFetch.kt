@@ -102,39 +102,42 @@ internal class OkHttpFetch(private val clients: NetClients, private val usage: N
             callback.onFailure("too many fetches in flight (limit ${options.maxConcurrentRequests})")
             return NOTHING
         }
-        val released = AtomicBoolean()
-        fun release() {
-            if (released.compareAndSet(false, true)) usage.requests.decrementAndGet()
+        val finished = AtomicBoolean()
+        // OkHttp also cancels calls on timeout. Only cancellation by the caller suppresses the result.
+        fun finish(): Boolean {
+            if (!finished.compareAndSet(false, true)) return false
+            usage.requests.decrementAndGet()
+            return true
         }
         val call = try {
             clients.client.newCall(build(request, url))
         } catch (e: IllegalArgumentException) {
-            release()
-            callback.onFailure(e.message ?: "invalid request")
+            if (finish()) callback.onFailure(e.message ?: "invalid request")
             return NOTHING
         }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                release()
-                if (!call.isCanceled()) callback.onFailure(failureMessage(e))
+                if (finish()) callback.onFailure(failureMessage(e))
             }
 
             override fun onResponse(call: Call, response: Response) {
-                try {
-                    val body = response.use { readBody(it) }
-                    release()
+                val body = try {
+                    response.use { readBody(it) }
+                } catch (e: Throwable) {
+                    if (finish()) {
+                        call.cancel()
+                        callback.onFailure(failureMessage(e))
+                    }
+                    if (e is Error) throw e
+                    return
+                }
+                if (finish()) {
                     callback.onResponse(WebNetwork.Response(response.code, response.message, response.headers.toList(), body))
-                } catch (e: IOException) {
-                    release()
-                    val wasCanceled = call.isCanceled()
-                    call.cancel()
-                    if (e is LimitException || !wasCanceled) callback.onFailure(failureMessage(e))
                 }
             }
         })
         return WebNetwork.Cancellable {
-            call.cancel()
-            release()
+            if (finish()) call.cancel()
         }
     }
 
@@ -154,23 +157,21 @@ internal class OkHttpFetch(private val clients: NetClients, private val usage: N
         return Request.Builder().url(url).headers(headers.build()).method(method, body).build()
     }
 
-    /** The decoded body, at most [NetOptions.maxResponseBytes] of it, or a [LimitException]. */
+    /** The decoded body, at most [NetOptions.maxResponseBytes] of it. */
     private fun readBody(response: Response): ByteArray {
         val max = options.maxResponseBytes
         val body = response.body
         val declared = body.contentLength()
-        if (declared > max) throw LimitException("the response body (${declared} bytes) exceeds the limit of $max bytes")
+        if (declared > max) throw IOException("the response body (${declared} bytes) exceeds the limit of $max bytes")
         val source = body.source()
         val out = okio.Buffer()
         while (true) {
             val n = source.read(out, 8192)
             if (n < 0) break
-            if (out.size > max) throw LimitException("the response body exceeds the limit of $max bytes")
+            if (out.size > max) throw IOException("the response body exceeds the limit of $max bytes")
         }
         return out.readByteArray()
     }
-
-    private class LimitException(message: String) : IOException(message)
 
     companion object {
         val NOTHING = WebNetwork.Cancellable { }
