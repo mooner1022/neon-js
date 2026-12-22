@@ -211,6 +211,9 @@ interface keeps its proxies). `directHostCalls(false)` keeps an engine on reflec
 `neonjs.interop.invokers` (`false` for every engine), `neonjs.interop.invokerThreshold` (256; 0 makes each class at the
 first call, on the calling thread).
 
+A regular expression matched often (a thousand attempts) is compiled the same way, except in the interpreter's execution
+mode: `neonjs.regexp.jit` (`false`: none is), `neonjs.regexp.jitThreshold` (1000; 0 compiles each before its first match).
+
 ### Performance
 
 On a desktop JVM, over ten workloads ([`bench/compare.js`](bench/compare.js); geometric mean of the times):

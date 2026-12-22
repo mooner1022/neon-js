@@ -536,6 +536,12 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     on the home object's prototype (`LoadSlot` of the base behind the shapes' checks), so `super.f()` inlines the
     parent's method; a method that reads `super.name` is compiled inlined too (`ClosureHome`: the home object is
     its closure's). HotSpot: a method returning `super.f() + this.y` 47 -> 2.0 ns a call.
+  - number elements and keys: an element read that a number check follows gives the number without its box (the
+    check's exit is the read's: a miss makes the whole [[Get]] first), and `a[k] += x` keeps its number key a number
+    (TO_KEY_FOR_BASE). HotSpot: `f[i] += x` of a Float64Array 15.8 -> 3.6 ns, a matrix product 2.1 times as fast.
+  - parameters with default values, patterns and rest parameters: `LOAD_ARG` of an inlined body is the call's
+    argument, and a rest parameter is an array made of those left. HotSpot, ns a call: `({ x, y }) => ...` 39 -> 4.2,
+    `(a, b = 2) => ...` 34 -> 7.5, `(...a) => ...` 51 -> 18.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has

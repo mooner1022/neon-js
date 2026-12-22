@@ -212,9 +212,10 @@ name that a function declaration, or a `var`/`let`/`const` declaration with a fu
 records the call sites and `ScopeAnalyzer.resolveCallSites` looks the bindings up once the whole source is compiled,
 so a function declared after its caller is found too). At most 8 calls per function are inlined, and never further
 inside an inlined body. The callee must be an ordinary function (not a generator, async function or class constructor)
-of at most 96 bytecode ints, with no exception handlers, its parameters in registers and only instructions from a
-closed list: none reads the callee's own frame (`arguments`, `new.target`, the function), creates scopes or closures,
-or resolves names dynamically. `this` is bound when the body is entered (`JitRt.inlineThis`), by the same
+of at most 96 bytecode ints, with no exception handlers and only instructions from a closed list: none reads the
+callee's own frame (`arguments`, `new.target`, the function), creates scopes or closures, or resolves names
+dynamically. A parameter with a default value or a pattern is read with `LOAD_ARG`: in an inlined body, the call's
+argument itself. `this` is bound when the body is entered (`JitRt.inlineThis`), by the same
 `Interpreter.thisFor` that binds it for a call (the closure's lexical `this` for an arrow, the receiver as is in
 strict code, the global `this` for `undefined` and `null` in sloppy code, a wrapper object for a primitive there). The
 inlined body runs behind a guard: the function called is a `JSClosure` whose code block is that very block
@@ -424,6 +425,26 @@ each time, not only the prototype's shape. Exec results get `index`, `input` and
 `split` by such a regexp, whose species is %RegExp%, makes no splitter regexp: the splitter would be unreachable
 and made by reading intrinsics only, so the regexp's own program searches for it.
 
+A search skips the positions no match can start at: `RegExpProgram` works out, once, the first character, the first
+set, or the set of characters any path of the pattern starts with (assertions taken as passed; none where a path
+consumes nothing). A program tried a thousand times (`RegExpProgram.heat`) is compiled to a JVM method by `RegExpJit`,
+on the thread that makes host invokers: the interpreter's loop (`RegExpMatcher.run`) unrolled over the program, on the
+matcher's own captures and stack, so choice points, undo records, interrupt checks and the stack's limit are the
+interpreter's. A greedy loop over one character set makes no choice points where what follows cannot match a character
+of the set, or cannot fail (`RegExpJit.exclusive`): each would fail at once, or never be needed. Rare instructions
+(back references, class strings, the end of a lookaround) call the matcher. Programs over 4,000 ints or whose method
+the platform's JIT would not compile stay interpreted, and so does everything in the interpreter's execution mode.
+`-Dneonjs.regexp.jitThreshold=0` compiles each program before its first match (tests), `-Dneonjs.regexp.jit=false` none.
+
+Maps and Sets (`OrderedTable`) keep their entries in arrays in the order added, chained by index within a bucket, with
+each key's hash; a deleted entry is a tombstone until half are, when a compaction moves the live cursors too. From the
+first chain of more than 64 on, keys go by a hash of the process's seed, as in `PropertyMap`: keys of one hash are easy
+to make.
+
+A `PromiseCapability` of the realm's own Promise constructor starts without its resolving functions and settles its
+promise itself, as a call of them would; they are made, once, where a program can see them (`withResolvers`, `race`, a
+thenable's `then`).
+
 The array methods that call back (`map`, `filter`, `forEach`, `some`, `every`, `reduce`) read an element of a dense
 `JSArray` directly and add elements to a result array without a property descriptor (`JSArray.createIndexFast`), the
 other cases taking the specification's steps. The checks are made for each element, on the array's state at that
@@ -434,7 +455,8 @@ read before the callback.
 
 for-of over an array iterator whose `next` is the intrinsic one steps it without its result object
 (`Iteration.stepValue` → `ArrayBuiltins.step`): the object would be fresh, so reading its `done` and `value` is
-unobservable. The iterator record keeps the `next` read when the loop started, as the specification has it.
+unobservable. The iterator record keeps the `next` read when the loop started, as the specification has it. The same
+holds of generators, strings, Maps and Sets (`Iteration.builtinStep`); results that are made come from one layout.
 An array iterated by the original iterator (made without a lookup, `Iteration.getIterator`) has its record name the
 array, and the steps of for-of and of destructuring read its dense element in place (`Iteration.stepInLoop`): the loops
 of interpreted and compiled code check the limits at their back edges, so no call is counted there.
