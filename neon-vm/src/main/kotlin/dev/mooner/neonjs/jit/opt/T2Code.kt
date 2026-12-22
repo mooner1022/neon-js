@@ -3,6 +3,7 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.CodeUnit
 import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Jit
+import dev.mooner.neonjs.jit.VmRt
 import dev.mooner.neonjs.vm.VmFrame
 
 /**
@@ -32,6 +33,45 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Any? = throw IllegalStateException()
     open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?): Any? = throw IllegalStateException()
     open fun direct4(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?, d: Any?): Any? = throw IllegalStateException()
+
+    // The same calls with numbers unboxed: `directN` with a double for each argument the caller has a number for (then
+    // `odd` is null; the code's own entries give it the arguments that are no numbers after all), and `numberN` giving the
+    // result as a double (VmRt.asNumber). A function's code has the forms that suit it (Graph.numbers, Graph.numResult);
+    // any other goes through its boxed one, as these do.
+    open fun number0(f: VmFrame, fn: Any?, t: Any?): Double = VmRt.asNumber(direct0(f, fn, t), f)
+    open fun number1(f: VmFrame, fn: Any?, t: Any?, a: Any?): Double = VmRt.asNumber(direct1(f, fn, t, a), f)
+    open fun direct1(f: VmFrame, fn: Any?, t: Any?, a: Double, odd: Any?): Any? = direct1(f, fn, t, arg(a, odd, 0))
+    open fun number1(f: VmFrame, fn: Any?, t: Any?, a: Double, odd: Any?): Double = VmRt.asNumber(direct1(f, fn, t, arg(a, odd, 0)), f)
+    open fun number2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Double = VmRt.asNumber(direct2(f, fn, t, a, b), f)
+    open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, odd: Any?): Any? = direct2(f, fn, t, arg(a, odd, 0), b)
+    open fun number2(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, odd: Any?): Double = VmRt.asNumber(direct2(f, fn, t, arg(a, odd, 0), b), f)
+    open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, odd: Any?): Any? = direct2(f, fn, t, a, arg(b, odd, 1))
+    open fun number2(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, odd: Any?): Double = VmRt.asNumber(direct2(f, fn, t, a, arg(b, odd, 1)), f)
+    open fun direct2(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, odd: Any?): Any? = direct2(f, fn, t, arg(a, odd, 0), arg(b, odd, 1))
+    open fun number2(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, odd: Any?): Double = VmRt.asNumber(direct2(f, fn, t, arg(a, odd, 0), arg(b, odd, 1)), f)
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?): Double = VmRt.asNumber(direct3(f, fn, t, a, b, c), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, c: Any?, odd: Any?): Any? = direct3(f, fn, t, arg(a, odd, 0), b, c)
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, c: Any?, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, arg(a, odd, 0), b, c), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, c: Any?, odd: Any?): Any? = direct3(f, fn, t, a, arg(b, odd, 1), c)
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, c: Any?, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, a, arg(b, odd, 1), c), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, c: Any?, odd: Any?): Any? = direct3(f, fn, t, arg(a, odd, 0), arg(b, odd, 1), c)
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, c: Any?, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, arg(a, odd, 0), arg(b, odd, 1), c), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Double, odd: Any?): Any? = direct3(f, fn, t, a, b, arg(c, odd, 2))
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Double, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, a, b, arg(c, odd, 2)), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, c: Double, odd: Any?): Any? = direct3(f, fn, t, arg(a, odd, 0), b, arg(c, odd, 2))
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Any?, c: Double, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, arg(a, odd, 0), b, arg(c, odd, 2)), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, c: Double, odd: Any?): Any? = direct3(f, fn, t, a, arg(b, odd, 1), arg(c, odd, 2))
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Any?, b: Double, c: Double, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, a, arg(b, odd, 1), arg(c, odd, 2)), f)
+    open fun direct3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, c: Double, odd: Any?): Any? = direct3(f, fn, t, arg(a, odd, 0), arg(b, odd, 1), arg(c, odd, 2))
+    open fun number3(f: VmFrame, fn: Any?, t: Any?, a: Double, b: Double, c: Double, odd: Any?): Double = VmRt.asNumber(direct3(f, fn, t, arg(a, odd, 0), arg(b, odd, 1), arg(c, odd, 2)), f)
+
+    /** Argument [k] of a call that has it as a double: [d], or what is in [odd] for it. */
+    private fun arg(d: Double, odd: Any?, k: Int): Any? = if (odd == null) d else (odd as Array<*>)[k] ?: d
+
+    /** With [direct]: the parameters the code takes, those of them it takes as doubles, and whether it returns one. */
+    @JvmField var params = -1
+    @JvmField var numbers = 0
+    @JvmField var numResult = false
 
     fun hasEntry(pc: Int): Boolean = java.util.Arrays.binarySearch(osrPcs, pc) >= 0
 

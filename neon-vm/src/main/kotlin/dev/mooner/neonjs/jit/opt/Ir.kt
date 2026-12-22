@@ -47,7 +47,10 @@ class Graph(
     @JvmField var body = false
     /** Whether the code may end in a tail call. */
     @JvmField var tailCalls = false
-    val codeMethod: String get() = if (direct < 0) "run" else if (body) "body" else "direct$direct"
+    /** With [direct]: the parameters (bit k: the k-th) passed as doubles, and whether the result is one (T2Code). */
+    @JvmField var numbers = 0
+    @JvmField var numResult = false
+    val codeMethod: String get() = if (direct < 0) "run" else if (body) "body" else IrCodegen.directName(direct, numResult)
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {

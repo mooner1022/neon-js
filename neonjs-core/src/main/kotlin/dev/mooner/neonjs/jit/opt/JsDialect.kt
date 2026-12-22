@@ -41,8 +41,12 @@ internal object JsDialect : Dialect {
 
     override fun directParams(g: Graph): Int {
         g.tailCalls = DirectCalls.tailCalls(g.code as CodeBlock)
-        return DirectCalls.params(g.code as CodeBlock)
+        val n = DirectCalls.params(g.code as CodeBlock)
+        DirectCalls.numbers(g, n)
+        return n
     }
+
+    override val number: Byte get() = dev.mooner.neonjs.jit.JT.NUM
 
     override fun directEntries(g: Graph, cw: ClassWriter, name: String) = DirectCalls.entries(g, cw, name)
 

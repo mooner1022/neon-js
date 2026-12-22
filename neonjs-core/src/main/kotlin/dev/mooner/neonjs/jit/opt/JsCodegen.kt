@@ -54,7 +54,7 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, L_FRAME)
         mv.visitTypeInsn(CHECKCAST, FRAME)
         mv.visitVarInsn(ASTORE, L_FRAME)
-        if (g.direct >= 0) directEntry()
+        if (g.direct >= 0) directEntry() else for (i in numberCalls) if (i in local) duals[i] = tempD()
         // (not an instruction's: those are used again by the next, IrCodegen.emitBlock)
         if (g.blocks.any { it.catchEntry }) caught = temp()
     }
@@ -206,6 +206,7 @@ internal class JsCodegen(
             JsIr.PARAM -> {
                 if (g.direct >= 0) {
                     if (i.a < g.direct) mv.visitVarInsn(ALOAD, params[i.a]) else pushUndefined()
+                    if (i.a < g.direct && g.numbers shr i.a and 1 != 0) duals[i] = numberParams[i.a]
                     done(i, JT.ANY)
                     return
                 }
@@ -461,11 +462,7 @@ internal class JsCodegen(
                     exits.add(specExit(l, i))
                     return
                 }
-                load(v, JT.ANY)
-                mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
-                mv.visitJumpInsn(IFEQ, l)
-                load(v, JT.ANY)
-                unboxNum()
+                loadNumber(v, l)
                 if (op == JsIr.CHECK_INT32) {
                     val t = tempD()
                     mv.visitVarInsn(DSTORE, t)
@@ -1033,6 +1030,19 @@ internal class JsCodegen(
 
     /** In a method with a direct entry: the locals of its parameters, and what makes the call's frame (no [Graph.body]). */
     private val params = IntArray(maxOf(g.direct, 0))
+    /** The locals of the doubles of the parameters that are numbers (Graph.numbers). */
+    private val numberParams = IntArray(maxOf(g.direct, 0))
+    /** How calls pass numbers, and the calls whose results are held as such (made by T2Code.numberN). */
+    private val forms = DirectCalls.Forms(g)
+    private val numberCalls: List<Inst> = if (!DirectCalls.ENABLED || g.baselineCode) emptyList()
+        else forms.duals().filter { it.op == Op.CALL }
+
+    override fun loadDual(v: Value, d: Int, want: Byte) {
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitVarInsn(ALOAD, local[v]!!)
+        rt("either", "(D$OBJ)$OBJ")
+        convert(JT.ANY, want)
+    }
     private var frames: DirectCalls.Activation? = null
     private val epilogue = Label()
     private val guarded = Label()
@@ -1046,18 +1056,112 @@ internal class JsCodegen(
         frame()
         rt("directTarget", "($OBJ$FRAME_D)L$SUPER;")
         frame()
-        for (v in i.inputs) load(v, JT.ANY)
-        mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, "direct${i.a}", directDesc(i.a), false)
-        if (i.hasResult) done(i, JT.ANY)
+        val form = forms.of(i)
+        val dual = duals[i]
+        val num = dual != null || form.result == true
+        load(i.inputs[0], JT.ANY)
+        load(i.inputs[1], JT.ANY)
+        arguments(i, form.numbers)
+        mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, directName(i.a, num), directDesc(i.a, form.numbers, num), false)
+        if (dual != null) with(DirectCalls) { takeResult(dual, local[i]!!) { mv.visitVarInsn(ALOAD, L_AGENT) } }
+        else if (num) {
+            // (a number used as any value)
+            val d = tempD()
+            val o = temp()
+            with(DirectCalls) { takeResult(d, o) { mv.visitVarInsn(ALOAD, L_AGENT) } }
+            if (local[i] == null) return
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitVarInsn(ALOAD, o)
+            rt("either", "(D$OBJ)$OBJ")
+            done(i, JT.ANY)
+        } else if (i.hasResult) done(i, JT.ANY)
+    }
+
+    /** Pushes [v] as a double; where it is no number, goes to [none]. */
+    private fun loadNumber(v: Value, none: Label) {
+        val dual = duals[v]
+        if (dual != null) {
+            mv.visitVarInsn(ALOAD, local[v]!!)
+            mv.visitJumpInsn(IFNONNULL, none)
+            mv.visitVarInsn(DLOAD, dual)
+            return
+        }
+        load(v, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+        mv.visitJumpInsn(IFEQ, none)
+        load(v, JT.ANY)
+        unboxNum()
+    }
+
+    /** Pushes call [i]'s arguments, those of [numbers] as doubles and then what is none of them (T2Code: `odd`). */
+    private fun arguments(i: Inst, numbers: Int) {
+        // what each may be instead of a number: a local, or -1
+        val odd = IntArray(DirectCalls.MAX_NUMBERS) { -1 }
+        var held = true
+        for (k in 0 until i.a) {
+            val v = i.inputs[2 + k]
+            if (k >= odd.size || numbers shr k and 1 == 0) {
+                load(v, JT.ANY)
+                continue
+            }
+            val dual = duals[v]
+            if (JT.isNum(kindOf(v))) load(v, JT.NUM)
+            else if (dual != null) {
+                odd[k] = local[v]!!
+                mv.visitVarInsn(DLOAD, dual)
+            } else {
+                held = false
+                odd[k] = temp()
+                load(v, JT.ANY)
+                mv.visitInsn(DUP)
+                mv.visitVarInsn(ASTORE, odd[k])
+                rt("numArg", "($OBJ)D")
+            }
+        }
+        if (numbers == 0) return
+        if (odd.all { it < 0 }) return mv.visitInsn(ACONST_NULL)
+        val some = Label()
+        val end = Label()
+        if (held) {
+            for (l in odd) if (l >= 0) {
+                mv.visitVarInsn(ALOAD, l)
+                mv.visitJumpInsn(IFNONNULL, some)
+            }
+            mv.visitInsn(ACONST_NULL)
+            mv.visitJumpInsn(GOTO, end)
+        }
+        mv.visitLabel(some)
+        for (l in odd) if (l >= 0) mv.visitVarInsn(ALOAD, l) else mv.visitInsn(ACONST_NULL)
+        rt("oddArgs", "($OBJ$OBJ$OBJ)$OBJ")
+        mv.visitLabel(end)
     }
 
     /** The start of a method with a direct entry: its parameters to locals of their own, then the call's frame made. */
     private fun directEntry() {
-        val first = if (g.body) 2 else 4
+        for (i in numberCalls) if (i in local) duals[i] = tempD()
+        val at = with(DirectCalls) { keepParams(g) }
         for (k in params.indices) {
+            if (g.numbers shr k and 1 == 0) {
+                params[k] = at[k]
+                continue
+            }
+            // a parameter that is a number: what it is where it is none, else null
+            numberParams[k] = at[k]
             params[k] = temp()
-            mv.visitVarInsn(ALOAD, first + k)
+            mv.visitInsn(ACONST_NULL)
             mv.visitVarInsn(ASTORE, params[k])
+        }
+        if (g.numbers != 0) {
+            val none = Label()
+            mv.visitVarInsn(ALOAD, at.last())
+            mv.visitJumpInsn(IFNULL, none)
+            for (k in params.indices) if (g.numbers shr k and 1 != 0) {
+                mv.visitVarInsn(ALOAD, at.last())
+                iconst(k)
+                rt("oddArg", "(${OBJ}I)$OBJ")
+                mv.visitVarInsn(ASTORE, params[k])
+            }
+            mv.visitLabel(none)
         }
         if (g.body) return
         frames = DirectCalls.Activation(this, g.code as dev.mooner.neonjs.compiler.CodeBlock, params).also { it.enter(orRun = true) }
@@ -1069,7 +1173,7 @@ internal class JsCodegen(
     private val tails = ArrayList<Pair<Label, Inst>>()
     private var tailTarget = -1
 
-    override fun returnValue() = if (frames == null) super.returnValue() else mv.visitJumpInsn(GOTO, epilogue)
+    override fun returnResult() = if (frames == null) super.returnResult() else mv.visitJumpInsn(GOTO, epilogue)
 
     override fun returnTail() = returnValue()
 
@@ -1080,15 +1184,18 @@ internal class JsCodegen(
         mv.visitLabel(end)
         mv.visitLabel(epilogue)
         a.leave()
-        mv.visitInsn(ARETURN)
+        mv.visitInsn(if (g.numResult) DRETURN else ARETURN)
         a.thrown(guarded, end)
         for ((l, i) in tails) {
             mv.visitLabel(l)
             a.tailCall {
                 mv.visitVarInsn(ALOAD, tailTarget)
                 mv.visitVarInsn(ALOAD, a.caller)
-                for (v in i.inputs) load(v, JT.ANY)
-                mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, "direct${i.a}", directDesc(i.a), false)
+                val numbers = forms.of(i).numbers
+                load(i.inputs[0], JT.ANY)
+                load(i.inputs[1], JT.ANY)
+                arguments(i, numbers)
+                mv.visitMethodInsn(INVOKEVIRTUAL, SUPER, directName(i.a), directDesc(i.a, numbers), false)
             }
         }
     }

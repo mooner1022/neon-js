@@ -256,7 +256,11 @@ object T2 {
                     // (a handler around the whole code keeps ART from optimizing its loops)
                     g.body = g.blocks.any { it.loopHeader }
                 }
-                else g.direct = -1
+                else {
+                    g.direct = -1
+                    g.numbers = 0
+                    g.numResult = false
+                }
                 return IrCodegen.generate(g, name, definer.classFileVersion)
             }
             var bytes = try {
@@ -330,6 +334,9 @@ object T2 {
     private fun instantiate(cls: Class<*>, g: Graph, cb: CodeUnit, definer: CodeDefiner): T2Code {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
+        code.params = g.direct
+        code.numbers = g.numbers
+        code.numResult = g.numResult
         code.direct = g.direct >= 0
         code.resumer = g.dialect.resumer
         code.definer = definer

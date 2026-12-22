@@ -556,9 +556,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     slot read (`binaryTrees` 3-4%).
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's slots array once.
-  - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART), and entry points that take and
-    return unboxed numbers: on ART a call cost 41-47 ns, of which the box of a double argument was 6 (the rest has gone
-    down since: "Direct calls" below).
+  - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has
@@ -585,10 +583,18 @@ the one the last direct call from the same caller used (`Frame.next`), and only 
   `Interpreter.TAIL` to the first of them, which goes on in a loop (`JitRt.directTail`). `return this.n.f(x)` in a class:
   198 -> 72 ns on ART.
 - Builtins that call back (`map`, `sort`) call directly as well (`Interpreter.callClosure`).
+- Numbers are passed and returned unboxed for up to 3 arguments (`T2Code.direct1(…, a: Double, odd)`, `number1`). A
+  function's code has one form (`Graph.numbers`, `numResult`; `DirectCalls.numbers`): a parameter is a double where the
+  code only checks it as a number, passes it on to a double or returns it; the result is one where every return is. What
+  is no number after all travels beside the double (`odd`: an array of such arguments; `VmAgent.notNumber` with NaN: such
+  a result), so semantics do not depend on the guess, and the code exits where it checks the value. A call uses the form
+  of the function its site was seen to call (`CallFeedback`), and any other function's boxed one stands in. A function no
+  site was seen to call (`CodeBlock.calledAtSites`), such as `map`'s callback, keeps the boxed form: the detour cost
+  `functional` 10%. `-Dneonjs.jit.numberCalls=false` turns it off.
 
 On ART (redroid, API 30) `fib` went from 35 to 19 ns a call, a call with small ints from 43 to 21, `binaryTrees` of
 `compare.js` is 1.16 times as fast, `functional` and `polymorphic` 1.1; on HotSpot `functional` 1.8, `binaryTrees` and
-`regex` 1.3. Boxed arguments and results are about a third of what is left (measured by hand: 17 ns boxed, 11 not).
+`regex` 1.3. With numbers unboxed `fib` takes 14 ns, `ack` 17 (29 before), a call with a double argument 16 (27).
 `-Dneonjs.jit.directCalls=false` turns them off.
 
 ## Testing

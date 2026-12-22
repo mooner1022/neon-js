@@ -42,6 +42,146 @@ internal object DirectCalls {
         return if (excluded) -1 else n
     }
 
+    /** `-Dneonjs.jit.numberCalls=true|false`: numbers are passed and returned unboxed. */
+    @JvmField val NUMBERS = System.getProperty("neonjs.jit.numberCalls")?.toBoolean() ?: true
+    /** The most arguments a call with numbers unboxed has. */
+    const val MAX_NUMBERS = 3
+
+    /**
+     * How the calls of [g]'s code pass and return numbers, and with which of its parameters and results held unboxed.
+     * What a call's function takes as doubles is known where the interpreter saw one function called there, this one or
+     * one compiled already; a function not compiled yet is given doubles for numbers. (A guess: a form the function's
+     * code does not have goes through its boxed one, T2Code.)
+     */
+    class Forms(private val g: Graph) {
+        /** The arguments a call passes as doubles, and whether it takes the result as one (null: where it is read so). */
+        class Form(@JvmField val numbers: Int, @JvmField val result: Boolean?)
+
+        private val forms = HashMap<Inst, Form>()
+
+        fun of(i: Inst): Form = forms.getOrPut(i) { find(i) }
+
+        private fun find(i: Inst): Form {
+            if (!NUMBERS || i.a > MAX_NUMBERS) return BOXED
+            val code = (i.origin ?: i.block!!.site?.code ?: g.code) as CodeBlock
+            val target = code.callFeedback?.getOrNull(i.pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target
+                ?: return if (STRESS) guess(i) else BOXED
+            if (target === g.code) return if (i.a == g.direct) Form(g.numbers, g.numResult) else BOXED
+            val c = target.compiled
+            if (c is T2Code && c.direct) return if (c.params == i.a) Form(c.numbers, c.numResult) else BOXED
+            return if (params(target) == i.a) guess(i) else BOXED
+        }
+
+        private fun guess(i: Inst): Form {
+            var numbers = 0
+            for (k in 0 until i.a) if (isNumber(i.inputs[2 + k])) numbers = numbers or (1 shl k)
+            return Form(numbers, null)
+        }
+
+        fun isNumber(v: Value) = JT.isNum(if (v is Const) g.kindSystem.constKind(v.value) else v.kind)
+
+        /**
+         * The parameters and results of calls that are numbers wherever the code uses them: checked as such, passed to
+         * a function that takes a double there, returned by one that returns a double. They are held as doubles, with
+         * what they are where they are none beside it (IrCodegen.duals); exits box them.
+         */
+        fun duals(): Set<Inst> {
+            if (!NUMBERS) return emptySet()
+            val checked = HashSet<Value>()
+            val other = HashSet<Value>()
+            for (b in g.blocks) {
+                for (p in b.phis) other.addAll(p.inputs)
+                // (an entry in the middle of the code gives the registers their values: boxed ones)
+                b.entryRegs?.let { other.addAll(it) }
+                b.site?.let { other.add(it.env) }
+                for (i in b.insts) when {
+                    (i.op == JsIr.CHECK_NUMBER || i.op == JsIr.CHECK_INT32) && i.state != null -> checked.add(i.inputs[0])
+                    i.op == Op.CALL || i.op == Op.TAIL_CALL -> {
+                        val f = of(i)
+                        for ((k, v) in i.inputs.withIndex()) if (k < 2 || f.numbers shr (k - 2) and 1 == 0) other.add(v)
+                    }
+                    i.op == Ir.RETURN && g.numResult -> {}
+                    else -> other.addAll(i.inputs)
+                }
+            }
+            val found = HashSet<Inst>()
+            for (b in g.blocks) for (i in b.insts) {
+                if (i.virtual || !i.hasResult || i in other) continue
+                val number = when (i.op) {
+                    JsIr.PARAM -> i.a < g.direct && i in checked
+                    Op.CALL -> of(i).let { it.result ?: (i in checked) }
+                    else -> false
+                }
+                if (number) found.add(i)
+            }
+            return found
+        }
+
+        private companion object {
+            val BOXED = Form(0, false)
+            /** The tier's stress mode compiles before any call was seen: every call is taken for one of its functions. */
+            val STRESS = T2.STRESS
+        }
+    }
+
+    /** Which of [g]'s function's [n] parameters are passed as doubles, and whether its result is one (Graph.numbers). */
+    fun numbers(g: Graph, n: Int) {
+        g.numbers = 0
+        g.numResult = false
+        if (!NUMBERS || n !in 0..MAX_NUMBERS || !(g.code as CodeBlock).calledAtSites && !T2.STRESS) return
+        g.direct = n
+        val returns = g.blocks.flatMap { b -> b.insts.filter { it.op == Ir.RETURN } }
+        val params = g.blocks.flatMap { b -> b.insts.filter { it.op == JsIr.PARAM && it.a < n } }
+        // as many as may be, then fewer until the calls the function makes of itself agree
+        if (!has(g.code as CodeBlock) { it == Op.LOAD_ARG }) for (p in params) g.numbers = g.numbers or (1 shl p.a)
+        val checked = g.blocks.flatMap { b -> b.insts.filter { it.op == JsIr.CHECK_NUMBER || it.op == JsIr.CHECK_INT32 }.map { it.inputs[0] } }
+        g.numResult = !g.tailCalls && Forms(g).let { f -> returns.any { r -> r.inputs[0].let { f.isNumber(it) || it in params && it in checked } } }
+        while (true) {
+            val f = Forms(g)
+            val duals = f.duals()
+            var numbers = g.numbers
+            for (p in params) if (p !in duals) numbers = numbers and (1 shl p.a).inv()
+            val result = g.numResult && returns.all { r ->
+                val v = r.inputs[0]
+                f.isNumber(v) || v in duals
+            }
+            if (numbers == g.numbers && result == g.numResult) return
+            g.numbers = numbers
+            g.numResult = result
+        }
+    }
+
+    /** Pushes the calling frame's agent ([frame]: the local of the frame). */
+    private fun JsEmit.agentOf(frame: Int) {
+        mv.visitVarInsn(ALOAD, frame)
+        mv.visitTypeInsn(CHECKCAST, FRAME)
+        mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "agent", AGENT_D)
+    }
+
+    /**
+     * The double on the stack, what a call that returns a number gave, to local [d], and to local [o] what it returned
+     * where that was no number, else null (VmAgent.notNumber). [agent] pushes the agent. Calls nothing: the value is taken
+     * whatever comes next.
+     */
+    fun JsEmit.takeResult(d: Int, o: Int, agent: () -> Unit) {
+        val done = Label()
+        mv.visitVarInsn(DSTORE, d)
+        mv.visitInsn(ACONST_NULL)
+        mv.visitVarInsn(ASTORE, o)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitInsn(DCMPL)
+        mv.visitJumpInsn(IFEQ, done)
+        agent()
+        mv.visitFieldInsn(GETFIELD, AGENT, "notNumber", OBJ)
+        mv.visitVarInsn(ASTORE, o)
+        agent()
+        mv.visitInsn(ACONST_NULL)
+        mv.visitFieldInsn(PUTFIELD, AGENT, "notNumber", OBJ)
+        mv.visitLabel(done)
+    }
+
     /** Whether [cb]'s code reads its frame's `this` (a closure it makes may take it: an arrow function). */
     fun readsThis(cb: CodeBlock) = has(cb) { it == Op.LOAD_THIS || it == Op.MAKE_CLOSURE }
 
@@ -329,36 +469,37 @@ internal object DirectCalls {
 
     /**
      * `run`, with the frame's arguments, and T2Code.direct0..4 but [g]'s own, with undefined for the arguments missing.
-     * Where the code is a method given its frame (Graph.body), the direct call's that makes it as well.
+     * Where the code is a method given its frame (Graph.body), the direct call's that makes it as well. Where the code
+     * takes or returns numbers unboxed, also the forms of it with the arguments boxed and with the result boxed.
      */
     fun entries(g: Graph, cw: ClassWriter, name: String) {
         val n = g.direct
-        val desc = if (g.body) IrCodegen.bodyDesc(n) else IrCodegen.directDesc(n)
+        val main = IrCodegen.directName(n, g.numResult)
+        val mainDesc = IrCodegen.directDesc(n, g.numbers, g.numResult)
         method(cw, "run", "($VM_FRAME_D)$OBJ", 2) {
+            val args = IntArray(n) { temp() }
+            for (k in 0 until n) {
+                mv.visitVarInsn(ALOAD, 1)
+                mv.visitTypeInsn(CHECKCAST, FRAME)
+                iconst(k)
+                rt("arg", "(${FRAME_D}I)$OBJ")
+                mv.visitVarInsn(ASTORE, args[k])
+            }
             mv.visitVarInsn(ALOAD, 0)
             mv.visitVarInsn(ALOAD, 1)
             if (!g.body) {
                 mv.visitInsn(ACONST_NULL)
                 mv.visitInsn(ACONST_NULL)
             }
-            for (k in 0 until n) {
-                mv.visitVarInsn(ALOAD, 1)
-                mv.visitTypeInsn(CHECKCAST, FRAME)
-                iconst(k)
-                rt("arg", "(${FRAME_D}I)$OBJ")
-            }
-            mv.visitMethodInsn(INVOKEVIRTUAL, name, g.codeMethod, desc, false)
-            mv.visitInsn(ARETURN)
+            unboxed(g, args)
+            mv.visitMethodInsn(INVOKEVIRTUAL, name, g.codeMethod, if (g.body) IrCodegen.bodyDesc(g) else mainDesc, false)
+            returnBoxed(g)
         }
-        if (g.body) method(cw, "direct$n", IrCodegen.directDesc(n), 4 + n) {
+        if (g.body) method(cw, main, mainDesc, 4 + IrCodegen.paramSlots(n, g.numbers)) {
             val from = Label()
             val to = Label()
             // (the locals kept for good, the agent's, are among the parameters')
-            val args = IntArray(n) { temp() }
-            for (k in 0 until n) {
-                mv.visitVarInsn(ALOAD, 4 + k)
-                mv.visitVarInsn(ASTORE, args[k])
-            }
+            val args = keepParams(g)
             mv.visitVarInsn(ALOAD, 1)
             mv.visitTypeInsn(CHECKCAST, FRAME)
             mv.visitVarInsn(ASTORE, L_FRAME)
@@ -367,12 +508,23 @@ internal object DirectCalls {
             mv.visitLabel(from)
             mv.visitVarInsn(ALOAD, 0)
             frame()
-            for (l in args) mv.visitVarInsn(ALOAD, l)
-            mv.visitMethodInsn(INVOKEVIRTUAL, name, g.codeMethod, desc, false)
+            for ((k, l) in args.withIndex()) mv.visitVarInsn(if (g.numbers shr k and 1 != 0) DLOAD else ALOAD, l)
+            mv.visitMethodInsn(INVOKEVIRTUAL, name, g.codeMethod, IrCodegen.bodyDesc(g), false)
             mv.visitLabel(to)
             a.leave()
-            mv.visitInsn(ARETURN)
+            mv.visitInsn(if (g.numResult) DRETURN else ARETURN)
             a.thrown(from, to)
+        }
+        // the forms with the arguments boxed and with the result boxed
+        for (numbers in setOf(g.numbers, 0)) for (num in setOf(g.numResult, false)) {
+            if (numbers == g.numbers && num == g.numResult) continue
+            method(cw, IrCodegen.directName(n, num), IrCodegen.directDesc(n, numbers, num), 4 + IrCodegen.paramSlots(n, numbers)) {
+                for (k in 0 until 4) mv.visitVarInsn(ALOAD, k)
+                if (numbers == g.numbers) forEachParam(n, numbers) { l, d -> mv.visitVarInsn(if (d) DLOAD else ALOAD, l) }
+                else unboxed(g, IntArray(n) { 4 + it })
+                mv.visitMethodInsn(INVOKEVIRTUAL, name, main, mainDesc, false)
+                if (num) mv.visitInsn(DRETURN) else returnBoxed(g)
+            }
         }
         for (m in 0..MAX_ARGS) if (m != n) method(cw, "direct$m", IrCodegen.directDesc(m), 4 + m) {
             for (k in 0 until 4 + minOf(m, n)) mv.visitVarInsn(ALOAD, k)
@@ -380,5 +532,52 @@ internal object DirectCalls {
             mv.visitMethodInsn(INVOKEVIRTUAL, name, "direct$n", IrCodegen.directDesc(n), false)
             mv.visitInsn(ARETURN)
         }
+    }
+
+    /** [f] with the local of each of a direct method's [n] parameters (and `odd`), and whether it is a double. */
+    private inline fun forEachParam(n: Int, numbers: Int, first: Int = 4, f: (Int, Boolean) -> Unit) {
+        var l = first
+        for (k in 0 until n) {
+            val d = numbers shr k and 1 != 0
+            f(l, d)
+            l += if (d) 2 else 1
+        }
+        if (numbers != 0) f(l, false)
+    }
+
+    /** The parameters of the method of [g]'s code or of its frame's (`odd` last, if any) in locals of their own. */
+    fun JsEmit.keepParams(g: Graph): IntArray {
+        val to = ArrayList<Int>()
+        forEachParam(g.direct, g.numbers, if (g.codeMethod == "body" && this is JsCodegen) 2 else 4) { l, d ->
+            val t = if (d) tempD() else temp()
+            mv.visitVarInsn(if (d) DLOAD else ALOAD, l)
+            mv.visitVarInsn(if (d) DSTORE else ASTORE, t)
+            to.add(t)
+        }
+        return to.toIntArray()
+    }
+
+    /** Pushes the arguments in locals [args], Objects, as [g]'s code takes them. */
+    private fun JsEmit.unboxed(g: Graph, args: IntArray) {
+        for ((k, l) in args.withIndex()) {
+            mv.visitVarInsn(ALOAD, l)
+            if (g.numbers shr k and 1 != 0) rt("numArg", "($OBJ)D")
+        }
+        if (g.numbers == 0) return
+        for (k in 0 until MAX_NUMBERS) if (g.numbers shr k and 1 != 0) mv.visitVarInsn(ALOAD, args[k]) else mv.visitInsn(ACONST_NULL)
+        rt("oddArgs", "($OBJ$OBJ$OBJ)$OBJ")
+    }
+
+    /** Returns what [g]'s code did, on the stack, as an Object. */
+    private fun JsEmit.returnBoxed(g: Graph) {
+        if (g.numResult) {
+            val d = tempD()
+            val o = temp()
+            takeResult(d, o) { agentOf(1) }
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitVarInsn(ALOAD, o)
+            rt("either", "(D$OBJ)$OBJ")
+        }
+        mv.visitInsn(ARETURN)
     }
 }

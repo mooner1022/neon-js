@@ -88,8 +88,17 @@ abstract class IrCodegen(
         end()
     }
 
-    /** Returns the value on the stack from the function compiled. */
-    protected open fun returnValue() = mv.visitInsn(ARETURN)
+    /** Returns the value on the stack, an Object, from the function compiled. */
+    protected fun returnValue() {
+        if (g.numResult) {
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, VM_RT, "asNumber", "($OBJ$VM_FRAME_D)D", false)
+        }
+        returnResult()
+    }
+
+    /** [returnValue] of the value as the method returns it (Graph.numResult: a double). */
+    protected open fun returnResult() = mv.visitInsn(if (g.numResult) DRETURN else ARETURN)
 
     /** After all other code of the method. */
     protected open fun end() {}
@@ -351,11 +360,21 @@ abstract class IrCodegen(
     /** Pushes [v] as kind [want]: unchanged, an int widened, or boxed. */
     protected fun load(v: Value, want: Byte) {
         if (v is Const) return pushConst(v, want)
+        duals[v]?.let { return loadDual(v, it, want) }
         val l = local[v] ?: throw JitBailout("v${v.id} has no local (${v.javaClass.simpleName} ${(v as? Inst)?.let { g.ops.info(it.op).name + " result " + it.hasResult } ?: ""})")
         val k = v.kind
         mv.visitVarInsn(ks.rep(k).load, l)
         ks.convert(this, k, want)
     }
+
+    /**
+     * Values held unboxed though of kind "any": the local of the double each is where its own local ([local]) holds null.
+     * For values that are numbers wherever they are used, but for exits, which box them.
+     */
+    protected val duals = HashMap<Value, Int>()
+
+    /** [load] of a value of [duals]: [d] is the local of its number. */
+    protected open fun loadDual(v: Value, d: Int, want: Byte): Unit = throw IllegalStateException()
 
     /** Stores the value of kind [k] on the JVM stack as [i]'s result, or drops it when nothing uses [i]. */
     protected fun done(i: Inst, k: Byte) {
@@ -558,7 +577,7 @@ abstract class IrCodegen(
         }
         mv.visitLabel(none)
         getstatic(VM_RT, "NO_OSR", OBJ)
-        mv.visitInsn(ARETURN)
+        returnValue()
         mv.visitLabel(normal)
     }
 
@@ -712,8 +731,25 @@ abstract class IrCodegen(
                 }
             }
             Ir.RETURN -> {
-                load(i.inputs[0], ks.any)
-                returnValue()
+                val v = i.inputs[0]
+                val dual = duals[v]
+                if (g.numResult && ks.isNumeric(kindOf(v))) {
+                    load(v, g.dialect.number)
+                    returnResult()
+                } else if (g.numResult && dual != null) {
+                    // the number as it is held; what is none, as such
+                    val odd = Label()
+                    mv.visitVarInsn(ALOAD, local[v]!!)
+                    mv.visitJumpInsn(IFNONNULL, odd)
+                    mv.visitVarInsn(DLOAD, dual)
+                    returnResult()
+                    mv.visitLabel(odd)
+                    mv.visitVarInsn(ALOAD, local[v]!!)
+                    returnValue()
+                } else {
+                    load(v, ks.any)
+                    returnValue()
+                }
             }
             // (its target, where the activation resumes, is entered by the entry dispatch only)
             Ir.SUSPEND -> {
@@ -833,13 +869,26 @@ abstract class IrCodegen(
     companion object {
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
         /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */
-        private fun firstLocal(g: Graph) = if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + g.direct)
+        private fun firstLocal(g: Graph) =
+            if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + paramSlots(g.direct, g.numbers))
 
-        /** The descriptor of T2Code.direct[n]: the caller's frame, the function, `this`, [n] arguments. */
-        fun directDesc(n: Int) = "($VM_FRAME_D$OBJ$OBJ" + OBJ.repeat(n) + ")$OBJ"
+        /** The locals [n] parameters take, those of [numbers] doubles (then with `odd`). */
+        fun paramSlots(n: Int, numbers: Int) = n + Integer.bitCount(numbers) + (if (numbers != 0) 1 else 0)
+
+        private fun paramsDesc(n: Int, numbers: Int) =
+            (0 until n).joinToString("") { if (numbers shr it and 1 != 0) "D" else OBJ } + (if (numbers != 0) OBJ else "")
+
+        /**
+         * The descriptor of T2Code.direct[n]: the caller's frame, the function, `this`, [n] arguments, those of
+         * [numbers] doubles; or, with [num], of T2Code.number[n].
+         */
+        fun directDesc(n: Int, numbers: Int = 0, num: Boolean = false) =
+            "($VM_FRAME_D$OBJ$OBJ" + paramsDesc(n, numbers) + ")" + (if (num) "D" else OBJ)
+
+        fun directName(n: Int, num: Boolean = false) = (if (num) "number" else "direct") + n
 
         /** The descriptor of a method with [n] parameters whose frame is made already (Graph.body). */
-        fun bodyDesc(n: Int) = "($VM_FRAME_D" + OBJ.repeat(n) + ")$OBJ"
+        fun bodyDesc(g: Graph) = "($VM_FRAME_D" + paramsDesc(g.direct, g.numbers) + ")" + (if (g.numResult) "D" else OBJ)
 
         const val SUPER = "dev/mooner/neonjs/jit/opt/T2Code"
         private const val INIT_D = "([Ljava/lang/Object;$CODE_UNIT_D)V"
@@ -868,7 +917,7 @@ abstract class IrCodegen(
             init.visitMaxs(0, 0)
             init.visitEnd()
             // run is made in a tree first, to number its locals by use (renumber)
-            val desc = if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g.direct) else directDesc(g.direct)
+            val desc = if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g) else directDesc(g.direct, g.numbers, g.numResult)
             val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, g.codeMethod, desc, null, null)
             mv.visitCode()
             g.dialect.codegen(g, mv, Kinds(g.kindSystem), cw, name).emit()

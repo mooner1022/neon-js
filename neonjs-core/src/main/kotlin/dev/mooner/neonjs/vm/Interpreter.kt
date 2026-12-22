@@ -362,7 +362,7 @@ object Interpreter {
         (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordIntrinsic(id)
     }
 
-    /** Notes that the CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
+    /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
     private fun recordCall(cb: CodeBlock, pc: Int, callee: CodeBlock) {
         val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
         (fb[pc] ?: CallFeedback().also { fb[pc] = it }).record(callee)
@@ -673,6 +673,7 @@ object Interpreter {
                             s[sp] = null
                             val fnv = s[sp - 1]
                             f.pc = opStart
+                            if (recordCalls && fnv is JSClosure) recordCall(cb, opStart, fnv.code)
                             val r = tailCall(f, fnv, thisV, args)
                             if (r === TAIL) return r
                             s[sp - 1] = r

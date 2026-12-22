@@ -18,6 +18,13 @@ object VmRt {
      */
     @JvmField val DEOPTED = Any()
 
+    /** Result [r] of a call from or in [f] as a direct call that returns a number gives it (VmAgent.notNumber). */
+    @JvmStatic fun asNumber(r: Any?, f: VmFrame): Double {
+        if (r is Double) return r
+        f.agent.notNumber = r
+        return Double.NaN
+    }
+
     /**
      * Whether the code running [f] ([code]) finds, at a loop back edge, a later version of its unit's code installed
      * (the optimizing tier's) that it can be entered at the loop header [pc].

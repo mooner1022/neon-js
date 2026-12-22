@@ -40,6 +40,9 @@ interface Dialect {
     /** The parameters of [g]'s function where compiled code may call it directly (Graph.direct), or -1. */
     fun directParams(g: Graph): Int = -1
 
+    /** The kind of a number held as a double ([directParams] of a graph with Graph.numResult). */
+    val number: Byte get() = throw UnsupportedOperationException()
+
     /** Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod. */
     fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
 

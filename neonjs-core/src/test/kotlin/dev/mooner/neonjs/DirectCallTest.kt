@@ -37,6 +37,10 @@ class DirectCallTest {
     @Test
     fun tailCallsAreTheInterpreters() = same("/tail-calls.js")
 
+    /** Every kind of argument and result at sites and in functions that had numbers, passed and returned unboxed. */
+    @Test
+    fun numbersUnboxedAreTheInterpreters() = same("/number-calls.js")
+
     private fun same(script: String) {
         val src = javaClass.getResource(script)!!.readText()
         fun run(mode: ExecutionMode) = context(mode).use { it.eval(src); it.eval("done").asString() }

@@ -110,8 +110,9 @@ class CallFeedback {
     }
 
     fun record(cb: CodeBlock) {
-        if (target === cb) count++
-        else if (count == 0) {
+        if (target === cb) {
+            if (++count == dev.mooner.neonjs.jit.Inlining.MIN_COUNT) cb.calledAtSites = true
+        } else if (count == 0) {
             target = cb
             count = 1
         } else count--
@@ -281,6 +282,8 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
      * heuristic only: the generated code checks its target at every call).
      */
     @JvmField var callFeedback: Array<CallFeedback?>? = null
+    /** Whether a call in JS code was seen to call this block most (else builtins do, with their arguments boxed). */
+    @JvmField var calledAtSites = false
     /**
      * Where the closures of this constructor were last seen to hold their `prototype` (Interpreter.constructorPrototype):
      * closures of one block share their shape. One object, so that a reader sees a shape with its slot.

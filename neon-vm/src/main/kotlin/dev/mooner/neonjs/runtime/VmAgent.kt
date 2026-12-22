@@ -48,6 +48,11 @@ open class VmAgent(config: VmConfig) {
     @Volatile @JvmField var interruptRequested = false
     /** Calls left before the next interrupt check at function entry. */
     @JvmField var callBudget = 1024
+    /**
+     * What a direct call that returns a number (T2Code.number1 and the like) returned where it was none: the call gives
+     * NaN then, and its caller takes the value from here at once (nothing runs in between). Null: NaN is the number.
+     */
+    @JvmField var notNumber: Any? = null
     @JvmField var deadlineNanos = 0L
     @JvmField var statementsLeft = Long.MAX_VALUE
     /** Blocks this agent queued for the background compiler that no thread took yet (dev.mooner.neonjs.jit.JitQueue). */

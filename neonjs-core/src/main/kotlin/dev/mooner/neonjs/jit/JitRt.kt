@@ -541,6 +541,23 @@ object JitRt {
         else -> c.direct4(f, fn, t, args[0], args[1], args[2], args[3])
     }
 
+    /** A value held as a double, or, where it is no number, as [o] (IrCodegen.duals). */
+    @JvmStatic fun either(d: Double, o: Any?): Any? = o ?: Ops.num(d)
+
+    /** An argument for a parameter passed as a double: where it is no number, [oddArgs] has it. */
+    @JvmStatic fun numArg(v: Any?): Double = if (v is Double) v else 0.0
+
+    /** Those of the arguments for parameters passed as doubles that are no numbers (null: another's), null if all are. */
+    @JvmStatic fun oddArgs(a: Any?, b: Any?, c: Any?): Any? {
+        val x = a != null && a !is Double
+        val y = b != null && b !is Double
+        val z = c != null && c !is Double
+        return if (x || y || z) arrayOf(if (x) a else null, if (y) b else null, if (z) c else null) else null
+    }
+
+    /** Argument [k] of [oddArgs]' [odd], not null. */
+    @JvmStatic fun oddArg(odd: Any?, k: Int): Any? = (odd as Array<*>)[k]
+
     /** The frame of a direct call of [fn] from [f] where the one used last ([Frame.next]) is not one of [fn]'s. */
     @JvmStatic fun directFrame(f: Frame, fn: JSClosure): Frame {
         val code = fn.code
