@@ -99,6 +99,18 @@ interface KindSystem {
      */
     fun osrCheck(em: Emit, kinds: String): Unit = throw dev.mooner.neonjs.jit.JitBailout("on-stack replacement: no check of kinds")
 
+    /**
+     * The kind a value of [kind] is read as where a suspended activation resumes ([Graph.resumeKinds]): one [resumed]
+     * checks, or [any].
+     */
+    fun resumeKind(kind: Byte): Byte = any
+
+    /**
+     * The Object in local [slot], read of the frame where an activation resumes, left on the JVM stack as [kind]; jumps to
+     * [other], the stack as it was, where it is not of that kind.
+     */
+    fun resumed(em: Emit, kind: Byte, slot: Int, other: org.objectweb.asm.Label): Unit = throw dev.mooner.neonjs.jit.JitBailout("no check of a resumed value's kind")
+
     /** [kind] in the IR's printed form ("" for [any]). */
     fun name(kind: Byte): String
 }

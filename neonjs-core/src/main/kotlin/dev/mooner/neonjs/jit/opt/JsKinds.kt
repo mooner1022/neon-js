@@ -147,6 +147,29 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
         }
     }
 
+    override fun resumeKind(kind: Byte): Byte = if (kind == JT.NUM || kind == JT.INT || kind == JT.BOOL) kind else JT.ANY
+
+    override fun resumed(em: Emit, kind: Byte, slot: Int, other: org.objectweb.asm.Label) {
+        val mv = em.mv
+        val box = if (kind == JT.BOOL) "java/lang/Boolean" else "java/lang/Double"
+        mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, slot)
+        mv.visitTypeInsn(org.objectweb.asm.Opcodes.INSTANCEOF, box)
+        mv.visitJumpInsn(org.objectweb.asm.Opcodes.IFEQ, other)
+        fun value() {
+            mv.visitVarInsn(org.objectweb.asm.Opcodes.ALOAD, slot)
+            mv.visitTypeInsn(org.objectweb.asm.Opcodes.CHECKCAST, box)
+            if (kind == JT.BOOL) mv.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, box, "booleanValue", "()Z", false)
+            else mv.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, box, "doubleValue", "()D", false)
+        }
+        if (kind == JT.INT) {
+            value()
+            em.rt("isInt32", "(D)Z")
+            mv.visitJumpInsn(org.objectweb.asm.Opcodes.IFEQ, other)
+        }
+        value()
+        if (kind == JT.INT) mv.visitInsn(org.objectweb.asm.Opcodes.D2I)
+    }
+
     override fun name(kind: Byte): String = when (kind) {
         JT.NUM -> " :num"
         JT.INT -> " :int"

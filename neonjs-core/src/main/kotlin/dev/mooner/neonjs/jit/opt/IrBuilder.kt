@@ -390,7 +390,10 @@ internal class IrBuilder(
         // (what a conversion of a number gives is the number it takes: `k - x-- | 0` uses x's)
         do {
             var more = false
-            for (b in g.blocks) for (i in b.insts) if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && i in asInt && asInt.add(i.inputs[0])) more = true
+            for (b in g.blocks) for (i in b.insts) {
+                if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && i in asInt && asInt.add(i.inputs[0])) more = true
+                if (i.op == Ir.RESUME_SLOT && i.kind == JT.INT && i in asInt && g.resumed(i)?.let { asInt.add(it) } == true) more = true
+            }
         } while (more)
         var changed = false
         for (b in g.blocks) for (i in b.insts) if (i.op == JsIr.CHECK_INT32 && i !in asInt) {
@@ -425,7 +428,7 @@ internal class IrBuilder(
         while (work.isNotEmpty()) {
             when (val v = work.removeLast()) {
                 is Phi -> v.inputs.forEach { demand(it) }
-                is Inst -> if (v.op == JsIr.ELEM_KEY) demand(v.inputs[1]) else if (JsIr.intArith(v.op) || v.op == Op.TO_NUMERIC) v.inputs.forEach { demand(it) }
+                is Inst -> if (v.op == Ir.RESUME_SLOT) g.resumed(v)?.let { demand(it) } else if (v.op == JsIr.ELEM_KEY) demand(v.inputs[1]) else if (JsIr.intArith(v.op) || v.op == Op.TO_NUMERIC) v.inputs.forEach { demand(it) }
             }
         }
         var changed = false

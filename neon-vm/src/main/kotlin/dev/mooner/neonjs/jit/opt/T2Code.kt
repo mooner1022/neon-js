@@ -154,6 +154,23 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
          */
         @JvmStatic
         fun exit(code: T2Code, f: VmFrame, pc: Int, values: Array<Any?>, inner: Any?, spec: Int): Any? {
+            failed(code, f, spec)
+            return code.resumer.resume(f, pc, values, inner)
+        }
+
+        /**
+         * [f] resumes in [code] with a register that is not of the kind it had where the code suspends (the interpreter,
+         * or an earlier version, suspended it): nothing done yet, its baseline goes on with it (which takes any), or the
+         * interpreter ([VmRt.NO_OSR]). Counted as an exit is: the code made after some of them takes any too.
+         */
+        @JvmStatic
+        fun resumeDeclined(code: T2Code, f: VmFrame, spec: Int): Any? {
+            failed(code, f, spec)
+            val b = code.block.baseline as CompiledCode?
+            return if (b != null && b !== code) b.run(f) else VmRt.NO_OSR
+        }
+
+        private fun failed(code: T2Code, f: VmFrame, spec: Int) {
             val s = code.data[spec] as Speculation
             synchronized(s.code) {
                 (s.code.t2Failed ?: java.util.BitSet().also { s.code.t2Failed = it }).set(s.pc)
@@ -168,7 +185,6 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
                 if (++b.t2Recompiles > RECOMPILES) b.t2Off = true
                 else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit) }
             }
-            return code.resumer.resume(f, pc, values, inner)
         }
     }
 }
@@ -188,5 +204,8 @@ fun interface Resumer {
     }
 }
 
-/** A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters). */
+/**
+ * A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters; the one after: what
+ * suspended activations resume with, [Graph.resumeKinds]).
+ */
 class Speculation(@JvmField val code: dev.mooner.neonjs.compiler.CodeUnit, @JvmField val pc: Int)

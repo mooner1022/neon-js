@@ -110,6 +110,16 @@ abstract class IrCodegen(
         osrEntries()
         for (b in g.blocks) emitBlock(b)
         emitExits()
+        otherKind?.let {
+            mv.visitLabel(it)
+            if (g.baselineCode) osrDeclined() else {
+                mv.visitVarInsn(ALOAD, 0)
+                frame()
+                iconst(g.dataIndex(Speculation(g.code, g.code.code.size + 1)))
+                mv.visitMethodInsn(INVOKESTATIC, SUPER, "resumeDeclined", "(L$SUPER;${VM_FRAME_D}I)$OBJ", false)
+                returnValue()
+            }
+        }
         end()
     }
 
@@ -214,6 +224,7 @@ abstract class IrCodegen(
         val firstFree = next
         val em = newEmitter(m, firstFree)
         val made = HashMap<Value, Int>()
+        val boxed = HashMap<Value, Int>()
         fun value(v: Value) {
             if (v === KEEP) em.getstatic(VM_DEOPT, "KEEP", OBJ)
             else if (v is Const) constObject(em, v)
@@ -258,6 +269,13 @@ abstract class IrCodegen(
                 if (madeByNow()) return
                 allocateVirtual(em, v)
                 keep()
+            } else if (e.suspend != null && ks.rep(v.kind) != Rep.OBJECT) {
+                // (what a generator yields is often in a register too: one box for both)
+                boxed[v]?.let { m.visitVarInsn(ALOAD, it); return }
+                m.visitVarInsn(ks.rep(v.kind).load, slot[v]!!)
+                ks.convert(em, v.kind, ks.any)
+                m.visitInsn(DUP)
+                m.visitVarInsn(ASTORE, em.temp().also { boxed[v] = it })
             } else {
                 m.visitVarInsn(ks.rep(v.kind).load, slot[v]!!)
                 ks.convert(em, v.kind, ks.any)
@@ -298,6 +316,7 @@ abstract class IrCodegen(
             hidden()
             val held = slotsOf(s)
             for ((k, v) in held.withIndex()) {
+                if (stillIn(k, v)) continue
                 m.visitVarInsn(ALOAD, slots)
                 em.iconst(k)
                 value(v)
@@ -337,6 +356,20 @@ abstract class IrCodegen(
         m.visitInsn(ARETURN)
         m.visitMaxs(0, 0)
         m.visitEnd()
+    }
+
+    /**
+     * Whether slot [k] of the frame still holds [v] at a suspension: read from there where the activation resumed (nothing
+     * writes the slots until it suspends again), or register [k]'s value around a loop, each way in the same.
+     */
+    private fun stillIn(k: Int, v: Value): Boolean {
+        val seen = HashSet<Value>()
+        fun still(x: Value): Boolean = when (x) {
+            is Inst -> x.op == Ir.RESUME_SLOT && x.a == k && x.b == 0
+            is Phi -> !seen.add(x) || x.block.entryRegs.let { it == null || it.getOrNull(k) === x } && x.inputs.all { still(it) }
+            else -> false
+        }
+        return still(v)
     }
 
     /** State [s] of the function compiled at the outermost of the calls [s] is in. */
@@ -568,12 +601,38 @@ abstract class IrCodegen(
          */
         fun enterable(b: Block, regs: Array<Value>, made: List<Block>, more: List<Value> = emptyList()): Boolean {
             val defined = HashSet<Value>()
-            fun ok(v: Value) = v is Const || v in defined || (regs.any { it === v } && local[v] != null)
+            fun ok(v: Value) = v is Const || v in defined || (regs.any { it === v } && local[v] != null) || fromFrame(v)
             for (e in made) for (i in e.insts) if (!i.isTerminator) {
                 if (!i.inputs.all { ok(it) }) return false
                 defined.add(i)
             }
             return live[b]!!.all { ok(it) } && more.all { ok(it) }
+        }
+        // what a block where an activation resumes, and those after it, take from before the suspension: only what the frame
+        // has all along, read again before the block (its handler's range begins there)
+        val kept = HashMap<Block, List<Inst>>()
+        val resumeAt = LinkedHashMap<Block, Label>()
+        for (r in resumes) {
+            for (v in live[r]!!) if (!fromFrame(v)) throw JitBailout("a value kept across a suspension")
+            val frames = g.entry.insts.filter { fromFrame(it) && local[it] != null }
+            if (frames.isEmpty()) continue
+            val after = HashSet<Block>()
+            val work = ArrayDeque(listOf(r))
+            while (work.isNotEmpty()) {
+                val b = work.removeLast()
+                if (!after.add(b)) continue
+                if (b.term.op != Ir.SUSPEND) work.addAll(b.succs)
+                b.handler?.let { work.add(it) }
+            }
+            val read = HashSet<Value>()
+            for (b in after) {
+                for (i in b.insts) {
+                    read.addAll(i.inputs)
+                    i.state?.let { read.addAll(expand(it.values.asList() + (it.site?.values() ?: emptyList()))) }
+                }
+                for (p in b.phis) read.addAll(p.inputs)
+            }
+            kept[r] = frames.filter { it in read }
         }
         var declined = 0
         // (a loop copied on a closure test, Unswitch: entered at its header, which tests first, the copy's header not)
@@ -610,7 +669,7 @@ abstract class IrCodegen(
             else {
                 val keys = java.util.TreeMap<Int, Label>()
                 for ((k, b) in entries.withIndex()) keys[b.pc] = starts[k]
-                for (r in resumes) keys[r.pc] = label[r]!!
+                for (r in resumes) keys[r.pc] = if (kept[r].isNullOrEmpty()) label[r]!! else Label().also { resumeAt[r] = it }
                 keys[0] = normal
                 mv.visitLookupSwitchInsn(none, keys.keys.toIntArray(), keys.values.toTypedArray())
             }
@@ -692,13 +751,20 @@ abstract class IrCodegen(
                 }
                 for ((k, i) in e.insts.withIndex()) i.state = own[k]
             }
+            for ((r, l) in resumeAt) {
+                mv.visitLabel(l)
+                for (v in kept[r]!!) inst(v)
+                mv.visitJumpInsn(GOTO, label[r])
+            }
             /** Into header [b]: what LICM moved before the loop, its exits resuming at the header with the registers loaded. */
             fun enter(b: Block) {
                 b.loopEntry?.let { again(it, b) }
                 mv.visitJumpInsn(GOTO, label[b])
             }
+            val always = g.entry.insts.filter { fromFrame(it) && local[it] != null }
             for ((k, b) in entries.withIndex()) {
                 mv.visitLabel(starts[k])
+                for (v in always) inst(v)
                 registers(b)
                 for (e in around(b)) again(e, b)
                 val tw = b.twin
@@ -722,6 +788,12 @@ abstract class IrCodegen(
         mv.visitLabel(normal)
     }
 
+    /**
+     * Whether the frame has [v], an instruction of the entry block, for as long as the activation runs: where the code is
+     * entered from the frame (a loop, a resumption) it is read again.
+     */
+    protected open fun fromFrame(v: Value): Boolean = false
+
     /** Before the entries by on-stack replacement read the frame: jumps to [normal] where there is none (an EntryMethod's). */
     protected open fun beforeOsr(normal: Label) {}
 
@@ -740,7 +812,7 @@ abstract class IrCodegen(
         return v.id
     }
 
-    /** The values live when each block with registers of its start begins (its phis included), but constants. */
+    /** The values live when each block with registers of its start, or where an activation resumes, begins (its phis included), but constants. */
     private fun liveIn(): Map<Block, Set<Value>> {
         // by the values' numbers (allocate gave them): what each block reads before it is assigned there, and assigns
         val n = values.size
@@ -789,7 +861,7 @@ abstract class IrCodegen(
             if (l.cardinality() != had) for (p in blocks[k].preds) at[p]?.let { if (!queued.get(it)) { queued.set(it); work.add(it) } }
         }
         val sets = HashMap<Block, Set<Value>>()
-        for ((k, b) in blocks.withIndex()) if (b.entryRegs != null) {
+        for ((k, b) in blocks.withIndex()) if (b.entryRegs != null || b.resumeEntry) {
             val set = HashSet<Value>()
             var v = live[k].nextSetBit(0)
             while (v >= 0) {
@@ -842,8 +914,15 @@ abstract class IrCodegen(
             iconst(i.a)
             mv.visitInsn(AALOAD)
         }
-        done(i, ks.any)
+        if (i.kind == ks.any) return done(i, ks.any)
+        val t = temp()
+        mv.visitVarInsn(ASTORE, t)
+        ks.resumed(this, i.kind, t, otherKind ?: Label().also { otherKind = it })
+        done(i, i.kind)
     }
+
+    /** Where the code leaves, nothing changed yet, when what an activation resumes with is not of the kind it takes it for. */
+    private var otherKind: Label? = null
 
     /** The edge from [b] to [s]: the interrupt check of a back edge, the copies into [s]'s phis, the jump. */
     protected fun edge(b: Block, s: Block) {

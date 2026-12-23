@@ -47,6 +47,12 @@ class Graph(
      */
     @JvmField var startsInterpreted = false
     /**
+     * Whether what the code reads of the frame where an activation resumes has the kind of what the suspension wrote
+     * there, checked where it is entered ([resumed], KindSystem.resumeKind): an activation the interpreter suspended may
+     * hold something else.
+     */
+    @JvmField var resumeKinds = true
+    /**
      * For a baseline (T2.compileBaselines) compiled with the tier on: at a loop back edge whose budget ran out, the code
      * looks for a later version of its block's code (the tier's) with an entry at that header, and goes on there
      * (Deopt.tierUp), as the baseline compiler's code does (JitInput.tierUp).
@@ -71,6 +77,13 @@ class Graph(
     /** The method the code is in place of `run`, where its dialect gives one ([Dialect.entryMethod]); null: none. */
     @JvmField var method: EntryMethod? = null
     val codeMethod: String get() = method?.name ?: if (direct < 0) "run" else if (body) "body" else IrCodegen.directName(direct, numResult)
+
+    /** What the suspension before [i], a RESUME_SLOT, writes to the slot it reads; null for what the resumption brings. */
+    fun resumed(i: Inst): Value? {
+        val s = i.block!!.preds.single().term.state!!
+        val named = code.numRegs
+        return if (i.b == 1) null else s.values.getOrNull(if (i.a < named) i.a else i.a + hidden)
+    }
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {

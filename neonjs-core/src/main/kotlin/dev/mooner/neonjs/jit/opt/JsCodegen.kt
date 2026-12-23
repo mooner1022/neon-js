@@ -3629,6 +3629,9 @@ internal class JsCodegen(
         em.mv.visitFieldInsn(PUTFIELD, FRAME, "env", ENV_D)
     }
 
+    /** The environment of an activation that has one throughout (code with scopes of its own has it as a register). */
+    override fun fromFrame(v: Value): Boolean = v is Inst && v.op == JsIr.FRAME_ENV && g.hidden == 0
+
     override fun loadHidden(k: Int) {
         frame()
         mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)

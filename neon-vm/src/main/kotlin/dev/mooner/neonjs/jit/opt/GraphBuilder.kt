@@ -55,6 +55,8 @@ abstract class GraphBuilder(
         unbuildable()?.let { throw JitBailout(it) }
         val start = newBlock(-1, null)
         val root = root()
+        // (not where activations came to resume with other kinds before)
+        g.resumeKinds = !cb.t2FailedAt(cb.code.size + 1)
         root.build(start, entry(start))
         // values moved before a loop, or copies of it, would not be there where a suspended activation resumes: a
         // graph that suspends gets neither (LICM, Unswitch)

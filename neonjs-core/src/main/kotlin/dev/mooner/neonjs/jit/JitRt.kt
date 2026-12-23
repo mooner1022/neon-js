@@ -82,7 +82,7 @@ object JitRt {
      */
     @JvmStatic fun suspend(f: Frame, pc: Int, sp: Int, value: Any?, kind: Int, opStart: Int): Any? {
         val s = f.slots
-        java.util.Arrays.fill(s, sp, s.size, null)
+        for (k in sp until s.size) if (s[k] != null) s[k] = null
         f.sp = sp
         f.pc = pc
         when (kind) {
