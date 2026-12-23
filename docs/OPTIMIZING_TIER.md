@@ -250,6 +250,13 @@ These replace, for T2 only, T1's "no speculation" rule:
 4. Interrupt checks at loop back edges, the call depth limit, `pc` positions for stack traces (one per inlined level)
    and realm checks stay as observable as in T1.
 5. Every guard can be forced to fail (`deoptStress`), and Test262 passes that way.
+6. An instruction with an exit stays though nothing uses its result (`OpInfo.REMOVABLE`): of another value the interpreter
+   would call a getter there, or throw. Only a check of what a value is (`OpInfo.SPECULATES`: `CHECK_NUMBER`,
+   `CHECK_STRING`...) goes with the last use of it, unless something took it for granted without being a use
+   (`Inst.relied`): a branch decided by it, or an operation left out because it is pure for such operands.
+
+Forcing exits does not test the last rule, nor a guard that is missing: the interpreter gives the same results from
+wherever an exit is taken. It takes functions that meet one sort of value until they are compiled, and others then.
 
 ## Phases
 
@@ -923,7 +930,9 @@ value which sorts it can be (undefined, null, falsy, truthy, not initialized), a
 
 - A branch that can go one way only is a jump (`GraphBuilder.foldBranches`, before every other pass): the test of a
   default, `??`, `?.`, `||` of a constant. What only the other way reached goes, and phis with one value left are that
-  value, which may decide the next. No speculation is in this: it holds for the baseline graphs too.
+  value, which may decide the next. So are comparisons of two constants, and of a value with `undefined` or `null` that
+  is known to be, or not to be, one. What a check says of a value counts where the check is; it stays then (rule 6 of the
+  safety rules).
 - A variable known to be initialized needs no TDZ check, a value known to be an object no check for a pattern.
 - A property that neither the object nor its prototypes had (`PropCache.ABSENT`) is `undefined` behind a check of their
   shapes (`CHECK_ABSENT`), which leaves loops and is not repeated while they are known. The check is no input of

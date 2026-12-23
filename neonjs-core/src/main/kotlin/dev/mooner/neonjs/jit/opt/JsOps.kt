@@ -24,6 +24,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.MAKES_NEW
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.NUMERIC_PURE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.OBJECT_OPERANDS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.REMOVABLE
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.SPECULATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.RUNS_CODE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.THROWS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.UNBOXES
@@ -160,7 +161,7 @@ internal object JsOps : OpTable {
         })
         def(JsIr.CONSTRUCT_RESULT, REMOVABLE or OBJECT_OPERANDS)
         // (what they read changes where code runs, no property of a known shape being a `prototype`: JsIr.lazySlot)
-        def(JsIr.CTOR_PROTO, REMOVABLE, HOIST_LOAD)
+        def(JsIr.CTOR_PROTO, REMOVABLE or SPECULATES, HOIST_LOAD)
         def(JsIr.CHECK_PLAN, 0, HOIST_LOAD)
         def(JsIr.CHECK_SHAPE, 0)
         def(JsIr.CHECK_CHAIN, 0, HOIST_LOAD)
@@ -187,7 +188,7 @@ internal object JsOps : OpTable {
         def(Ir.LOAD_HOME, LICM_BARRIER)
         def(Ir.SET_HOME, 0)
         def(Ir.STRESS_EXIT, 0)
-        for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or UNBOXES, HOIST_ALWAYS)
+        for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or SPECULATES or UNBOXES, HOIST_ALWAYS)
         def(JsIr.CLOSURE_ENV, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.CLOSURE_HOME, REMOVABLE, HOIST_ALWAYS)
         for (op in intArrayOf(Ir.CHECK_CLOSURE, Ir.IS_CLOSURE, JsIr.CHECK_INTRINSIC)) def(op, 0, HOIST_ALWAYS)
@@ -224,7 +225,7 @@ internal object JsOps : OpTable {
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_ARRAY_LOAD)
         // (a string never changes)
-        def(JsIr.CHECK_STRING, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.CHECK_STRING, REMOVABLE or SPECULATES, HOIST_ALWAYS)
         def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, ANYTHING or NUMERIC_PURE)
         def(JsIr.NUMBER_STRING, REMOVABLE)

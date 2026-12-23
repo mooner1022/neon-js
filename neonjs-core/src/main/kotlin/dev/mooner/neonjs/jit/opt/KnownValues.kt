@@ -25,7 +25,10 @@ internal object KnownValues {
     private const val ANY = UNDEFINED or NULL or FALSY or TRUTHY or 32
     private const val ALL = ANY or UNINITIALIZED
 
-    /** Whether conditional jump [op] on [v] is always taken (true), never (false), or not known (null). */
+    /**
+     * Whether conditional jump [op] on [v] is always taken (true), never (false), or not known (null). What was asked is
+     * relied on where the answer is known, here and below: the checks that say what [v] is stay (Inst.relied).
+     */
     fun goes(op: Int, v: Value): Boolean? {
         val taken = when (op) {
             Op.JUMP_IF_TRUE -> TRUTHY
@@ -36,17 +39,30 @@ internal object KnownValues {
             Op.JUMP_IF_NOT_UNDEFINED -> NULL or FALSY or TRUTHY
             else -> return null
         }
-        val s = sorts(v)
-        return if (s and (ALL xor ANY or 32) != 0 || s == 0) null else if (s and taken == s) true else if (s and taken == 0) false else null
+        val guards = ArrayList<Inst>()
+        return isOf(taken, sorts(v, guards))?.also { relyOn(guards) }
     }
 
-    fun initialized(v: Value): Boolean = sorts(v) and UNINITIALIZED == 0
+    private fun relyOn(guards: List<Inst>) {
+        for (i in guards) i.relied = true
+    }
 
-    fun notNullish(v: Value): Boolean = sorts(v).let { it and (UNDEFINED or NULL or UNINITIALIZED or 32) == 0 }
+    /** Whether a value of the sorts [s] is of [wanted]: true or false for all of them, or null. */
+    private fun isOf(wanted: Int, s: Int): Boolean? =
+        if (s and (ALL xor ANY or 32) != 0 || s == 0) null else if (s and wanted == s) true else if (s and wanted == 0) false else null
 
-    /** The sorts [v] can be: all that reach it through phis (0: none do). */
-    private fun sorts(v: Value): Int {
-        if (v !is Phi) return sort(v)
+    fun initialized(v: Value): Boolean = isNone(UNINITIALIZED, v)
+
+    fun notNullish(v: Value): Boolean = isNone(UNDEFINED or NULL or UNINITIALIZED or 32, v)
+
+    private fun isNone(sorts: Int, v: Value): Boolean {
+        val guards = ArrayList<Inst>()
+        return (sorts(v, guards) and sorts == 0).also { if (it) relyOn(guards) }
+    }
+
+    /** The sorts [v] can be: all that reach it through phis (0: none do). The checks that say so are added to [guards]. */
+    private fun sorts(v: Value, guards: ArrayList<Inst>): Int {
+        if (v !is Phi) return sort(v, guards)
         val seen = HashSet<Value>()
         val work = ArrayDeque<Value>()
         work.add(v)
@@ -55,13 +71,48 @@ internal object KnownValues {
             val x = work.removeLast()
             if (!seen.add(x)) continue
             if (seen.size > MAX_VALUES) return ALL
-            if (x is Phi) work.addAll(x.inputs) else s = s or sort(x)
+            if (x is Phi) work.addAll(x.inputs) else s = s or sort(x, guards)
             if (s == ALL) return s
         }
         return s
     }
 
-    private fun sort(v: Value): Int = when (v) {
+    /**
+     * What a comparison or a negation of values known gives: TRUTHY or FALSY, or both. (Of the operands that are phis
+     * nothing is asked: one may be this instruction's own.)
+     */
+    private fun result(v: Inst, guards: ArrayList<Inst>, depth: Int): Int {
+        val a = v.inputs[0]
+        fun of(x: Value) = if (x is Phi || depth == MAX_DEPTH) ALL else sort(x, guards, depth + 1)
+        val known: Boolean? = if (v.op == Op.NOT) isOf(UNDEFINED or NULL or FALSY, of(a)) else {
+            val b = v.inputs[1]
+            val x = (a as? Const)?.value
+            val y = (b as? Const)?.value
+            if (x is Double && y is Double) when (v.op) {
+                Op.LT -> x < y
+                Op.GT -> x > y
+                Op.LE -> x <= y
+                Op.GE -> x >= y
+                Op.SEQ, Op.EQ -> x == y
+                else -> x != y
+            }
+            else if (x !== Undefined && x !== Null && y !== Undefined && y !== Null) null
+            else {
+                // an operand that is undefined or null, and what the other can be
+                val s = of(if (y === Undefined || y === Null) a else b)
+                val c = if (y === Undefined || y === Null) y else x
+                val equal = when (v.op) {
+                    Op.SEQ, Op.SNE -> isOf(if (c === Undefined) UNDEFINED else NULL, s)
+                    Op.EQ, Op.NE -> isOf(UNDEFINED or NULL, s)
+                    else -> null
+                }
+                if (v.op == Op.SNE || v.op == Op.NE) equal?.not() else equal
+            }
+        }
+        return if (known == null) PRIMITIVE else if (known) TRUTHY else FALSY
+    }
+
+    private fun sort(v: Value, guards: ArrayList<Inst>, depth: Int = 0): Int = when (v) {
         is Const -> when (val c = v.value) {
             Undefined -> UNDEFINED
             Null -> NULL
@@ -73,17 +124,20 @@ internal object KnownValues {
             else -> if (c == null) ALL else ANY
         }
         is Inst -> when (v.op) {
+            Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE, Op.NOT -> result(v, guards, depth)
             // (numbers, strings, BigInts, booleans)
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.NEG, Op.BNOT,
-            Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC, Op.TO_PART, Op.CONCAT, Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT,
-            Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.NOT, Op.TYPEOF, JsIr.MATH, JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING,
-            JsIr.CHAR_CODE, JsIr.CHAR_AT, JsIr.LENGTH, JsIr.TYPED_LENGTH, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF, JsIr.PREDICATE,
-            JsIr.NUMBER_STRING, JsIr.CELL_LOAD -> PRIMITIVE
+            Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC, Op.TO_PART, Op.CONCAT, Op.INSTANCEOF, Op.IN, Op.TYPEOF, JsIr.MATH,
+            JsIr.CHAR_CODE, JsIr.CHAR_AT, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF, JsIr.PREDICATE, JsIr.NUMBER_STRING -> PRIMITIVE
+            // (what passed an exit, the instruction's own)
+            JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LENGTH, JsIr.TYPED_LENGTH, JsIr.CELL_LOAD -> PRIMITIVE.also { guards.add(v) }
+            JsIr.CHECK_CLASS -> TRUTHY.also { guards.add(v) }
+            JsIr.CHECK_TDZ -> ANY.also { guards.add(v) }
             Op.NEW_OBJECT, Op.NEW_OBJECT_LITERAL, Op.NEW_ARRAY, Op.NEW_ARRAY_OF, Op.MAKE_CLOSURE, Op.CREATE_REST, JsIr.NEW_INSTANCE,
-            JsIr.NEW_THIS, JsIr.ARRAY_LITERAL, JsIr.CHECK_CLASS -> TRUTHY
+            JsIr.NEW_THIS, JsIr.ARRAY_LITERAL -> TRUTHY
             JsIr.DIRECT -> if (dev.mooner.neonjs.builtins.Direct.entries[v.a].result.let { it == 'O' || it == 'U' }) ANY else PRIMITIVE
             JsIr.BUILTIN -> if (v.a == MathIntrinsic.ARRAY_PUSH || v.a == MathIntrinsic.MAP_HAS || v.a == MathIntrinsic.SET_HAS) PRIMITIVE else ANY
-            JsIr.PARAM, JsIr.CHECK_TDZ, Op.CALL, Op.NEW, Op.GET_PROP, Op.GET_ELEM, JsIr.LOAD_SLOT, JsIr.ELEM_LOAD, JsIr.ARRAY_ITEM, JsIr.HOST_CALL,
+            JsIr.PARAM, Op.CALL, Op.NEW, Op.GET_PROP, Op.GET_ELEM, JsIr.LOAD_SLOT, JsIr.ELEM_LOAD, JsIr.ARRAY_ITEM, JsIr.HOST_CALL,
             JsIr.HOST_GET -> ANY
             else -> ALL
         }
@@ -91,4 +145,5 @@ internal object KnownValues {
     }
 
     private const val MAX_VALUES = 64
+    private const val MAX_DEPTH = 8
 }

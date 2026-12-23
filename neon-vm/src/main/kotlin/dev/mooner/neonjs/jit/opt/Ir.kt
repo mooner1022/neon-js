@@ -137,6 +137,19 @@ abstract class Value {
     @JvmField var kind: Byte = ANY_KIND
 }
 
+/** What makes [v] what it is stays ([Inst.relied]): the instruction, or those whose results a phi may be. */
+fun rely(v: Value) {
+    if (v is Inst) v.relied = true
+    if (v !is Phi) return
+    val seen = HashSet<Phi>()
+    val work = ArrayDeque<Phi>()
+    work.add(v)
+    while (work.isNotEmpty()) {
+        val p = work.removeLast()
+        if (seen.add(p)) for (x in p.inputs) if (x is Phi) work.add(x) else if (x is Inst) x.relied = true
+    }
+}
+
 /**
  * A constant: a JS value known when compiling. [k] is its index in the constants of code block [code] when it is read
  * from them (a string or another object constant), else -1.
@@ -191,6 +204,11 @@ class Inst(
     @JvmField var wraps = false
     /** For LOAD_SLOT, STORE_SLOT and ADD_SLOT: the checks not made, their facts holding there (KnownShapes bits). */
     @JvmField var known = 0
+    /**
+     * Something was decided or left out because this instruction's check passed (a branch that then goes one way only,
+     * a check that repeats it), and no input tells: it stays, whether its result is used or not ([rely]).
+     */
+    @JvmField var relied = false
     /** For INLINE_ENTER and INLINE_EXIT: the call they enter and leave. */
     @JvmField var callee: InlineSite? = null
 

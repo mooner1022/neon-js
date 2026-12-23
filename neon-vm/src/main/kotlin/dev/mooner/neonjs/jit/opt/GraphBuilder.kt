@@ -96,8 +96,9 @@ abstract class GraphBuilder(
 
     /**
      * Results nothing uses (no instruction, phi, exit state, inlined call or on-stack replacement entry) of instructions
-     * that only compute them go: arithmetic and comparisons of numbers, guarded loads, number checks (their exits only
-     * test speculations nothing relies on then). HotSpot's compilers remove such code; ART's keep it where an exit's
+     * that only compute them go: arithmetic and comparisons of numbers, loads whose guards are made elsewhere, number checks
+     * (their exits only test speculations nothing relies on then). An operation goes because its operands are numbers, or
+     * whatever the checks of them say: of other values it might have run code. So these stay ([Inst.relied]). HotSpot's compilers remove such code; ART's keep it where an exit's
      * call in the loop keeps the registers alive (an inlined call whose result is unused: 2x on ART).
      */
     protected fun removeDeadCode(kinds: Kinds) {
@@ -124,10 +125,28 @@ abstract class GraphBuilder(
                 site(b.site)
             }
             var removed = false
-            for (b in g.blocks) if (b.insts.removeAll { it.hasResult && !it.virtual && it !in used && g.ops.removable(it, kinds) }) removed = true
+            for (b in g.blocks) if (b.insts.removeAll { i ->
+                    val gone = i.hasResult && !i.virtual && !i.relied && i !in used && g.ops.removable(i, kinds)
+                    if (gone && !g.ops.speculates(i)) for (v in i.inputs) relyOnChecks(v)
+                    gone
+                }) removed = true
         } while (removed)
         removeDeadPhis()
     }
+
+    /** The checks that say what [v] is ([OpInfo.SPECULATES]), all of a phi's, stay. */
+    private fun relyOnChecks(v: Value) {
+        val seen = HashSet<Value>()
+        val work = ArrayDeque<Value>()
+        work.add(v)
+        while (work.isNotEmpty()) {
+            val x = work.removeLast()
+            if (x is Phi) {
+                if (seen.add(x)) work.addAll(x.inputs)
+            } else if (x is Inst && g.ops.speculates(x)) x.relied = true
+        }
+    }
+
     protected fun newBlock(pc: Int, site: InlineSite?): Block = Block(-1, pc, site).also { made.add(it) }
 
     protected fun goto(from: Block, to: Block) {
@@ -680,7 +699,7 @@ abstract class GraphBuilder(
         }
         var dropped = false
         for (b in g.blocks) for (i in b.insts) {
-            if (g.ops.info(i.op).flagsOf(i) and OpInfo.UNBOXES == 0) continue
+            if (i.relied || g.ops.info(i.op).flagsOf(i) and OpInfo.UNBOXES == 0) continue
             if (uses[i].orEmpty().all { it is Inst && g.ops.objectOperands(it) }) {
                 replaced[i] = i.inputs[0]
                 dropped = true
@@ -691,6 +710,8 @@ abstract class GraphBuilder(
 
     /** Puts the values [replaced] gives in place of those replaced, everywhere, and removes those (phis, instructions). */
     protected fun resolveAll() {
+        // (what relied on the one replaced relies on what stands for it)
+        for (i in replaced.keys) if (i is Inst && i.relied) rely(resolve(i))
         val sites = HashSet<InlineSite>()
         lateinit var resolveSite: (InlineSite?) -> Unit
         fun resolveState(s: FrameState) {

@@ -34,8 +34,16 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
     override fun toString() = name
 
     companion object {
-        /** The result is all it computes: unused, it may be removed (an exit it has goes with it). */
+        /**
+         * The result is all it computes: unused, it may be removed. Not where it has an exit: what the interpreter would
+         * do there instead (a getter's call, an error) is not nothing. But for [SPECULATES].
+         */
         const val REMOVABLE = 1
+        /**
+         * Its exit only tests what the value is said to be from there on, for those that take it: where nothing does, nothing
+         * is lost with it (an unused operation that did takes it for granted: GraphBuilder.removeDeadCode).
+         */
+        const val SPECULATES = 65536
         /**
          * With every input a number (the kind system's), the operation computes its result and nothing else: as
          * [REMOVABLE], and none of the effects below. Its other flags say what it may do otherwise.
@@ -125,8 +133,12 @@ interface OpTable {
         return if (f and OpInfo.NUMERIC_PURE != 0 && numeric(i, kinds)) OpInfo.REMOVABLE else f
     }
 
-    /** Whether [i] only computes its result (or exits): unused, it may go. */
-    fun removable(i: Inst, kinds: Kinds): Boolean = flags(i, kinds) and OpInfo.REMOVABLE != 0
+    /** Whether [i] only computes its result: unused, it may go. */
+    fun removable(i: Inst, kinds: Kinds): Boolean = flags(i, kinds) and OpInfo.REMOVABLE != 0 &&
+        (i.state == null || info(i.op).flagsOf(i) and (OpInfo.SPECULATES or OpInfo.NUMERIC_PURE) != 0)
+
+    /** Whether [i] is a check of what its input is, for those that take its result ([OpInfo.SPECULATES]). */
+    fun speculates(i: Inst): Boolean = info(i.op).flagsOf(i) and OpInfo.SPECULATES != 0
 
     /** Whether [i] neither runs code nor throws (an exit is not a throw). */
     fun quiet(i: Inst, kinds: Kinds): Boolean = flags(i, kinds) and (OpInfo.RUNS_CODE or OpInfo.THROWS) == 0

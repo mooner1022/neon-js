@@ -128,6 +128,7 @@ internal object Unswitch {
                 c.origin = i.origin
                 c.wraps = i.wraps
                 c.known = i.known
+                c.relied = i.relied
                 c.block = n
                 n.insts.add(c)
                 vmap[i] = c
