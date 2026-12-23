@@ -304,6 +304,12 @@ abstract class IrCodegen(
 
     // ------------------------------------------------------------------ values
 
+    /**
+     * Whether the code of every instruction reads its inputs' locals before it stores its result, and those are read
+     * nowhere else: a phi may then share a local with its inputs ([Coalesce]).
+     */
+    protected open val storesLast: Boolean get() = false
+
     private fun allocate() {
         val used = HashSet<Value>()
         for (b in g.blocks) {
@@ -320,9 +326,16 @@ abstract class IrCodegen(
         // a value read in its own block only shares its local with others of the block (an instruction on a local past
         // the first 256 takes 4 bytes, and `run` must stay within the size the platform compiles)
         val last = blockLocals(used)
+        if (storesLast) for (web in Coalesce(g, used).run()) {
+            val l = slotFor(web[0].kind)
+            for (v in web) {
+                local[v] = l
+                last.remove(v)
+            }
+        }
         for (b in g.blocks) {
-            for (p in b.phis) local[p] = slotFor(p.kind)
-            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last) local[i] = slotFor(i.kind)
+            for (p in b.phis) if (p !in local) local[p] = slotFor(p.kind)
+            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last && i !in local) local[i] = slotFor(i.kind)
         }
         val base = next
         var end = base
@@ -353,7 +366,7 @@ abstract class IrCodegen(
      * block's phis at its end), with the index of the last instruction that does. Not a value a register of a block's
      * start or a record of an inlined call holds: other code reads those.
      */
-    private fun blockLocals(used: Set<Value>): Map<Inst, Int> {
+    private fun blockLocals(used: Set<Value>): HashMap<Inst, Int> {
         val last = HashMap<Inst, Int>()
         val shared = HashSet<Value>()
         val at = HashMap<Value, Block>()
@@ -700,8 +713,10 @@ abstract class IrCodegen(
         if (tierUp) tierUpCheck(b, s)
         if (s.phis.isNotEmpty()) {
             val k = s.preds.indexOf(b)
-            for (p in s.phis) load(p.inputs[k], p.kind)
-            for (p in s.phis.asReversed()) store(p)
+            // (an input in the phi's own local is there already)
+            fun there(p: Phi) = local[p].let { it != null && it == local[p.inputs[k]] }
+            for (p in s.phis) if (!there(p)) load(p.inputs[k], p.kind)
+            for (p in s.phis.asReversed()) if (!there(p)) store(p)
         }
         if (back && !tierUp) interruptCheck(label[s]!!)
         mv.visitJumpInsn(GOTO, label[s])

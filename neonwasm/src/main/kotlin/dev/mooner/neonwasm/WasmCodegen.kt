@@ -37,6 +37,9 @@ import org.objectweb.asm.Opcodes.*
  */
 internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String) :
     IrCodegen(g, mv, kinds, cw, className) {
+    /** Every instruction of wasm does. */
+    override val storesLast: Boolean get() = true
+
     private var lEnv = -1
     private var lFp = -1
     /** Of code called with JVM parameters: each parameter used, the result, the call depth with this call in it. */

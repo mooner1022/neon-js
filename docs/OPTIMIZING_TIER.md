@@ -219,6 +219,11 @@ JVM bytecode again, one class per T2 compile, defined by the same `CodeDefiner` 
 - Each SSA value that is used beyond its definition gets a JVM local of its representation; blocks become labels;
   the JVM operand stack is empty at every block boundary, so HotSpot can OSR-compile every loop (T1's inlined loops
   below a non-empty stack cannot be, see `art-perf-notes`).
+- A phi shares its local with its inputs where the ranges they are held in do not meet, so that the edge copies
+  nothing (`Coalesce`, for a language whose instructions read their inputs before they store their result,
+  `IrCodegen.storesLast`: wasm). In the functions an emulator emits for its guest's code, loops that go round from
+  many places with a register file of values, the copies were 308,000 of the instructions and are 24,000, and the
+  code is a quarter smaller (5.0 to 3.8 MB in classes of 40 to 280 KB).
 - Exits are emitted after the body, outside every exception range. To keep the main method small, the code that
   boxes a FrameState's values and calls `Deopt.resume` lives in a static method of the class per exit (or per shared
   FrameState), called with the raw values: the main method only passes them. HotSpot does not compile methods over
