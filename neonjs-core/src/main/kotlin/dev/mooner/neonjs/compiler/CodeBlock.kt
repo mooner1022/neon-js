@@ -259,6 +259,20 @@ internal object ElemForm {
     fun join(a: Int, b: Int): Int = if (a or PART == b or PART) a or PART else NONE
 }
 
+/** An element access by one key: the value itself ([key], compared by identity) and the cache of the property it names. */
+class KeyedSite private constructor(@JvmField val key: Any) {
+    @JvmField val site = dev.mooner.neonjs.runtime.PropSite(key)
+
+    companion object {
+        /** No one key. */
+        @JvmField val SEVERAL = KeyedSite("")
+        private const val MAX_LENGTH = 64
+
+        fun of(key: Any): KeyedSite =
+            if (key is String && (key.length > MAX_LENGTH || dev.mooner.neonjs.runtime.PK.fromString(key) !is String)) SEVERAL else KeyedSite(key)
+    }
+}
+
 /**
  * Kinds of the values the interpreter saw a code block produce, for the optimizing tier's speculation
  * (docs/OPTIMIZING_TIER.md, "Feedback"): at the pc of each GET_PROP, GET_ELEM, CALL and LOAD_ENV, and for each formal
@@ -285,6 +299,30 @@ class ValueProfile(codeSize: Int, params: Int) {
         if (old == ElemForm.NONE) return
         val f = ElemForm.of(o, key, load)
         if (old != f) e[pc] = (if (old == 0) f else ElemForm.join(old, f)).toByte()
+    }
+
+    /**
+     * The one key each GET_ELEM and PUT_ELEM of an object used, a symbol or a string that names no index, with a cache of
+     * its property ([KeyedSite]); [KeyedSite.SEVERAL] where there were more, or others. Null before the first.
+     */
+    @JvmField var keyed: Array<KeyedSite?>? = null
+
+    /** The cache for GET_ELEM or PUT_ELEM at [pc] by [key], where all keys were this very one; else null. */
+    fun keyed(pc: Int, key: Any?): KeyedSite? {
+        val all = keyed
+        if (key !is String && key !is dev.mooner.neonjs.runtime.JSSymbol) {
+            if (all != null && all[pc] != null) all[pc] = KeyedSite.SEVERAL
+            return null
+        }
+        val s = all?.get(pc)
+        if (s != null) {
+            if (s.key === key) return s
+            all[pc] = KeyedSite.SEVERAL
+            return null
+        }
+        val made = KeyedSite.of(key)
+        (all ?: arrayOfNulls<KeyedSite>(values.size).also { keyed = it })[pc] = made
+        return made.takeIf { it !== KeyedSite.SEVERAL }
     }
 
     fun recordArgs(args: Array<Any?>) {

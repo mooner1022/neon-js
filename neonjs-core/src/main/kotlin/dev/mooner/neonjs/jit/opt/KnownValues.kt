@@ -133,7 +133,7 @@ internal object KnownValues {
             JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LENGTH, JsIr.TYPED_LENGTH, JsIr.CELL_LOAD -> PRIMITIVE.also { guards.add(v) }
             JsIr.CHECK_CLASS -> TRUTHY.also { guards.add(v) }
             JsIr.CHECK_TDZ -> ANY.also { guards.add(v) }
-            Op.NEW_OBJECT, Op.NEW_OBJECT_LITERAL, Op.NEW_ARRAY, Op.NEW_ARRAY_OF, Op.MAKE_CLOSURE, Op.CREATE_REST, JsIr.NEW_INSTANCE,
+            Op.NEW_OBJECT, Op.NEW_OBJECT_LITERAL, Op.NEW_ARRAY, Op.NEW_ARRAY_OF, Op.TEMPLATE_OBJECT, Op.MAKE_CLOSURE, Op.CREATE_REST, JsIr.NEW_INSTANCE,
             JsIr.NEW_THIS, JsIr.ARRAY_LITERAL -> TRUTHY
             JsIr.DIRECT -> if (dev.mooner.neonjs.builtins.Direct.entries[v.a].result.let { it == 'O' || it == 'U' }) ANY else PRIMITIVE
             JsIr.BUILTIN -> if (v.a == MathIntrinsic.ARRAY_PUSH || v.a == MathIntrinsic.MAP_HAS || v.a == MathIntrinsic.SET_HAS) PRIMITIVE else ANY

@@ -4,6 +4,7 @@ import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.CallFeedback
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.ElemForm
+import dev.mooner.neonjs.compiler.KeyedSite
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.Inlining
 import dev.mooner.neonjs.jit.JT
@@ -1037,8 +1038,9 @@ internal class IrBuilder(
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
                 Op.GET_ELEM, Op.PUT_ELEM -> {
                     val form = elemForm(pc, pc)
-                    if (form == 0) generic(at)
-                    else {
+                    if (form == 0) {
+                        if (!keyed(at)) generic(at)
+                    } else {
                         element(at, form)
                         // (a typed array's element is a number as it is)
                         if (form != ElemForm.ARRAY) return false
@@ -2078,38 +2080,67 @@ internal class IrBuilder(
         /** PUT_PROP (obj v -- v), through what its site's cache saw. */
         private fun putProp(at: At) {
             with(at) {
-                val to = stack.getOrNull(stack.size - 2)
-                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.STORE, to)
-                val add = if (ic != null || code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.ADD, to)
-                if (add != null) {
-                    // (obj v -- v): a new own property, through the transition the cache saw
+                if (putSlot(at, code.constants[a], 2) || setter(at) || slotCases(at)) return
+                val v = pop()
+                inst(op, arrayOf(pop(), v), result = true)
+            }
+        }
+
+        /**
+         * The write of property site [site] by the instruction with [n] operands, the object first and the value last (which
+         * is its result): in place where the cache saw one layout, of a property to write or to add; false: not so.
+         */
+        private fun putSlot(at: At, site: Any?, n: Int): Boolean {
+            with(at) {
+                val obj = stack.getOrNull(stack.size - n)
+                if (obj == null || code.t2FailedAt(pc)) return false
+                val ic = monomorphic(site, PropCache.STORE, obj)
+                if (ic != null) {
+                    // a writable own data property of the shape the cache saw
+                    if (JsIr.lazySlot(ic.shape, ic.slot)) return false
+                    add(cur, before(Inst(JsIr.STORE_SLOT, arrayOf(obj, stack.last()), g.dataIndex(ic.shape), ic.slot, -1, pc, stmt)))
+                } else {
+                    // a new own property, through the transition the cache saw
+                    val add = monomorphic(site, PropCache.ADD, obj) ?: return false
                     var chain = add.chain
-                    val obj = stack[stack.size - 2]
                     if (chain != null && obj is Inst && obj.op == JsIr.NEW_INSTANCE) {
                         // (an object made here: its prototypes checked by themselves, once for all such)
                         add(cur, before(Inst(JsIr.CHECK_CHAIN, arrayOf(obj.inputs[0]), shapesIndex(chain), 0, 0, pc, stmt)))
                         chain = null
                     }
-                    val store = before(Inst(JsIr.ADD_SLOT, arrayOf(obj, stack[stack.size - 1]),
-                        g.dataIndex(add.shape), g.dataIndex(add.next), if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
-                    val v = pop()
-                    pop()
-                    add(cur, store)
+                    add(cur, before(Inst(JsIr.ADD_SLOT, arrayOf(obj, stack.last()),
+                        g.dataIndex(add.shape), g.dataIndex(add.next), if (chain == null) -1 else g.dataIndex(chain), pc, stmt)))
                     if (obj in madeShapes) madeShapes[obj] = add.next!!
-                    stack.add(v)
-                } else if (ic == null || JsIr.lazySlot(ic.shape, ic.slot)) {
-                    if (setter(at) || slotCases(at)) return
-                    val v = pop()
-                    inst(op, arrayOf(pop(), v), result = true)
-                } else {
-                    // (obj v -- v): a writable own data property of the shape the cache saw
-                    val store = before(Inst(JsIr.STORE_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
-                        g.dataIndex(ic.shape), ic.slot, -1, pc, stmt))
-                    val v = pop()
-                    pop()
-                    add(cur, store)
-                    stack.add(v)
                 }
+                val v = pop()
+                repeat(n - 1) { pop() }
+                stack.add(v)
+                return true
+            }
+        }
+
+        /**
+         * GET_ELEM (obj key -- value) or PUT_ELEM (obj key v -- v) where the key always was one symbol or string
+         * ([KeyedSite]): a read or write of the property it names, behind a check that it is that one; false: not so.
+         */
+        private fun keyed(at: At): Boolean {
+            with(at) {
+                val s = jcode.profile?.keyed?.get(pc) ?: return false
+                val n = if (op == Op.PUT_ELEM) 3 else 2
+                if (!speculate || !exits || s === KeyedSite.SEVERAL || code.t2FailedAt(pc) || stack.size < n) return false
+                val obj = stack[stack.size - n]
+                val load = if (op == Op.GET_ELEM) monomorphic(s.site, PropCache.DATA, obj) ?: return false else null
+                val put = if (load != null) null else monomorphic(s.site, PropCache.STORE, obj) ?: monomorphic(s.site, PropCache.ADD, obj) ?: return false
+                if (put != null && put.kind == PropCache.STORE && JsIr.lazySlot(put.shape, put.slot)) return false
+                val key = stack[stack.size - n + 1]
+                if (key !is Const || key.value !== s.key) add(cur, before(Inst(JsIr.CHECK_IS, arrayOf(key), g.dataIndex(s.key), 0, 0, pc, stmt)))
+                if (load == null) return putSlot(at, s.site, n)
+                val v = loadSlot(at, obj, load)
+                pop()
+                pop()
+                add(cur, v).hasResult = true
+                stack.add(v)
+                return true
             }
         }
 

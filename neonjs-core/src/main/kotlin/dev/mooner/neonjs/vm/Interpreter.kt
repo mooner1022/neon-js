@@ -404,6 +404,21 @@ object Interpreter {
     private const val HOSTED_TURN = 32
     private const val HOSTED_MOST = dev.mooner.neonjs.jit.Jit.LOOP_WORK / HOSTED_TURN
 
+    /** GET_ELEM at [pc], noted in [prof]: through a cache where the site has one key ([ValueProfile.keyed]). */
+    private fun getElem(prof: ValueProfile, pc: Int, realm: Realm, o: Any?, key: Any?): Any? {
+        prof.recordElem(pc, o, key, true)
+        if (o is JSObject) prof.keyed(pc, key)?.let { return PropCache.get(o, it.site) }
+        return Rt.getElem(realm, o, key)
+    }
+
+    /** PUT_ELEM, as [getElem]. */
+    private fun putElem(prof: ValueProfile, pc: Int, realm: Realm, o: Any?, key: Any?, v: Any?, strict: Boolean) {
+        prof.recordElem(pc, o, key, false)
+        val site = if (o is JSObject) prof.keyed(pc, key)?.site else null
+        if (site == null) Rt.putElem(realm, o, key, v, strict)
+        else if (!PropCache.put(o as JSObject, site, v) && strict) throw Rt.readOnlyError(site.key, o)
+    }
+
     /** Whether [cb] is run with a profile, for the optimizing tier. */
     private fun profiled(cb: CodeBlock) = cb.profile != null && dev.mooner.neonjs.jit.Inlining.ENABLED
 
@@ -606,8 +621,7 @@ object Interpreter {
                             val key = s[--sp]
                             s[sp] = null
                             val o = s[sp - 1]
-                            prof?.recordElem(opStart, o, key, true)
-                            s[sp - 1] = Rt.getElem(realm, o, key)
+                            s[sp - 1] = if (prof == null) Rt.getElem(realm, o, key) else getElem(prof, opStart, realm, o, key)
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_ELEM -> {
@@ -615,8 +629,8 @@ object Interpreter {
                             val key = s[--sp]
                             s[sp] = null; s[sp + 1] = null
                             val o = s[sp - 1]
-                            prof?.recordElem(opStart, o, key, false)
-                            Rt.putElem(realm, o, key, v, strict || cb.strictAt(opStart))
+                            if (prof == null) Rt.putElem(realm, o, key, v, strict || cb.strictAt(opStart))
+                            else putElem(prof, opStart, realm, o, key, v, strict || cb.strictAt(opStart))
                             s[sp - 1] = v
                         }
                         Op.STORE_GLOBAL -> {

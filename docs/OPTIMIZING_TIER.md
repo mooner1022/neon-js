@@ -855,7 +855,20 @@ a number...), about 45 builtins of String, Number, Math, Date and the global obj
 On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
 `startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,
 `Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`
-takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id.
+takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id. Constructors,
+HotSpot and ART: `new Array(8)` 15.6 -> 0.7 and 102 -> 38, `new Date(t)` 29 -> 6 and 176 -> 63.
+
+## Elements by one key
+
+`o[key]` where the key is a symbol, or a string that names no index, and always the same one (`o[Symbol.iterator]`,
+`table[RED]`) is a property like any other. The interpreter keeps the key and an inline cache for each `GET_ELEM` and
+`PUT_ELEM` that has seen one key only (`KeyedSite`; keys are compared by identity, so an equal string made elsewhere counts
+as another), and the tier compiles such an access as the property's, behind `CHECK_IS` of the key, which leaves the loop
+where the key does not change in it. Another key later exits once; the access is then made as before.
+
+A template object (`TEMPLATE_OBJECT`) is made the first time and the same from then on, so it is taken once before a loop.
+
+ns, HotSpot and ART: `o[sym]` 12.5 -> 0.7 and 29.6 -> 1.0, a tagged template 10.2 -> 1.0 and 68.9 -> 1.0.
 
 ## Private elements
 

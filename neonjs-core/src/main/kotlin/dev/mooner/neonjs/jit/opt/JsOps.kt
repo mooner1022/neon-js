@@ -129,6 +129,8 @@ internal object JsOps : OpTable {
         def(JsIr.STAND_IN, REMOVABLE, HOIST_ALWAYS)
         // a function made: a new object, over the environment
         def(Op.MAKE_CLOSURE, REMOVABLE or ALLOCATES or OBJECT_OPERANDS)
+        // (made once, at the first time, and the same from then on: no change a script could see)
+        def(Op.TEMPLATE_OBJECT, REMOVABLE, HOIST_ALWAYS)
         def(Op.CREATE_REST, ALLOCATES or THROWS or LICM_BARRIER)
         def(Op.REQUIRE_COERCIBLE, THROWS)
         def(Op.HAS_PRIVATE, THROWS)
@@ -214,10 +216,11 @@ internal object JsOps : OpTable {
 
         // loads and stores through what the caches saw
         def(JsIr.LOAD_SLOT, object : SlotOp(JsIr.LOAD_SLOT, REMOVABLE, HOIST_SLOT_LOAD) {
-            // an own property's, made from the GET_PROP at its pc
+            // an own property's, made from the GET_PROP at its pc (a GET_ELEM's names its key nowhere)
             override fun readsField(i: Inst, g: Graph): Any? {
                 if (i.c >= 0) return null
                 val code = ScalarReplacement.codeOf(g, i)
+                if (code.code[i.pc] == Op.GET_ELEM) return null
                 return (code.constants[code.code[i.pc + 1]] as? PropSite)?.key
             }
         })
