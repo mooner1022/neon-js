@@ -78,7 +78,7 @@ class SecurityTest {
             "Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1)",
             "Array.prototype.some.call({ 0: 11, length: 'Infinity' }, v => v > 65535)",
             "Array.prototype.reduceRight.call({ length: 2 ** 53 - 1, [2 ** 53 - 2]: 1 }, (a, b) => a)",
-            "var a = []; a.length = 2 ** 32 - 1; a.join('')",
+            "Array.prototype.join.call({ length: 2 ** 53 - 1 }, '')",
             "Array(2 ** 32 - 1).sort()",
             "JSON.stringify({}, new Proxy([], { get: (t, k) => k === 'length' ? 2 ** 32 - 1 : undefined }))",
             "String.raw({ raw: { length: 2 ** 53 - 1 } })",

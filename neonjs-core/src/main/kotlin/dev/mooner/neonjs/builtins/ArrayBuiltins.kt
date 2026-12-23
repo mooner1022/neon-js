@@ -374,6 +374,16 @@ internal object ArrayBuiltins {
                 r
             }
         }
+        /** [s] appended to [sb] [n] times, the length checked before. */
+        fun appendRepeated(agent: Agent, sb: StringBuilder, s: String, n: Long) {
+            if (s.isEmpty() || n <= 0) return
+            // (no string is longer than an int: what counts is that the product does not wrap)
+            agent.checkStringLength(sb.length + s.length.toLong() * n)
+            for (i in 1..n) {
+                if (i and 1023L == 0L) agent.checkInterrupt()
+                sb.append(s)
+            }
+        }
         proto.method(realm, "join", 1) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -382,7 +392,16 @@ internal object ArrayBuiltins {
             var k = 0L
             while (k < n) {
                 if (k > 0) sb.append(sep)
-                val e = o.get(key(k), o)
+                val e: Any?
+                if (o is JSArray && o.onlyDense()) {
+                    if (k >= o.denseLen) {
+                        // (nothing from here on: the separators, whose number is known)
+                        appendRepeated(f.realm.agent, sb, sep, n - k - 1)
+                        break
+                    }
+                    if (k and 1023L == 1023L) f.realm.agent.checkInterrupt()
+                    e = o.dense[k.toInt()].let { if (it === Hole) Undefined else it }
+                } else e = o.get(key(k), o)
                 // (an element that is an object is converted by a native as often as not, an array by this one: a level
                 // of the call depth, as deep as the arrays nest; Agent.nested)
                 if (e is JSObject) sb.append(f.realm.agent.nested { Ops.toString(e) })
