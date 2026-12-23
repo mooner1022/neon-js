@@ -100,7 +100,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
 
     override fun <R> enter(block: () -> R): R {
         check(!closed) { "context is closed" }
-        val ts = Agent.state.get()
+        val ts = Agent.threadState()
         // already in this context on this thread (host code called from its JS calling back): the agent is current and
         // the limits run; only the realm may differ (host code reached from another realm of the agent)
         if (ts.context === this && lock.isHeldByCurrentThread) {
@@ -762,6 +762,6 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
          * The context whose JS the calling thread is running, as host code called from JS sees it, or null outside
          * any: for [releasing] from host functions that don't know their context.
          */
-        @JvmStatic fun current(): NeonContext? = Agent.state.get().context as NeonContext?
+        @JvmStatic fun current(): NeonContext? = Agent.threadState().context as NeonContext?
     }
 }

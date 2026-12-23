@@ -583,7 +583,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     }
 
     inline fun <R> enter(block: () -> R): R {
-        val ts = state.get()
+        val ts = threadState()
         val prev = ts.agent
         if (prev === this) return block()
         ts.agent = this
@@ -600,7 +600,15 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
      * took nine of them.
      */
     class ThreadState {
-        @JvmField var agent: Agent? = null
+        /** The thread this is the state of: what [threadState] compares, final for the threads that read it unordered. */
+        @JvmField val thread: Thread = Thread.currentThread()
+        /** While it is set, the state is also in [running], where [threadState] finds it without the thread-local. */
+        var agent: Agent? = null
+            set(value) {
+                field = value
+                val i = slotOf(thread)
+                if (value != null) running[i] = this else if (running[i] === this) running[i] = null
+            }
         @JvmField var context: Any? = null
         /**
          * The calls this thread's stack is taken to hold above where a context is entered: no limit until its stack
@@ -652,6 +660,27 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
         /** The calling thread's [ThreadState] (never null). */
         @JvmField val state: ThreadLocal<ThreadState> = ThreadLocal.withInitial { ThreadState() }
 
+        /**
+         * The states of threads that run an agent, each at its thread's [slotOf]; a thread whose slot another one took
+         * finds its own by [state]. Written on entering an agent and on leaving the last one, not on a lookup: threads
+         * that share a slot do not write it in turns. No thread that left is held.
+         */
+        private val running = arrayOfNulls<ThreadState>(64)
+
+        @Suppress("DEPRECATION") // threadId() needs JDK 19 / Android API 36
+        private fun slotOf(t: Thread): Int = t.id.toInt() and 63
+
+        /**
+         * [state]'s value, without the thread-local where the thread runs an agent: a builtin asks for the agent at
+         * each call, and a thread-local's get is 40 to 250 ns on ART (its map holds weak references, read through JNI),
+         * half the time of a short builtin.
+         */
+        @JvmStatic fun threadState(): ThreadState {
+            val t = Thread.currentThread()
+            val s = running[slotOf(t)]
+            return if (s != null && s.thread === t) s else state.get()
+        }
+
         /** How long a thread keeps the depth limit its stack's running out set ([ThreadState.currentDepthLimit]). */
         const val DEPTH_FIT_NANOS = 60_000_000_000L
         /** [DEPTH_FIT_NANOS], or what a test set. */
@@ -659,12 +688,12 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
 
         /** The agent running on the calling thread: a view of [state]'s `agent`. */
         @JvmField val current: ThreadLocal<Agent> = object : ThreadLocal<Agent>() {
-            override fun get(): Agent? = state.get().agent
+            override fun get(): Agent? = threadState().agent
             override fun set(value: Agent?) {
-                state.get().agent = value
+                threadState().agent = value
             }
             override fun remove() {
-                state.get().agent = null
+                threadState().agent = null
             }
         }
 
