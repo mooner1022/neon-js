@@ -3,6 +3,7 @@ package dev.mooner.neonjs.intl
 import com.ibm.icu.lang.UCharacter
 import com.ibm.icu.text.Collator
 import com.ibm.icu.text.RuleBasedCollator
+import com.ibm.icu.text.UnicodeSet
 import com.ibm.icu.util.ULocale
 import dev.mooner.neonjs.runtime.*
 
@@ -19,6 +20,9 @@ class JSIntlCollator internal constructor(proto: JSObject?) : JSObject(proto) {
     @JvmField var boundCompare: JSObject? = null
     /** The frozen (hence thread-safe) ICU collator, created on first comparison. */
     @JvmField internal var icu: Collator? = null
+    /** Comparisons made until [CollatorBuiltins.plainAscii] was looked up (then negative), and what it is. */
+    @JvmField internal var compared = 0
+    @JvmField internal var ascii = false
 }
 
 /** Intl.Collator (ECMA-402 §10) and the Collator-based String.prototype methods. */
@@ -167,9 +171,32 @@ internal object CollatorBuiltins {
         return coll
     }
 
+    /**
+     * Whether [coll] orders ASCII letters and digits as [AsciiOrder] does: its rules change none of them nor a sequence
+     * of them (Czech "ch", Danish "aa", Estonian "z" do), and digits stay before letters.
+     */
+    internal fun plainAscii(coll: RuleBasedCollator): Boolean = try {
+        val changed = coll.tailoredSet
+        !changed.containsSome(ASCII_LETTERS_DIGITS) && changed.strings().none { AsciiOrder.covers(it) } &&
+            Collator.ReorderCodes.DIGIT !in coll.reorderCodes
+    } catch (_: RuntimeException) {
+        false
+    }
+
+    private val ASCII_LETTERS_DIGITS = UnicodeSet("[0-9A-Za-z]").freeze()
+
     /** CompareStrings */
     fun compareStrings(c: JSIntlCollator, x: String, y: String): Double {
+        if (c.ascii) {
+            val r = AsciiOrder.compare(x, y)
+            if (r != AsciiOrder.UNKNOWN) return r.toDouble()
+        }
         val coll = icuCollator(c)
+        // (what a locale tailors takes ICU a while to list: once a collator is seen to be used)
+        if (c.compared >= 0 && ++c.compared == 64) {
+            c.compared = -1
+            c.ascii = !c.numeric && plainAscii(coll as RuleBasedCollator)
+        }
         if (x.length + y.length > (1 shl 16)) Agent.current.get()?.checkInterrupt()
         val r = coll.compare(x, y)
         return if (r < 0) -1.0 else if (r > 0) 1.0 else 0.0

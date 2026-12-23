@@ -1,11 +1,13 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.builtins.Direct
+import dev.mooner.neonjs.builtins.GlobalBuiltins
 import dev.mooner.neonjs.builtins.StringBuiltins
 import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.opt.IrBuilder
 import dev.mooner.neonjs.jit.opt.IrPrinter
 import dev.mooner.neonjs.jit.opt.T2
+import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.vm.JSClosure
 import java.lang.reflect.Modifier
 import org.junit.jupiter.api.Assertions.*
@@ -83,5 +85,28 @@ class DirectTest {
             val b = if (rnd.nextInt(4) == 0) a.uppercase() else word()
             assertEquals(Integer.signum(collator.compare(a, b)).toDouble(), StringBuiltins.localeCompare(a, b), "'$a' '$b'")
         }
+    }
+
+    /** Short decimals are the numbers Java's own parser makes, whatever is around them. */
+    @Test
+    fun decimals() {
+        val rnd = java.util.Random(3)
+        fun same(a: Double, b: Double, s: String) = assertEquals(java.lang.Double.doubleToLongBits(a), java.lang.Double.doubleToLongBits(b), "'$s' $a $b")
+        repeat(300_000) {
+            val digits = 1 + rnd.nextInt(17)
+            val sb = StringBuilder(when (rnd.nextInt(6)) { 0 -> "-"; 1 -> "+"; else -> "" })
+            val point = if (rnd.nextInt(5) == 0) -1 else rnd.nextInt(digits + 1)
+            for (i in 0 until digits) { if (i == point) sb.append('.'); sb.append('0' + if (rnd.nextInt(3) == 0) 0 else rnd.nextInt(10)) }
+            if (point == digits) sb.append('.')
+            val s = sb.toString()
+            val v = java.lang.Double.parseDouble(s)
+            same(v, NumberConv.stringToNumber(s), s)
+            same(v, GlobalBuiltins.parseFloat(s), s)
+            same(v, GlobalBuiltins.parseFloat(s + listOf("px", ".5", "-1", "e", "ex", " ", "+")[rnd.nextInt(7)].let { x -> if (x == ".5" && point < 0) "x" else x }), "$s...")
+        }
+        for (s in listOf("", ".", "-", "+", "-.", "+.", "1.2.3", "1-2", "--1", "1x", "1e", ". 1", "1 2")) assertTrue(NumberConv.stringToNumber(s).let { it.isNaN() || s.isEmpty() && it == 0.0 }, s)
+        assertEquals(listOf(1.2, 1.0, 1.0, 12.5e3, Double.NaN, Double.NaN, 0.5, 3.0), listOf("1.2.3", "1-2", "1e", "12.5e3x", ".", "-", ".5.", "3.").map { GlobalBuiltins.parseFloat(it) })
+        same(-0.0, NumberConv.stringToNumber("-0"), "-0")
+        same(-0.0, GlobalBuiltins.parseFloat("-0.0"), "-0.0")
     }
 }

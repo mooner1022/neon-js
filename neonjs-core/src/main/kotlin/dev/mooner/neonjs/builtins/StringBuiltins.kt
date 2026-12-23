@@ -599,42 +599,10 @@ internal object StringBuiltins {
 
     /** String.prototype.localeCompare of two strings (without Intl). */
     fun localeCompare(s: String, that: String): Double {
-        val q = compareAscii(s, that)
-        val c = if (q != 2) q
+        val q = AsciiOrder.compare(s, that)
+        val c = if (q != AsciiOrder.UNKNOWN) q
         else collator.compare(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(that, java.text.Normalizer.Form.NFC))
         return (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
-    }
-
-    /**
-     * [collator]'s order of two strings of ASCII letters and digits only: digits before letters, letters by the alphabet
-     * whatever their case, a string before one it starts. 2: not of these, or the same but for case.
-     */
-    private fun compareAscii(a: String, b: String): Int {
-        val n = minOf(a.length, b.length)
-        var r = 0
-        var i = 0
-        var same = true
-        while (i < n) {
-            val x = a[i]
-            val y = b[i]
-            val fx = folded(x)
-            val fy = folded(y)
-            if (fx < 0 || fy < 0) return 2
-            if (r == 0) r = fx - fy
-            if (x != y) same = false
-            i++
-        }
-        val rest = if (a.length > n) a else b
-        while (i < rest.length) if (folded(rest[i++]) < 0) return 2
-        if (r == 0) r = a.length - b.length
-        return if (r != 0) Integer.signum(r) else if (same) 0 else 2
-    }
-
-    /** An ASCII digit, or letter in lower case; -1 for another character. */
-    private fun folded(c: Char): Int = when (c) {
-        in '0'..'9', in 'a'..'z' -> c.code
-        in 'A'..'Z' -> c.code + 32
-        else -> -1
     }
 
     private val collator: java.text.Collator = java.text.Collator.getInstance(java.util.Locale.ROOT).also {

@@ -209,6 +209,31 @@ object NumberConv {
         return if (v < radix) v else -1
     }
 
+    /**
+     * The first [n] characters of [s] as a number where they are a sign, digits and a point with at most 15 digits in
+     * all ("3.25", "-0.5", ".5", "7."): the digits as an integer over a power of ten, both exact doubles, so their
+     * quotient is the number correctly rounded. NaN: they are something else, or more digits.
+     */
+    @JvmStatic
+    fun decimal(s: CharSequence, n: Int): Double {
+        if (n == 0) return Double.NaN
+        val c0 = s[0]
+        val from = if (c0 == '-' || c0 == '+') 1 else 0
+        if (n - from > 16) return Double.NaN
+        var v = 0L
+        var point = -1
+        for (i in from until n) {
+            val c = s[i]
+            if (c in '0'..'9') v = v * 10 + (c - '0')
+            else if (c == '.' && point < 0) point = i
+            else return Double.NaN
+        }
+        val digits = n - from - (if (point >= 0) 1 else 0)
+        if (digits == 0 || digits > 15) return Double.NaN
+        val d = if (point < 0) v.toDouble() else v.toDouble() / POW10[n - point - 1]
+        return if (c0 == '-') -d else d
+    }
+
     @JvmStatic
     fun stringToNumber(str: CharSequence): Double {
         // decimal digits alone, as most strings converted are ("42", an id, a count): exact in a long up to 15 of
@@ -224,6 +249,8 @@ object NumberConv {
                 i++
             }
             if (i == len) return v.toDouble()
+            val d = decimal(str, len)
+            if (d == d) return d
         }
         val s = trim(str)
         val n = s.length

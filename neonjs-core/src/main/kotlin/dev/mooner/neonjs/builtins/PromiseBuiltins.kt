@@ -312,6 +312,17 @@ internal object GlobalBuiltins {
     }
 
     fun parseFloat(input: String): Double {
+        // a short decimal, whatever follows it but an exponent ("3.25px")
+        var k = 0
+        while (k < input.length && k < 18) {
+            val c = input[k]
+            if (c !in '0'..'9' && c != '.' && (k > 0 || c != '-' && c != '+')) break
+            k++
+        }
+        if (k in 1..17 && (k == input.length || input[k] != 'e' && input[k] != 'E')) {
+            val d = NumberConv.decimal(input, k)
+            if (d == d) return d
+        }
         val s = trimStart(input)
         val n = s.length
         var i = 0

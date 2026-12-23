@@ -4,6 +4,7 @@ import dev.mooner.neonjs.HostAccess
 import dev.mooner.neonjs.NeonEngine
 import dev.mooner.neonjs.NeonException
 import dev.mooner.neonjs.SandboxPolicy
+import dev.mooner.neonjs.runtime.AsciiOrder
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -54,6 +55,46 @@ class IntlTest {
             [f.format('1.0005' + '0'.repeat(2000)), f.format('1.0005' + '0'.repeat(2000) + '1'), f.format('1.0015' + '0'.repeat(2000)),
              f.format('-' + '0'.repeat(3000) + '2.5e-1'), f.format('0.' + '0'.repeat(1500) + '1'), f.format('1' + '0'.repeat(1000) + 'e-998'),
              g.format('12345678901234567890123456' + '.0'.padEnd(2000, '0')), g.format('9'.repeat(1200))].join(' | ')"""))
+    }
+
+    /** Every locale's collator that is taken to order ASCII letters and digits as the root collation does, does. */
+    @Test
+    fun plainAsciiCollators() {
+        val rnd = java.util.Random(5)
+        val plain = HashSet<String>()
+        for (ul in com.ibm.icu.text.Collator.getAvailableULocales()) {
+            val coll = com.ibm.icu.text.Collator.getInstance(ul) as com.ibm.icu.text.RuleBasedCollator
+            if (!CollatorBuiltins.plainAscii(coll)) continue
+            plain.add(ul.toLanguageTag())
+            repeat(2000) {
+                fun word() = String(CharArray(1 + rnd.nextInt(4)) { "abcdeghijklnorstuvwyzACDHSZ019"[rnd.nextInt(30)] })
+                val a = word()
+                val b = word()
+                val r = AsciiOrder.compare(a, b)
+                if (r != AsciiOrder.UNKNOWN) assertEquals(Integer.signum(coll.compare(a, b)), r, "$ul '$a' '$b'")
+            }
+        }
+        for (l in listOf("en", "de", "fr", "ko", "ja", "zh")) assertTrue(l in plain, "$l in $plain")
+        for (l in listOf("cs", "da", "et", "hr", "hu", "sk")) assertFalse(l in plain, l)
+    }
+
+    /** The same answers before and after a collator is seen to be used, with every option that changes them. */
+    @Test
+    fun comparisonsSeenOften() {
+        assertEquals("true", eval("""
+            let words = ['a', 'B', 'b', 'ab', 'A1', 'a10', 'a2', '10', '9', 'ch', 'cz', 'h', 'aa', 'z', 'Zz', '', 'é', 'e', 'f', 'a-b', 'a b', 'ı', 'I', 'i'];
+            let bad = [];
+            for (let [l, o] of [['en', {}], ['en', { numeric: true }], ['en-u-kn', undefined], ['en', { sensitivity: 'base' }], ['en', { sensitivity: 'accent' }],
+                ['en', { sensitivity: 'case' }], ['en', { caseFirst: 'upper' }], ['cs', {}], ['da', {}], ['et', {}], ['de', { usage: 'search' }], ['en', { ignorePunctuation: true }]]) {
+                let used = new Intl.Collator(l, o);
+                for (let i = 0; i < 200; i++) used.compare('q' + i, 'r');
+                for (let a of words) for (let b of words) {
+                    let x = used.compare(a, b), y = new Intl.Collator(l, o).compare(a, b);
+                    if (x !== y) bad.push([l, JSON.stringify(o), a, b, x, y].join());
+                    if (o && !Object.keys(o).length && l === 'en' && a.localeCompare(b) !== y) bad.push('localeCompare ' + a + ' ' + b);
+                }
+            }
+            String(bad.length ? bad.slice(0, 5).join(' | ') : true)"""))
     }
 
     @Test
