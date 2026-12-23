@@ -86,7 +86,11 @@ JIT-compiles larger methods, which silently makes the whole interpreter several 
 `MethodSizeTest` enforces this for the `vm`, `runtime`, `jit`, `builtins` and `interop` packages.
 
 Generators and async functions suspend by returning `SUSPENDED` from `run`; their frame keeps registers, stack and
-pc. Async functions, async generators and async module bodies are resumed by promise reactions.
+pc. Async functions, async generators and async module bodies are resumed by promise reactions. A generator suspended in
+a `yield*` of another generator (by its intrinsic `next`) runs that one's frame in its place, and the innermost of a chain
+of them (`JSGenerator.advance`): a value passes the others without their frames being resumed or a result object made. They
+are all "executing" meanwhile and below the running frame for an error's stack; an end or a throw resumes the next one out,
+at its `yield*`. A walk of a tree of 1,000 nodes by `yield*`: 2,020 -> 800 ns a value in the baseline tier on HotSpot.
 
 Every call allocates a `Frame`, so it is kept small (64 bytes on ART, where each allocation costs: going from 96 made
 calls 10-17% faster). The state only generators, async functions, pending tail calls and eval code use (resume mode,

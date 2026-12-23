@@ -329,16 +329,17 @@ object Iteration {
         if (it is JSGenerator && nm is NativeFunction && nm === nm.realm.generatorNext && nm.realm.agent.currentRealm === nm.realm) {
             // a generator's intrinsic next: its result object unmade (JSGenerator.step), but one yield* passes through
             val v = try {
-                it.step()
+                it.step(Undefined)
             } catch (e: Throwable) {
                 rec.done = true
                 throw e
             }
-            if (v === NotFound) rec.done = true
-            if (v !== JSGenerator.RAW) return v
-            val raw = it.rawResult
-            it.rawResult = null
-            return resultValue(rec, raw)
+            if (v !== NotFound && v !== JSGenerator.RAW) return v
+            val raw = it.result
+            it.result = null
+            if (v === JSGenerator.RAW) return resultValue(rec, raw)
+            rec.done = true
+            return NotFound
         }
         if (it is StringIteratorObject) {
             val v = builtinStep(it, nm)
@@ -587,7 +588,12 @@ object Iteration {
 
     class YStarDone(@JvmField val value: Any?, @JvmField val isReturn: Boolean)
 
-    /** One step of yield* (sync generators). */
+    /**
+     * One step of yield* (sync generators): the result to pass on as it is, or a [YStarDone]. Where a generator is asked by
+     * its intrinsic next, no result is made for the value it yields: [rec] is the answer, the value in the generator's
+     * [JSGenerator.result], and until the yield* is done the generator it is in runs that one in its place
+     * ([JSGenerator.step]): resumed, this gets what that ended with.
+     */
     @JvmStatic
     fun yieldStarStep(rec: IteratorRecord, received: Any?, mode: Int): Any? {
         val it = rec.iterator
@@ -613,7 +619,25 @@ object Iteration {
                 return r
             }
             else -> {
-                val r = Ops.call(rec.nextMethod, it, arrayOf(received))
+                if (received is JSGenerator.Outcome) {
+                    if (received.thrown != null) throw received.thrown
+                    if (!received.passed) return YStarDone(received.value, false)
+                }
+                if (received === JSGenerator.RUNNING) throw JSException.typeError("Generator is already running")
+                val nm = rec.nextMethod
+                val r = if (received is JSGenerator.Outcome) received.value
+                else if (it is JSGenerator && nm is NativeFunction && nm === nm.realm.generatorNext &&
+                    nm.realm.agent.currentRealm === nm.realm && it.frame.let { f -> f == null || f.realm === nm.realm }) {
+                    val v = it.step(received)
+                    if (v !== NotFound && v !== JSGenerator.RAW) {
+                        it.result = v
+                        return rec
+                    }
+                    val result = it.result
+                    it.result = null
+                    if (v === NotFound) return YStarDone(result, false)
+                    result
+                } else Ops.call(nm, it, arrayOf(received))
                 if (r !is JSObject) throw JSException.typeError("Iterator result ${Ops.toDisplayString(r)} is not an object")
                 if (Ops.toBoolean(r.get("done", r))) return YStarDone(r.get("value", r), false)
                 return r

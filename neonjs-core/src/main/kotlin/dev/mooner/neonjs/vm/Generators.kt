@@ -13,85 +13,164 @@ class JSGenerator(proto: JSObject?, @JvmField var frame: Frame?) : JSObject(prot
         const val EXECUTING = 2
         const val COMPLETED = 3
 
-        /** [step]'s answer for a result passed through as it came (in [rawResult]). */
+        /** [step]'s answer for a result passed through as it came (in [result]). */
         @JvmField val RAW = Any()
+
+        /** What a yield* is resumed with where the generator it goes through is running (Iteration.yieldStarStep). */
+        @JvmField val RUNNING = Any()
     }
 
-    /** The result [step] passed through (YIELD_RAW), until read. */
-    @JvmField var rawResult: Any? = null
+    /**
+     * What a yield* is resumed with where [advance] ran the generator it goes through alone, and that returned [value],
+     * threw [thrown] or, [passed], gave a result of another iterator ([RAW]), which every yield* on the way looks at.
+     */
+    class Outcome(@JvmField val value: Any?, @JvmField val thrown: Throwable?, @JvmField val passed: Boolean)
+
+    /** With [step]'s answer [RAW] the result passed through (YIELD_RAW), with NotFound the value returned, until read. */
+    @JvmField var result: Any? = null
 
     /**
-     * `next(undefined)` for for-of (Iteration.stepValue, where the generator's next is its realm's intrinsic one): the
-     * value yielded, or NotFound where the generator is done (its return value unread: for-of drops it), without the
-     * iterator result object next would make: that object would be fresh, so reading it is unobservable. A result yield*
-     * passes through as it came (YIELD_RAW: the inner iterator's) comes back as [RAW], the result in [rawResult], to be
-     * read as any iterator's.
+     * Set while this is suspended in a yield* of a generator by its intrinsic next: that yield*'s record. Whatever asks
+     * this for its next value asks that generator (and so on), whose frame alone runs then ([advance]).
      */
-    fun step(): Any? {
-        when (state) {
-            EXECUTING -> throw JSException.typeError("Generator is already running")
-            COMPLETED -> return NotFound
-            SUSPENDED_START -> {}
-            else -> {
-                val f = frame!!
-                f.slots[f.sp++] = Undefined
-                f.resumeMode = Frame.MODE_NEXT
-            }
+    private var inner: IteratorRecord? = null
+
+    /** The generator whose [inner] this is, while [advance] runs this for it. */
+    private var outer: JSGenerator? = null
+
+    /**
+     * `next(value)` for for-of (Iteration.stepValue) and yield* (Iteration.yieldStarStep), where the generator's next is
+     * its realm's intrinsic one: the value yielded, or NotFound where the generator is done (in [result] what it returned),
+     * without the iterator result object next would make: that object would be fresh, so reading it is unobservable. A
+     * result yield* passes through as it came (YIELD_RAW: that of an iterator that is no generator) comes back as [RAW],
+     * the result in [result], to be read as any iterator's.
+     */
+    fun step(value: Any?): Any? = when (state) {
+        EXECUTING -> throw JSException.typeError("Generator is already running")
+        COMPLETED -> {
+            result = Undefined
+            NotFound
         }
-        val f = frame!!
-        state = EXECUTING
-        val r: Any?
+        else -> advance(value)
+    }
+
+    /**
+     * [step] of a suspended generator. Where it is in a yield* of another ([inner]), that one is run in its place, and the
+     * innermost of a chain of them, whose value goes to the caller past the others: a walk of a tree by `yield*` takes a
+     * step's time at any depth. All of them are executing meanwhile, and their frames are below the one that runs, for
+     * the stack of an error. Where it ends, or throws, the yield* it was run for goes on with that.
+     */
+    private fun advance(value: Any?): Any? {
+        val agent = frame!!.realm.agent
+        val top = agent.topFrame
+        var g = this
+        var received = value
         try {
-            r = Interpreter.execute(f)
-        } catch (t: Throwable) {
-            state = COMPLETED
-            frame = null
-            throw t
-        }
-        if (r === Interpreter.SUSPENDED) {
-            state = SUSPENDED_YIELD
-            val v = f.suspendValue
-            f.suspendValue = null
-            if (f.suspendKind == Frame.SUSPEND_YIELD_RAW) {
-                rawResult = v
-                return RAW
+            while (true) {
+                while (true) {
+                    val d = (g.inner ?: break).iterator as JSGenerator
+                    if (d.state == EXECUTING || d.state == COMPLETED) {
+                        received = if (d.state == EXECUTING) RUNNING else Outcome(Undefined, null, false)
+                        g.inner = null
+                        break
+                    }
+                    g.state = EXECUTING
+                    val f = g.frame!!
+                    f.parent = agent.topFrame
+                    agent.topFrame = f
+                    d.outer = g
+                    g = d
+                }
+                val f = g.frame!!
+                if (g.state != SUSPENDED_START) {
+                    f.slots[f.sp++] = received
+                    f.resumeMode = Frame.MODE_NEXT
+                }
+                g.state = EXECUTING
+                var r: Any? = null
+                var thrown: Throwable? = null
+                try {
+                    r = Interpreter.execute(f)
+                } catch (t: Throwable) {
+                    thrown = t
+                }
+                var passed = false
+                if (r === Interpreter.SUSPENDED) {
+                    var v = f.suspendValue
+                    f.suspendValue = null
+                    if (f.suspendKind == Frame.SUSPEND_YIELD_RAW) {
+                        if (v is IteratorRecord) {
+                            g.inner = v
+                            val d = v.iterator as JSGenerator
+                            v = d.result
+                            d.result = null
+                        } else passed = true
+                    }
+                    if (!passed) {
+                        g.suspended(this)
+                        return v
+                    }
+                    g.state = SUSPENDED_YIELD
+                    r = v
+                } else {
+                    g.state = COMPLETED
+                    g.frame = null
+                }
+                if (g === this) {
+                    if (thrown != null) throw thrown
+                    result = r
+                    return if (passed) RAW else NotFound
+                }
+                val o = g.outer!!
+                g.outer = null
+                o.inner = null
+                agent.topFrame = o.frame!!.parent
+                received = Outcome(r, thrown, passed)
+                g = o
             }
-            return v
+        } finally {
+            agent.topFrame = top
         }
-        state = COMPLETED
-        frame = null
-        return NotFound
+    }
+
+    /** This and those it was run for, up to [last], wait for the next step. */
+    private fun suspended(last: JSGenerator) {
+        var g = this
+        while (true) {
+            g.state = SUSPENDED_YIELD
+            if (g === last) return
+            val o = g.outer!!
+            g.outer = null
+            g = o
+        }
     }
 
     fun resume(realm: Realm, value: Any?, mode: Int): Any? {
+        if (mode == Frame.MODE_NEXT) {
+            val v = step(value)
+            if (v !== RAW && v !== NotFound) return Iteration.createIterResult(if (inner != null) frame!!.realm else realm, v, false)
+            val r = result
+            result = null
+            return if (v === RAW) r else Iteration.createIterResult(realm, r, true)
+        }
         when (state) {
             EXECUTING -> throw JSException.typeError("Generator is already running")
             COMPLETED -> {
-                return when (mode) {
-                    Frame.MODE_THROW -> throw JSException(value)
-                    Frame.MODE_RETURN -> Iteration.createIterResult(realm, value, true)
-                    else -> Iteration.createIterResult(realm, Undefined, true)
-                }
+                if (mode == Frame.MODE_THROW) throw JSException(value)
+                return Iteration.createIterResult(realm, value, true)
             }
             SUSPENDED_START -> {
-                if (mode == Frame.MODE_RETURN) {
-                    state = COMPLETED
-                    frame = null
-                    return Iteration.createIterResult(realm, value, true)
-                }
-                if (mode == Frame.MODE_THROW) {
-                    state = COMPLETED
-                    frame = null
-                    throw JSException(value)
-                }
-            }
-            else -> {
-                val f = frame!!
-                f.slots[f.sp++] = value
-                f.resumeMode = mode
+                state = COMPLETED
+                frame = null
+                if (mode == Frame.MODE_THROW) throw JSException(value)
+                return Iteration.createIterResult(realm, value, true)
             }
         }
         val f = frame!!
+        f.slots[f.sp++] = value
+        f.resumeMode = mode
+        // (a yield* passes it on itself, by the methods the generator has for it)
+        inner = null
         state = EXECUTING
         val r: Any?
         try {
@@ -105,7 +184,13 @@ class JSGenerator(proto: JSObject?, @JvmField var frame: Frame?) : JSObject(prot
             state = SUSPENDED_YIELD
             val v = f.suspendValue
             f.suspendValue = null
-            return if (f.suspendKind == Frame.SUSPEND_YIELD_RAW) v else Iteration.createIterResult(realm, v, false)
+            if (f.suspendKind != Frame.SUSPEND_YIELD_RAW) return Iteration.createIterResult(realm, v, false)
+            if (v !is IteratorRecord) return v
+            inner = v
+            val d = v.iterator as JSGenerator
+            val yielded = d.result
+            d.result = null
+            return Iteration.createIterResult(f.realm, yielded, false)
         }
         state = COMPLETED
         frame = null
