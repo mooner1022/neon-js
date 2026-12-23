@@ -326,6 +326,20 @@ object JitRt {
     @JvmStatic fun createArguments(f: Frame, mapped: Int): Any? =
         if (mapped == 1) Rt.createMappedArguments(f.fn!!, f.args, f.env as? DeclEnv, f.code.mappedSlots!!)
         else Rt.createUnmappedArguments(f.realm, f.args)
+    @JvmStatic fun argsLength(f: Frame): Any? = Rt.argumentsLength(f)
+    @JvmStatic fun argsElem(key: Any?, f: Frame, form: Int): Any? = Rt.argumentsElem(f, key, form)
+    @JvmStatic fun applyArgs(fn: Any?, target: Any?, thisArg: Any?, f: Frame, form: Int, pc: Int): Any? {
+        f.pc = pc
+        return Rt.applyArguments(f, fn, target, thisArg, form, f.code, pc)
+    }
+    @JvmStatic fun spreadArgs(arr: Any?, f: Frame, form: Int): Any? {
+        Rt.spreadArguments(f, arr.cast<JSArray>(), form)
+        return arr
+    }
+    /** ARGS_ARRAY: the arguments of [f], or null where there is an object of them, which may have others (Rt.argumentsObject). */
+    @JvmStatic fun argsArray(f: Frame): Any? = if (f.ext?.argumentsObject == null) f.args else null
+    /** ARGS_ITEM of an index past the arguments ([key]): whether the object would have nothing there. */
+    @JvmStatic fun argsAbsent(key: Int, f: Frame): Boolean = key >= 0 && !f.realm.objectPrototype.hasProperty(key)
     @JvmStatic fun createRest(f: Frame, start: Int): Any? {
         val arr = JSArray(f.realm.arrayPrototype)
         val a = f.args

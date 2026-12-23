@@ -97,16 +97,35 @@ internal object Inlining {
         return bodyEligible(callee, maxCode, TIER_ALLOWED)
     }
 
+    /** Those that read the call's arguments: known where it is built in place. */
+    private val ARGUMENTS = intArrayOf(Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.APPLY_ARGS, Op.SPREAD_ARGS)
+
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
         // (a call like any other there: the body it would replace has no frame of its own)
         a[Op.TAIL_CALL] = true
     }
 
-    private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a -> a[Op.CREATE_REST] = true }
+    private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in intArrayOf(Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
+    }
 
     private val DERIVED_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN, Op.CREATE_REST)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN, Op.CREATE_REST,
+            Op.SUPER_CALL_SPREAD, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
+    }
+
+    fun readsArguments(callee: CodeBlock): Boolean {
+        val code = callee.code
+        var pc = 0
+        while (pc < code.size) {
+            if (code[pc] in Op.ARGS_LENGTH..Op.SPREAD_ARGS) return true
+            pc += Op.length(code, pc)
+        }
+        return false
     }
 
     private fun bodyEligible(callee: CodeBlock, maxCode: Int, allowed: BooleanArray = ALLOWED): Boolean {

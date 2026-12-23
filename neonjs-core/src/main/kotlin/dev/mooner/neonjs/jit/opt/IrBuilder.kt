@@ -935,7 +935,7 @@ internal class IrBuilder(
                     }
                     home(a)
                 }
-                Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.DERIVED_RETURN, Op.SUPER_CALL, Op.INIT_INSTANCE -> if (!classOp(at)) generic(at)
+                Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.DERIVED_RETURN, Op.SUPER_CALL, Op.SUPER_CALL_SPREAD, Op.INIT_INSTANCE -> if (!classOp(at)) generic(at)
                 Op.GET_SUPER_PROP -> superProp(at)
                 Op.INSTANCEOF -> if (!instanceOf(at)) generic(at)
                 // a method's home object: compiled inlined, the callee closure's
@@ -949,22 +949,10 @@ internal class IrBuilder(
                     val pair = add(cur, Inst(op, inputs, a, bb, c, pc, stmt).also { it.hasResult = true })
                     for (k in 0..1) stack.add(add(cur, Inst(JsIr.PART, arrayOf<Value>(pair), k, 0, 0, pc, stmt).also { it.hasResult = true }))
                 }
-                Op.NEW -> {
-                    val target = inlineTarget(pc, construct = true)
-                    if (target == null && newOfDefaultDerived(at)) {
-                        // (built as its parent's construction)
-                    } else if (target == null || stack.size < a + 1) {
-                        val n = a + 1
-                        if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                        val inputs = Array(n) { stack[stack.size - n + it] }
-                        repeat(n) { stack.removeAt(stack.size - 1) }
-                        inst(op, inputs, result = true)
-                    } else {
-                        cur = inline(cur, target, pc, a, stmt, regs, stack, construct = true)
-                    }
-                }
-                Op.CALL, Op.TAIL_CALL, Op.CALL_SPREAD -> called(at)
+                Op.NEW, Op.NEW_SPREAD -> constructed(at)
+                Op.CALL, Op.TAIL_CALL, Op.CALL_SPREAD, Op.APPLY_ARGS -> called(at)
                 Op.ARRAY_SPREAD -> if (!spread(at)) generic(at)
+                Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.SPREAD_ARGS -> if (!argument(at)) generic(at)
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
                 Op.GET_ELEM, Op.PUT_ELEM -> {
                     val form = elemForm(pc, pc)
@@ -980,7 +968,7 @@ internal class IrBuilder(
             // a load whose values were only numbers: a number from here on, or an exit after the load
             // (a builtin's elements: checked for its callback, [numberArgs]; but reduce's first, which starts its result)
             if (speculate && (op == Op.GET_PROP || op == Op.GET_PRIVATE || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).id == MathIntrinsic.REDUCE) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
-                    op == Op.LOAD_GLOBAL || op == Op.CALL) && !code.t2FailedAt(pc)) {
+                    op == Op.LOAD_GLOBAL || op == Op.CALL || op == Op.APPLY_ARGS || op == Op.ARGS_ELEM) && !code.t2FailedAt(pc)) {
                 val top = stack.lastOrNull()
                 val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements
                     else jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
@@ -1001,6 +989,29 @@ internal class IrBuilder(
         /** What the interpreter saw the call at [pc] call. */
         private fun feedback(pc: Int): CallFeedback? = jcode.callFeedback?.getOrNull(pc)?.let { if (pc == through) it.inner else it }
 
+        /** NEW and NEW_SPREAD: a construction in place where the feedback has the constructor ([called]). */
+        private fun constructed(at: At) {
+            with(at) {
+                val argc = if (op == Op.NEW) a else spreadCall(at, 2)
+                if (argc < 0) return generic(at)
+                val target = inlineTarget(pc, construct = true)
+                // (a class's without a constructor of its own is its parent's)
+                if (target == null && newOfDefaultDerived(at, argc)) return
+                if (target != null && stack.size > argc) cur = inline(cur, target, pc, argc, stmt, regs, stack, construct = true, given = given)
+                else asCall(at, Op.NEW, argc, argc + 1)
+            }
+        }
+
+        /** The [n] operands on the stack as instruction [op] of [argc] arguments. */
+        private fun asCall(at: At, op: Int, argc: Int, n: Int) {
+            with(at) {
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                val inputs = Array(n) { stack[stack.size - n + it] }
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                stack.add(add(cur, Inst(op, inputs, argc, 0, 0, pc, stmt)).also { it.hasResult = true })
+            }
+        }
+
         /**
          * A call: in place where the feedback has what it calls, a function's body or a builtin.
          *
@@ -1013,7 +1024,10 @@ internal class IrBuilder(
             with(at) {
                 val argc: Int
                 if (op == Op.CALL_SPREAD) {
-                    argc = spreadCall(at)
+                    argc = spreadCall(at, 3)
+                    if (argc < 0) return generic(at)
+                } else if (op == Op.APPLY_ARGS) {
+                    argc = applyArguments(at)
                     if (argc < 0) return generic(at)
                 } else {
                     if (site?.hosted == true) numberArgs(at, a)
@@ -1076,6 +1090,77 @@ internal class IrBuilder(
             }
         }
 
+        /** The call's arguments, in the function compiled or one of whose instructions reading them left before: not to be read here. */
+        private val argumentsLeft: Boolean by lazy { argumentsFailed(jcode) }
+
+        /** The frame's arguments (ARGS_ARRAY), or those of the call this body is of. */
+        private fun argsArray(at: At): Inst {
+            val s = site
+            val i = Inst(JsIr.ARGS_ARRAY, s?.args ?: NO_VALUES, if (s == null) 0 else 1, 0, 0, at.pc, at.stmt)
+            if (s == null) i.state = at.state(at.pc)
+            return add(at.cur, i).also { it.hasResult = true }
+        }
+
+        /** The [n] arguments of the call, as many as it always had; in a body built in place, those there are. */
+        private fun argumentValues(at: At, n: Int): List<Value> {
+            site?.let { return it.args.asList() }
+            val array = argsArray(at)
+            add(at.cur, Inst(JsIr.CHECK_ARGS, arrayOf(array), n, 0, 0, at.pc, at.stmt)).state = array.state
+            return List(n) { k -> add(at.cur, Inst(Op.LOAD_ARG, NO_VALUES, k, 0, 0, at.pc, at.stmt)).also { it.hasResult = true } }
+        }
+
+        /** ARGS_LENGTH, ARGS_ELEM and SPREAD_ARGS, of the arguments themselves; false: as the interpreter does it. */
+        private fun argument(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || argumentsLeft) return if (site == null) false else throw JitBailout("arguments of an inlined body")
+                val s = site
+                when (op) {
+                    Op.ARGS_LENGTH -> stack.add(if (s != null) Const(s.args.size.toDouble())
+                        else add(cur, Inst(JsIr.ARGS_COUNT, arrayOf(argsArray(at)), 0, 0, 0, pc, stmt)).also { it.hasResult = true })
+                    Op.ARGS_ELEM -> {
+                        val before = state(pc)
+                        val key = stack.last()
+                        val k = if (s == null) null else (key as? Const)?.value as? Double
+                        if (k != null && k >= 0 && k < s!!.args.size && k == Math.rint(k)) {
+                            pop()
+                            stack.add(s.args[k.toInt()])
+                            return true
+                        }
+                        val array = argsArray(at)
+                        pop()
+                        stack.add(add(cur, Inst(JsIr.ARGS_ITEM, arrayOf(array, key), 0, 0, 0, pc, stmt)).also { it.hasResult = true; it.state = before })
+                    }
+                    else -> {
+                        val n = if (s != null) 0 else jcode.callFeedback?.getOrNull(pc)?.length ?: -1
+                        if (n !in 0..MAX_SPREAD) return false
+                        add(cur, before(Inst(JsIr.PLAIN_ITERATION, NO_VALUES, 0, 0, 0, pc, stmt)))
+                        for (v in argumentValues(at, n)) stack.add(add(cur, Inst(Op.ARRAY_PUSH, arrayOf(pop(), v), 0, 0, 0, pc, stmt)).also { it.hasResult = true })
+                    }
+                }
+                return true
+            }
+        }
+
+        /** APPLY_ARGS (apply f this -- r): the operands of the call of f in place of its own, as [callThis]. */
+        private fun applyArguments(at: At): Int {
+            with(at) {
+                val fb = jcode.callFeedback?.getOrNull(pc)
+                val n = if (site != null) 0 else fb?.length ?: -1
+                if (!speculate || !exits || argumentsLeft || fb == null || fb.intrinsic != MathIntrinsic.FN_APPLY || fb.inner == null || n !in 0..MAX_SPREAD) {
+                    return if (site == null) -1 else throw JitBailout("arguments of an inlined body")
+                }
+                if (stack.size < 3) throw JitBailout("operand stack underflow at $pc")
+                val before = state(pc)
+                val (fn, target, thisArg) = stack.subList(stack.size - 3, stack.size).toList()
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), MathIntrinsic.FN_APPLY, 0, 0, pc + 1, stmt)).state = before
+                val made = arrayListOf(target, thisArg)
+                made.addAll(argumentValues(at, n))
+                give(at, 3, made, before)
+                through = pc
+                return made.size - 2
+            }
+        }
+
         /** The [n] operands on top of the stack replaced by [values]; [before] is the state with those they were. */
         private fun give(at: At, n: Int, values: List<Value>, before: FrameState) {
             repeat(n) { at.stack.removeAt(at.stack.size - 1) }
@@ -1104,10 +1189,13 @@ internal class IrBuilder(
             }
         }
 
-        /** CALL_SPREAD (fn this arr -- r) of an array just made of values known here: they are the operands. Their number, or -1. */
-        private fun spreadCall(at: At): Int {
+        /**
+         * CALL_SPREAD (fn this arr -- r), or a construction, of [n] operands, of an array just made of values known here:
+         * they are the operands. Their number, or -1.
+         */
+        private fun spreadCall(at: At, n: Int): Int {
             with(at) {
-                if (stack.size < 3) throw JitBailout("operand stack underflow at $pc")
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val values = ArrayList<Value>()
                 var v = stack.last()
                 while (true) {
@@ -1499,7 +1587,13 @@ internal class IrBuilder(
             with(at) {
                 val s = site
                 when (op) {
-                    Op.SUPER_CALL -> return superCall(at)
+                    Op.SUPER_CALL -> return superCall(at, a)
+                    Op.SUPER_CALL_SPREAD -> {
+                        val argc = spreadCall(at, 3)
+                        if (argc < 0) return false
+                        if (!superCall(at, argc)) asCall(at, Op.SUPER_CALL, argc, argc + 2)
+                        return true
+                    }
                     Op.INIT_INSTANCE -> {
                         // (obj fn -- obj)
                         if (jcode.flags and CodeBlock.PLAIN_INSTANCES == 0) return initInstance(at)
@@ -1632,7 +1726,7 @@ internal class IrBuilder(
          * body built in place, as a construction's at a NEW; a class's default constructor has no body to build.
          * False where it is built as the instruction.
          */
-        private fun superCall(at: At): Boolean {
+        private fun superCall(at: At, argc: Int): Boolean {
             with(at) {
                 if (!speculate || !exits || code.t2FailedAt(pc)) return false
                 val depth = site?.depth ?: 0
@@ -1641,7 +1735,7 @@ internal class IrBuilder(
                 val built = baseToBuild(target)
                 if (built == false) return false
                 val bodiless = built == true
-                val n = a + 2
+                val n = argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val ops = ArrayList(stack.subList(stack.size - n, stack.size))
                 val fn = ops[0]
@@ -1651,7 +1745,7 @@ internal class IrBuilder(
                 // (new.target in a body compiled inlined: the class constructed there)
                 var s = site
                 while (s != null && s.fn !== ops[1]) s = s.parent
-                constructBase(at, fn, ops[1], s?.code as CodeBlock?, target, Array(a) { ops[2 + it] }, bodiless, guard.state!!)
+                constructBase(at, fn, ops[1], s?.code as CodeBlock?, target, Array(argc) { ops[2 + it] }, bodiless, guard.state!!)
                 return true
             }
         }
@@ -1664,6 +1758,7 @@ internal class IrBuilder(
             val f = target.flags
             val bodiless = f and CodeBlock.CONSTRUCTOR != 0 && f and CodeBlock.DEFAULT_CTOR != 0 && f and (CodeBlock.DERIVED or CodeBlock.NO_JIT) == 0
             if (!bodiless && !Inlining.constructible(target, MAX_CALLEE_CODE)) return false
+            if (Inlining.readsArguments(target) && !argumentsKnown(target)) return false
             if (target === cb) return false
             var up = site
             while (up != null) {
@@ -1682,6 +1777,8 @@ internal class IrBuilder(
          */
         private fun constructBase(at: At, fn: Value, newTarget: Value, maker: CodeBlock?, target: CodeBlock, args: Array<Value>, bodiless: Boolean, before: FrameState) {
             with(at) {
+                // (the operands gone, as they were or as they were made of others)
+                given = null
                 val callerState = state(pc)
                 val made = newInstance(at.cur, fn, newTarget, maker, target, before, pc, stmt)
                 if (bodiless) {
@@ -1720,9 +1817,9 @@ internal class IrBuilder(
          * parent (the function's prototype), exits before the instruction, the parent's construction is built in
          * place ([constructBase]). False where it is built as the instruction.
          */
-        private fun newOfDefaultDerived(at: At): Boolean {
+        private fun newOfDefaultDerived(at: At, argc: Int): Boolean {
             with(at) {
-                if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < a + 1) return false
+                if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < argc + 1) return false
                 if ((site?.depth ?: 0) >= maxInlineDepth) return false
                 val cls = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
                 val want = CodeBlock.CONSTRUCTOR or CodeBlock.DERIVED or CodeBlock.DEFAULT_CTOR or CodeBlock.PLAIN_INSTANCES
@@ -1731,7 +1828,7 @@ internal class IrBuilder(
                 val built = baseToBuild(parent)
                 if (built == false) return false
                 val bodiless = built == true
-                val n = a + 1
+                val n = argc + 1
                 val ops = ArrayList(stack.subList(stack.size - n, stack.size))
                 val fn = ops[0]
                 val before = state(pc)
@@ -1739,7 +1836,7 @@ internal class IrBuilder(
                 val proto = add(cur, Inst(Op.GET_PROTO_OF, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
                 add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(proto), g.dataIndex(parent), 0, 0, pc, stmt)).state = before
                 repeat(n) { stack.removeAt(stack.size - 1) }
-                constructBase(at, proto, fn, cls, parent, Array(a) { ops[1 + it] }, bodiless, before)
+                constructBase(at, proto, fn, cls, parent, Array(argc) { ops[1 + it] }, bodiless, before)
                 return true
             }
         }
@@ -1972,6 +2069,8 @@ internal class IrBuilder(
                 }
             }
             if (inlined + target.code.size > INLINE_BUDGET) return false
+            // (its arguments are here, not in a frame: only where nothing asks for the object)
+            if (Inlining.readsArguments(target) && (!speculate || !exits || !argumentsKnown(target))) return false
             return true
         }
 
@@ -2183,6 +2282,28 @@ internal class IrBuilder(
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
 
+        /** Whether an instruction of [code] that reads the call's arguments left where they were not all that is asked for. */
+        fun argumentsFailed(code: CodeBlock): Boolean {
+            if (code.t2Failed == null) return false
+            var pc = 0
+            while (pc < code.code.size) {
+                if (code.code[pc] in Op.ARGS_LENGTH..Op.SPREAD_ARGS && (code.t2FailedAt(pc) || code.code[pc] == Op.APPLY_ARGS && code.t2FailedAt(pc + 1))) return true
+                pc += Op.length(code.code, pc)
+            }
+            return false
+        }
+
+        /** Whether those of a call of [code] built in place are all its instructions need: each `apply` seen was the builtin. */
+        fun argumentsKnown(code: CodeBlock): Boolean {
+            if (argumentsFailed(code)) return false
+            var pc = 0
+            while (pc < code.code.size) {
+                if (code.code[pc] == Op.APPLY_ARGS && code.callFeedback?.getOrNull(pc).let { it == null || it.intrinsic != MathIntrinsic.FN_APPLY || it.inner == null }) return false
+                pc += Op.length(code.code, pc)
+            }
+            return true
+        }
+
         /** Instructions with no [arity] that the builder builds itself (iteration, the finally dispatch, methods). */
         private val BUILT_OPS = setOf(Op.GET_ITERATOR, Op.ITER_STEP, Op.FOR_IN_NEXT, Op.JUMP_TABLE, Op.ITER_STEP_U, Op.ITER_REST,
             Op.ITER_CLOSE, Op.ITER_CLOSE_THROW, Op.HOSTED_ELEM, Op.MAKE_METHOD, Op.MAKE_CLASS, Op.INIT_THIS_REG, Op.GENERATOR_INIT, Op.YIELD,
@@ -2224,20 +2345,20 @@ internal class IrBuilder(
                 Op.TO_KEY_FOR_BASE, Op.SET_FUNCTION_NAME -> 0 // built by IrBuilder itself
                 Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT, Op.LOAD_NAME, Op.LOAD_NAME_TYPEOF,
                 Op.DELETE_NAME, Op.RESOLVE_NAME, Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.LOAD_THIS, Op.LOAD_FUNCTION,
-                Op.LOAD_NEW_TARGET, Op.LOAD_HOME, Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.LOAD_ARG, Op.NEW_OBJECT,
+                Op.LOAD_NEW_TARGET, Op.LOAD_HOME, Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.LOAD_ARG, Op.ARGS_LENGTH, Op.NEW_OBJECT,
                 Op.NEW_ARRAY, Op.MAKE_CLOSURE, Op.NEW_PRIVATE_NAME, Op.TEMPLATE_OBJECT, Op.NEW_REGEXP, Op.IMPORT_META,
                 Op.DISPOSE_NEW, Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.GET_ENV, Op.DEBUGGER, Op.RESUME_MODE -> 0
                 Op.STORE_ENV, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.STORE_GLOBAL, Op.INIT_GLOBAL_LEX,
                 Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SET_ENV, Op.PUSH_WITH, Op.GET_REF, Op.GET_PROP, Op.DELETE_PROP,
                 Op.TO_PROPERTY_KEY, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
-                Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF,
+                Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.ARGS_ELEM, Op.SPREAD_ARGS,
                 Op.ARRAY_HOLE, Op.NEW_ARRAY_OF, Op.HOSTED_COPY, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
                 Op.HOSTED_SORTED, Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
                 Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE,
                 Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH, Op.GET_SUPER_PROP,
                 Op.ARRAY_SPREAD, Op.DEFINE_FIELD, Op.COPY_DATA_PROPS, Op.SET_PROTO, Op.DYNAMIC_IMPORT,
                 Op.DYNAMIC_IMPORT_PHASE, Op.ADD_DISPOSABLE, Op.CLASS_DEF_NEW, Op.CLASS_DECORATE, Op.DERIVED_RETURN -> 2
-                Op.GET_SUPER, Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD, Op.SUPER_CALL_SPREAD, Op.DEFINE_FIELD_ELEM,
+                Op.GET_SUPER, Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD, Op.APPLY_ARGS, Op.SUPER_CALL_SPREAD, Op.DEFINE_FIELD_ELEM,
                 Op.DEFINE_GETTER, Op.DEFINE_SETTER, Op.DEFINE_METHOD, Op.ADD_FIELD, Op.ADD_PRIVATE_METHOD,
                 Op.STATIC_PRIVATE_METHOD, Op.RUN_FIELD, Op.DISPOSE_SYNC, Op.CALL_EVAL_SPREAD, Op.DISPOSE_BEGIN, Op.DISPOSE_AWAITED -> 3
                 Op.PUT_SUPER, Op.CLASS_ELEMENT -> 4

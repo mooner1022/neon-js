@@ -596,6 +596,7 @@ internal class JsCodegen(
                 return
             }
             in JsIr.ARRAY_LITERAL..JsIr.ARRAY_REST, JsIr.ARRAY_OF -> return arrayPattern(i)
+            in JsIr.ARGS_ARRAY..JsIr.CHECK_ARGS -> return argsOp(i)
             Op.ITER_STEP_U -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -1394,6 +1395,70 @@ internal class JsCodegen(
         frame()
         rt("inlineExitNested", "($FRAME_D)V")
         storedPc = -2
+    }
+
+    /** ARGS_ARRAY and what reads it. */
+    private fun argsOp(i: Inst) {
+        val l = Label()
+        if (i.op == JsIr.ARGS_ARRAY) {
+            if (i.a == 1) {
+                iconst(i.inputs.size)
+                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                for ((k, v) in i.inputs.withIndex()) {
+                    mv.visitInsn(DUP)
+                    iconst(k)
+                    load(v, JT.ANY)
+                    mv.visitInsn(AASTORE)
+                }
+                return done(i, JT.ANY)
+            }
+            frame()
+            rt("argsArray", "($FRAME_D)$OBJ")
+            val ok = Label()
+            mv.visitInsn(DUP)
+            mv.visitJumpInsn(IFNONNULL, ok)
+            mv.visitInsn(POP)
+            mv.visitJumpInsn(GOTO, l)
+            mv.visitLabel(ok)
+            done(i, JT.ANY)
+            exits.add(specExit(l, i))
+            return
+        }
+        fun array() {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, CONSTS_D)
+        }
+        if (i.op == JsIr.ARGS_ITEM) {
+            val k = elemIndex(i.inputs[1], l)
+            val past = Label()
+            val end = Label()
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitJumpInsn(IFLT, l)
+            mv.visitVarInsn(ILOAD, k)
+            array()
+            mv.visitInsn(ARRAYLENGTH)
+            mv.visitJumpInsn(IF_ICMPGE, past)
+            array()
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitInsn(AALOAD)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(past)
+            mv.visitVarInsn(ILOAD, k)
+            frame()
+            rt("argsAbsent", "(I$FRAME_D)Z")
+            mv.visitJumpInsn(IFEQ, l)
+            pushUndefined()
+            mv.visitLabel(end)
+            done(i, JT.ANY)
+            exits.add(specExit(l, i))
+            return
+        }
+        array()
+        mv.visitInsn(ARRAYLENGTH)
+        if (i.op == JsIr.ARGS_COUNT) return done(i, JT.INT)
+        iconst(i.a)
+        mv.visitJumpInsn(IF_ICMPNE, l)
+        exits.add(specExit(l, i))
     }
 
     /** An array literal, and an array pattern's reads of an array (ArrayPatterns). */

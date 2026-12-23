@@ -33,7 +33,7 @@ internal object DirectCalls {
         if (n > MAX_ARGS) return -1
         val excluded = has(cb) {
             when (it) {
-                Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.CALL_EVAL, Op.CALL_EVAL_SPREAD, Op.DECLARE_EVAL,
+                Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.APPLY_ARGS, Op.SPREAD_ARGS, Op.CALL_EVAL, Op.CALL_EVAL_SPREAD, Op.DECLARE_EVAL,
                 Op.INIT_THIS_REG, Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SUPER_CALL, Op.SUPER_CALL_SPREAD, Op.DERIVED_RETURN,
                 Op.DECLARE_GLOBALS, Op.LOAD_NEW_TARGET -> true
                 else -> false

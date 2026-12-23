@@ -82,6 +82,11 @@ class FnInfo(val node: Node, val parent: FnInfo?) {
     var usesThis = false
     var usesArguments = false
     var mappedArguments = false
+    /**
+     * `arguments` is only read by its length and elements, spread, and passed to `apply`, here: no object is made
+     * (Op.ARGS_LENGTH and those after it), its parameters, never assigned where it would be mapped to them, being what it has.
+     */
+    var plainArguments = false
     var numRegs = 0
     /** True for script/module/eval top-level code. */
     var isTopLevel = false
@@ -107,6 +112,13 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
     private class RefSite(val node: Node, val name: String, val scope: Scope, val pos: Int)
 
     private val refs = ArrayList<RefSite>()
+    /** Members written, deleted or called, which [readArguments] has not; the `arguments` it has. */
+    private val targets: MutableSet<Node> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    private val readArguments: MutableSet<Node> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    /** The `arguments` passed on: an object where what takes them is not what it seems. */
+    private val passedArguments: MutableSet<Node> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    /** The identifiers assigned, declared with a value or not. */
+    private val written: MutableSet<Node> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     private val allFunctions = ArrayList<FnInfo>()
     private val blockFunctions = ArrayList<Triple<FunctionDeclaration, Scope, Binding>>()
     private val evalScopes = ArrayList<Scope>()
@@ -560,8 +572,11 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
     private fun visitPattern(n: Node?, isDeclaration: Boolean) {
         when (n) {
             null -> {}
-            is Identifier -> ref(n, n.name)
-            is MemberExpression -> visitExpr(n)
+            is Identifier -> {
+                written.add(n)
+                ref(n, n.name)
+            }
+            is MemberExpression -> visitTarget(n)
             is AssignmentPattern -> { visitPattern(n.left, isDeclaration); visitExpr(n.right) }
             is RestElement -> visitPattern(n.argument, isDeclaration)
             is ArrayPattern -> n.elements.forEach { visitPattern(it, isDeclaration) }
@@ -578,16 +593,32 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
 
     // ================================================================== expressions
 
+    /** An operand that is written, deleted or called, not only read. */
+    private fun visitTarget(n: Node?) {
+        if (n is MemberExpression) targets.add(n) else if (n is Identifier) written.add(n)
+        visitExpr(n)
+    }
+
+    private fun isArguments(n: Node?) = n is Identifier && n.name == "arguments"
+
+    /** `...arguments` among what is passed on or put in an array. */
+    private fun spreadArguments(list: List<Node?>) {
+        for (x in list) if (x is SpreadElement && isArguments(x.argument)) passedArguments.add(x.argument)
+    }
+
     private fun visitExpr(n: Node?) {
         when (n) {
             null -> {}
             is Identifier -> ref(n, n.name)
             is NumberLiteral, is StringLiteral, is BigIntLiteral, is BooleanLiteral, is NullLiteral, is RegExpLiteral -> {}
             is TemplateLiteral -> n.expressions.forEach { visitExpr(it) }
-            is TaggedTemplate -> { visitExpr(n.tag); n.quasi.expressions.forEach { visitExpr(it) } }
+            is TaggedTemplate -> { visitTarget(n.tag); n.quasi.expressions.forEach { visitExpr(it) } }
             is ThisExpression -> ref(n, "this")
             is Super -> { ref(n, "%home") }
-            is ArrayLiteral -> n.elements.forEach { visitExpr(it) }
+            is ArrayLiteral -> {
+                spreadArguments(n.elements)
+                n.elements.forEach { visitExpr(it) }
+            }
             is ObjectLiteral -> for (p in n.properties) {
                 if (p is Property) {
                     if (p.computed) visitExpr(p.key)
@@ -596,14 +627,14 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
                 } else visitExpr(p)
             }
             is SpreadElement -> visitExpr(n.argument)
-            is UnaryExpression -> visitExpr(n.argument)
-            is UpdateExpression -> visitExpr(n.argument)
+            is UnaryExpression -> if (n.op == "delete") visitTarget(n.argument) else visitExpr(n.argument)
+            is UpdateExpression -> visitTarget(n.argument)
             is BinaryExpression -> { visitExpr(n.left); visitExpr(n.right) }
             is LogicalExpression -> { visitExpr(n.left); visitExpr(n.right) }
             is PrivateInExpression -> { ref(n.name, "#" + n.name.name); visitExpr(n.right) }
             is AssignmentExpression -> {
                 val t = n.target
-                if (t is ObjectPattern || t is ArrayPattern) visitPattern(t, false) else visitExpr(t)
+                if (t is ObjectPattern || t is ArrayPattern) visitPattern(t, false) else visitTarget(t)
                 visitExpr(n.value)
             }
             is ConditionalExpression -> { visitExpr(n.test); visitExpr(n.consequent); visitExpr(n.alternate) }
@@ -619,11 +650,19 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
                     th.start = c.start
                     n.ref = th
                     ref(th, "this")
-                } else visitExpr(c)
-                n.arguments.forEach { visitExpr(it) }
+                } else visitTarget(c)
+                val args = n.arguments
+                if (args.size == 2 && isArguments(args[1]) && !n.optional && c is MemberExpression && !c.computed && !c.optional &&
+                    (c.property as? Identifier)?.name == "apply" && c.obj !is Super && args[0] !is SpreadElement) passedArguments.add(args[1])
+                spreadArguments(args)
+                args.forEach { visitExpr(it) }
                 if (c is Identifier && c.name == "eval" && !n.optional) markDirectEval()
             }
-            is NewExpression -> { visitExpr(n.callee); n.arguments.forEach { visitExpr(it) } }
+            is NewExpression -> {
+                visitExpr(n.callee)
+                spreadArguments(n.arguments)
+                n.arguments.forEach { visitExpr(it) }
+            }
             is MemberExpression -> {
                 val o = n.obj
                 if (o is Super) {
@@ -633,6 +672,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
                     n.ref = th
                     ref(th, "this")
                 } else visitExpr(o)
+                if (isArguments(o) && !n.optional && n !in targets && (n.computed || (n.property as? Identifier)?.name == "length")) readArguments.add(o)
                 val prop = n.property
                 if (n.computed) visitExpr(prop)
                 else if (prop is PrivateIdentifier) ref(prop, "#" + prop.name)
@@ -848,7 +888,27 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             }
         }
         for (r in refs) resolve(r)
+        for (f in allFunctions) f.plainArguments = plainArguments(f)
         for (f in allFunctions) allocate(f)
+    }
+
+    /** Whether [f] uses `arguments` in no way that needs the object ([FnInfo.plainArguments]). */
+    private fun plainArguments(f: FnInfo): Boolean {
+        val b = f.argumentsBinding ?: return false
+        if (!f.usesArguments || b.kind != BKind.ARGUMENTS || b.captured || b.scope.allCaptured || f.isArrow || f.isGenerator || f.isAsync || f.containsEval) return false
+        val uses = refs.filter { it.name == "arguments" && (it.node.ref as? LocalRef)?.binding === b }
+        if (uses.any { it.node in written || it.node !in readArguments && it.node !in passedArguments }) return false
+        val params = (f.node as? FunctionNode)?.params ?: return false
+        if (f.strict || !f.node.hasSimpleParams || params.isEmpty()) return true
+        // the object would be mapped to the parameters: what changes one changes the other
+        if (uses.any { it.node in passedArguments }) return false
+        val names = HashSet<String>()
+        for (p in params) {
+            val name = (p as Identifier).name
+            names.add(name)
+            if (f.scope.bindings[name]?.kind != BKind.PARAM) return false
+        }
+        return refs.none { r -> r.name in names && r.node in written && r.node !in params && (r.node.ref as? LocalRef)?.binding?.scope === f.scope }
     }
 
     private fun ensureThisBinding(f: FnInfo): Binding {
@@ -1064,7 +1124,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             if (s.needsEnv) s.info = ScopeInfo.from(s)
         }
         // mapped arguments: parameters must be env-allocated so the arguments object can alias them
-        if (f.usesArguments && !f.strict && !f.isArrow && (f.node as? FunctionNode)?.hasSimpleParams == true) {
+        if (f.usesArguments && !f.plainArguments && !f.strict && !f.isArrow && (f.node as? FunctionNode)?.hasSimpleParams == true) {
             f.mappedArguments = true
             // (a function declared by a parameter's name is that parameter's value: mapped as well)
             for (p in f.node.params) f.scope.bindings[(p as Identifier).name]!!.captured = true

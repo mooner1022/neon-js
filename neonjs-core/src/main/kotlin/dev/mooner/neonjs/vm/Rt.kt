@@ -331,7 +331,7 @@ object Rt {
                 mode = FieldRecord.CALL
                 var pc = 0
                 while (pc < n) {
-                    if (code[pc] == Op.LOAD_ARG || code[pc] == Op.CREATE_ARGUMENTS || code[pc] == Op.CREATE_REST) { mode = FieldRecord.CALL_KEY; break }
+                    if (code[pc] == Op.LOAD_ARG || code[pc] == Op.CREATE_ARGUMENTS || code[pc] == Op.CREATE_REST || code[pc] in Op.ARGS_LENGTH..Op.SPREAD_ARGS) { mode = FieldRecord.CALL_KEY; break }
                     pc += Op.length(code, pc)
                 }
                 if (cb.flags and CodeBlock.HAS_EVAL != 0) mode = FieldRecord.CALL_KEY
@@ -736,6 +736,56 @@ object Rt {
         o.defineOwn(JSSymbol.iterator, realm.arrayProtoValues, Attr.WC)
         o.defineOwn("callee", fn, Attr.WC)
         return o
+    }
+
+    // `arguments` of which no object is made (FnInfo.plainArguments), unless something asks for more than there is without:
+    // a property that is no argument, an `apply` or an iteration that is not the engine's own. One then, and the same one
+    // from there on, as what has it may have changed it.
+
+    /** The arguments object of [f]; [form] 1: with the function as its `callee`. */
+    @JvmStatic
+    fun argumentsObject(f: Frame, form: Int): JSObject {
+        val e = f.ext ?: Frame.FrameExt().also { f.ext = it }
+        return e.argumentsObject ?: (if (form == 1) createMappedArguments(f.fn!!, f.args, null, IntArray(0)) else createUnmappedArguments(f.realm, f.args))
+            .also { e.argumentsObject = it }
+    }
+
+    @JvmStatic
+    fun argumentsLength(f: Frame): Any? {
+        val o = f.ext?.argumentsObject ?: return Ops.num(f.args.size)
+        return o.get("length", o)
+    }
+
+    @JvmStatic
+    fun argumentsElem(f: Frame, key: Any?, form: Int): Any? {
+        if (key is Double && f.ext?.argumentsObject == null) {
+            val i = key.toInt()
+            if (i.toDouble() == key && i >= 0) {
+                val a = f.args
+                if (i < a.size) return a[i]
+                if (!f.realm.objectPrototype.hasProperty(i)) return Undefined
+            }
+        }
+        val o = argumentsObject(f, form)
+        return o.get(Ops.toPropertyKey(key), o)
+    }
+
+    /** f.apply(thisArg, arguments), [fnv] being `f.apply` and [target] f. */
+    @JvmStatic
+    fun applyArguments(f: Frame, fnv: Any?, target: Any?, thisArg: Any?, form: Int, code: CodeBlock, pc: Int): Any? {
+        if (fnv is NativeFunction && fnv.intrinsic == MathIntrinsic.FN_APPLY && fnv.realm === f.realm && f.ext?.argumentsObject == null &&
+            target is JSObject && target.isCallable) {
+            f.realm.agent.tick()
+            return target.call(thisArg, if (f.args.isEmpty()) EMPTY_ARGS else f.args.copyOf())
+        }
+        if (fnv !is JSObject || !fnv.isCallable) throw notCallable(fnv, code, pc)
+        return fnv.call(target, arrayOf(thisArg, argumentsObject(f, form)))
+    }
+
+    @JvmStatic
+    fun spreadArguments(f: Frame, arr: JSArray, form: Int) {
+        if (f.ext?.argumentsObject == null && Iteration.plainIteration(f.realm)) for (v in f.args) arr.pushInit(v)
+        else arraySpread(f.realm, arr, argumentsObject(f, form))
     }
 
     // ------------------------------------------------------------------ errors

@@ -236,7 +236,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         f.fnBinding?.let { b -> if (b.inEnv) { emit(Op.LOAD_FUNCTION); emitInitBinding(b) } }
         // arguments object
         val ab = f.argumentsBinding
-        if (ab != null && f.usesArguments) {
+        if (ab != null && f.usesArguments && !f.plainArguments) {
             if (f.mappedArguments) {
                 val slots = IntArray(fn.params.size) { i -> ((fn.params[i] as Identifier).let { id -> fs.bindings[id.name]!!.slot }) }
                 cb.mappedSlots = slots

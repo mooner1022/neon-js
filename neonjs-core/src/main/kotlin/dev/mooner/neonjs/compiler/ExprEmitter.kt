@@ -821,10 +821,23 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             emit(Op.GET_SUPER)
             return
         }
+        if (isPlainArguments(n.obj) && !n.optional) {
+            if (n.computed) expr(n.property)
+            mark(n)
+            if (n.computed) emit(Op.ARGS_ELEM, argumentsForm()) else emit(Op.ARGS_LENGTH)
+            return
+        }
         expr(n.obj)
         if (n.optional) optionalCheck()
         memberGet(n)
     }
+
+    /** Whether [n] is an `arguments` no object is made for (FnInfo.plainArguments). */
+    private fun isPlainArguments(n: Node): Boolean =
+        n is Identifier && n.name == "arguments" && fi.plainArguments && (n.ref as? LocalRef)?.binding === fi.argumentsBinding
+
+    /** The operand of the instructions that take its place: 1 where it would have the function as its `callee`. */
+    private fun argumentsForm(): Int = if (!strict && (fi.node as? FunctionNode)?.hasSimpleParams == true) 1 else 0
 
     /** With the object on the stack, performs the property get of [n]. */
     fun memberGet(n: MemberExpression) {
@@ -974,15 +987,22 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
         emit(Op.NEW_ARRAY)
         for (a in args) {
-            if (a is SpreadElement) {
-                expr(a.argument)
-                emit(Op.ARRAY_SPREAD)
-            } else {
+            if (a is SpreadElement) spread(a)
+            else {
                 expr(a)
                 emit(Op.ARRAY_PUSH)
             }
         }
         return -1
+    }
+
+    /** (array -- array) what [e] iterates over pushed. */
+    private fun spread(e: SpreadElement) {
+        if (isPlainArguments(e.argument)) emit(Op.SPREAD_ARGS, argumentsForm())
+        else {
+            expr(e.argument)
+            emit(Op.ARRAY_SPREAD)
+        }
     }
 
     // ================================================================== proper tail calls
@@ -1064,6 +1084,14 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             optionalCheck()
             emit(Op.SWAP)
         }
+        if (n.arguments.size == 2 && isPlainArguments(n.arguments[1])) {
+            // (f.apply(x, arguments): Function.prototype.apply, by all appearances)
+            expr(n.arguments[0])
+            mark(n)
+            markCallee(c)
+            emit(Op.APPLY_ARGS, argumentsForm())
+            return
+        }
         val argc = arguments(n.arguments)
         mark(n)
         markCallee(c)
@@ -1133,10 +1161,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         for (e in n.elements) {
             when (e) {
                 null -> emit(Op.ARRAY_HOLE)
-                is SpreadElement -> {
-                    expr(e.argument)
-                    emit(Op.ARRAY_SPREAD)
-                }
+                is SpreadElement -> spread(e)
                 else -> {
                     expr(e)
                     emit(Op.ARRAY_PUSH)

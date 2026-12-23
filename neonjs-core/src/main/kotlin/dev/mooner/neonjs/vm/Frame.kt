@@ -164,6 +164,8 @@ open class Frame(
         @JvmField var tailPending = false
         @JvmField var homeObject: JSObject? = null
         @JvmField var deoptCall: Any? = null
+        /** The arguments object, where one had to be made of a function that has none (Rt.argumentsObject). */
+        @JvmField var argumentsObject: JSObject? = null
         @JvmField var pendingThrow: Throwable? = null
         @JvmField var throwPc = 0
         /**

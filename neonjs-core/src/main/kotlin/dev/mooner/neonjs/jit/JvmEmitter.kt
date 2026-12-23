@@ -382,6 +382,10 @@ internal interface JsEmit : Emit {
             Op.ARRAY_PUSH -> rt("arrayPush", "($OBJ$OBJ)$OBJ")
             Op.ARRAY_HOLE -> rt("arrayHole", "($OBJ)$OBJ")
             Op.HOSTED_COPY -> { frame(); rt("hostedCopy", "($OBJ$FRAME_D)$OBJ") }
+            Op.ARGS_LENGTH -> { frame(); rt("argsLength", "($FRAME_D)$OBJ") }
+            Op.ARGS_ELEM -> { frame(); iconst(a); rt("argsElem", "($OBJ${FRAME_D}I)$OBJ") }
+            Op.APPLY_ARGS -> { frame(); iconst(a); iconst(pc); rt("applyArgs", "($OBJ$OBJ$OBJ${FRAME_D}II)$OBJ") }
+            Op.SPREAD_ARGS -> { frame(); iconst(a); rt("spreadArgs", "($OBJ${FRAME_D}I)$OBJ") }
             Op.HOSTED_SORTED -> rt("hostedSorted", "($OBJ$OBJ)$OBJ")
             Op.NEW_ARRAY_OF -> { frame(); rt("newArrayOf", "($OBJ$FRAME_D)$OBJ") }
             Op.ARRAY_SPREAD -> { frame(); rt("arraySpread", "($OBJ$OBJ$FRAME_D)$OBJ") }

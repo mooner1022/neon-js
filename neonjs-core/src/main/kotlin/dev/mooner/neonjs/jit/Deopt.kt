@@ -86,7 +86,7 @@ object Deopt {
             // a construction's new.target: the constructor at a NEW, the frame's own at its super()
             val op = f.code.code[callPc]
             if (c.tail) f.pc = callPc + Op.length(f.code.code, callPc)
-            val r = call(c, if (op == Op.NEW) c.fn else if (op == Op.SUPER_CALL) f.newTarget else null)
+            val r = call(c, if (op == Op.NEW || op == Op.NEW_SPREAD) c.fn else if (op == Op.SUPER_CALL || op == Op.SUPER_CALL_SPREAD) f.newTarget else null)
             // (a setter's result is nothing: the value assigned is on the stack already)
             if (op != Op.PUT_PROP) f.slots[f.sp++] = r
         } catch (t: Throwable) {

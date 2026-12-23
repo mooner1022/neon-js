@@ -972,6 +972,27 @@ Measured (ns, HotSpot | ART): `return this.h(k)` in a method 38 → 1.0 | 93 →
 160 → 1.0; `add.apply(null, [i, 1])` 45 → 1.3 | 260 → 74; `sum3(...arr)` 102 → 8 | 296 → 45. The baseline tier does not
 build these in place.
 
+## `arguments` without an object
+
+A function that only reads `arguments.length` and `arguments[k]`, spreads `arguments`, or passes it to `apply` makes no
+arguments object (`FnInfo.plainArguments`, decided by the compiler, so in every tier): `ARGS_LENGTH`, `ARGS_ELEM`,
+`SPREAD_ARGS` and `APPLY_ARGS` work on the call's arguments. Sloppy code's object is mapped to the parameters: there it is
+so only where no parameter is written, and `arguments` is not passed on where there are any. Whatever asks for more than
+the arguments have (another property, a key that is no index, an index past them that `Object.prototype` has, an `apply`
+or an iteration that is not the engine's own) gets the object after all, made once and used from there on
+(`Rt.argumentsObject`): what took it may have changed it.
+
+In a body built in place the arguments are the caller's values: `arguments.length` is a constant, `arguments[0]` the
+value itself, and `f.apply(this, arguments)` and `f(...arguments)` are calls of `f` with them. In a function's own code
+they are the frame's (`ARGS_ARRAY`; `CHECK_ARGS` where the number passed on was always the same).
+
+`new F(...list)` and `super(...list)` are built in place as calls with spread arguments are, the usual constructor of a
+derived class (`constructor(...args) { super(...args); }`) included.
+
+Measured (ns): `sum` over `arguments` 118 → 12.6 (baseline tier 159 → 45), `arguments.length > 1 ? arguments[1] : 1`
+222 → 1.0 (214 → 28), `f.apply(null, arguments)` 194 → 0.9 (170 → 69), `f(...arguments)` 306 → 0.9 (315 → 104),
+`super(...arguments)` 278 → 0.7 (313 → 160).
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

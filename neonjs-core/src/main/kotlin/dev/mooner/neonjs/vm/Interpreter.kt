@@ -413,6 +413,24 @@ object Interpreter {
         (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordLength(v)
     }
 
+    /** Notes how many arguments the SPREAD_ARGS at [pc] in [cb] spread. */
+    private fun recordArguments(cb: CodeBlock, pc: Int, args: Array<Any?>): CallFeedback? {
+        if (!profiled(cb)) return null
+        val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
+        fb.length = if (fb.length == -1 || fb.length == args.size) args.size else -2
+        return fb
+    }
+
+    /** Notes the call APPLY_ARGS at [pc] in [cb] makes, as a CALL of Function.prototype.apply does. */
+    private fun recordApply(cb: CodeBlock, pc: Int, fn: Any?, target: Any?, args: Array<Any?>) {
+        val fb = recordArguments(cb, pc, args) ?: return
+        fb.recordIntrinsic(if (fn is NativeFunction && fn.intrinsic == MathIntrinsic.FN_APPLY) MathIntrinsic.FN_APPLY else -1)
+        val inner = fb.inner ?: CallFeedback().also { fb.inner = it }
+        if (target is JSClosure) inner.record(target.code)
+        else if (target is NativeFunction) inner.recordIntrinsic(target.intrinsic)
+    }
+
     /** Notes what the CALL_SPREAD at [pc] in [cb] called, as a CALL does. */
     private fun recordSpreadCall(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>) {
         if (!profiled(cb)) return
@@ -1109,6 +1127,7 @@ object Interpreter {
                     val fnv = s[sp - 1]
                     f.pc = opStart
                     if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) throw JSException.typeError("${Rt.calleeText(cb, opStart, fnv)} is not a constructor")
+                    if (fnv is JSClosure && profiled(cb)) recordCall(cb, opStart, fnv.code)
                     s[sp - 1] = fnv.construct(Rt.arrayToArgs(arr), fnv)
                 }
                 Op.CALL_EVAL -> {
@@ -1160,6 +1179,7 @@ object Interpreter {
                     s[sp] = null; s[sp + 1] = null
                     val func = s[sp - 1]
                     f.pc = opStart
+                    if (func is JSClosure && profiled(cb)) recordCall(cb, opStart, func.code)
                     s[sp - 1] = Rt.superCall(func, Rt.arrayToArgs(arr), nt)
                 }
                 Op.GET_PROTO_OF -> s[sp - 1] = (s[sp - 1] as JSObject).getPrototypeOf() ?: Null
@@ -1170,6 +1190,26 @@ object Interpreter {
                 }
                 Op.ARRAY_HOLE -> (s[sp - 1] as JSArray).pushHoleInit()
                 Op.HOSTED_COPY -> s[sp - 1] = dev.mooner.neonjs.jit.JitRt.hostedCopy(s[sp - 1], f)
+                Op.ARGS_LENGTH -> s[sp++] = Rt.argumentsLength(f)
+                Op.ARGS_ELEM -> {
+                    val v = Rt.argumentsElem(f, s[sp - 1], code[pc++])
+                    s[sp - 1] = v
+                    cb.profile?.record(opStart, v)
+                }
+                Op.APPLY_ARGS -> {
+                    val form = code[pc++]
+                    val thisArg = s[--sp]
+                    val target = s[--sp]
+                    s[sp] = null; s[sp + 1] = null
+                    f.pc = opStart
+                    recordApply(cb, opStart, s[sp - 1], target, f.args)
+                    s[sp - 1] = Rt.applyArguments(f, s[sp - 1], target, thisArg, form, cb, opStart)
+                    cb.profile?.record(opStart, s[sp - 1])
+                }
+                Op.SPREAD_ARGS -> {
+                    recordArguments(cb, opStart, f.args)
+                    Rt.spreadArguments(f, s[sp - 1] as JSArray, code[pc++])
+                }
                 Op.HOSTED_SORTED -> {
                     val v = s[--sp]
                     s[sp] = null

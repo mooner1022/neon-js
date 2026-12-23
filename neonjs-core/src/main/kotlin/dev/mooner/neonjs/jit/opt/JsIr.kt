@@ -304,6 +304,17 @@ object JsIr {
     const val ARRAY_OF = 2075
     /** (fn) Throws what Function.prototype.call ([Inst.a]: MathIntrinsic.FN_CALL) or apply does where fn is no function. */
     const val CHECK_FUNCTION = 2076
+    /**
+     * A call's arguments where its function makes no object of them (Op.ARGS_LENGTH...). () ARGS_ARRAY: the frame's, an
+     * exit to [Inst.state] where there is an object (Rt.argumentsObject); (values), [Inst.a] 1: those of a body built in
+     * place, which may be none. On such an array: (array) ARGS_COUNT: how many; (array key) ARGS_ITEM: the one at key,
+     * undefined past them, an exit where key is no index or Object.prototype has something there; (array) CHECK_ARGS
+     * exits unless they are [Inst.a].
+     */
+    const val ARGS_ARRAY = 2077
+    const val ARGS_COUNT = 2078
+    const val ARGS_ITEM = 2079
+    const val CHECK_ARGS = 2080
 
     /** Of an Op.CALL, [Inst.b]: it is a tail call, of a body built in place; it is the call `call` or `apply` makes. */
     const val CALL_TAIL = 1
@@ -397,6 +408,10 @@ object JsIr {
         ARRAY_ITEM -> "ArrayItem"
         ARRAY_OF -> "ArrayOf"
         CHECK_FUNCTION -> "CheckFunction"
+        ARGS_ARRAY -> "ArgsArray"
+        ARGS_COUNT -> "ArgsCount"
+        ARGS_ITEM -> "ArgsItem"
+        CHECK_ARGS -> "CheckArgs"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"
