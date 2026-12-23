@@ -61,6 +61,9 @@ class DexCodeDefiner internal constructor(
 
     override fun splitSize(wide: Boolean): Int = converter.splitSize(wide)
 
+    /** (ART's limits are the registers and the compiled instructions of what it inlines, not a method's size.) */
+    override fun clipsInlining(): Boolean = false
+
     /** The last class [compilesMethod] translated (by identity of its class file), and its dex file. */
     private class Translated(val bytes: ByteArray, val dex: ByteArray)
     @Volatile private var lastTranslated: Translated? = null

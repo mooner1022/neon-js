@@ -386,6 +386,7 @@ object Interpreter {
         var pc = f.pc
         var opStart = pc
         var budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+        var work = cb.loopWork
         var pendingThrow: Throwable? = null
         if (prof != null && pc == 0 && f.args !== Frame.ARGS_NOT_KEPT) prof.recordArgs(f.args)
         val ext = f.ext
@@ -588,9 +589,14 @@ object Interpreter {
                         Op.DEC -> { val v = s[sp - 1]; s[sp - 1] = if (v is Double) v - 1.0 else Ops.dec(v) }
                         Op.JUMP -> {
                             val t = code[pc]
-                            if (t < pc && --budget <= 0) {
-                                budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                if (backEdge(f, sp)) { pc = t; break@dispatch }
+                            if (t < pc) {
+                                work -= pc - t
+                                if (--budget <= 0 || work <= 0) {
+                                    val on = backEdge(f, sp, budget)
+                                    if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                    if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                    if (on) { pc = t; break@dispatch }
+                                }
                             }
                             pc = t
                         }
@@ -599,9 +605,14 @@ object Interpreter {
                             s[sp] = null
                             if (if (v is Boolean) v else Ops.toBoolean(v)) {
                                 val t = code[pc]
-                                if (t < pc && --budget <= 0) {
-                                    budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                    if (backEdge(f, sp)) { pc = t; break@dispatch }
+                                if (t < pc) {
+                                    work -= pc - t
+                                    if (--budget <= 0 || work <= 0) {
+                                        val on = backEdge(f, sp, budget)
+                                        if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                        if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                        if (on) { pc = t; break@dispatch }
+                                    }
                                 }
                                 pc = t
                             } else pc++
@@ -611,9 +622,14 @@ object Interpreter {
                             s[sp] = null
                             if (!(if (v is Boolean) v else Ops.toBoolean(v))) {
                                 val t = code[pc]
-                                if (t < pc && --budget <= 0) {
-                                    budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                    if (backEdge(f, sp)) { pc = t; break@dispatch }
+                                if (t < pc) {
+                                    work -= pc - t
+                                    if (--budget <= 0 || work <= 0) {
+                                        val on = backEdge(f, sp, budget)
+                                        if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                        if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                        if (on) { pc = t; break@dispatch }
+                                    }
                                 }
                                 pc = t
                             } else pc++
@@ -647,6 +663,7 @@ object Interpreter {
                         Op.RETURN -> {
                             val v = s[--sp]
                             f.sp = sp
+                            if (cb.loopWork != work) cb.loopWork = work
                             return v
                         }
                         Op.CALL -> {
@@ -715,7 +732,7 @@ object Interpreter {
                             val v = Iteration.stepInLoop(rec)
                             if (v === NotFound) {
                                 pc = t
-                                if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
+                                if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1, 0) }
                             } else {
                                 s[sp++] = v
                                 prof?.record(opStart, v)
@@ -726,7 +743,7 @@ object Interpreter {
                             val t = code[pc++]
                             val key = it.next()
                             if (key == null) pc = t else s[sp++] = key
-                            if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
+                            if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1, 0) }
                         }
                         Op.GENERATOR_INIT -> {
                             f.pc = pc
@@ -816,15 +833,16 @@ object Interpreter {
     }
 
     /**
-     * Every [dev.mooner.neonjs.jit.Jit.LOOP_CHECK] loop iterations of interpreted code: the agent's limits, and the
-     * JIT's tier-up policy (Jit.loop). At a backward jump to a loop header ([sp]: the operand stack there, -1
+     * Every [dev.mooner.neonjs.jit.Jit.LOOP_CHECK] loop iterations of interpreted code ([budget] is 0 then): the agent's
+     * limits, which count them; and then as well as every Jit.LOOP_WORK of code run in loops the JIT's tier-up policy
+     * (Jit.loop). At a backward jump to a loop header ([sp]: the operand stack there, -1
      * elsewhere), returns whether the loop continues in the block's compiled code (Jit.osr), which takes only an empty
      * operand stack.
      */
     @JvmStatic
-    private fun backEdge(f: Frame, sp: Int): Boolean {
+    private fun backEdge(f: Frame, sp: Int, budget: Int): Boolean {
         val agent = f.realm.agent
-        agent.checkInterrupt()
+        if (budget <= 0) agent.checkInterrupt()
         val cb = f.code
         return dev.mooner.neonjs.jit.Jit.loop(cb, agent) && sp == cb.numRegs
     }

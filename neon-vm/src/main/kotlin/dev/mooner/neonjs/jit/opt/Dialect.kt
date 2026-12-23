@@ -89,6 +89,13 @@ interface Dialect {
      */
     val wholeIfCompiled: Boolean get() = true
 
+    /**
+     * Whether what this language's code calls most is small methods that the platform's JIT has to inline (a box, a
+     * property's cell, an array's bounds): a method with a loop is then split before it is so large that HotSpot inlines
+     * nothing into it (CodeDefiner.clipsInlining, [T2.ROOMY]).
+     */
+    val callsSmall: Boolean get() = false
+
     /** The source line of the statement at [pc] of [cb], for the line numbers of generated code (profilers); -1 if unknown. */
     fun lineAt(cb: CodeUnit, pc: Int): Int = -1
 

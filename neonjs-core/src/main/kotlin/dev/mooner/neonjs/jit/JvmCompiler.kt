@@ -2,6 +2,7 @@ package dev.mooner.neonjs.jit
 
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.jit.opt.T2
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
@@ -221,7 +222,7 @@ object JvmCompiler {
         val classes = ArrayList<GeneratedClass>(inputs.size)
         for ((id, input) in inputs) {
             try {
-                val (name, bytes) = generate(input, definer.classFileVersion)
+                val (name, bytes) = generate(input, definer.classFileVersion, definer)
                 ids.add(id)
                 classes.add(GeneratedClass(name, bytes))
             } catch (e: Throwable) {
@@ -286,11 +287,11 @@ object JvmCompiler {
      * the input's [JitInput.identity]: equal names mean equal class files, in every run, so classes can be shared
      * between code blocks and a dex-converting definer can cache conversions across launches.
      */
-    fun generate(input: JitInput, version: Int = V17): Pair<String, ByteArray> {
+    fun generate(input: JitInput, version: Int = V17, definer: CodeDefiner? = null): Pair<String, ByteArray> {
         val suffix = if (JvmCodeDefiner.VISIBLE_CLASSES) counter.incrementAndGet().toString() else input.identity
         val name = $$"dev/mooner/neonjs/jit/JS$$${input.name}$$$suffix"
         val bytes = try {
-            classBytes(input, name, version, typed = TYPED, inline = true)
+            classBytes(input, name, version, typed = TYPED, inline = true, definer)
         } catch (e: Exception) {
             // inlined bodies make code larger, unboxed code too, and the type analysis gives up on some shapes: such
             // blocks get the code without inlined calls, or the Object code, as before them (deterministic, so equal
@@ -299,16 +300,46 @@ object JvmCompiler {
             try {
                 if (input.inlineSites.isEmpty()) throw e
                 notInlinedReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
-                classBytes(input, name, version, typed = true, inline = false)
+                classBytes(input, name, version, typed = true, inline = false, definer)
             } catch (e2: Exception) {
                 if (e2 !is org.objectweb.asm.MethodTooLargeException && e2 !is JitBailout) throw e2
                 untypedReasons.computeIfAbsent(reason(e2)) { AtomicLong() }.incrementAndGet()
-                classBytes(input, name, version, typed = false, inline = false)
+                classBytes(input, name, version, typed = false, inline = false, definer)
             }
         }
         DUMP_DIR?.let { dir -> runCatching { java.io.File(dir, name.substringAfterLast('/') + ".class").writeBytes(bytes) } }
         return name.replace('/', '.') to bytes
     }
+
+    /**
+     * Class [name]'s bytes ([whole]) with `run` split into methods (T2.splitBaseline) where the platform would not
+     * compile it (HotSpot past 8,000 bytes: the code ran in the JVM's interpreter, slower than this engine's), or, a
+     * function with loops, where HotSpot would inline nothing more into it (CodeDefiner.clipsInlining); [whole] where it
+     * is smaller or cannot be split. As deterministic as the code itself.
+     */
+    private fun split(input: JitInput, name: String, version: Int, whole: ByteArray, definer: CodeDefiner): ByteArray {
+        val size = T2.codeLength(whole, "run")
+        val stress = T2.SPLIT_STRESS
+        val large = size > CodeDefiner.HOTSPOT_MAX && !definer.compilesMethod(name, whole, "run", size)
+        if (!(large || stress in 1 until size || ROOMY in 1 until size && definer.clipsInlining() && backEdgeTargets(input.code).isNotEmpty())) return whole
+        val cls = org.objectweb.asm.tree.ClassNode()
+        org.objectweb.asm.ClassReader(whole).accept(cls, org.objectweb.asm.ClassReader.SKIP_FRAMES)
+        return try {
+            split(input, name, version, cls.methods.first { it.name == "run" }, definer)
+        } catch (_: JitBailout) {
+            whole
+        }
+    }
+
+    private fun split(input: JitInput, name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, definer: CodeDefiner): ByteArray =
+        T2.splitBaseline(name, version, run, if (T2.SPLIT_STRESS > 0) T2.SPLIT_STRESS else ROOMY_REGION, definer) { header(it, input, name, version) }
+
+    /**
+     * The most bytes a function with loops may have before it is split for what it calls to be inlined, and those of the
+     * regions then. `-Dneonjs.jit.roomy=0`: only what the platform would not compile is split.
+     */
+    private val ROOMY = Integer.getInteger("neonjs.jit.roomy", 3000)
+    private val ROOMY_REGION = Integer.getInteger("neonjs.jit.roomyRegion", 2500)
 
     /**
      * Whether generated code keeps numbers in unboxed `double` locals (see [TypeAnalysis]); `-Dneonjs.jit.typed=false`
@@ -348,8 +379,8 @@ object JvmCompiler {
     /** Blocks compiled without unboxed values, by reason (see [generate]). */
     @JvmField val untypedReasons = java.util.concurrent.ConcurrentHashMap<String, AtomicLong>()
 
-    private fun classBytes(input: JitInput, name: String, version: Int, typed: Boolean, inline: Boolean): ByteArray {
-        val cw = JitClassWriter()
+    /** The class but for `run`. */
+    private fun header(cw: org.objectweb.asm.ClassWriter, input: JitInput, name: String, version: Int) {
         cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, "java/lang/Object", arrayOf("dev/mooner/neonjs/jit/CompiledCode"))
         input.sourceName?.let { cw.visitSource(it, null) }
         val init = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null)
@@ -359,7 +390,28 @@ object JvmCompiler {
         init.visitInsn(RETURN)
         init.visitMaxs(0, 0)
         init.visitEnd()
-        val mv = cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+    }
+
+    private fun classBytes(input: JitInput, name: String, version: Int, typed: Boolean, inline: Boolean, definer: CodeDefiner?): ByteArray {
+        val cw = JitClassWriter()
+        header(cw, input, name, version)
+        emitRun(input, cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null), typed, inline)
+        cw.visitEnd()
+        val split = definer != null && T2.SPLIT
+        val whole = try {
+            cw.toByteArray()
+        } catch (e: org.objectweb.asm.MethodTooLargeException) {
+            // more than a JVM method holds: again as a tree, which is split without having been a method
+            if (!split) throw e
+            val run = org.objectweb.asm.tree.MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+            emitRun(input, run, typed, inline)
+            return split(input, name, version, run, definer!!)
+        }
+        return if (split) split(input, name, version, whole, definer!!) else whole
+    }
+
+    /** The code of [input], to [mv], the class's `run`. */
+    private fun emitRun(input: JitInput, mv: MethodVisitor, typed: Boolean, inline: Boolean) {
         mv.visitCode()
         // (CompiledCode.run takes the core's VmFrame: JavaScript's frame from here on)
         mv.visitVarInsn(ALOAD, L_FRAME)
@@ -368,8 +420,6 @@ object JvmCompiler {
         Gen(input, mv, typed, inlining = inline).emit()
         mv.visitMaxs(0, 0)
         mv.visitEnd()
-        cw.visitEnd()
-        return cw.toByteArray()
     }
 
     internal fun sanitize(s: String): String {

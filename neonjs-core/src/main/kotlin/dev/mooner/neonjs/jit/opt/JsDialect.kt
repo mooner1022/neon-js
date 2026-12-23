@@ -48,6 +48,8 @@ internal object JsDialect : Dialect {
 
     override val number: Byte get() = dev.mooner.neonjs.jit.JT.NUM
 
+    override val callsSmall: Boolean get() = true
+
     override fun directEntries(g: Graph, cw: ClassWriter, name: String) = DirectCalls.entries(g, cw, name)
 
     /**

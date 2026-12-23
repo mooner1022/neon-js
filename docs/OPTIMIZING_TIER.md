@@ -102,8 +102,8 @@ place: one byte per instruction, no allocation per record. Arithmetic is not pro
 kinds (which come from the loads above, constants and other arithmetic) and learns from deoptimizations where that
 was wrong (below), as V8 does for overflow.
 
-T1 code records nothing. In adaptive mode a block runs at least `jitThreshold` (1000) interpreted calls, or about 64K
-loop iterations, before T1 compiles it, which is enough feedback for its hot paths. In compiled mode there is none
+T1 code records nothing. In adaptive mode a block runs at least `jitThreshold` (1000) interpreted calls, about 64K
+loop iterations or a million ints of code in loops, before T1 compiles it, which is enough feedback for its hot paths. In compiled mode there is none
 but the static targets and the existing caches; T2 then speculates only where those say something, and the deopt
 counters correct it. If that proves too thin, T1 gets a profiling variant (P5), compiled only with `tier2` on.
 
@@ -489,6 +489,16 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
       Android the dex the class becomes must stay within ART's 10,000 code units (dx optimizes large methods, so JVM
       code of 12-16 KB often fits). To tell takes the method's translation, so a language whose code is as fast split
       has it split at once (`Dialect.wholeIfCompiled`: wasm). `-Dneonjs.jit.t2MaxCode` sets a fixed limit instead.
+    - T1's `run` past 8,000 bytes is split as well (`JvmCompiler.split`, `T2.splitBaseline`), also where it is more than
+      the 64 KB a JVM method holds. It ran in the JVM's interpreter before, slower than in this engine's: a function
+      with 100 groups of statements in its loop took 150 ns a group and turn, and takes 30 (6-9 from this tier; V8 3.3).
+      On ART 330 -> 48 ns, and 360 -> 13 from this tier.
+    - HotSpot inlines nothing more into a method once its bytes and those of what it has inlined come to 8,000
+      (`ClipInlining`, `DesiredMethodLimit`): in a method close to that, every box, cell and property helper is a call.
+      `nbody`'s code was 7,903 bytes and took 2.1 s, 1.0 s with that check off. So a method with a loop is split past
+      5,500 bytes too, into regions of 4,500 or so (`T2.ROOMY`; T1's past 3,000 into 2,500, its helpers being larger):
+      `nbody` 0.9 s, `matmul` on T1 28% less. ART has no such limit (`CodeDefiner.clipsInlining`), nor does a language
+      whose code calls little that is small gain by it (`Dialect.callsSmall`: JavaScript).
     - A `run` still past the limit is split (`MethodSplitter`): the block no longer keeps its baseline for its size.
       - What it makes. The method's basic blocks, in their order, are cut into regions, each a private method of
         the class, `int r$k(long[] nums, Object[] refs, int entry)`, under the limit. `run` becomes a loop that

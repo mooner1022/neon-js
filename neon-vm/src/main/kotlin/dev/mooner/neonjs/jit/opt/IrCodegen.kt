@@ -1080,6 +1080,8 @@ abstract class IrCodegen(
             private val superName: String = SUPER,
             /** Writes its fields and what its constructor gives them ([Dialect.members]). */
             private val members: (org.objectweb.asm.ClassWriter, MethodVisitor) -> Unit = { _, _ -> },
+            /** Writes the class's header and its constructor, where they are not a [T2Code]'s. */
+            private val head: ((org.objectweb.asm.ClassWriter) -> Unit)? = null,
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -1087,6 +1089,7 @@ abstract class IrCodegen(
 
             /** [cw] with the class started: its header and its constructor. */
             private fun <W : org.objectweb.asm.ClassWriter> writer(cw: W): W {
+                if (head != null) return cw.also(head)
                 cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, superName, null)
                 source?.let { cw.visitSource(it, null) }
                 val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)

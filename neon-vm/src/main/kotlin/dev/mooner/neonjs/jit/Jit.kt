@@ -62,9 +62,17 @@ object Jit {
     @JvmField val LOOP_CHECK = if (OSR_STRESS) 1 else 4096
 
     /**
-     * An interpreted loop of [cb] made [LOOP_CHECK] more iterations. Credits them toward compiling the block (adaptive
-     * mode: 64 per period, so a function whose time goes into its loops is compiled after about 64K iterations even
-     * when it is called only a few times), and queues the block once due rather than at its next call, so its code is
+     * The work of interpreted loops between two calls of [loop], as the length of the code their turns went over. An
+     * interpreter may count it besides the iterations: a turn of a large loop takes as long as hundreds of a small one's,
+     * and a loop of fewer than [LOOP_CHECK] iterations a call would never be seen otherwise. A function whose loop was a
+     * thousand statements long ran interpreted for a second before.
+     */
+    const val LOOP_WORK = 1 shl 16
+
+    /**
+     * An interpreted loop of [cb] made [LOOP_CHECK] more iterations, or [LOOP_WORK] more of work. Credits them toward
+     * compiling the block (adaptive mode: 64 per period, so a function whose time goes into its loops is compiled after
+     * about 64K iterations, or a million ints of code, even when it is called only a few times), and queues the block once due rather than at its next call, so its code is
      * ready while the loop still runs. Returns whether compiled code is installed that the loop can continue in
      * ([osr]).
      *

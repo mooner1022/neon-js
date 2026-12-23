@@ -54,6 +54,12 @@ interface CodeDefiner {
      */
     fun splitSize(wide: Boolean): Int = HOTSPOT_MAX
 
+    /**
+     * Whether the platform's JIT inlines nothing more into a method once its bytes and those of what it inlined come to
+     * 8,000: HotSpot's `ClipInlining`. Every call of a method near that size stays one, however small what it calls.
+     */
+    fun clipsInlining(): Boolean = true
+
     companion object {
         /** The largest method HotSpot compiles by default (`-XX:+DontCompileHugeMethods`). */
         const val HOTSPOT_MAX = 8000

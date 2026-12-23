@@ -267,7 +267,10 @@ interchangeable at call boundaries, and at loop headers:
 
 On-stack replacement (`Jit.loop`, `Jit.osr`): every 4096 back-edges of an interpreted loop (`Jit.LOOP_CHECK`, also the
 period of the interrupt checks), `Jit.loop` credits 64 calls toward the block's threshold and, in adaptive mode, queues
-the block once it is due, without waiting for its next call. Once its code is installed, a backward `JUMP`,
+the block once it is due, without waiting for its next call. So does every 64K of code gone over in loops
+(`Jit.LOOP_WORK`: the lengths of the backward jumps, counted from one activation to the next, `CodeUnit.loopWork`): a turn
+of a loop a thousand statements long takes as long as hundreds of turns of a small one, and a loop of fewer than 4096
+iterations a call was never seen before. Once its code is installed, a backward `JUMP`,
 `JUMP_IF_TRUE` or `JUMP_IF_FALSE` with an empty operand stack continues the frame in it: `run` leaves its exception
 dispatch first (compiled code runs the handlers of what it throws, and its exceptions leave through
 `JitRt.leaveCompiled`), then calls the code with the interpreted frame. Generated code recognizes such a frame by its

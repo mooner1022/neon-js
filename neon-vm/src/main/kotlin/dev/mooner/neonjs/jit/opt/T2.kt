@@ -54,6 +54,41 @@ object T2 {
      */
     @JvmField val SPLIT_STRESS: Int = Integer.getInteger("neonjs.jit.splitStress", 0)
 
+    /**
+     * The most bytes of a method with loops that leaves HotSpot room to inline what the loops call
+     * (CodeDefiner.clipsInlining, Dialect.callsSmall): a larger one is split into regions of [ROOMY_REGION] bytes or
+     * so, though it would be compiled whole. `nbody`, whose code was 7,900 bytes, called a method for each number read
+     * or written: 2.1 s, and 0.9 s in regions. `-Dneonjs.jit.t2Roomy=0` turns it off.
+     */
+    @JvmField val ROOMY: Int = Integer.getInteger("neonjs.jit.t2Roomy", 5500)
+    @JvmField val ROOMY_REGION: Int = Integer.getInteger("neonjs.jit.t2RoomyRegion", 4500)
+
+    /** The bytes of code of method [method] of class file [bytes]. */
+    fun codeLength(bytes: ByteArray, method: String): Int = IrCodegen.codeLength(bytes, method)
+
+    /**
+     * The class of a baseline compiler of a language's own (JavaScript's T1), whose method `run` is [run] and which
+     * [head] writes the rest of, with `run` in regions of [region] bytes or so (MethodSplitter): where it is too large
+     * for [definer]'s platform to compile, or to inline what it calls. A JitBailout where it cannot be split.
+     */
+    fun splitBaseline(name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, region: Int, definer: CodeDefiner, head: (org.objectweb.asm.ClassWriter) -> Unit): ByteArray {
+        val emitted = IrCodegen.Companion.Emitted(name, version, null, emptyList(), run, head = head)
+        try {
+            val most = minOf(MAX_CODE, definer.splitSize(false))
+            return emitted.split(minOf(region, most), most, minOf(MAX_CODE, definer.splitSize(true))).also {
+                splits.incrementAndGet()
+                splitRegions.addAndGet(emitted.regions.toLong())
+                if (SPLIT_STRESS > 0) splitNames.add(name.replace('/', '.'))
+            }
+        } catch (e: JitBailout) {
+            splitsFailed.incrementAndGet()
+            splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
+            throw e
+        } catch (e: Throwable) {
+            throw splitError(name, e)
+        }
+    }
+
     /** Methods split and the regions they were split into; those that could not be, by reason. */
     @JvmField val splits = AtomicLong()
     @JvmField val splitRegions = AtomicLong()
@@ -337,6 +372,7 @@ object T2 {
                     g.body = g.blocks.any { it.loopHeader }
                 } else {
                     g.direct = -1
+                    g.body = false
                     g.numbers = 0
                     g.numResult = false
                 }
@@ -361,12 +397,18 @@ object T2 {
             // (or only where the method cannot be split, for a dialect whose methods are as fast split)
             val later = SPLIT && !g.dialect.wholeIfCompiled
             var past = size > MAX_CODE && (later || !whole())
-            if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT) {
+            val roomy = ROOMY in 1 until MAX_CODE && !baseline && g.dialect.callsSmall && definer.clipsInlining()
+            var crowded = SPLIT && SPLIT_STRESS == 0 && !past && roomy && size > ROOMY && g.blocks.any { it.loopHeader }
+            if (crowded && direct && (g.direct >= 0 || g.method != null)) {
+                direct = false
+                size = generate()
+            }
+            if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT || crowded) {
                 // the method in regions the JVM compiles (MethodSplitter): the testing mode's of every method, small ones
                 try {
                     val most = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(false))
                     val wide = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(true))
-                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else most, most, wide)
+                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else if (roomy) minOf(ROOMY_REGION, most) else most, most, wide)
                     splits.incrementAndGet()
                     splitRegions.addAndGet(emitted.regions.toLong())
                     wasSplit = true
@@ -374,6 +416,12 @@ object T2 {
                     splitsFailed.incrementAndGet()
                     splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
                     if (later && past) past = !whole()
+                    if (crowded) {
+                        // (whole after all, as it was)
+                        direct = true
+                        size = generate()
+                        bytes = null
+                    }
                     // (the testing mode's, of a method the JVM compiles: the method as it was)
                     if (past) throw e
                 } catch (e: Throwable) {

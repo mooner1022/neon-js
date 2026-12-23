@@ -59,6 +59,11 @@ open class CodeUnit(@JvmField val name: String) {
     /** Whether a speculation of the optimizing tier at [pc] failed before ([t2Failed]). */
     fun t2FailedAt(pc: Int): Boolean = t2Failed?.get(pc) ?: false
     @JvmField var invocationCount = 0
+    /**
+     * What is left of [dev.mooner.neonjs.jit.Jit.LOOP_WORK] until the interpreter credits its loops toward compiling
+     * the unit again. Kept from one activation to the next (a count that a race loses is not missed).
+     */
+    @JvmField var loopWork = dev.mooner.neonjs.jit.Jit.LOOP_WORK
     @JvmField @Volatile var jitFailed = false
     /** The pending dev.mooner.neonjs.jit.JitTask while the unit is queued or being compiled. */
     @JvmField @Volatile var jitTask: Any? = null
