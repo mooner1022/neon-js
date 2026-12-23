@@ -356,18 +356,24 @@ object T2 {
             }
             var bytes: ByteArray? = null
             // past the size every platform compiles, the platform decides (ART by the dex code a definer makes)
-            val past = size > MAX_CODE && (size == Int.MAX_VALUE || MAX_CODE_SET || !definer.compilesLargeMethods() ||
-                !definer.compilesMethod(name, emitted.bytes().also { bytes = it }, g.codeMethod, size))
+            fun whole(): Boolean = size != Int.MAX_VALUE && !MAX_CODE_SET && definer.compilesLargeMethods() &&
+                definer.compilesMethod(name, emitted.bytes().also { bytes = it }, g.codeMethod, size)
+            // (or only where the method cannot be split, for a dialect whose methods are as fast split)
+            val later = SPLIT && !g.dialect.wholeIfCompiled
+            var past = size > MAX_CODE && (later || !whole())
             if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT) {
                 // the method in regions the JVM compiles (MethodSplitter): the testing mode's of every method, small ones
                 try {
-                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else MAX_CODE, MAX_CODE)
+                    val most = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(false))
+                    val wide = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(true))
+                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else most, most, wide)
                     splits.incrementAndGet()
                     splitRegions.addAndGet(emitted.regions.toLong())
                     wasSplit = true
                 } catch (e: JitBailout) {
                     splitsFailed.incrementAndGet()
                     splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
+                    if (later && past) past = !whole()
                     // (the testing mode's, of a method the JVM compiles: the method as it was)
                     if (past) throw e
                 } catch (e: Throwable) {

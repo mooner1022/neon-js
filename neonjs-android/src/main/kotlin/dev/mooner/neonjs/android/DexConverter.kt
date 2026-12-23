@@ -8,6 +8,8 @@ import com.android.dx.dex.DexOptions
 import com.android.dx.dex.cf.CfOptions
 import com.android.dx.dex.cf.CfTranslator
 import com.android.dx.dex.file.DexFile
+import com.android.dx.rop.code.RegisterSpec
+import dev.mooner.neonjs.jit.CodeDefiner
 import dev.mooner.neonjs.jit.GeneratedClass
 import java.util.ServiceLoader
 
@@ -22,6 +24,9 @@ interface DexConverter {
     /** Highest class file major version the converter reads; the engine generates code for it. */
     val classFileVersion: Int
 
+    /** The most bytes of JVM code of the methods a larger one is split into ([dev.mooner.neonjs.jit.CodeDefiner.splitSize]). */
+    fun splitSize(wide: Boolean): Int = CodeDefiner.HOTSPOT_MAX
+
     /**
      * One dex file holding all of [classes] (distinct names, none referring to another), for devices of API level
      * [minSdk] and up. Throws when a class cannot be translated or the classes do not fit one dex file.
@@ -35,63 +40,107 @@ interface DexConverter {
 /** dx, the class-file-to-dex translator of the Android SDK before D8, as rhino-android uses it. */
 object DxConverter : DexConverter {
     // with the size from which classes are optimized: cached dex files made under another are not reused
-    override val id: String get() = "dx-o$optimizeFrom"
+    override val id: String get() = "dx-m$optimizeFrom"
 
     /**
-     * Classes with a method that unoptimized dx would make this many code units or more (by [unoptimizedSize]) are
-     * translated with dx's optimizer, the others without (`-Dneonjs.dx.optimizeFrom=N`; 0 optimizes all).
+     * Classes with a method that unoptimized dx makes this many code units or more are translated with dx's optimizer,
+     * the others without (`-Dneonjs.dx.optimizeFrom=N`; 0 optimizes all): by default those ART would not compile
+     * otherwise.
      *
      * Unoptimized, dx gives each JVM local and stack slot a register of its own, and a large compiled function can pass
      * the size above which ART never compiles a method (10,000 code units): it then runs interpreted. The optimizer
      * brings such a method to about a third; the optimizing tier's `nbody` of bench/compare.js went from 14,922 code
-     * units to 4,570. But it doubles the translation's time, and grows faster than the method (a 14 KB script body:
-     * 0.3 s on the emulator), which methods that stay well under the limit unoptimized do not repay.
+     * units to 4,570. But it takes several times as long as the rest of a large method's translation (a 14 KB script
+     * body: 0.3 s on the emulator), and what ART compiles runs no faster for it: ART's compiler has registers of its
+     * own to give.
      */
-    private val optimizeFrom = Integer.getInteger("neonjs.dx.optimizeFrom", 9000)
+    private val optimizeFrom = Integer.getInteger("neonjs.dx.optimizeFrom", DexCodeDefiner.ART_HUGE_METHOD + 1)
 
     /** dx reads class files up to Java 8. */
     override val classFileVersion: Int get() = 52
 
+    /** Methods that need no optimizer ([optimizeFrom]): one that does has all of its class optimized. */
+    override fun splitSize(wide: Boolean): Int =
+        if (optimizeFrom < 5000) CodeDefiner.HOTSPOT_MAX
+        else minOf(CodeDefiner.HOTSPOT_MAX, ((optimizeFrom - 1) / if (wide) PER_BYTE_WIDE else PER_BYTE).toInt())
+
     /**
-     * dx's intern tables are concurrent, but `com.android.dx.ssa.Optimizer` keeps its options in static fields that
-     * every translation writes. Conversions happen once per batch of compiled functions, so they are serialized.
+     * dx's intern tables are concurrent, but `com.android.dx.ssa.Optimizer` keeps its options in static fields (dx's
+     * only ones) that every translation that optimizes writes: those are serialized.
      */
     private val lock = Any()
 
     override fun toDex(classes: List<GeneratedClass>, minSdk: Int): ByteArray = toDex(classes, minSdk, optimizeFrom)
 
-    internal fun toDex(classes: List<GeneratedClass>, minSdk: Int, optimizeFrom: Int): ByteArray = synchronized(lock) {
+    /**
+     * The dex of [classes], those optimized that have a method of [optimizeFrom] code units or more without: found by
+     * the class file where that tells ([unoptimizedSize]), else by the dex made without, which is then most often the
+     * one asked for.
+     */
+    internal fun toDex(classes: List<GeneratedClass>, minSdk: Int, optimizeFrom: Int): ByteArray {
+        val optimize = BooleanArray(classes.size)
+        val unsure = ArrayList<Int>()
+        for ((i, c) in classes.withIndex()) {
+            val cf = parse(c)
+            if (unoptimizedSize(cf, least = true) >= optimizeFrom) optimize[i] = true
+            else if (unoptimizedSize(cf) >= optimizeFrom) unsure.add(i)
+        }
+        val dex = translate(classes, minSdk, optimize)
+        if (unsure.isEmpty()) return dex
+        val sizes = DexSizes.largestMethods(dex)
+        for (i in unsure) if ((sizes[classes[i].name.replace('.', '/')] ?: Int.MAX_VALUE) >= optimizeFrom) optimize[i] = true
+        return if (unsure.any { optimize[it] }) translate(classes, minSdk, optimize) else dex
+    }
+
+    private fun parse(c: GeneratedClass): DirectClassFile {
+        val cf = DirectClassFile(c.bytes, c.name.replace('.', '/') + ".class", true)
+        cf.setAttributeFactory(StdAttributeFactory.THE_ONE)
+        cf.magic // parses the class file now, so a malformed one fails here
+        return cf
+    }
+
+    private fun translate(classes: List<GeneratedClass>, minSdk: Int, optimize: BooleanArray): ByteArray {
+        // dx keeps every register spec it ever made, one for each constant and register, in a table it does not clear:
+        // the classes of a program that goes on compiling fill the heap with them (100,000 after 300 classes), and its
+        // hashes collide. (Another translation makes those it lost again: the specs are compared by their content.)
+        RegisterSpec.clearInternTable()
         val options = DexOptions()
         options.minSdkVersion = minSdk
         val dex = DexFile(options)
         val context = DxContext()
         val plain = CfOptions()
-        val optimized = CfOptions().apply { optimize = true }
-        for (c in classes) {
-            val cf = DirectClassFile(c.bytes, c.name.replace('.', '/') + ".class", true)
-            cf.setAttributeFactory(StdAttributeFactory.THE_ONE)
-            cf.magic // parses the class file now, so a malformed one fails here
-            val cfOptions = if (unoptimizedSize(cf) >= optimizeFrom) optimized else plain
-            dex.add(CfTranslator.translate(context, cf, null, cfOptions, options, dex))
+        val optimized = CfOptions().apply { this.optimize = true }
+        for ((i, c) in classes.withIndex()) {
+            val cf = parse(c)
+            dex.add(
+                if (!optimize[i]) CfTranslator.translate(context, cf, null, plain, options, dex)
+                else synchronized(lock) { CfTranslator.translate(context, cf, null, optimized, options, dex) }
+            )
         }
-        dex.toDex(null, false)
+        return dex.toDex(null, false)
     }
 
     /**
-     * About the most code units unoptimized dx makes of a method of [cf]: per byte of JVM code, 1.5 for a method of at
-     * most 256 locals and stack slots, whose registers dex instructions address directly, and 2.4 for one of more, which
-     * takes moves (the most measured over the baseline's and the optimizing tier's code).
+     * About the most code units unoptimized dx makes of a method of [cf], or with [least] about the fewest it makes of
+     * the largest: per byte of JVM code, 1 to 1.6 for a method of at most 256 locals and stack slots, whose registers
+     * dex instructions address directly, and 1.5 to 2.6 for one of more, which takes moves (over the code of the
+     * baseline, the optimizing tier and NeonWasm).
      */
-    internal fun unoptimizedSize(cf: DirectClassFile): Int {
+    internal fun unoptimizedSize(cf: DirectClassFile, least: Boolean = false): Int {
         val methods = cf.methods
         var max = 0.0
         for (i in 0 until methods.size()) {
             val code = methods.get(i).attributes.findFirst(AttCode.ATTRIBUTE_NAME) as AttCode? ?: continue
-            val perByte = if (code.maxLocals + code.maxStack > 256) 2.4 else 1.5
+            val wide = code.maxLocals + code.maxStack > 256
+            val perByte = if (least) (if (wide) 1.5 else 1.0) else if (wide) PER_BYTE_WIDE else PER_BYTE
             max = maxOf(max, code.code.size() * perByte)
         }
         return max.toInt()
     }
+
+    /** The most code units of a byte of JVM code, but for a few methods; and where a method has more than 256 registers. */
+    private const val PER_BYTE = 1.6
+    private const val PER_BYTE_WIDE = 2.6
 }
 
 object DexConverters {

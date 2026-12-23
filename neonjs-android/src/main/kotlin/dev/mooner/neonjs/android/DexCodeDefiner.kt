@@ -59,6 +59,8 @@ class DexCodeDefiner internal constructor(
         return units in 0..ART_HUGE_METHOD
     }
 
+    override fun splitSize(wide: Boolean): Int = converter.splitSize(wide)
+
     /** The last class [compilesMethod] translated (by identity of its class file), and its dex file. */
     private class Translated(val bytes: ByteArray, val dex: ByteArray)
     @Volatile private var lastTranslated: Translated? = null
@@ -161,8 +163,8 @@ class DexCodeDefiner internal constructor(
         return md.digest(bytes).joinToString("") { "%02x".format(it) }
     }
 
-    private companion object {
-        val ENGINE_LOADER: ClassLoader? = CodeDefiner::class.java.classLoader
+    internal companion object {
+        private val ENGINE_LOADER: ClassLoader? = CodeDefiner::class.java.classLoader
 
         /** ART's largest method its compilers take, in dex code units (`--huge-method-max`). */
         const val ART_HUGE_METHOD = 10_000
@@ -212,16 +214,39 @@ internal object DexSizes {
      * The most code units (`insns_size`) of a method named [method] in dex file [dex], or -1 when there is none or the
      * file cannot be read.
      */
-    fun largestMethod(dex: ByteArray, method: String): Int = try {
+    fun largestMethod(dex: ByteArray, method: String): Int {
+        var best = -1
+        return try {
+            methods(dex) { _, name, units -> if (name() == method) best = maxOf(best, units) }
+            best
+        } catch (_: RuntimeException) {
+            -1
+        }
+    }
+
+    /** The most code units of a method of each class (by internal name) with one in dex file [dex]; none of a file that cannot be read. */
+    fun largestMethods(dex: ByteArray): Map<String, Int> = try {
+        val most = HashMap<String, Int>()
+        methods(dex) { cls, _, units -> most.merge(cls, units, ::maxOf) }
+        most
+    } catch (_: RuntimeException) {
+        emptyMap()
+    }
+
+    /** Calls [each] with the class (its internal name), the name and the code units of every method with code in [dex]. */
+    private inline fun methods(dex: ByteArray, each: (String, () -> String, Int) -> Unit) {
         val b = ByteBuffer.wrap(dex).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         val stringIdsOff = b.getInt(0x3C)
+        val typeIdsOff = b.getInt(0x44)
         val methodIdsOff = b.getInt(0x5C)
         val classDefsSize = b.getInt(0x60)
         val classDefsOff = b.getInt(0x64)
-        var best = -1
         for (c in 0 until classDefsSize) {
-            val classDataOff = b.getInt(classDefsOff + c * 32 + 24)
+            val def = classDefsOff + c * 32
+            val classDataOff = b.getInt(def + 24)
             if (classDataOff == 0) continue
+            // (Lname;)
+            val cls = stringAt(dex, b.getInt(stringIdsOff + b.getInt(typeIdsOff + b.getInt(def) * 4) * 4)).drop(1).dropLast(1)
             val r = intArrayOf(classDataOff)
             val staticFields = uleb(dex, r)
             val instanceFields = uleb(dex, r)
@@ -235,14 +260,11 @@ internal object DexSizes {
                     uleb(dex, r) // access flags
                     val codeOff = uleb(dex, r)
                     if (codeOff == 0) continue
-                    val nameIdx = b.getInt(methodIdsOff + methodIdx * 8 + 4)
-                    if (stringAt(dex, b.getInt(stringIdsOff + nameIdx * 4)) == method) best = maxOf(best, b.getInt(codeOff + 12))
+                    val id = methodIdsOff + methodIdx * 8
+                    each(cls, { stringAt(dex, b.getInt(stringIdsOff + b.getInt(id + 4) * 4)) }, b.getInt(codeOff + 12))
                 }
             }
         }
-        best
-    } catch (_: RuntimeException) {
-        -1
     }
 
     private fun uleb(d: ByteArray, at: IntArray): Int {

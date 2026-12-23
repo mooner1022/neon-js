@@ -20,7 +20,8 @@ internal object GraphIdentity {
 
     fun of(g: Graph, classFileVersion: Int): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        val out = DataOutputStream(java.security.DigestOutputStream(NullOutput, md))
+        // (buffered: an update is a call of native code on Android, and what is written is written by bytes)
+        val out = DataOutputStream(java.io.BufferedOutputStream(java.security.DigestOutputStream(NullOutput, md), 8192))
         out.writeInt(FORMAT)
         out.writeInt(classFileVersion)
         out.writeBoolean(g.startsInterpreted)
@@ -130,6 +131,7 @@ internal object GraphIdentity {
         // the data the code reads, by type (what it casts them to)
         out.writeInt(g.data.size)
         for (d in g.data) out.writeUTF(d?.javaClass?.name ?: "null")
+        out.flush()
         out.flush()
         return md.digest().copyOf(16).joinToString("") { "%02x".format(it) }
     }

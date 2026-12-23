@@ -345,6 +345,9 @@ internal object WasmDialect : Dialect {
 
     override val maxCodeSize: Int get() = WasmUnit.MAX_CODE
 
+    /** (No faster on ART than split, and the translation of a large one to tell takes longer than all else of its compilation.) */
+    override val wholeIfCompiled: Boolean get() = false
+
     /** Wasm's code speculates on nothing: it has no exits to its interpreter. */
     override val resumer: Resumer = Resumer { _, _, _, _ -> throw IllegalStateException("wasm code has no exits") }
 

@@ -1149,9 +1149,11 @@ abstract class IrCodegen(
 
             /**
              * The class with `run` split into regions of [target] bytes or so, none of more than [limit]
-             * ([MethodSplitter]); a JitBailout where the code cannot be split so.
+             * ([MethodSplitter]), nor of [wide] where it has more than 256 locals and stack slots; a JitBailout where
+             * the code cannot be split so.
              */
-            fun split(target: Int, limit: Int): ByteArray {
+            fun split(target: Int, limit: Int, wide: Int = limit): ByteArray {
+                this.wide = wide
                 separate(run, L_REGS)
                 MethodSplitter.breakBlocks(run)
                 // (with what an earlier run counted, SplitProfile: the blocks that ran seldom put at the end; in a
@@ -1240,6 +1242,9 @@ abstract class IrCodegen(
                 return split(null, target, limit)
             }
 
+            /** The most bytes of a region of more than 256 locals and stack slots. */
+            private var wide = Int.MAX_VALUE
+
             /** The bytes of the region the last split failed for, where it failed for one that cannot be cut and is too large. */
             private var oversize = 0
 
@@ -1303,21 +1308,24 @@ abstract class IrCodegen(
                         null
                     }
                     if (bytes != null) {
-                        if (codeLength(bytes, "run") > limit) throw JitBailout("split: ${s.regions.size} regions")
+                        val sizes = codeSizes(bytes)
+                        if (sizes["run"]!!.bytes > limit) throw JitBailout("split: ${s.regions.size} regions")
                         size = 0
-                        for ((r, m) in s.regions.withIndex()) codeLength(bytes, m.name).let {
-                            size = maxOf(size, it)
-                            large[r] = it > limit
+                        var fit = true
+                        for ((r, m) in s.regions.withIndex()) sizes[m.name]!!.let {
+                            size = maxOf(size, it.bytes)
+                            large[r] = it.bytes > limit || it.slots > 256 && it.bytes > wide
+                            if (large[r]) fit = false
                         }
                         if (SPLIT_DEBUG) System.err.println("T2 split $label: code ${estimate()} regions ${s.regions.size}" +
-                            " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
+                            " bytes ${s.regions.sumOf { sizes[it.name]!!.bytes }} largest $size nums ${s.nums} refs ${s.refs}" +
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
                             " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
                             " in ${s.counts.count { it[5] > 0 }} shared blocks copied $unshared")
-                        if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${codeLength(bytes, m.name)}" +
+                        if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${sizes[m.name]!!.bytes} slots ${sizes[m.name]!!.slots}" +
                             " entries ${s.counts[r][0]} reads ${s.counts[r][1]} exits ${s.counts[r][2]} writes ${s.counts[r][3]}" +
                             " copied ${s.counts[r][4]} calls ${s.counts[r][5]}")
-                        if (size <= limit) {
+                        if (fit) {
                             regions = s.regions.size
                             largest = size
                             return bytes
@@ -1402,33 +1410,39 @@ abstract class IrCodegen(
         private val WIDE_VARS = intArrayOf(DLOAD, DSTORE, LLOAD, LSTORE)
 
         /** The bytes of code of method [method] of class file [bytes] (its first of that name), or -1 without one. */
-        internal fun codeLength(bytes: ByteArray, method: String): Int {
+        internal fun codeLength(bytes: ByteArray, method: String): Int = codeSizes(bytes)[method]?.bytes ?: -1
+
+        /** A method's bytes of code, and the slots its locals and its stack take. */
+        internal class CodeSize(@JvmField val bytes: Int, @JvmField val slots: Int)
+
+        /** The sizes of the methods with code of class file [bytes], by name (the first's of a name). */
+        internal fun codeSizes(bytes: ByteArray): Map<String, CodeSize> {
+            val sizes = HashMap<String, CodeSize>()
             val r = org.objectweb.asm.ClassReader(bytes)
             val buf = CharArray(r.maxStringLength)
             var p = r.header + 6
             p += 2 + 2 * r.readUnsignedShort(p) // interfaces
-            fun skipMembers(): Int {
-                var q = p + 2
-                repeat(r.readUnsignedShort(p)) {
-                    var attrs = r.readUnsignedShort(q + 6)
-                    q += 8
-                    while (attrs-- > 0) q += 6 + r.readInt(q + 2)
-                }
-                return q
-            }
-            p = skipMembers() // fields
             var q = p + 2
-            repeat(r.readUnsignedShort(p)) {
+            repeat(r.readUnsignedShort(p)) { // fields
+                var attrs = r.readUnsignedShort(q + 6)
+                q += 8
+                while (attrs-- > 0) q += 6 + r.readInt(q + 2)
+            }
+            val methods = r.readUnsignedShort(q)
+            q += 2
+            repeat(methods) {
                 val name = r.readUTF8(q + 2, buf)
                 var attrs = r.readUnsignedShort(q + 6)
                 q += 8
                 while (attrs-- > 0) {
                     // Code: max_stack, max_locals, code_length
-                    if (name == method && r.readUTF8(q, buf) == "Code") return r.readInt(q + 10)
+                    if (r.readUTF8(q, buf) == "Code") {
+                        sizes.putIfAbsent(name, CodeSize(r.readInt(q + 10), r.readUnsignedShort(q + 6) + r.readUnsignedShort(q + 8)))
+                    }
                     q += 6 + r.readInt(q + 2)
                 }
             }
-            return -1
+            return sizes
         }
     }
 }

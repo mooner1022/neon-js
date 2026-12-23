@@ -82,6 +82,13 @@ interface Dialect {
      */
     val maxCodeSize: Int get() = dev.mooner.neonjs.jit.Jit.MAX_CODE_SIZE
 
+    /**
+     * Whether a method past the size every platform compiles stays whole where the platform compiles it all the same
+     * (CodeDefiner.compilesMethod: on ART it takes the method's translation to tell). Otherwise such a method is split
+     * at once, and the platform asked only where it cannot be.
+     */
+    val wholeIfCompiled: Boolean get() = true
+
     /** The source line of the statement at [pc] of [cb], for the line numbers of generated code (profilers); -1 if unknown. */
     fun lineAt(cb: CodeUnit, pc: Int): Int = -1
 

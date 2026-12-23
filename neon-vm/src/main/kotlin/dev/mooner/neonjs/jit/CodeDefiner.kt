@@ -48,6 +48,12 @@ interface CodeDefiner {
      */
     fun compilesLargeMethods(): Boolean = true
 
+    /**
+     * The most bytes of JVM code a method that a larger one is split into may have, [wide] one of more than 256 locals
+     * and stack slots: at most the size every platform compiles, less where the definer's work on smaller ones is less.
+     */
+    fun splitSize(wide: Boolean): Int = HOTSPOT_MAX
+
     companion object {
         /** The largest method HotSpot compiles by default (`-XX:+DontCompileHugeMethods`). */
         const val HOTSPOT_MAX = 8000

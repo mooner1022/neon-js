@@ -187,7 +187,8 @@ speculation fails. On the API 34 emulator it runs property-heavy and call-heavy 
 Compiled code is shared: functions whose bytecode is the same (they may differ in constants or position) and the same
 code run in many contexts get one class. `backgroundCompilation(false)` compiles on the calling thread instead. The
 background threads are shared by all engines and their work is not charged to a context's sandbox limits; system
-properties: `neonjs.jit.threads` (default 1–2 by core count, 0 = none), `neonjs.jit.batch` (32),
+properties: `neonjs.jit.threads` (default 1–2 by core count, 0 = none), `neonjs.jit.batch` (32), `neonjs.jit.batchCode` (8192
+instructions a batch),
 `neonjs.jit.maxPending` (4096, beyond which callers compile themselves), `neonjs.jit.maxPendingPerContext` (512, the
 same for one context's blocks), `neonjs.jit.maxCodeSize` (32768: larger blocks stay interpreted), `neonjs.jit.debugInfo` (JVM line numbers in
 generated classes, for profilers), `neonjs.jit.typed` (`false` keeps numbers boxed in generated code),
@@ -685,8 +686,8 @@ installed app is) and run through `app_process` with the screen on:
 
 The translation step is pluggable as well (`dev.mooner.neonjs.android.DexConverter`). The default is dx, the dexer of
 the Android SDK before D8: no longer maintained, but it only ever reads the engine's own generated code, and every class
-Test262 generates translates. A class goes through dx's optimizer, which takes about twice as long, when one of its
-methods could otherwise come near 10,000 code units, above which ART never compiles a method.
+Test262 generates translates. A class goes through dx's optimizer, which takes two to four times as long, when one of
+its methods is otherwise past 10,000 code units, above which ART never compiles a method.
 `neonjs-android-d8` replaces it with D8 from Google's r8 library (`com.android.tools:r8`), which is maintained and has
 no Java 8 class file ceiling. Adding the module selects it; `DexCodeDefiner(converter = …)`
 or `-Dneonjs.dexConverter=dx|d8` choose explicitly. D8 is made for whole-program builds, though: each conversion costs
