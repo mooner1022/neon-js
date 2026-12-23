@@ -117,11 +117,11 @@ open class VmAgent(config: VmConfig) {
 
     /**
      * The allocation budget where the runtime counts no thread's allocations (ART): the heap's growth since the
-     * evaluation started, [extra] bytes about to be allocated included, may not pass the budget, nor the heap come
-     * within a sixteenth of its maximum. What other threads allocate meanwhile counts too, and garbage until it is
-     * collected: past the budget, the heap is collected (at most every 50 ms) and measured again before the
-     * evaluation is stopped. Without this, the budget did nothing on ART, and a loop filling an array took the host
-     * process down with an OutOfMemoryError.
+     * evaluation started (from the least seen in use since then), [extra] bytes about to be allocated included, may not
+     * pass the budget, nor the heap come within a sixteenth of its maximum. What other threads allocate meanwhile
+     * counts too, and garbage until it is collected: past the budget, the heap is collected (at most every 50 ms) and
+     * measured again before the evaluation is stopped. Without this, the budget did nothing on ART, and a loop filling
+     * an array took the host process down with an OutOfMemoryError.
      */
     private fun checkHeap(extra: Long) {
         if (!overHeap(extra)) return
@@ -137,6 +137,8 @@ open class VmAgent(config: VmConfig) {
     private fun overHeap(extra: Long): Boolean {
         val rt = Runtime.getRuntime()
         val used = rt.totalMemory() - rt.freeMemory()
+        // garbage from before the evaluation, collected since, is not room for more than the budget
+        if (used < allocationBase) allocationBase = used
         val growth = used - allocationBase + extra
         return growth > config.maxAllocatedBytes || (growth > 0 && used + extra > rt.maxMemory() - rt.maxMemory() / 16)
     }
