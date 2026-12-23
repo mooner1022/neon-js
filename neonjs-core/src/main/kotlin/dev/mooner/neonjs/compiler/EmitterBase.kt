@@ -362,8 +362,13 @@ internal abstract class EmitterBase(
         when (ref) {
             is LocalRef -> emitLoadBinding(ref.binding, ref.checkTdz)
             is DynamicRef -> emit(if (forTypeof) Op.LOAD_NAME_TYPEOF else Op.LOAD_NAME, const(name))
-            is GlobalRef -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
-            null -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
+            // (the global object's for good: neither writable nor configurable, and no lexical declaration may have the name)
+            is GlobalRef, null -> when (name) {
+                "undefined" -> emit(Op.PUSH_UNDEF)
+                "NaN" -> emit(Op.PUSH_CONST, const(Double.NaN))
+                "Infinity" -> emit(Op.PUSH_CONST, const(Double.POSITIVE_INFINITY))
+                else -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
+            }
             else -> throw CompileError("bad ref")
         }
     }

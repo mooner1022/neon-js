@@ -114,13 +114,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
 
     // ================================================================== identifiers
 
-    fun identLoad(n: Identifier) {
-        if (n.name == "undefined" && n.ref is GlobalRef) {
-            emit(Op.LOAD_GLOBAL, const("undefined"))
-            return
-        }
-        emitLoadRef(n.ref, n.name)
-    }
+    fun identLoad(n: Identifier) = emitLoadRef(n.ref, n.name)
 
     fun thisLoad(n: Node) {
         val ref = n.ref
