@@ -1,9 +1,12 @@
 package dev.mooner.neonwasm
 
 import dev.mooner.neonjs.runtime.VmConfig
+import dev.mooner.neonjs.jit.CodeDefiner
+import dev.mooner.neonjs.jit.CodeDefiners
+import dev.mooner.neonjs.jit.GeneratedClass
 import dev.mooner.neonjs.jit.Jit
-import dev.mooner.neonjs.jit.JvmCodeDefiner
 import dev.mooner.neonjs.jit.opt.T2
+import dev.mooner.neonwasm.WasmBytes.F32
 import dev.mooner.neonwasm.WasmBytes.F64
 import dev.mooner.neonwasm.WasmBytes.I32
 import dev.mooner.neonwasm.WasmBytes.I64
@@ -23,6 +26,7 @@ import dev.mooner.neonwasm.WasmBytes.u32
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -30,14 +34,23 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Functions of different modules that differ in constants and offsets share a class ([WasmShapes]), and give what the interpreter gives. */
 class WasmShapesTest {
-    /** Counts the classes it is given; what is kept of functions compiled before is a definer's own, so each test has one. */
-    private class Counting : JvmCodeDefiner() {
+    /** The platform's definer, counting the classes it is given; what is kept of functions compiled before is a definer's own, so each test has one. */
+    private class Counting(private val by: CodeDefiner = CodeDefiners.default) : CodeDefiner by by {
         val classes = AtomicInteger()
 
-        override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
-            // (the JIT has a definer define a class to see that it works, before the first function's)
+        // (the JIT has a definer define a class to see that it works, before the first function's)
+        private fun count(name: String) {
             if ("T2" in name) classes.incrementAndGet()
-            return super.define(name, bytes, parent)
+        }
+
+        override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
+            count(name)
+            return by.define(name, bytes, parent)
+        }
+
+        override fun defineAll(classes: List<GeneratedClass>, parent: ClassLoader): List<Class<*>> {
+            for (c in classes) count(c.name)
+            return by.defineAll(classes, parent)
         }
     }
 
@@ -112,6 +125,46 @@ class WasmShapesTest {
         // the first one still is what it was
         assertEquals(run(instance(f(0, 9, 3, 100, 1, 0.5, 5), Counting(), Jit.MODE_INTERPRETER)), run(instance(f(0, 9, 3, 100, 1, 0.5, 5), d)))
         for ((k, inst) in live.withIndex()) if (inst.context.jit) assertNotNull(inst.module.codes[0].unit.compiled, "the code of $k")
+    }
+
+    /** Every load and store with its offset in a field, at the memory's ends and past them: what the interpreter reads, writes and traps at. */
+    @Test
+    fun everyAccessTakesItsOffsetFromAField() {
+        val types = intArrayOf(I32, I64, F32, F64, I32, I32, I32, I32, I64, I64, I64, I64, I64, I64, I32, I64, F32, F64, I32, I32, I64, I64, I64) // 0x28..0x3E
+        val values = mapOf<Int, Any>(I32 to 0x11223344, I64 to 0x1122334455667788L, F32 to 1.5f, F64 to -2.5)
+        val pattern = ByteArray(32) { (0x81 + 7 * it).toByte() }
+        val d = Counting()
+        for (op in 0x28..0x3E) {
+            val type = types[op - 0x28]
+            val store = op >= 0x36
+            fun module(offset: Int) = module(
+                types(if (store) funcType(listOf(I32, type), listOf()) else funcType(listOf(I32), listOf(type))), funcs(0), memory(1),
+                exports(export("f", ExternKind.FUNC, 0), export("memory", ExternKind.MEMORY, 0)),
+                code(body(listOf(), cat(if (store) bytes(0x20, 0, 0x20, 1) else bytes(0x20, 0), bytes(op, 0), u32(offset), bytes(0x0B)))),
+                WasmBytes.section(11, WasmBytes.vec(listOf(0, 65536 - 32).map { at -> cat(bytes(0, 0x41), s32(at), bytes(0x0B), u32(pattern.size), pattern) })),
+            )
+            fun run(offset: Int, mode: Int, d: Counting): Pair<List<Any?>, ByteArray> {
+                val inst = instance(module(offset), d, mode)
+                val f = inst.function("f")!!
+                val out = intArrayOf(0, 1, 24, 65536 - offset - 8, 65536 - offset - 4, 65536 - offset - 2, 65536 - offset - 1, 65536 - offset, 65535, Int.MAX_VALUE, Int.MIN_VALUE, -offset, -1).map { a ->
+                    try {
+                        if (store) f.call(a, values[type]).size else f.call(a)[0]
+                    } catch (e: WasmTrap) {
+                        e.message
+                    }
+                }
+                return out to inst.memory("memory")!!.bytes
+            }
+            val before = d.classes.get()
+            for (offset in intArrayOf(0, 1, 8, 65528, 65535, 65536, 0x7FFFFFF8, 0x7FFFFFFF, Int.MIN_VALUE, -8, -1)) {
+                val (expected, memory) = run(offset, Jit.MODE_INTERPRETER, Counting())
+                val (got, bytes) = run(offset, Jit.MODE_COMPILED, d)
+                assertEquals(expected, got, "opcode $op at offset $offset")
+                assertEquals(memory.contentHashCode(), bytes.contentHashCode(), "the memory after opcode $op at offset $offset")
+            }
+            // (one with the offset in it and one with a field, but where another opcode's code is the same)
+            if (counted) assertTrue(d.classes.get() - before <= 2, "opcode $op: ${d.classes.get() - before} classes")
+        }
     }
 
     /** Constants that had one value in the functions so far have one field: one where they differ needs a class of its own. */

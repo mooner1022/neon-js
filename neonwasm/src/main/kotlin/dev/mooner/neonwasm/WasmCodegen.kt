@@ -37,8 +37,11 @@ import org.objectweb.asm.Opcodes.*
  */
 internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String) :
     IrCodegen(g, mv, kinds, cw, className) {
-    /** Every instruction of wasm does. */
-    override val storesLast: Boolean get() = true
+    /**
+     * Every instruction of wasm does. On ART only for large functions, for their size: small loops are a fifth slower
+     * there with their values in shared locals (§4 of docs/NEONWASM.md), and as fast on HotSpot.
+     */
+    override val storesLast: Boolean get() = LE.USE_VAR_HANDLES || g.code.code.size > LOOP_CODE
 
     private var lEnv = -1
     private var lFp = -1
@@ -849,16 +852,17 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     // JVM checks once more, and those of 8 are the array's own (index).
 
     /**
-     * The accesses made so: all, unless the function's code is so large that it would be past what the JVM compiles as
-     * one method; then those in the most loops, as many as fit.
+     * The accesses made so: all, unless they would make one method's code more than the JVM compiles; then those in the
+     * most loops, as many as fit. (All of a function that is split in any case: a helper's call costs ART about three
+     * times what the access in place does, and more code is more parts.)
      */
     private fun rawAccesses(): Set<Inst> {
         if (RawMemory.base < 0) return emptySet()
         val all = ArrayList<Pair<Inst, Block>>()
-        for (b in g.blocks) for (i in b.insts) if (i.op in Op.I32_LOAD..Op.I64_STORE32 && i.b == 0) all.add(i to b)
+        for (b in g.blocks) for (i in b.insts) if (i.op in Op.I32_LOAD..Op.I64_STORE32) all.add(i to b)
         val size = 4 * g.code.code.size
-        val room = if (size > RAW_CODE) RAW_SPLIT else (RAW_CODE - size) / RAW_BYTES
-        if (all.size <= room) return all.mapTo(HashSet()) { it.first }
+        val room = (RAW_CODE - size) / RAW_BYTES
+        if (size > RAW_CODE || all.size <= room) return all.mapTo(HashSet()) { it.first }
         val depth = loopDepths()
         return all.sortedByDescending { depth[it.second] ?: 0 }.take(room).mapTo(HashSet()) { it.first }
     }
@@ -895,18 +899,25 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     }
 
     /**
-     * Leaves in [lAddress] the address in the bytes' array ([lBytes]) of an access of [n] bytes at [base] + [off] (both
-     * unsigned), having gone to the trap unless all of them are the array's. As `long`s: the address is under 2^34, and
+     * Leaves in [lAddress] the address in the bytes' array ([lBytes]) of access [i], of [n] bytes at [base] + its offset
+     * (both unsigned; a constant, or the class's field of it), having gone to the trap unless all of them are the array's. As `long`s: the address is under 2^34, and
      * an array shorter than [n] leaves the limit under every address. The one place where an access that nothing else
      * checks is allowed: [rawLoad] and [rawStore] make it right after this, of [lBytes] at [lAddress].
      */
-    private fun rawAddress(base: Value, off: Int, n: Int) {
+    private fun rawAddress(base: Value, i: Inst, n: Int) {
         val out = lOutOfBounds ?: Label().also { lOutOfBounds = it }
         load(base, I32)
         mv.visitInsn(I2L)
         mv.visitLdcInsn(0xFFFFFFFFL)
         mv.visitInsn(LAND)
-        mv.visitLdcInsn((off.toLong() and 0xFFFFFFFFL) + RawMemory.base)
+        if (i.b == 0) mv.visitLdcInsn((i.a.toLong() and 0xFFFFFFFFL) + RawMemory.base)
+        else {
+            field(i.b - 1)
+            mv.visitLdcInsn(0xFFFFFFFFL)
+            mv.visitInsn(LAND)
+            mv.visitInsn(LADD)
+            mv.visitLdcInsn(RawMemory.base.toLong())
+        }
         mv.visitInsn(LADD)
         mv.visitInsn(DUP2)
         mv.visitVarInsn(LSTORE, lAddress)
@@ -928,13 +939,23 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         mv.visitInsn(IADD)
     }
 
+    /** Pushes the bytes and the index in them of access [i] of one byte: the array's own check is the access's, but where the offset is a field. */
+    private fun rawByte(base: Value, i: Inst) {
+        if (i.b != 0) {
+            rawAddress(base, i, 1)
+            return rawIndex(0)
+        }
+        mv.visitVarInsn(ALOAD, lBytes)
+        index(base, i.a, 1)
+    }
+
     private fun rawAccess(name: String, desc: String) = mv.visitMethodInsn(INVOKEVIRTUAL, RawMemory.CLASS, name, desc, false)
 
     private fun rawLoad(i: Inst, op: Int) {
         val base = i.inputs[0]
         val n = accessSize(op)
         if (n >= 4) {
-            rawAddress(base, i.a, n)
+            rawAddress(base, i, n)
             mv.visitVarInsn(ALOAD, lRaw)
             mv.visitVarInsn(ALOAD, lBytes)
             mv.visitVarInsn(LLOAD, lAddress)
@@ -942,7 +963,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             if (n == 8) return done(i, I64)
         } else if (n == 2) {
             val signed = op == Op.I32_LOAD16_S || op == Op.I64_LOAD16_S
-            rawAddress(base, i.a, 2)
+            rawAddress(base, i, 2)
             rawIndex(0)
             mv.visitInsn(BALOAD)
             iconst(0xFF)
@@ -957,8 +978,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             mv.visitInsn(ISHL)
             mv.visitInsn(IOR)
         } else {
-            mv.visitVarInsn(ALOAD, lBytes)
-            index(base, i.a, 1)
+            rawByte(base, i)
             mv.visitInsn(BALOAD)
             if (op == Op.I32_LOAD8_U || op == Op.I64_LOAD8_U) {
                 iconst(0xFF)
@@ -973,14 +993,14 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         val v = i.inputs[1]
         val n = accessSize(op)
         if (n >= 4) {
-            rawAddress(base, i.a, n)
+            rawAddress(base, i, n)
             mv.visitVarInsn(ALOAD, lRaw)
             mv.visitVarInsn(ALOAD, lBytes)
             mv.visitVarInsn(LLOAD, lAddress)
             load(v, if (n == 8) I64 else I32)
             rawAccess(if (n == 8) "putLong" else "putInt", if (n == 8) "(${OBJECT_D}JJ)V" else "(${OBJECT_D}JI)V")
         } else if (n == 2) {
-            rawAddress(base, i.a, 2)
+            rawAddress(base, i, 2)
             rawIndex(0)
             load(v, I32)
             mv.visitInsn(BASTORE)
@@ -990,8 +1010,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             mv.visitInsn(ISHR)
             mv.visitInsn(BASTORE)
         } else {
-            mv.visitVarInsn(ALOAD, lBytes)
-            index(base, i.a, 1)
+            rawByte(base, i)
             load(v, I32)
             mv.visitInsn(BASTORE)
         }
@@ -1383,10 +1402,9 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
          * every function.
          */
         private const val LOOP_CODE = 1200
-        /** The bytes a function's code and its accesses in place are kept under ([rawAccesses]), about what one takes, and how many a larger function has. */
+        /** The bytes a function's code and its accesses in place are kept under ([rawAccesses]), and about what one takes. */
         private const val RAW_CODE = 7000
         private const val RAW_BYTES = 40
-        private const val RAW_SPLIT = 100
         /** The most links read ahead of the loops that call by them ([linksInLoops]). */
         private const val MAX_LINKS = 4
         private val DIVISIONS = arrayOf("divS", "divU", "remS", "remU")

@@ -1069,7 +1069,7 @@ fun main(argv: Array<String>) {
                 tail.append((b[i].toInt() and 0xFF).toChar())
                 if (stdin) continue
                 if (b[i] == '\n'.code.toByte()) {
-                    log.printf("[console %.1fs] %s%n", host.seconds(), line.toString(Charsets.UTF_8).trimEnd())
+                    log.printf("[console %.1fs] %s%n", host.seconds(), line.toByteArray().toString(Charsets.UTF_8).trimEnd())
                     line.reset()
                 } else line.write(b[i].toInt())
             }
