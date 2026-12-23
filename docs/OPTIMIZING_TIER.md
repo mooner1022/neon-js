@@ -260,10 +260,14 @@ These replace, for T2 only, T1's "no speculation" rule:
    that it is the constant the code has in its place, that two registers with one value hold the same one; for every
    register the bytecode still reads there, used by the code or not, since an exit gives it back (`IrCodegen.registers`,
    `KindSystem.osrCode`). An entry that is not so stays in the interpreter.
+8. A fact names all it depends on. The value read from a slot is that of a property (`KnownShapes.Key`), not of the slot's
+   number: a site that saw other objects has another property there, and leaves by its own check.
+9. The compiler runs beside the script. It reads what the script's thread publishes and changes none of it: it looks up
+   the shapes objects took (`Shape.appended`), and takes what it cannot see yet for unknown.
 
-Forcing exits does not test the last two, nor a guard that is missing: the interpreter gives the same results from
-wherever an exit is taken. It takes functions that meet one sort of value until they are compiled, and others then; and
-loops entered in the middle.
+Forcing exits does not test the last four, nor a guard that is missing: the interpreter gives the same results from
+wherever an exit is taken. It takes functions that meet one sort of value until they are compiled, and others then; loops
+entered in the middle; and functions compiled in their first loop, before what follows it ever ran.
 
 ## Phases
 

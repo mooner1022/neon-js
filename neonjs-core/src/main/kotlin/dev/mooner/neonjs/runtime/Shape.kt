@@ -1,5 +1,7 @@
 package dev.mooner.neonjs.runtime
 
+import java.util.concurrent.ConcurrentHashMap
+
 /**
  * Structure token of a [PropertyMap], used by property inline caches.
  *
@@ -50,7 +52,10 @@ class Shape private constructor(
     /** The enumerable keys of the objects of this (shared) shape: an EnumCache.Entry, EnumCache.NONE, or null until asked. */
     @JvmField var enumCache: Any? = null
 
-    /** Single transition (Shape) or a map of them (HashMap<TransitionKey, Shape>). */
+    /**
+     * Single transition (Shape) or a map of them (ConcurrentHashMap<TransitionKey, Shape>: [appended] reads it on any
+     * thread).
+     */
     private var transitions: Any? = null
 
     /** Number of shapes in a tree (a layout copied counts as some, by its size). */
@@ -68,7 +73,7 @@ class Shape private constructor(
             if (t.attrs == attrs && t.key == key) return t
         } else if (t != null) {
             @Suppress("UNCHECKED_CAST")
-            (t as HashMap<TransitionKey, Shape>)[TransitionKey(key, attrs)]?.let { return it }
+            (t as ConcurrentHashMap<TransitionKey, Shape>)[TransitionKey(key, attrs)]?.let { return it }
         }
         val tr = tree!!
         if (tr.size >= MAX_TREE_SIZE) return null
@@ -84,17 +89,28 @@ class Shape private constructor(
         when (t) {
             null -> transitions = child
             is Shape -> {
-                val m = HashMap<TransitionKey, Shape>()
+                val m = ConcurrentHashMap<TransitionKey, Shape>()
                 m[TransitionKey(t.key!!, t.attrs)] = t
                 m[TransitionKey(key, attrs)] = child
                 transitions = m
             }
             else -> {
-                @Suppress("UNCHECKED_CAST") val m = t as HashMap<TransitionKey, Shape>
+                @Suppress("UNCHECKED_CAST") val m = t as ConcurrentHashMap<TransitionKey, Shape>
                 m[TransitionKey(key, attrs)] = child
             }
         }
         return child
+    }
+
+    /**
+     * The shape [append] gave for [key] with [attrs] before; null where it was not asked yet. Changes nothing, and may be
+     * called by any thread (a compiler's): it may miss what the thread that runs the context adds meanwhile.
+     */
+    fun appended(key: Any, attrs: Int): Shape? {
+        val t = transitions ?: return null
+        if (t is Shape) return if (t.attrs == attrs && t.key == key) t else null
+        @Suppress("UNCHECKED_CAST")
+        return (t as ConcurrentHashMap<TransitionKey, Shape>)[TransitionKey(key, attrs)]
     }
 
     /** The shape after appending [keys] (distinct) in order, key i with attributes `attrs[i]`; null as [append]'s. */

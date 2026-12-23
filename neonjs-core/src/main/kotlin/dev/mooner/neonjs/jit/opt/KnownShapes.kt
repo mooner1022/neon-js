@@ -1,13 +1,14 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.runtime.Shape
 
 /**
  * What the shape checks established, used again (docs/OPTIMIZING_TIER.md, P4). A LOAD_SLOT, STORE_SLOT or ADD_SLOT past
  * its checks makes facts about its object: its shape (an ADD_SLOT's: the one it moved to), that it is extensible (an
  * ADD_SLOT checked it; NewThis makes such an object), the prototypes' shapes it checked; and the value of a slot read,
- * written or added, by object and slot (and, read from a prototype, by the receiver's shape and the prototypes'): a
- * slot of an object holds one property while its shape only moves on by additions. The facts hold until something may change shapes or run code (any instruction
+ * written or added, by object, slot and property (and, read from a prototype, by the receiver's shape and the
+ * prototypes'): a slot of an object holds one property while its shape only moves on by additions. The facts hold until something may change shapes or run code (any instruction
  * but those [keeps] knows), an ADD_SLOT of another object of the same shape (that object, perhaps: it moved on), and,
  * for the prototypes' shapes and the values read from them, an ADD_SLOT of any other object (one of the prototypes,
  * perhaps, its new property hiding the one read); a STORE_SLOT ends the
@@ -35,10 +36,28 @@ internal object KnownShapes {
     /** What is known of an object: its shape, whether it is extensible, its prototypes' shapes. */
     private data class Obj(val v: Value)
     private data class Fact(val shape: Any?, val extensible: Boolean, val chain: List<Any?>?)
-    /** A slot's value: an own slot's by object and slot, a prototype's by the receiver, its shape and the prototypes'. */
-    private data class Key(val obj: Value, val shape: Any?, val slot: Int, val chain: List<Any?>?)
-    /** The cell (SLOT_CELL) of an object's slot. */
-    private data class Cell(val obj: Value, val slot: Int)
+    /**
+     * A slot's value: an own slot's by object, slot and the property the accessing instruction's shape has there ([of]:
+     * a [Prop]), a prototype's by the receiver, its shape and the prototypes'.
+     */
+    private data class Key(val obj: Value, val of: Any?, val slot: Int, val chain: List<Any?>?)
+    /** The cell (SLOT_CELL) of an object's slot, of property [of]. */
+    private data class Cell(val obj: Value, val of: Any?, val slot: Int)
+
+    private data class Prop(val key: Any, val attrs: Int)
+
+    /**
+     * The property in [slot] of the objects of [shape], the same for all the shapes such an object moves on through. An
+     * access through another shape, whose objects have another property there, is no access to it: it leaves the code
+     * by its check, and is not to be given the value read before in place of it. The shape itself where that cannot be
+     * told: this thread may not see yet what the context's put into a layout that grew ([JsIr.slotKey]).
+     */
+    private fun propOf(shape: Any?, slot: Int): Any? {
+        val s = shape as Shape
+        val key = JsIr.slotKey(s, slot) ?: return s
+        val attrs = s.layout!!.flags.getOrElse(slot) { 0 }
+        return if (attrs == 0) s else Prop(key, attrs)
+    }
     /** A check of a value: the check (CHECK_NUMBER, CHECK_INT32 or CHECK_STRING) and the value. */
     private data class Check(val op: Int, val v: Value)
 
@@ -80,7 +99,7 @@ internal object KnownShapes {
                     val obj = ctx.r(i.inputs[0])
                     val shape = g.data[i.a]
                     val chain = chainOf(g, i.c)
-                    val key = Key(obj, if (chain == null) null else shape, i.b, chain)
+                    val key = Key(obj, if (chain == null) propOf(shape, i.b) else shape, i.b, chain)
                     if (i.op == JsIr.LOAD_SLOT) {
                         // (the value read before, unless written since: also where the object's shape changed since
                         // through an ADD_SLOT, which leaves the values; no check is made, so no fact either)
@@ -104,21 +123,22 @@ internal object KnownShapes {
                 }
                 JsIr.SLOT_CELL -> {
                     val obj = ctx.r(i.inputs[0])
-                    val held = facts[Cell(obj, i.b)]
+                    val shape = g.data[i.a]
+                    val cell = Cell(obj, propOf(shape, i.b), i.b)
+                    val held = facts[cell]
                     if (held != null) {
                         ctx.drop(held as Value)
                         return
                     }
-                    val shape = g.data[i.a]
                     val fact = objs(obj)
                     val same = fact != null && fact.shape === shape
                     // (its state stays: the slot's value may be no number)
                     i.known = if (same) SHAPE else 0
                     facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, if (same) fact!!.chain else null)
-                    facts[Cell(obj, i.b)] = i
+                    facts[cell] = i
                 }
                 JsIr.CELL_LOAD -> {
-                    val key = Key(ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0]), null, i.b, null)
+                    val key = Key(ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0]), propOf(g.data[i.a], i.b), i.b, null)
                     val held = facts[key]
                     // (a value read as any other is not known to be a number)
                     if (held != null && kinds.system.isNumeric(kinds.of(held as Value))) ctx.drop(held) else facts[key] = i
@@ -126,7 +146,7 @@ internal object KnownShapes {
                 JsIr.CELL_STORE -> {
                     val obj = ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0])
                     facts.keys.removeIf { k -> k is Key && k.slot == i.b }
-                    facts[Key(obj, null, i.b, null)] = ctx.r(i.inputs[1])
+                    facts[Key(obj, propOf(g.data[i.a], i.b), i.b, null)] = ctx.r(i.inputs[1])
                 }
                 JsIr.ADD_SLOT -> {
                     val obj = ctx.r(i.inputs[0])
@@ -151,10 +171,10 @@ internal object KnownShapes {
                         }
                         facts.keys.removeIf { k -> k is Key && k.chain != null }
                     }
-                    val next = g.data[i.b] as dev.mooner.neonjs.runtime.Shape
+                    val next = g.data[i.b] as Shape
                     facts[Obj(obj)] = Fact(next, true, chain)
                     // (appended: the last slot of the shape it moved to)
-                    facts[Key(obj, null, next.size - 1, null)] = ctx.r(i.inputs[1])
+                    facts[Key(obj, propOf(next, next.size - 1), next.size - 1, null)] = ctx.r(i.inputs[1])
                 }
                 // a new object: extensible (a class's field initializers run code, which may change that)
                 JsIr.NEW_THIS -> if (i.a == 0) facts[Obj(i)] = Fact(null, true, null) else ended(i, facts)

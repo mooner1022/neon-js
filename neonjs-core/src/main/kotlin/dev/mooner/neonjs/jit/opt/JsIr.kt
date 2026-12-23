@@ -247,7 +247,13 @@ object JsIr {
      * as a value only, and not written in place.
      */
     fun lazySlot(g: Graph, i: Inst) = lazySlot(if (i.c < 0) g.data[i.a] as Shape else (g.data[i.c] as Array<*>).let { if (it.isEmpty()) g.data[i.a] else it.last() } as Shape, i.b)
-    fun lazySlot(shape: Shape, slot: Int) = slot >= 2 && shape.layout!!.keys[slot] == "prototype"
+    fun lazySlot(shape: Shape, slot: Int) = slot >= 2 && slotKey(shape, slot).let { it == null || it == "prototype" }
+
+    /**
+     * The key of [slot] of [shape]; null where this thread does not see it: the one that runs the context may have put
+     * the layout's entries into a larger array since, for shapes that go on from this one, and nothing orders that.
+     */
+    fun slotKey(shape: Shape, slot: Int): Any? = shape.layout!!.keys.getOrNull(slot)
 
     /** (accessor -- fn) the getter, or (a = 1) the setter, of an accessor property's slot. */
     const val ACCESSOR = 2063

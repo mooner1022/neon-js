@@ -1577,13 +1577,15 @@ internal class IrBuilder(
             return o
         }
 
-        /** The shapes an object of shape [from] takes as the properties of [plan] are added to it, [from] first; null: not so. */
+        /**
+         * The shapes an object of shape [from] takes as the properties of [plan] are added to it, [from] first; null: none
+         * did so far (only the thread that runs the context may make them), or one is there already.
+         */
         private fun shapesOf(plan: dev.mooner.neonjs.vm.InstancePlan, from: dev.mooner.neonjs.runtime.Shape): Array<dev.mooner.neonjs.runtime.Shape>? {
             var s = from
             val out = arrayListOf(s)
             for (k in plan.keys.indices) {
-                if (!s.shared || s.layout!!.find(plan.keys[k], s.size) >= 0) return null
-                s = s.append(plan.keys[k], plan.attrs[k]) ?: return null
+                s = s.appended(plan.keys[k], plan.attrs[k]) ?: return null
                 out.add(s)
             }
             return out.toTypedArray()
@@ -1807,11 +1809,7 @@ internal class IrBuilder(
                 if (n > MadeObjects.MAX_FIELDS || stack.size < n || !made.shape.cacheable) return false
                 val root = dev.mooner.neonjs.runtime.Shape.plainRoot(made.roots) ?: return false
                 val shapes = arrayListOf(root)
-                for (key in site.keys) {
-                    val s = shapes.last()
-                    if (!s.shared) return false
-                    shapes.add(s.append(key, dev.mooner.neonjs.runtime.Attr.ALL) ?: return false)
-                }
+                for (key in site.keys) shapes.add(shapes.last().appended(key, dev.mooner.neonjs.runtime.Attr.ALL) ?: return false)
                 if (shapes.last() !== made.shape) return false
                 val proto = add(cur, before(Inst(JsIr.OBJECT_PROTO, NO_VALUES, g.dataIndex(made.roots!!), 0, 0, pc, stmt)))
                 proto.hasResult = true
