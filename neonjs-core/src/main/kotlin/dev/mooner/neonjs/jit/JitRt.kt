@@ -225,7 +225,8 @@ object JitRt {
         return v
     }
 
-    @JvmStatic fun truthy(v: Any?): Boolean = if (v is Boolean) v else Ops.toBoolean(v)
+    @JvmStatic fun truthy(v: Any?): Boolean =
+        if (v is Boolean) v else if (v is JSObject) v.special and JSObject.HTMLDDA == 0 else Ops.toBoolean(v)
     @JvmStatic fun isNullish(v: Any?): Boolean = v === Undefined || v === Null
     @JvmStatic fun isUndefined(v: Any?): Boolean = v === Undefined
     @JvmStatic fun toIntIndex(v: Any?): Int = (v.cast<Double>()).toInt()
@@ -1116,7 +1117,7 @@ object JitRt {
     @JvmStatic fun typeofIs(v: Any?, type: Int): Boolean = when (type) {
         JsIrTypes.UNDEFINED -> v === Undefined || v == null || (v is JSObject && v.special and JSObject.HTMLDDA != 0)
         JsIrTypes.OBJECT -> v === Null || (v is JSObject && v.special and (JSObject.HTMLDDA or JSObject.CALLABLE) == 0) ||
-            (v != null && v !== Undefined && v !is Boolean && v !is Double && v !is CharSequence && v !is JSSymbol && v !is java.math.BigInteger && v !is JSObject)
+            (v != null && v !is JSObject && v !== Undefined && v !is Boolean && v !is Double && v !is CharSequence && v !is JSSymbol && v !is java.math.BigInteger)
         JsIrTypes.BOOLEAN -> v is Boolean
         JsIrTypes.NUMBER -> v is Double
         JsIrTypes.STRING -> v is CharSequence

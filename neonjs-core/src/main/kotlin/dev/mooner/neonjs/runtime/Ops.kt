@@ -42,17 +42,20 @@ object Ops {
 
     // ------------------------------------------------------------------ type tests
 
+    // (in all of these an object is told before a string: whether an object's class has an interface, CharSequence, takes a
+    // search of all it has, ~15 ns on HotSpot and ART, and its superclass a load or two)
+
     @JvmStatic
-    fun typeOf(v: Any?): String = when (v) {
-        Undefined -> "undefined"
-        Null -> "object"
-        is Boolean -> "boolean"
-        is Double -> "number"
-        is CharSequence -> "string"
-        is JSSymbol -> "symbol"
-        is BigInteger -> "bigint"
-        is JSObject -> if (v.special and JSObject.HTMLDDA != 0) "undefined" else if (v.isCallable) "function" else "object"
-        null -> "undefined"
+    fun typeOf(v: Any?): String = when {
+        v is JSObject -> if (v.special and JSObject.HTMLDDA != 0) "undefined" else if (v.isCallable) "function" else "object"
+        v is Double -> "number"
+        v is String -> "string"
+        v === Undefined || v == null -> "undefined"
+        v === Null -> "object"
+        v is Boolean -> "boolean"
+        v is CharSequence -> "string"
+        v is JSSymbol -> "symbol"
+        v is BigInteger -> "bigint"
         else -> "object"
     }
 
@@ -62,13 +65,14 @@ object Ops {
     // ------------------------------------------------------------------ conversions
 
     @JvmStatic
-    fun toBoolean(v: Any?): Boolean = when (v) {
-        is Boolean -> v
-        is Double -> !(v == 0.0 || v.isNaN())
-        is CharSequence -> v.isNotEmpty()
-        Undefined, Null, null -> false
-        is BigInteger -> v.signum() != 0
-        is JSObject -> v.special and JSObject.HTMLDDA == 0
+    fun toBoolean(v: Any?): Boolean = when {
+        v is Boolean -> v
+        v is JSObject -> v.special and JSObject.HTMLDDA == 0
+        v === Undefined || v === Null || v == null -> false
+        v is Double -> !(v == 0.0 || v.isNaN())
+        v is String -> v.length != 0
+        v is CharSequence -> v.length != 0
+        v is BigInteger -> v.signum() != 0
         else -> true
     }
 
@@ -304,6 +308,7 @@ object Ops {
         // the common case of strings (`cmd === "help"`, a switch's cases): String.equals, an intrinsic comparing lengths
         // first, instead of two interface calls of CharSequence.length and two toString()s
         if (a is String && b is String) return a == b
+        if (a is JSObject) return a === b
         if (a is CharSequence) return b is CharSequence && (a === b || contentEquals(a, b))
         if (a is BigInteger) {
             if (b !is BigInteger) return false
@@ -345,6 +350,8 @@ object Ops {
         var y = b
         while (true) {
             if (x is Double && y is Double) return x == y
+            if (x is JSObject && y is JSObject) return x === y
+            if (x is String && y is String) return x == y
             if (x is CharSequence && y is CharSequence) return contentEquals(x, y)
             if (sameType(x, y)) return strictEquals(x, y)
             val xn = x === Undefined || x === Null || (x is JSObject && x.special and JSObject.HTMLDDA != 0)
@@ -378,15 +385,15 @@ object Ops {
         return b == bigIntFromDouble(d)
     }
 
-    private fun sameType(x: Any?, y: Any?): Boolean = when (x) {
-        Undefined -> y === Undefined
-        Null -> y === Null
-        is Boolean -> y is Boolean
-        is Double -> y is Double
-        is CharSequence -> y is CharSequence
-        is JSSymbol -> y is JSSymbol
-        is BigInteger -> y is BigInteger
-        is JSObject -> y is JSObject
+    private fun sameType(x: Any?, y: Any?): Boolean = when {
+        x is JSObject -> y is JSObject
+        x === Undefined -> y === Undefined
+        x === Null -> y === Null
+        x is Boolean -> y is Boolean
+        x is Double -> y is Double
+        x is CharSequence -> y is CharSequence
+        x is JSSymbol -> y is JSSymbol
+        x is BigInteger -> y is BigInteger
         else -> false
     }
 
