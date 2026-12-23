@@ -300,6 +300,18 @@ abstract class PropertyMap {
         @JvmStatic
         fun cellAt(o: PropertyMap, i: Int): Any = o.number(i, o.slot(i) as NumberCell)
 
+        /** The number in entry [i]'s cell, which stays there: for code that holds the cell. */
+        @JvmStatic
+        fun cellValueAt(o: PropertyMap, i: Int): Any = Ops.num((o.slot(i) as NumberCell).value)
+
+        /** A cell for entry [i] of [o] in place of the box it holds, or null where it holds no number. */
+        @JvmStatic
+        fun makeCell(o: PropertyMap, i: Int): Any? {
+            val v = o.slot(i) as? Double ?: return null
+            o.special = o.special or JSObject.CELLS
+            return NumberCell(v).also { o.put(i, it) }
+        }
+
         /** [putNumber] for compiled code, the first slots each without a choice. */
         @JvmStatic
         fun putNumberAt(o: PropertyMap, d: Double, i: Int) = o.putNumber(i, d)

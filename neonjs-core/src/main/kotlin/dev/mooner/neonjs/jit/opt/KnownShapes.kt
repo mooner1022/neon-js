@@ -19,6 +19,8 @@ internal object KnownShapes {
     const val SHAPE = 1
     const val EXTENSIBLE = 2
     const val CHAIN = 4
+    /** Of a STORE_SLOT: its value is a number, written into the slot's cell where it has one (IrBuilder.cells). */
+    const val NUMBER = 8
 
     /** JavaScript's facts for [g] (with kinds [kinds]: which instructions keep them). */
     fun rules(g: Graph, kinds: Kinds): FactRules = Rules(g, kinds)
@@ -28,6 +30,8 @@ internal object KnownShapes {
     private data class Fact(val shape: Any?, val extensible: Boolean, val chain: List<Any?>?)
     /** A slot's value: an own slot's by object and slot, a prototype's by the receiver, its shape and the prototypes'. */
     private data class Key(val obj: Value, val shape: Any?, val slot: Int, val chain: List<Any?>?)
+    /** The cell (SLOT_CELL) of an object's slot. */
+    private data class Cell(val obj: Value, val slot: Int)
     /** A check of a value: the check (CHECK_NUMBER, CHECK_INT32 or CHECK_STRING) and the value. */
     private data class Check(val op: Int, val v: Value)
 
@@ -64,8 +68,35 @@ internal object KnownShapes {
                     else {
                         // (another object written there may be this one)
                         facts.keys.removeIf { k -> k is Key && k.slot == i.b }
+                        if (i.known and NUMBER == 0) facts.keys.removeIf { k -> k is Cell && k.slot == i.b }
                         facts[key] = ctx.r(i.inputs[1])
                     }
+                }
+                JsIr.SLOT_CELL -> {
+                    val obj = ctx.r(i.inputs[0])
+                    val held = facts[Cell(obj, i.b)]
+                    if (held != null) {
+                        ctx.drop(held as Value)
+                        return
+                    }
+                    val shape = g.data[i.a]
+                    val fact = objs(obj)
+                    val same = fact != null && fact.shape === shape
+                    // (its state stays: the slot's value may be no number)
+                    i.known = if (same) SHAPE else 0
+                    facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, if (same) fact!!.chain else null)
+                    facts[Cell(obj, i.b)] = i
+                }
+                JsIr.CELL_LOAD -> {
+                    val key = Key(ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0]), null, i.b, null)
+                    val held = facts[key]
+                    // (a value read as any other is not known to be a number)
+                    if (held != null && kinds.system.isNumeric(kinds.of(held as Value))) ctx.drop(held) else facts[key] = i
+                }
+                JsIr.CELL_STORE -> {
+                    val obj = ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0])
+                    facts.keys.removeIf { k -> k is Key && k.slot == i.b }
+                    facts[Key(obj, null, i.b, null)] = ctx.r(i.inputs[1])
                 }
                 JsIr.ADD_SLOT -> {
                     val obj = ctx.r(i.inputs[0])
@@ -98,8 +129,10 @@ internal object KnownShapes {
 
         override fun loop(i: Inst, facts: HashMap<Any, Any>) {
             when (i.op) {
-                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT -> {}
-                JsIr.STORE_SLOT -> facts.keys.removeIf { it is Key && it.slot == i.b }
+                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD -> {}
+                JsIr.STORE_SLOT, JsIr.CELL_STORE -> facts.keys.removeIf {
+                    it is Key && it.slot == i.b || it is Cell && it.slot == i.b && i.op == JsIr.STORE_SLOT && i.known and NUMBER == 0
+                }
                 // (the object it adds to may be any of its shape, or a prototype of any)
                 JsIr.ADD_SLOT -> {
                     val shape = g.data[i.a]
@@ -117,12 +150,12 @@ internal object KnownShapes {
 
     /** Something may change shapes or run code: what is known of objects goes (number checks stay). */
     private fun forgetObjects(facts: HashMap<Any, Any>) {
-        facts.keys.removeIf { it is Obj || it is Key }
+        facts.keys.removeIf { it is Obj || it is Key || it is Cell }
     }
 
     /** [i] needs no check of [known]; with all of [needed] known, it has no exit. */
     private fun mark(i: Inst, known: Int, needed: Int) {
-        i.known = known
+        i.known = known or (i.known and NUMBER)
         if (known and needed == needed) i.state = null
     }
 

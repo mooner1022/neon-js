@@ -53,11 +53,16 @@ internal object Licm {
         var opaque = false
         var envStores = false
         val stores = ArrayList<Pair<Any?, Int>>()
+        val replaced = ArrayList<Pair<Any?, Int>>()
         val ops = g.ops
         for (b in body) for (i in b.insts) {
             val f = ops.info(i.op).flagsOf(i)
             when {
-                f and OpInfo.WRITES_SLOT != 0 -> stores.add(ops.info(i.op).location(i, g)!!)
+                f and OpInfo.WRITES_SLOT != 0 -> {
+                    val at = ops.info(i.op).location(i, g)!!
+                    stores.add(at)
+                    if (f and OpInfo.IN_PLACE == 0) replaced.add(at)
+                }
                 f and OpInfo.WRITES_ENV != 0 -> envStores = true
                 !ops.clean(i, kinds) -> opaque = true
             }
@@ -81,6 +86,7 @@ internal object Licm {
             OpInfo.HOIST_NUMERIC_ARITH -> ops.numeric(i, kinds)
             OpInfo.HOIST_LOAD -> !opaque
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
+            OpInfo.HOIST_CONTAINER -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> replaced.none { it.first === token && it.second == slot } }
             // its environment: the header's body's, the same where no instruction of the loop changes the frame's
             OpInfo.HOIST_ENV_LOAD -> !opaque && !envStores && b.site === h.site
             else -> false

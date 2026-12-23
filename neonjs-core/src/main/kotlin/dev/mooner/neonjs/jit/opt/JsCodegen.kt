@@ -495,6 +495,17 @@ internal class JsCodegen(
                 return
             }
             JsIr.LOAD_SLOT, JsIr.STORE_SLOT -> return slot(i)
+            JsIr.SLOT_CELL -> return slotCell(i)
+            JsIr.CELL_LOAD, JsIr.CELL_STORE -> {
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, NUMBER_CELL)
+                if (i.op == JsIr.CELL_LOAD) {
+                    mv.visitFieldInsn(GETFIELD, NUMBER_CELL, "value", "D")
+                    return done(i, JT.NUM)
+                }
+                load(i.inputs[1], JT.NUM)
+                return mv.visitFieldInsn(PUTFIELD, NUMBER_CELL, "value", "D")
+            }
             JsIr.LOAD_GLOBAL_LEX, JsIr.LOAD_GLOBAL_SLOT -> {
                 // the checks GlobalCache.load makes, against the entry the site's cache held; else an exit
                 val l = Label()
@@ -2513,7 +2524,7 @@ internal class JsCodegen(
 
     /** An instruction that may add properties or run code ends what [slotArrays] knows. */
     override fun afterInst(i: Inst) {
-        if (slotArrays.isNotEmpty() && i.op != JsIr.STORE_SLOT && !g.ops.keepsObjects(i, kinds)) slotArrays.clear()
+        if (slotArrays.isNotEmpty() && i.op != JsIr.STORE_SLOT && i.op != JsIr.CELL_STORE && !g.ops.keepsObjects(i, kinds)) slotArrays.clear()
     }
 
     /** Whether a slot access of [i]'s object after [i] in its block, its shape still known, finds the same array. */
@@ -2523,7 +2534,7 @@ internal class JsCodegen(
         for (k in insts.indexOf(i) + 1 until insts.size) {
             val n = insts[k]
             if ((n.op == JsIr.LOAD_SLOT || n.op == JsIr.STORE_SLOT) && n.c < 0 && n.b >= PropertyMap.INLINE && n.inputs[0] === obj) return n.known and KnownShapes.SHAPE != 0
-            if (n.op != JsIr.STORE_SLOT && !g.ops.keepsObjects(n, kinds)) return false
+            if (n.op != JsIr.STORE_SLOT && n.op != JsIr.CELL_STORE && !g.ops.keepsObjects(n, kinds)) return false
         }
         return false
     }
@@ -2552,7 +2563,8 @@ internal class JsCodegen(
         val l = Label()
         val own = i.c < 0
         val load = i.op == JsIr.LOAD_SLOT
-        val number = !load && kindOf(i.inputs[1]) == JT.NUM
+        // (where a cell of the slot is held, every number is written into it: KnownShapes.NUMBER)
+        val number = !load && (i.known and KnownShapes.NUMBER != 0 || kindOf(i.inputs[1]) == JT.NUM)
         // (what a number check right after takes, a cell or a box, needs no object)
         val value = load && i !in slotsAsNumbers
         if (i.b >= PropertyMap.INLINE && !number) return slotInArray(i, l, value)
@@ -2584,6 +2596,44 @@ internal class JsCodegen(
             mv.visitFieldInsn(PUTFIELD, PMAP, "s${i.b}", OBJ)
         }
         if (i.state != null) exits.add(specExit(l, i))
+    }
+
+    /** The slots whose cells this code holds (SLOT_CELL): it leaves them there ([slotValue]). */
+    private val cellSlots: Set<Int> by lazy(LazyThreadSafetyMode.NONE) {
+        val found = HashSet<Int>()
+        for (b in g.blocks) for (i in b.insts) if (i.op == JsIr.SLOT_CELL) found.add(i.b)
+        found
+    }
+
+    private fun slotCell(i: Inst) {
+        val l = Label()
+        val none = Label()
+        val have = Label()
+        val map = temp()
+        val t = temp()
+        ownMap(i, l)
+        mv.visitVarInsn(ASTORE, map)
+        mv.visitVarInsn(ALOAD, map)
+        getSlot(i.b)
+        mv.visitVarInsn(ASTORE, t)
+        mv.visitVarInsn(ALOAD, t)
+        mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
+        mv.visitJumpInsn(IFNE, have)
+        mv.visitVarInsn(ALOAD, map)
+        iconst(i.b)
+        mv.visitMethodInsn(INVOKESTATIC, PMAP, "makeCell", "(L$PMAP;I)$OBJ", false)
+        mv.visitVarInsn(ASTORE, t)
+        mv.visitVarInsn(ALOAD, t)
+        mv.visitJumpInsn(IFNULL, none)
+        mv.visitLabel(have)
+        mv.visitVarInsn(ALOAD, t)
+        done(i, JT.ANY)
+        if (i.known and KnownShapes.SHAPE == 0) exits.add(specExit(l, i))
+        // (no number there: noted where the number check was)
+        val check = Inst(JsIr.CHECK_NUMBER, arrayOf(), 0, 0, 0, i.c, i.stmt)
+        check.block = i.block
+        check.origin = i.origin
+        exits.add(specExit(none, check, i.state!!))
     }
 
     /** [slot] for one of the values array: the array is read once for the block's accesses of the object that follow. */
@@ -2653,7 +2703,8 @@ internal class JsCodegen(
 
     /**
      * What slot [n] of the object in local [map] holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell)
-     * for the cell. Whether the object has cells at all is tested first.
+     * for the cell. Whether the object has cells at all is tested first. The slot gets the box, for the next read, unless
+     * this code holds cells of that slot.
      */
     private fun slotValue(map: Int, n: Int) {
         val value = Label()
@@ -2668,7 +2719,7 @@ internal class JsCodegen(
         mv.visitInsn(POP)
         mv.visitVarInsn(ALOAD, map)
         iconst(n)
-        mv.visitMethodInsn(INVOKESTATIC, PMAP, "cellAt", "(L$PMAP;I)$OBJ", false)
+        mv.visitMethodInsn(INVOKESTATIC, PMAP, if (n in cellSlots) "cellValueAt" else "cellAt", "(L$PMAP;I)$OBJ", false)
         mv.visitLabel(value)
     }
 

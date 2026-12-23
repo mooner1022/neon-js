@@ -706,6 +706,15 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     an activation read slots of a shape its object did not have.
   - a counter whose `++` cannot leave the range stays an int when the kinds are inferred again after the facts (it became
     a double wherever a property was read twice). `matmul` of `compare.js` 834 -> 366 ms on HotSpot.
+  - number properties read and written again (`o.x += d`, `this.n++`) through their slot's cell
+    (`PropertyMap.NumberCell`; `IrBuilder.cells`): SLOT_CELL gives the cell, made in place of the box where the slot
+    holds one, and the reads and writes are a load and a store of a double, with no class to check and no box. The cell
+    is found once for the accesses that follow (`KnownShapes`) and before a loop that does not change the object. It
+    stays the slot's as long as it is held: a call or anything else that may give the slot another value ends what is
+    known of it, a number written to that slot of another object (which may be this one) goes into the cell it finds
+    there, and this code's own reads of such slots as values leave the cell (elsewhere they put a box in its place).
+    `nbody` of `compare.js` on ART: 3,110 -> 1,495 ms; about 10% on HotSpot, which had moved most of the checks itself.
+    `-Dneonjs.jit.cells=false` turns it off.
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's array of values past the fourth once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).

@@ -53,7 +53,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 else -> JT.NUM
             }
             Op.NOT, Op.RESUME_DISPATCH, JsIr.YSTAR_DONE, JsIr.DISPOSE_MORE -> JT.BOOL
-            JsIr.CHECK_NUMBER -> JT.NUM
+            JsIr.CHECK_NUMBER, JsIr.CELL_LOAD -> JT.NUM
             Ir.IS_CLOSURE -> JT.BOOL
             JsIr.MATH -> if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IMUL) intKind else JT.NUM
             // (with a state: an exit where the index is not one of the string)

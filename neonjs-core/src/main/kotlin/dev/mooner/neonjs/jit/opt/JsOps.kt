@@ -6,12 +6,14 @@ import dev.mooner.neonjs.runtime.PropSite
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ALLOCATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ANYTHING
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ALWAYS
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_CONTAINER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC_ARITH
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_SLOT_LOAD
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.IN_PLACE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.LICM_BARRIER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.NUMERIC_PURE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.OBJECT_OPERANDS
@@ -147,7 +149,12 @@ internal object JsOps : OpTable {
                 return (code.constants[code.code[i.pc + 1]] as? PropSite)?.key
             }
         })
-        def(JsIr.STORE_SLOT, SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or OBJECT_OPERANDS, HOIST_NEVER))
+        def(JsIr.STORE_SLOT, object : SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or OBJECT_OPERANDS, HOIST_NEVER) {
+            override fun flagsOf(i: Inst) = if (i.known and KnownShapes.NUMBER != 0) flags or IN_PLACE else flags
+        })
+        def(JsIr.SLOT_CELL, SlotOp(JsIr.SLOT_CELL, REMOVABLE, HOIST_CONTAINER))
+        def(JsIr.CELL_LOAD, SlotOp(JsIr.CELL_LOAD, REMOVABLE, HOIST_SLOT_LOAD))
+        def(JsIr.CELL_STORE, SlotOp(JsIr.CELL_STORE, WRITES_SLOT or IN_PLACE, HOIST_NEVER))
         // (the object's shape moves on)
         def(JsIr.ADD_SLOT, WRITES_HEAP or OBJECT_OPERANDS)
         def(JsIr.ADD_SLOTS, WRITES_HEAP or OBJECT_OPERANDS)

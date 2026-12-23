@@ -236,6 +236,19 @@ object JsIr {
         else -> -1
     }
 
+    /**
+     * A number property read and written again ([IrBuilder.cells]) through its slot's cell (PropertyMap.NumberCell),
+     * the shape in the graph's data ([Inst.a]) and the slot ([Inst.b]) those of the LOAD_SLOT they stand for.
+     * - (obj) SLOT_CELL: the slot's cell, made in place of the box where the slot holds one; another shape or a value
+     *   that is no number exits to its state, before the read (the second noted at [Inst.c], the number check's pc).
+     * - (cell) CELL_LOAD: the number; (cell, number) CELL_STORE: written there.
+     * A cell held stays the slot's: whatever may give the slot another value or box is not between its load and its
+     * uses, and the code reads a slot whose cells it holds without putting a box there (JsCodegen.slotValue).
+     */
+    const val SLOT_CELL = 2049
+    const val CELL_LOAD = 2050
+    const val CELL_STORE = 2051
+
     /** The name of a JavaScript operation: the bytecode's, the builder's, or the core's. */
     fun name(op: Int): String = when (op) {
         PARAM -> "Param"
@@ -246,6 +259,9 @@ object JsIr {
         CHECK_INT32 -> "CheckInt32"
         LOAD_SLOT -> "LoadSlot"
         STORE_SLOT -> "StoreSlot"
+        SLOT_CELL -> "SlotCell"
+        CELL_LOAD -> "CellLoad"
+        CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"
         LOAD_GLOBAL_SLOT -> "LoadGlobalSlot"
         CHECK_INTRINSIC -> "CheckIntrinsic"

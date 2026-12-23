@@ -66,6 +66,12 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
          */
         const val LICM_BARRIER = 512
 
+        /**
+         * With [WRITES_SLOT]: the location is a container that stays the same, and only what it holds changes. A load of
+         * the container ([HOIST_CONTAINER]) is not a load of what it holds.
+         */
+        const val IN_PLACE = 2048
+
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 
@@ -80,6 +86,8 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_SLOT_LOAD = 5
         /** A load of a variable of the body's environment: out of a loop that writes no environment. */
         const val HOIST_ENV_LOAD = 6
+        /** A load of the container at a [location]: out of a loop whose writes there are all [IN_PLACE]. */
+        const val HOIST_CONTAINER = 7
     }
 }
 

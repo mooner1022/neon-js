@@ -89,7 +89,63 @@ internal class IrBuilder(
         if (demandInts()) kinds.infer(g)
         if (preferDoubles()) kinds.infer(g)
         intArith(kinds)
+        if (speculate) cells(kinds)
         foldChecks(kinds)
+    }
+
+    /**
+     * Number properties read and then written (`o.x += d`, `this.n++`) through the slot's cell (JsIr.SLOT_CELL): a
+     * LOAD_SLOT whose value is checked to be a number, and the STORE_SLOTs of numbers into the same slot of the same
+     * object after it in the block, with nothing between that may run code or give the slot another cell. The cell is
+     * then found once for both, once for all the accesses where that is known (KnownShapes), and before a loop that
+     * does not change which object it is (Licm); an access is a load or a store of a double, no box made or checked.
+     */
+    private fun cells(kinds: Kinds) {
+        if (!CELLS) return
+        val found = LinkedHashMap<Inst, Inst>()
+        for (b in g.blocks) {
+            val loads = HashMap<Pair<Value, Int>, Inst>()
+            for ((k, i) in b.insts.withIndex()) when {
+                i.op == JsIr.LOAD_SLOT -> {
+                    val c = b.insts.getOrNull(k + 1)
+                    if (i.c < 0 && i.state != null && c != null && (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) &&
+                        c.inputs[0] === i && c.state != null) loads.putIfAbsent(i.inputs[0] to i.b, i)
+                }
+                i.op == JsIr.STORE_SLOT ->
+                    if (!JT.isNum(kinds.of(i.inputs[1]))) loads.keys.removeIf { it.second == i.b }
+                    else loads[i.inputs[0] to i.b]?.let { if (g.data[it.a] === g.data[i.a]) found[i] = it }
+                !g.ops.clean(i, kinds) -> loads.clear()
+            }
+        }
+        if (found.isEmpty()) return
+        val cells = HashMap<Inst, Inst>()
+        for (load in found.values.toSet()) {
+            val insts = load.block!!.insts
+            val at = insts.indexOf(load)
+            val cell = Inst(JsIr.SLOT_CELL, arrayOf(load.inputs[0]), load.a, load.b, insts[at + 1].pc, load.pc, load.stmt)
+            cell.state = load.state
+            val value = Inst(JsIr.CELL_LOAD, arrayOf<Value>(cell), load.a, load.b, 0, load.pc, load.stmt)
+            for (n in listOf(cell, value)) {
+                n.hasResult = true
+                n.block = load.block
+                n.origin = load.origin
+                n.kind = kinds.result(n)
+            }
+            insts[at] = cell
+            insts.add(at + 1, value)
+            cells[load] = cell
+            replaced[load] = value
+        }
+        for ((store, load) in found) {
+            store.op = JsIr.CELL_STORE
+            store.inputs[0] = cells[load]!!
+            store.state = null
+        }
+        // the other writes of numbers there keep the cells (the object may be the one a cell is held of)
+        val slots = found.values.mapTo(HashSet()) { it.b }
+        for (b in g.blocks) for (i in b.insts)
+            if (i.op == JsIr.STORE_SLOT && i.b in slots && JT.isNum(kinds.of(i.inputs[1]))) i.known = i.known or KnownShapes.NUMBER
+        resolveAll()
     }
 
     override fun afterFacts(kinds: Kinds) = foldChecks(kinds)
@@ -1551,6 +1607,9 @@ internal class IrBuilder(
             Op.ITER_CLOSE, Op.ITER_CLOSE_THROW, Op.HOSTED_ELEM, Op.MAKE_METHOD, Op.MAKE_CLASS, Op.INIT_THIS_REG, Op.GENERATOR_INIT, Op.YIELD,
             Op.YIELD_RAW, Op.AWAIT, Op.AWAIT_IGNORE, Op.AWAIT_CATCH, Op.RESUME_DISPATCH, Op.ITER_NEXT_CALL, Op.ITER_RESULT_STEP,
             Op.ASYNC_ITER_CLOSE, Op.YSTAR, Op.YSTAR_ASYNC_CALL, Op.YSTAR_ASYNC_RESULT, Op.DISPOSE_STEP)
+
+        /** `-Dneonjs.jit.cells=false`: no cells held ([cells]). */
+        private val CELLS = dev.mooner.neonjs.runtime.PropertyMap.CELLS && System.getProperty("neonjs.jit.cells") != "false"
 
         /** Calls compiled inlined into one another at most; bytecode ints of one callee and of all of them, at most. */
         const val MAX_INLINE_DEPTH = 3
