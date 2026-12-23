@@ -193,6 +193,50 @@ object Iteration {
         else JSArray.of((rec.nextMethod as NativeFunction).realm.arrayPrototype, arrayOf(c.key, c.value))
     }
 
+    /**
+     * What iterating [v] gives added to [out], an array no code of the program has seen, at once; false where [v] is not a
+     * plain array iterated as one (nothing done).
+     */
+    fun appendArray(realm: Realm, v: Any?, out: JSArray): Boolean {
+        if (v !is JSArray || v.length != v.denseLen.toLong() || !v.onlyDense() || !isPristineArrayIteration(realm, v)) return false
+        val from = out.denseLen
+        val n = v.denseLen
+        if (out.sparse || out.length != from.toLong() || from + n.toLong() > MOST_AT_ONCE) return false
+        realm.agent.work(n.toLong())
+        out.appendInit(v.dense, n)
+        val d = out.dense
+        for (i in from until from + n) if (d[i] === Hole) d[i] = Undefined
+        return true
+    }
+
+    /** [appendArray] of what is left of [rec], a Map's or a Set's iterator; false where it is another's. */
+    fun appendRest(rec: IteratorRecord, out: JSArray): Boolean {
+        val it = rec.collection ?: return false
+        val c = it.cursor
+        if (c != null) {
+            val realm = (rec.nextMethod as NativeFunction).realm
+            val n = c.table.size
+            if (out.sparse || out.length != out.denseLen.toLong() || out.denseLen + n.toLong() > MOST_AT_ONCE) return false
+            realm.agent.work(n.toLong())
+            if (it.kind == 0 || it.kind == 1) {
+                if (n >= 8192) realm.agent.reserveAllocation(n * 8L)
+                val values = c.table.rest(c, it.kind == 1)
+                out.appendInit(values, values.size)
+            } else {
+                var i = 0
+                while (c.table.advance(c)) {
+                    realm.agent.workStep(i++)
+                    out.pushInit(JSArray.of(realm.arrayPrototype, arrayOf(c.key, c.value)))
+                }
+            }
+        }
+        it.cursor = null
+        rec.done = true
+        return true
+    }
+
+    private const val MOST_AT_ONCE = 1 shl 28
+
     /** [stepInLoop] for code that only takes the value apart, `[k, v]`: a Map's entry is a [TableCursor] at it, no array. */
     @JvmStatic
     fun stepEntry(rec: IteratorRecord): Any? = rec.collection.let { if (it != null) stepCollection(rec, it, true) else stepInLoop(rec) }

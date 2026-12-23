@@ -490,4 +490,21 @@ class SecurityLimitsTest {
             assertEquals("Cannot create property 'x' on string '${"a".repeat(40)}...'", c.eval("'use strict'; try { 'a'.repeat(100).x = 1 } catch (e) { e.message }").asString())
         }
     }
+
+    /** Arrays, Maps and Sets copied at once (spreads, Array.from) count what they copy: the budget and the clock end them. */
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun copiesMadeAtOnceAreCounted() {
+        val doubling = listOf(
+            "var a = [1]; for (;;) a = [...a, ...a]",
+            "var a = new Set(); for (var i = 0; i < 1e5; i++) a.add(i); a = [a]; for (;;) a.push([...a[0]], Array.from(a[0]), [...a[0].entries()])",
+        )
+        for (code in doubling) ctx(SandboxPolicy.builder().maxExecutionTime(60_000).maxAllocatedBytes(64L shl 20).build()).use { c ->
+            assertThrows<NeonResourceLimitException>(code) { c.eval(code) }
+        }
+        val copies = "[...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s];".repeat(400)
+        for (s in listOf("new Set(a)", "a")) {
+            assertEndsWithin(5000, "var a = Array.from({ length: 2e5 }, (x, i) => i), s = $s; $copies")
+        }
+    }
 }

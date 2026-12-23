@@ -290,6 +290,18 @@ class OrderedTable(private val hasValues: Boolean) {
         return false
     }
 
+    /** The keys ([values]: the values) from [c] on, which is past the end then. */
+    fun rest(c: TableCursor, values: Boolean): Array<Any?> {
+        if (c.done) return NONE
+        val from = if (values && hasValues) this.values else keys
+        val out = arrayOfNulls<Any>(size)
+        var n = 0
+        for (i in c.pos until used) if (keys[i] !== Tomb) out[n++] = from[i]
+        c.pos = used
+        advance(c)
+        return if (n == out.size) out else out.copyOf(n)
+    }
+
     /** Snapshot-free forEach that tolerates mutation. */
     inline fun forEachLive(f: (Any?, Any?) -> Unit) {
         val c = cursor()

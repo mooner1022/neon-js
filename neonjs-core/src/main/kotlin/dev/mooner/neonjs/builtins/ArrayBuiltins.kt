@@ -1010,7 +1010,9 @@ internal object ArrayBuiltins {
             // (Array itself: a new array nothing of the program sees before it is returned, whose elements are pushed)
             val fresh = if (c is NativeFunction && c.intrinsic == Direct.NEW_ARRAY) JSArray(c.realm.arrayPrototype) else null
             val a: JSObject = fresh ?: if (Ops.isConstructor(c)) (c as JSObject).construct(EMPTY_ARGS, c) as JSObject else arrayCreate(realm, 0)
+            if (fresh != null && !mapping && Iteration.appendArray(realm, items, fresh)) return a
             val rec = Iteration.fromMethod(items, usingIterator)
+            if (fresh != null && !mapping && Iteration.appendRest(rec, fresh)) return a
             var k = 0L
             while (true) {
                 if (k >= MAX_SAFE) {
