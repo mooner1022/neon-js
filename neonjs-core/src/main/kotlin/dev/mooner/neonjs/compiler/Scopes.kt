@@ -1066,7 +1066,8 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
         // mapped arguments: parameters must be env-allocated so the arguments object can alias them
         if (f.usesArguments && !f.strict && !f.isArrow && (f.node as? FunctionNode)?.hasSimpleParams == true) {
             f.mappedArguments = true
-            for (b in f.scope.bindings.values) if (b.kind == BKind.PARAM) b.captured = true
+            // (a function declared by a parameter's name is that parameter's value: mapped as well)
+            for (p in f.node.params) f.scope.bindings[(p as Identifier).name]!!.captured = true
         }
         val scopes = ArrayList<Scope>()
         collectScopes(f, scopes)
