@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.ObjectLiteralSite
 import dev.mooner.neonjs.runtime.PropSite
@@ -53,6 +54,7 @@ internal object JsOps : OpTable {
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING -> " ${i.a}"
+        i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
         else -> ""
@@ -169,6 +171,10 @@ internal object JsOps : OpTable {
         def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, ANYTHING or NUMERIC_PURE)
         def(JsIr.NUMBER_STRING, REMOVABLE)
+        // (a random number not used is one of the sequence all the same)
+        def(JsIr.DIRECT, object : OpInfo(JsIr.name(JsIr.DIRECT), REMOVABLE) {
+            override fun flagsOf(i: Inst) = if (Direct.entries[i.a].id == Direct.RANDOM) 0 else flags
+        })
         def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
         for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
         // elements in place: the array and its view are for good, what holds the elements changes where code runs; a

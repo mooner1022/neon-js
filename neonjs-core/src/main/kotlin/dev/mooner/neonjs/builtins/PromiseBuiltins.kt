@@ -294,10 +294,10 @@ internal object GlobalBuiltins {
         g.defineOwn("NaN", Double.NaN, Attr.NONE)
         g.defineOwn("undefined", Undefined, Attr.NONE)
         realm.evalFunction = g.method(realm, "eval", 1) { f, _, args, _ -> Evaluator.indirectEval(f.realm, args.arg(0)) }
-        g.method(realm, "isFinite", 1) { _, _, args, _ -> val d = Ops.toNumber(args.arg(0)); !d.isNaN() && !d.isInfinite() }
-        g.method(realm, "isNaN", 1) { _, _, args, _ -> Ops.toNumber(args.arg(0)).isNaN() }
-        val pf = g.method(realm, "parseFloat", 1) { f, _, args, _ -> parseFloat(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }) }
-        val pi = g.method(realm, "parseInt", 2) { f, _, args, _ -> parseInt(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }, args.arg(1)) }
+        g.method(realm, "isFinite", 1) { _, _, args, _ -> val d = Ops.toNumber(args.arg(0)); !d.isNaN() && !d.isInfinite() }.intrinsic = Direct.IS_FINITE
+        g.method(realm, "isNaN", 1) { _, _, args, _ -> Ops.toNumber(args.arg(0)).isNaN() }.intrinsic = Direct.IS_NAN
+        val pf = g.method(realm, "parseFloat", 1) { f, _, args, _ -> parseFloat(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }) }.also { it.intrinsic = Direct.PARSE_FLOAT }
+        val pi = g.method(realm, "parseInt", 2) { f, _, args, _ -> parseInt(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }, args.arg(1)) }.also { it.intrinsic = Direct.PARSE_INT }
         val numCtor = g.get("Number") as JSObject
         numCtor.defineOwn("parseFloat", pf, Attr.WC)
         numCtor.defineOwn("parseInt", pi, Attr.WC)

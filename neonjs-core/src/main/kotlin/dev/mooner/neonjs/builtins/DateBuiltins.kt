@@ -52,7 +52,7 @@ internal object DateBuiltins {
         realm.intrinsics["%Date%"] = ctor
         realm.global("Date", ctor)
 
-        ctor.method(realm, "now", 0) { _, _, _, _ -> DateTime.now() }
+        ctor.method(realm, "now", 0) { _, _, _, _ -> DateTime.now() }.intrinsic = Direct.DATE_NOW
         ctor.method(realm, "parse", 1) { _, _, args, _ -> DateParser.parse(Ops.toString(args.arg(0))) }
         ctor.method(realm, "UTC", 7) { _, _, args, _ -> DateTime.timeClip(fromComponents(args)) }
 

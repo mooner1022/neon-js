@@ -64,6 +64,12 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS, dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS -> JT.BOOL
                 else -> JT.ANY
             }
+            JsIr.DIRECT -> when (dev.mooner.neonjs.builtins.Direct.entries[i.a].result) {
+                'D' -> JT.NUM
+                'I' -> intKind
+                'Z' -> JT.BOOL
+                else -> JT.ANY
+            }
             JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
             JsIr.LENGTH -> intKind
             JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF -> JT.INT

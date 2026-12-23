@@ -204,6 +204,7 @@ internal object StringBuiltins {
             }
             if (nt == null) s else JSStringObject(Ops.getPrototypeFromConstructor(nt) { it.stringPrototype }, s)
         }
+        ctor.intrinsic = Direct.STRING
         realm.global("String", ctor)
         ctor.method(realm, "fromCharCode", 1) { f, _, args, _ ->
             if (args.size == 1) return@method Ops.charString(Ops.toUint16(args[0]).toChar())
@@ -211,7 +212,7 @@ internal object StringBuiltins {
             val sb = StringBuilder(args.size)
             for (a in args) sb.append(Ops.toUint16(a).toChar())
             sb.toString()
-        }
+        }.intrinsic = Direct.FROM_CHAR_CODE
         ctor.method(realm, "fromCodePoint", 1) { f, _, args, _ ->
             val sb = StringBuilder(args.size)
             for (a in args) {
@@ -244,7 +245,7 @@ internal object StringBuiltins {
             val rel = Ops.toIntegerOrInfinity(args.arg(0))
             val k = if (rel >= 0) rel else s.length + rel
             if (k < 0 || k >= s.length) Undefined else Ops.charString(s[k.toInt()])
-        }
+        }.intrinsic = Direct.AT
         proto.method(realm, "charAt", 1) { _, t, args, _ ->
             val s = thisStr(t, "charAt")
             val p = Ops.toIntegerOrInfinity(args.arg(0))
@@ -255,7 +256,7 @@ internal object StringBuiltins {
             val s = thisStr(t, "codePointAt")
             val p = Ops.toIntegerOrInfinity(args.arg(0))
             if (p < 0 || p >= s.length) Undefined else s.codePointAt(p.toInt()).toDouble()
-        }
+        }.intrinsic = Direct.CODE_POINT_AT
         proto.method(realm, "concat", 1) { _, t, args, _ ->
             var r: CharSequence = thisStr(t, "concat")
             for (a in args) r = Rope.concat(r, Ops.toString(a))
@@ -268,20 +269,20 @@ internal object StringBuiltins {
             val end = if (args.arg(1) === Undefined) s.length else clamp(Ops.toIntegerOrInfinity(args.arg(1)), s.length)
             val start = end - search.length
             start >= 0 && s.regionMatches(start, search, 0, search.length)
-        }
+        }.intrinsic = Direct.ENDS_WITH
         proto.method(realm, "includes", 1) { _, t, args, _ ->
             val s = thisStr(t, "includes")
             if (isRegExp(args.arg(0))) typeErr("First argument to String.prototype.includes must not be a regular expression")
             val search = Ops.toString(args.arg(0))
             val start = clamp(Ops.toIntegerOrInfinity(args.arg(1)), s.length)
             s.indexOf(search, start) >= 0
-        }
+        }.intrinsic = Direct.INCLUDES
         proto.method(realm, "indexOf", 1) { _, t, args, _ ->
             val s = thisStr(t, "indexOf")
             val search = Ops.toString(args.arg(0))
             val start = clamp(Ops.toIntegerOrInfinity(args.arg(1)), s.length)
             s.indexOf(search, start).toDouble()
-        }
+        }.intrinsic = Direct.INDEX_OF
         proto.method(realm, "isWellFormed", 0) { _, t, _, _ -> isWellFormed(thisStr(t, "isWellFormed")) }
         proto.method(realm, "lastIndexOf", 1) { _, t, args, _ ->
             val s = thisStr(t, "lastIndexOf")
@@ -290,13 +291,11 @@ internal object StringBuiltins {
             val pos = if (numPos.isNaN()) Double.POSITIVE_INFINITY else Ops.integerPart(numPos)
             val start = clamp(pos, s.length)
             s.lastIndexOf(search, start).toDouble()
-        }
+        }.intrinsic = Direct.LAST_INDEX_OF
         proto.method(realm, "localeCompare", 1) { _, t, args, _ ->
             val s = thisStr(t, "localeCompare")
-            val that = Ops.toString(args.arg(0))
-            val c = collator.compare(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(that, java.text.Normalizer.Form.NFC))
-            (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
-        }
+            localeCompare(s, Ops.toString(args.arg(0)))
+        }.intrinsic = Direct.LOCALE_COMPARE
         for ((name, sym) in listOf("match" to JSSymbol.match, "search" to JSSymbol.search)) {
             proto.method(realm, name, 1) { f, t, args, _ ->
                 Ops.requireObjectCoercible(t)
@@ -366,7 +365,7 @@ internal object StringBuiltins {
                         sb.toString()
                     }
                 }
-            }
+            }.intrinsic = if (atStart) Direct.PAD_START else Direct.PAD_END
         }
         proto.method(realm, "repeat", 1) { f, t, args, _ ->
             val s = thisStr(t, "repeat")
@@ -378,7 +377,7 @@ internal object StringBuiltins {
                 f.realm.agent.checkStringLength((s.length * n).toLong())
                 s.repeat(n.toInt())
             }
-        }
+        }.intrinsic = Direct.REPEAT
         proto.method(realm, "replace", 2) { f, t, args, _ ->
             Ops.requireObjectCoercible(t)
             val search = args.arg(0)
@@ -399,7 +398,7 @@ internal object StringBuiltins {
                 else getSubstitution(f.realm, ss, s, pos, emptyList(), Undefined, rv)
                 s.substring(0, pos) + repl + s.substring(pos + ss.length)
             }
-        }
+        }.intrinsic = Direct.REPLACE
         proto.method(realm, "replaceAll", 2) { f, t, args, _ ->
             Ops.requireObjectCoercible(t)
             val search = args.arg(0)
@@ -454,7 +453,7 @@ internal object StringBuiltins {
             val from = relIndex(args.arg(0), n, 0)
             val to = relIndex(args.arg(1), n, n)
             if (from >= to) "" else s.substring(from.toInt(), to.toInt())
-        }
+        }.intrinsic = Direct.SLICE
         proto.method(realm, "split", 2) { f, t, args, _ ->
             Ops.requireObjectCoercible(t)
             val sep = args.arg(0)
@@ -502,13 +501,13 @@ internal object StringBuiltins {
             val search = Ops.toString(args.arg(0))
             val start = clamp(Ops.toIntegerOrInfinity(args.arg(1)), s.length)
             start + search.length <= s.length && s.regionMatches(start, search, 0, search.length)
-        }
+        }.intrinsic = Direct.STARTS_WITH
         proto.method(realm, "substring", 2) { _, t, args, _ ->
             val s = thisStr(t, "substring")
             val a = clamp(Ops.toIntegerOrInfinity(args.arg(0)), s.length)
             val b = if (args.arg(1) === Undefined) s.length else clamp(Ops.toIntegerOrInfinity(args.arg(1)), s.length)
             s.substring(minOf(a, b), maxOf(a, b))
-        }
+        }.intrinsic = Direct.SUBSTRING
         proto.method(realm, "substr", 2) { _, t, args, _ ->
             val s = thisStr(t, "substr")
             val size = s.length
@@ -517,13 +516,13 @@ internal object StringBuiltins {
             val len = if (args.arg(1) === Undefined) size.toDouble() else Ops.toIntegerOrInfinity(args.arg(1))
             val end = minOf(start + len, size.toDouble())
             if (start >= end) "" else s.substring(start.toInt(), end.toInt())
-        }
+        }.intrinsic = Direct.SUBSTR
         // (a case mapping may be longer than the string mapped: 'ß' is 'SS')
         proto.method(realm, "toLocaleLowerCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toLowerCase(thisStr(t, "toLocaleLowerCase"))) }
         proto.method(realm, "toLocaleUpperCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toUpperCase(thisStr(t, "toLocaleUpperCase"))) }
-        proto.method(realm, "toLowerCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toLowerCase(thisStr(t, "toLowerCase"))) }
-        proto.method(realm, "toString", 0) { _, t, _, _ -> thisStringValue(t, "toString") }
-        proto.method(realm, "toUpperCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toUpperCase(thisStr(t, "toUpperCase"))) }
+        proto.method(realm, "toLowerCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toLowerCase(thisStr(t, "toLowerCase"))) }.intrinsic = Direct.TO_LOWER
+        proto.method(realm, "toString", 0) { _, t, _, _ -> thisStringValue(t, "toString") }.intrinsic = Direct.STRING_VALUE
+        proto.method(realm, "toUpperCase", 0) { f, t, _, _ -> f.realm.agent.checkedString(toUpperCase(thisStr(t, "toUpperCase"))) }.intrinsic = Direct.TO_UPPER
         proto.method(realm, "toWellFormed", 0) { _, t, _, _ ->
             val s = thisStr(t, "toWellFormed")
             val sb = StringBuilder(s.length)
@@ -540,22 +539,22 @@ internal object StringBuiltins {
             }
             sb.toString()
         }
-        proto.method(realm, "trim", 0) { _, t, _, _ -> NumberConv.trim(thisStr(t, "trim")) }
+        proto.method(realm, "trim", 0) { _, t, _, _ -> NumberConv.trim(thisStr(t, "trim")) }.intrinsic = Direct.TRIM
         val trimStart = proto.method(realm, "trimStart", 0) { _, t, _, _ ->
             val s = thisStr(t, "trimStart")
             var i = 0
             while (i < s.length && NumberConv.isJSWhitespace(s[i])) i++
             s.substring(i)
-        }
+        }.also { it.intrinsic = Direct.TRIM_START }
         val trimEnd = proto.method(realm, "trimEnd", 0) { _, t, _, _ ->
             val s = thisStr(t, "trimEnd")
             var e = s.length
             while (e > 0 && NumberConv.isJSWhitespace(s[e - 1])) e--
             s.substring(0, e)
-        }
+        }.also { it.intrinsic = Direct.TRIM_END }
         proto.defineOwn("trimLeft", trimStart, Attr.WC)
         proto.defineOwn("trimRight", trimEnd, Attr.WC)
-        proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisStringValue(t, "valueOf") }
+        proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisStringValue(t, "valueOf") }.intrinsic = Direct.STRING_VALUE
         // Annex B HTML methods
         fun html(name: String, tag: String, attr: String?) {
             proto.method(realm, name, if (attr != null) 1 else 0) { _, t, args, _ ->
@@ -596,6 +595,46 @@ internal object StringBuiltins {
         val n = Character.charCount(s.codePointAt(i))
         it.pos = i + n
         return if (n == 1) Ops.charString(s[i]) else s.substring(i, i + n)
+    }
+
+    /** String.prototype.localeCompare of two strings (without Intl). */
+    fun localeCompare(s: String, that: String): Double {
+        val q = compareAscii(s, that)
+        val c = if (q != 2) q
+        else collator.compare(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(that, java.text.Normalizer.Form.NFC))
+        return (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
+    }
+
+    /**
+     * [collator]'s order of two strings of ASCII letters and digits only: digits before letters, letters by the alphabet
+     * whatever their case, a string before one it starts. 2: not of these, or the same but for case.
+     */
+    private fun compareAscii(a: String, b: String): Int {
+        val n = minOf(a.length, b.length)
+        var r = 0
+        var i = 0
+        var same = true
+        while (i < n) {
+            val x = a[i]
+            val y = b[i]
+            val fx = folded(x)
+            val fy = folded(y)
+            if (fx < 0 || fy < 0) return 2
+            if (r == 0) r = fx - fy
+            if (x != y) same = false
+            i++
+        }
+        val rest = if (a.length > n) a else b
+        while (i < rest.length) if (folded(rest[i++]) < 0) return 2
+        if (r == 0) r = a.length - b.length
+        return if (r != 0) Integer.signum(r) else if (same) 0 else 2
+    }
+
+    /** An ASCII digit, or letter in lower case; -1 for another character. */
+    private fun folded(c: Char): Int = when (c) {
+        in '0'..'9', in 'a'..'z' -> c.code
+        in 'A'..'Z' -> c.code + 32
+        else -> -1
     }
 
     private val collator: java.text.Collator = java.text.Collator.getInstance(java.util.Locale.ROOT).also {

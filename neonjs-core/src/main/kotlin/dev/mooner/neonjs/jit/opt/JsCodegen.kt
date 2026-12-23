@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
@@ -259,45 +260,7 @@ internal class JsCodegen(
                 typeofIs(i)
                 return
             }
-            JsIr.MATH -> {
-                if (i.a == MathIntrinsic.IMUL) {
-                    imul(i)
-                    return
-                }
-                // the arguments as numbers (ToNumber may run valueOf: the position first), then the builtin's Java method
-                for (v in i.inputs) {
-                    val k = kindOf(v)
-                    if (JT.isNum(k)) load(v, JT.NUM)
-                    else {
-                        storePc(i)
-                        load(v, JT.ANY)
-                        rt("toNumberD", "($OBJ)D")
-                    }
-                }
-                when (i.a) {
-                    MathIntrinsic.POW -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "pow", "(DD)D", false)
-                    MathIntrinsic.ATAN2 -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "atan2", "(DD)D", false)
-                    MathIntrinsic.MIN -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "min", "(DD)D", false)
-                    MathIntrinsic.MAX -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "max", "(DD)D", false)
-                    MathIntrinsic.ROUND, MathIntrinsic.TRUNC -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/MathExtra",
-                        if (i.a == MathIntrinsic.ROUND) "round" else "trunc", "(D)D", false)
-                    else -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", when (i.a) {
-                        MathIntrinsic.ABS -> "abs"
-                        MathIntrinsic.SQRT -> "sqrt"
-                        MathIntrinsic.SIN -> "sin"
-                        MathIntrinsic.COS -> "cos"
-                        MathIntrinsic.TAN -> "tan"
-                        MathIntrinsic.ATAN -> "atan"
-                        MathIntrinsic.EXP -> "exp"
-                        MathIntrinsic.LOG -> "log"
-                        MathIntrinsic.FLOOR -> "floor"
-                        MathIntrinsic.CEIL -> "ceil"
-                        else -> throw JitBailout("intrinsic ${i.a}")
-                    }, "(D)D", false)
-                }
-                done(i, JT.NUM)
-                return
-            }
+            JsIr.MATH -> return math(i)
             JsIr.NEW_THIS -> {
                 // (a class's field initializers run code: the position first)
                 storePc(i)
@@ -389,52 +352,8 @@ internal class JsCodegen(
                 exits.add(specExit(l, i))
                 return
             }
-            Ir.INLINE_ENTER -> {
-                if (i.callee!!.quiet) return // nothing sees it: no record (QuietInlines)
-                val inside = curSite.shown()
-                if (i.callee!!.hosted) {
-                    // (a builtin: no record either; where it is called is where the frame is, as in any call)
-                    frame()
-                    iconst(curSite.shownPc(i.a))
-                    mv.visitFieldInsn(PUTFIELD, FRAME, if (inside != null) "inlinePc" else "pc", "I")
-                    storedPc = -2
-                    return
-                }
-                if (inside == null) {
-                    inlineEnter(i)
-                    storedPc = -2
-                    return
-                }
-                frame()
-                load(i.inputs[0], JT.ANY)
-                mv.visitTypeInsn(CHECKCAST, CLOSURE)
-                iconst(curSite.shownPc(i.a))
-                // a call inlined in an inlined body: that one goes on the frame's stack of outer calls
-                rt("inlineEnterNested", "($FRAME_D$CLOSURE_D" + "I)V")
-                storedPc = -2
-                return
-            }
-            Ir.INLINE_EXIT -> {
-                if (i.callee!!.quiet || i.callee!!.hosted) return
-                if (curSite.shown() == null) {
-                    // JitRt.inlineExit
-                    frame()
-                    mv.visitInsn(ACONST_NULL)
-                    mv.visitFieldInsn(PUTFIELD, FRAME, "inlineFn", CLOSURE_D)
-                    mv.visitVarInsn(ALOAD, L_AGENT)
-                    mv.visitInsn(DUP)
-                    mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
-                    mv.visitInsn(ICONST_1)
-                    mv.visitInsn(ISUB)
-                    mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
-                    storedPc = -2
-                    return
-                }
-                frame()
-                rt("inlineExitNested", "($FRAME_D)V")
-                storedPc = -2
-                return
-            }
+            Ir.INLINE_ENTER -> return inlineIn(i)
+            Ir.INLINE_EXIT -> return inlineOut(i)
             JsIr.CLOSURE_ENV -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, CLOSURE)
@@ -502,6 +421,7 @@ internal class JsCodegen(
                 mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/NumberConv", "toStringRadix", "(DI)Ljava/lang/String;", false)
                 return done(i, JT.ANY)
             }
+            JsIr.DIRECT -> return direct(i)
             JsIr.CELL_LOAD, JsIr.CELL_STORE -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, NUMBER_CELL)
@@ -1325,6 +1245,119 @@ internal class JsCodegen(
                 done(i, if (ret == "D") JT.NUM else if (ret == "Z") JT.BOOL else JT.ANY)
             }
         }
+    }
+
+    /** A function of Math on numbers. */
+    private fun math(i: Inst) {
+        if (i.a == MathIntrinsic.IMUL) {
+            imul(i)
+            return
+        }
+        // the arguments as numbers (ToNumber may run valueOf: the position first), then the builtin's Java method
+        for (v in i.inputs) {
+            val k = kindOf(v)
+            if (JT.isNum(k)) load(v, JT.NUM)
+            else {
+                storePc(i)
+                load(v, JT.ANY)
+                rt("toNumberD", "($OBJ)D")
+            }
+        }
+        when (i.a) {
+            MathIntrinsic.POW -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "pow", "(DD)D", false)
+            MathIntrinsic.ATAN2 -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "atan2", "(DD)D", false)
+            MathIntrinsic.MIN -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "min", "(DD)D", false)
+            MathIntrinsic.MAX -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "max", "(DD)D", false)
+            MathIntrinsic.ROUND, MathIntrinsic.TRUNC -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/MathExtra",
+                if (i.a == MathIntrinsic.ROUND) "round" else "trunc", "(D)D", false)
+            else -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", when (i.a) {
+                MathIntrinsic.ABS -> "abs"
+                MathIntrinsic.SQRT -> "sqrt"
+                MathIntrinsic.SIN -> "sin"
+                MathIntrinsic.COS -> "cos"
+                MathIntrinsic.TAN -> "tan"
+                MathIntrinsic.ATAN -> "atan"
+                MathIntrinsic.EXP -> "exp"
+                MathIntrinsic.LOG -> "log"
+                MathIntrinsic.FLOOR -> "floor"
+                MathIntrinsic.CEIL -> "ceil"
+                else -> throw JitBailout("intrinsic ${i.a}")
+            }, "(D)D", false)
+        }
+        done(i, JT.NUM)
+    }
+
+    /** An inlined body begins: what an exit or a stack trace in it needs to know. */
+    private fun inlineIn(i: Inst) {
+        if (i.callee!!.quiet) return // nothing sees it: no record (QuietInlines)
+        val inside = curSite.shown()
+        if (i.callee!!.hosted) {
+            // (a builtin: no record either; where it is called is where the frame is, as in any call)
+            frame()
+            iconst(curSite.shownPc(i.a))
+            mv.visitFieldInsn(PUTFIELD, FRAME, if (inside != null) "inlinePc" else "pc", "I")
+            storedPc = -2
+            return
+        }
+        if (inside == null) {
+            inlineEnter(i)
+            storedPc = -2
+            return
+        }
+        frame()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, CLOSURE)
+        iconst(curSite.shownPc(i.a))
+        // a call inlined in an inlined body: that one goes on the frame's stack of outer calls
+        rt("inlineEnterNested", "($FRAME_D$CLOSURE_D" + "I)V")
+        storedPc = -2
+    }
+
+    /** And ends. */
+    private fun inlineOut(i: Inst) {
+        if (i.callee!!.quiet || i.callee!!.hosted) return
+        if (curSite.shown() == null) {
+            // JitRt.inlineExit
+            frame()
+            mv.visitInsn(ACONST_NULL)
+            mv.visitFieldInsn(PUTFIELD, FRAME, "inlineFn", CLOSURE_D)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitInsn(DUP)
+            mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(ISUB)
+            mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
+            storedPc = -2
+            return
+        }
+        frame()
+        rt("inlineExitNested", "($FRAME_D)V")
+        storedPc = -2
+    }
+
+    /** DIRECT: the builtin's static method. */
+    private fun direct(i: Inst) {
+        val e = Direct.entries[i.a]
+        var n = 0
+        for (c in e.params) when (c) {
+            'S' -> {
+                load(i.inputs[n++], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+            }
+            'N' -> load(i.inputs[n++], JT.NUM)
+        }
+        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
+        val exit = Label()
+        if (e.leaves) {
+            val ok = Label()
+            mv.visitInsn(DUP)
+            mv.visitJumpInsn(if (e.result == 'S') IFNONNULL else IFGE, ok)
+            mv.visitInsn(POP)
+            mv.visitJumpInsn(GOTO, exit)
+            mv.visitLabel(ok)
+        }
+        done(i, when (e.result) { 'D' -> JT.NUM; 'I' -> JT.INT; 'Z' -> JT.BOOL; else -> JT.ANY })
+        if (e.leaves) exits.add(specExit(exit, i))
     }
 
     /** CHAR_CODE and CHAR_AT: of a java.lang.String at a number in place, else the builtin's steps. */

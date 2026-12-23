@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.Op
 
 /**
@@ -208,7 +209,8 @@ object JsIr {
     const val HOSTED_ENTER = 2048
 
     /** Whether [v] is a java.lang.String for sure. */
-    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING) || v is Const && v.value is String
+    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
+        v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -253,6 +255,25 @@ object JsIr {
     /** (number) Number.prototype.toString of it behind CHECK_INTRINSIC, with radix [Inst.a]: a java.lang.String. */
     const val NUMBER_STRING = 2052
 
+    /**
+     * (the `this` and arguments it looks at) Builtin [Inst.a] of [Direct.entries] behind its CHECK_INTRINSIC and checks of
+     * its operands: the static method called, computing its result only. With a state: leaves to it, before the call, where
+     * the method says the builtin has to do it.
+     */
+    const val DIRECT = 2053
+
+    /** Whether [v] is a number as far as its operation says (an arithmetic one of BigInts is not): a guess to choose by. */
+    fun likelyNumber(v: Value) = when {
+        v is Const -> v.value is Double
+        v !is Inst -> false
+        else -> when (v.op) {
+            CHECK_NUMBER, CHECK_INT32, MATH, CHAR_CODE, LENGTH, TYPED_LENGTH, CELL_LOAD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.BAND, Op.BOR, Op.BXOR,
+            Op.SHL, Op.SAR, Op.SHR, Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC -> true
+            DIRECT -> Direct.entries[v.a].result.let { it == 'D' || it == 'I' }
+            else -> false
+        }
+    }
+
     /** The name of a JavaScript operation: the bytecode's, the builder's, or the core's. */
     fun name(op: Int): String = when (op) {
         PARAM -> "Param"
@@ -265,6 +286,7 @@ object JsIr {
         STORE_SLOT -> "StoreSlot"
         SLOT_CELL -> "SlotCell"
         NUMBER_STRING -> "NumberString"
+        DIRECT -> "Direct"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"

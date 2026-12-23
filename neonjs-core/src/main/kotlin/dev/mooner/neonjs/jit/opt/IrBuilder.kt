@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.CallFeedback
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.ElemForm
@@ -966,6 +967,7 @@ internal class IrBuilder(
             with(at) {
                 val id = intrinsicAt(pc, argc)
                 if (id == 0) return false
+                if (id >= Direct.FIRST) return direct(at, id, argc)
                 val n = argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val fn = stack[stack.size - n]
@@ -999,10 +1001,41 @@ internal class IrBuilder(
                     }
                     MathIntrinsic.isInPlace(id) -> Inst(JsIr.BUILTIN, arrayOf(fn, thisV, *args), id, 0, 0, pc, stmt)
                     MathIntrinsic.isPredicate(id) -> Inst(JsIr.PREDICATE, args, id, 0, 0, pc, stmt)
+                    argc > 2 -> {
+                        var m = args[0]
+                        for (k in 1 until argc - 1) m = add(cur, Inst(JsIr.MATH, arrayOf(m, args[k]), id, 0, 0, pc, stmt)).also { it.hasResult = true }
+                        Inst(JsIr.MATH, arrayOf(m, args[argc - 1]), id, 0, 0, pc, stmt)
+                    }
                     else -> Inst(JsIr.MATH, args, id, 0, 0, pc, stmt)
                 }
                 repeat(n) { stack.removeAt(stack.size - 1) }
                 stack.add(add(cur, r.also { it.hasResult = true }))
+                return true
+            }
+        }
+
+        /** The CALL of [argc] arguments of builtin [id] of [Direct]: its static method, behind checks of what it takes. */
+        private fun direct(at: At, id: Int, argc: Int): Boolean {
+            with(at) {
+                val n = argc + 2
+                if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                val ops = Array(argc + 1) { stack[stack.size - n + 1 + it] }
+                val kinds = CharArray(argc + 1) {
+                    val v = ops[it]
+                    if (JsIr.isString(v)) 'S' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const) '?' else 0.toChar()
+                }
+                val e = Direct.entry(id, argc, kinds) ?: return false
+                val before = state(pc)
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(stack[stack.size - n]), id, 0, 0, pc, stmt)).state = before
+                val inputs = ArrayList<Value>(argc + 1)
+                for (k in ops.indices) {
+                    val c = e.params[k]
+                    if (c == '-') continue
+                    inputs.add(if (c == 'S' && kinds[k] == 'S') ops[k]
+                        else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else JsIr.CHECK_NUMBER, arrayOf(ops[k]), 0, 0, 0, pc, stmt)).also { it.hasResult = true; it.state = before })
+                }
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                stack.add(add(cur, Inst(JsIr.DIRECT, inputs.toTypedArray(), e.index, 0, 0, pc, stmt)).also { it.hasResult = true; if (e.leaves) it.state = before })
                 return true
             }
         }
@@ -1472,7 +1505,13 @@ internal class IrBuilder(
         private fun intrinsicAt(pc: Int, argc: Int): Int {
             if (!speculate || code.t2FailedAt(pc)) return 0
             val id = jcode.callFeedback?.getOrNull(pc)?.intrinsic ?: return 0
-            return if (id > 0 && (MathIntrinsic.arity(id) == argc || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0)) id else 0
+            return when {
+                id <= 0 -> 0
+                id >= Direct.FIRST || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0 -> id
+                // (Math.max of three or four is of two, twice or three times)
+                (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) && argc in 2..4 -> id
+                else -> if (MathIntrinsic.arity(id) == argc) id else 0
+            }
         }
 
         /**

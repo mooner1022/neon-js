@@ -810,6 +810,25 @@ Per element on HotSpot, before -> after (node): `map` 21.6 -> 6.4 ns (2.4), `fil
 (0.4), `some` 14.6 -> 1.1 (0.4), `sort` with a comparator 319 -> 129 (122). `functional` of `compare.js` is 2.0 times as
 fast.
 
+## Builtins called with the values themselves
+
+A builtin called through its function object costs 70 to 150 ns on ART before it does anything: an array of arguments, a
+box for each number, a call through an interface, a box for the result. `DIRECT` calls a static method of
+`builtins.Direct` instead, one per builtin and kinds of arguments (`slice` of a string and one or two numbers, `isNaN` of
+a number...), about 45 builtins of String, Number, Math, Date and the global object.
+
+- `CHECK_INTRINSIC` guards the function (`NativeFunction.intrinsic`), a check the kind of each value; each leaves before
+  the call. Which form a site takes is by its number of arguments and the kinds known.
+- A method does what the builtin does for such values and nothing else that can be seen, so it is removed when its result
+  is not used (`Math.random` is not). What it does not do for them, an error to throw or a string past what is made at
+  once, it answers with null or a negative int: the code leaves before the call, and the interpreter calls the builtin.
+- `Math.min` and `max` of up to four arguments are made of `Math.min` and `max` of two.
+
+On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
+`startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,
+`Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`
+takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's
