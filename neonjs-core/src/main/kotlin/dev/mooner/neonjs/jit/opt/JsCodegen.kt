@@ -192,6 +192,13 @@ internal class JsCodegen(
      * one (an empty array, say) the empty shape of its prototype and class, as the caches compare (PropCache.shapeOf).
      */
     private fun shapeCheckWith(obj: Int, shape: Int, exit: Label) {
+        shapeOf(obj)
+        mv.visitVarInsn(ALOAD, shape)
+        mv.visitJumpInsn(IF_ACMPNE, exit)
+    }
+
+    /** The shape of the object in local [obj], on the stack: as [shapeCheckWith] says. */
+    private fun shapeOf(obj: Int) {
         mv.visitVarInsn(ALOAD, obj)
         mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
         mv.visitInsn(DUP)
@@ -201,8 +208,6 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, obj)
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/PropCache", "shapeOf", "(Ldev/mooner/neonjs/runtime/JSObject;)Ldev/mooner/neonjs/runtime/Shape;", false)
         mv.visitLabel(cmp)
-        mv.visitVarInsn(ALOAD, shape)
-        mv.visitJumpInsn(IF_ACMPNE, exit)
     }
 
     // ------------------------------------------------------------------ instructions
@@ -597,6 +602,7 @@ internal class JsCodegen(
             }
             in JsIr.ARRAY_LITERAL..JsIr.ARRAY_REST, JsIr.ARRAY_OF -> return arrayPattern(i)
             in JsIr.ARGS_ARRAY..JsIr.CHECK_ARGS -> return argsOp(i)
+            JsIr.LOAD_SLOTS, JsIr.STORE_SLOTS -> return slotCases(i)
             Op.ITER_STEP_U -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -2969,6 +2975,24 @@ internal class JsCodegen(
         mv.visitTypeInsn(CHECKCAST, SHAPE)
     }
 
+    /** Writes [v] into slot [n], an own property's, of the object on the stack. */
+    private fun putSlot(n: Int, v: Value) {
+        if (kindOf(v) == JT.NUM || kindOf(v) == JT.INT) {
+            load(v, JT.NUM)
+            if (n < PropertyMap.INLINE) return mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber$n", "(L$PMAP;D)V", false)
+            iconst(n)
+            return mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumberAt", "(L$PMAP;DI)V", false)
+        }
+        if (n < PropertyMap.INLINE) {
+            load(v, JT.ANY)
+            return mv.visitFieldInsn(PUTFIELD, PMAP, "s$n", OBJ)
+        }
+        mv.visitFieldInsn(GETFIELD, PMAP, "more", CONSTS_D)
+        iconst(n - PropertyMap.INLINE)
+        load(v, JT.ANY)
+        mv.visitInsn(AASTORE)
+    }
+
     /** What slot [n] of the object on the stack holds: a value or a cell. */
     private fun getSlot(n: Int) {
         if (n < PropertyMap.INLINE) mv.visitFieldInsn(GETFIELD, PMAP, "s$n", OBJ)
@@ -3018,6 +3042,76 @@ internal class JsCodegen(
             mv.visitFieldInsn(PUTFIELD, PMAP, "s${i.b}", OBJ)
         }
         if (i.state != null) exits.add(specExit(l, i))
+    }
+
+    /** LOAD_SLOTS and STORE_SLOTS: by the receiver's shape, one after the other, own properties in the same slot by one access. */
+    private fun slotCases(i: Inst) {
+        val store = i.op == JsIr.STORE_SLOTS
+        val any = i.b == 1
+        val cases = g.data[i.a] as JsIr.SlotCases
+        val n = cases.shapes.size
+        if (any) storePc(i)
+        val miss = Label()
+        val end = Label()
+        val o = temp()
+        val shape = temp()
+        val r = temp()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, "dev/mooner/neonjs/runtime/JSObject")
+        mv.visitJumpInsn(IFEQ, miss)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
+        mv.visitVarInsn(ASTORE, o)
+        shapeOf(o)
+        mv.visitVarInsn(ASTORE, shape)
+        val own = (0 until n).filter { cases.chains[it] < 0 }.groupBy { cases.slots[it] }.mapValues { Label() }
+        for (k in 0 until n) {
+            mv.visitVarInsn(ALOAD, shape)
+            mv.visitVarInsn(ALOAD, dataLocal)
+            iconst(cases.shapes[k])
+            mv.visitInsn(AALOAD)
+            if (cases.chains[k] < 0) {
+                mv.visitJumpInsn(IF_ACMPEQ, own[cases.slots[k]]!!)
+                continue
+            }
+            val next = Label()
+            mv.visitJumpInsn(IF_ACMPNE, next)
+            // (another prototype, or one changed: the shapes are all different, no other case is this one)
+            val holder = temp()
+            mv.visitVarInsn(ALOAD, o)
+            mv.visitVarInsn(ASTORE, holder)
+            holderOf(cases.chains[k], holder, true, miss)
+            mv.visitVarInsn(ALOAD, holder)
+            getSlot(cases.slots[k])
+            slotValue(holder, cases.slots[k])
+            mv.visitVarInsn(ASTORE, r)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(next)
+        }
+        mv.visitJumpInsn(GOTO, miss)
+        for ((slot, l) in own) {
+            mv.visitLabel(l)
+            mv.visitVarInsn(ALOAD, o)
+            if (store) putSlot(slot, i.inputs[1])
+            else {
+                getSlot(slot)
+                slotValue(o, slot)
+                mv.visitVarInsn(ASTORE, r)
+            }
+            mv.visitJumpInsn(GOTO, end)
+        }
+        if (any) {
+            mv.visitLabel(miss)
+            for (v in i.inputs) load(v, JT.ANY)
+            if (!emitHelper(if (store) Op.PUT_PROP else Op.GET_PROP, i.pc, cases.site, 0, 0)) throw JitBailout("no code for a property's access")
+            if (store) mv.visitInsn(POP) else mv.visitVarInsn(ASTORE, r)
+        }
+        mv.visitLabel(end)
+        if (!store) {
+            mv.visitVarInsn(ALOAD, r)
+            done(i, JT.ANY)
+        }
+        if (!any) exits.add(specExit(miss, i))
     }
 
     /** The slots whose cells this code holds (SLOT_CELL): it leaves them there ([slotValue]). */
@@ -3146,9 +3240,10 @@ internal class JsCodegen(
     }
 
     /** From the receiver of LOAD_SLOT [i] in local [holder] to the prototype that holds the property, each with the shape the cache saw (where not known already). */
-    private fun holderOf(i: Inst, holder: Int, l: Label) {
-        val chain = g.data[i.c] as Array<*>
-        val check = i.known and KnownShapes.CHAIN == 0
+    private fun holderOf(i: Inst, holder: Int, l: Label) = holderOf(i.c, holder, i.known and KnownShapes.CHAIN == 0, l)
+
+    private fun holderOf(shapes: Int, holder: Int, check: Boolean, l: Label) {
+        val chain = g.data[shapes] as Array<*>
         for (k in chain.indices) {
             mv.visitVarInsn(ALOAD, holder)
             mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
@@ -3160,7 +3255,7 @@ internal class JsCodegen(
             mv.visitVarInsn(ASTORE, holder)
             mv.visitJumpInsn(IFNULL, l)
             mv.visitVarInsn(ALOAD, dataLocal)
-            iconst(i.c)
+            iconst(shapes)
             mv.visitInsn(AALOAD)
             mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
             iconst(k)

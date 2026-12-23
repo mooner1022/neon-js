@@ -993,6 +993,25 @@ Measured (ns): `sum` over `arguments` 118 → 12.6 (baseline tier 159 → 45), `
 222 → 1.0 (214 → 28), `f.apply(null, arguments)` 194 → 0.9 (170 → 69), `f(...arguments)` 306 → 0.9 (315 → 104),
 `super(...arguments)` 278 → 0.7 (313 → 160).
 
+## Several layouts, several functions
+
+A property's cache holds up to eight shapes (`PropCache.MAX_POLY`). Where it saw two or more, a read is `LoadSlots` and a
+write of an own property `StoreSlots`: the shapes compared one after the other, own properties in the same slot sharing
+one access; an object of none of them leaves the code. Where that happened, the comparison stays and what is left goes to
+the helper, so that such a place does not leave again. A `StoreSlots` writes one of a few known locations: a loop with
+one keeps its other loads outside.
+
+A call that saw two to eight functions, all small (`MAX_SHARED_CODE`), has the body of each in place, tested for one after
+the other, the most frequent first (`CallFeedback.targets`, `IrBuilder.inlineTargets`); the last is a guard, or a call
+where the guard failed before.
+
+Past eight shapes a site gives its cache up after 32 fills. What it asks of a shape is then kept with the shape
+(`Shape.found`, a small table by key, counted in the size of the shapes' tree), in every tier.
+
+Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 layouts): read 8.1 / 9.1 / 15.1 / 17.4 →
+5.1 / 5.2 / 5.3 / 14.4, write 9.2 / 12.3 / 18.8 / 21.1 → 5.2 / 6.3 / 7.1 / 16.4, method call 30.8 / 34.8 / 65.3 / 69.8 →
+6.8 / 7.7 / 8.1 / 45.3 (node: 5.1 / 5.1 / 5.8 / 5.9, 5.1 / 5.1 / 6.7 / 7.0, 5.1 / 5.1 / 16.9 / 19.1).
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

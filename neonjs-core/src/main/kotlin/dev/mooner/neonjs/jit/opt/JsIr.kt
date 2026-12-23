@@ -316,6 +316,21 @@ object JsIr {
     const val ARGS_ITEM = 2079
     const val CHECK_ARGS = 2080
 
+    /**
+     * (obj) a property read through the shapes a cache of several entries saw ([SlotCases] at [Inst.a] of the graph's
+     * data): the slot of the first whose shapes are the object's and its prototypes'. An object of none of them exits to
+     * [Inst.state], before the instruction; with [Inst.b] 1 (where that happened before) it is read as GET_PROP reads it.
+     */
+    const val LOAD_SLOTS = 2081
+    /** (obj, value) an own property written so; with [Inst.b] 1 as PUT_PROP writes it. */
+    const val STORE_SLOTS = 2082
+
+    /**
+     * The cases of a LOAD_SLOTS or STORE_SLOTS: the receiver's shape and the prototypes' (or -1: an own property), as indices of the
+     * graph's data, and the slot; and the constant of the instruction's PropSite.
+     */
+    class SlotCases(@JvmField val shapes: IntArray, @JvmField val chains: IntArray, @JvmField val slots: IntArray, @JvmField val site: Int)
+
     /** Of an Op.CALL, [Inst.b]: it is a tail call, of a body built in place; it is the call `call` or `apply` makes. */
     const val CALL_TAIL = 1
     const val CALL_THROUGH = 2
@@ -412,6 +427,8 @@ object JsIr {
         ARGS_COUNT -> "ArgsCount"
         ARGS_ITEM -> "ArgsItem"
         CHECK_ARGS -> "CheckArgs"
+        LOAD_SLOTS -> "LoadSlots"
+        STORE_SLOTS -> "StoreSlots"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"

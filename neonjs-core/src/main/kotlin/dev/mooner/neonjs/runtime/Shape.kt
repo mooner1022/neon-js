@@ -58,6 +58,50 @@ class Shape private constructor(
      */
     private var transitions: Any? = null
 
+    /**
+     * What sites that saw too many shapes for a cache of their own found for their keys in objects of this (shared) shape
+     * (PropCache), each entry where its key's hash says, those of [[Set]] one further on.
+     */
+    private var found: Array<PropIC?>? = null
+
+    fun found(site: PropSite, put: Boolean): PropIC? {
+        val t = found ?: return null
+        val e = t[(if (put) site.hash + 1 else site.hash) and t.size - 1]
+        return if (e != null && e.key === site.key && e.kind >= PropCache.STORE == put) e else null
+    }
+
+    /** [e] is in [found] from here on, in place of what was there where the table is not to grow. */
+    fun keep(e: PropIC) {
+        var t = found
+        if (t == null) {
+            t = arrayOfNulls(4)
+            if (!grow(4)) return
+            found = t
+        }
+        while (true) {
+            val at = at(e, t!!)
+            val o = t[at]
+            if (o == null || o.key === e.key && at(o, t) == at || t.size == MAX_FOUND || !grow(t.size)) {
+                t[at] = e
+                return
+            }
+            val wider = arrayOfNulls<PropIC>(t.size * 2)
+            for (x in t) if (x != null) wider[at(x, wider)] = x
+            t = wider
+            found = t
+        }
+    }
+
+    private fun at(e: PropIC, t: Array<PropIC?>) = (if (e.kind >= PropCache.STORE) e.hash + 1 else e.hash) and t.size - 1
+
+    /** Whether the tree may take [n] entries more of [found] (a few to a shape's size). */
+    private fun grow(n: Int): Boolean {
+        val tr = tree ?: return false
+        if (tr.size >= MAX_TREE_SIZE) return false
+        tr.size += n shr 2
+        return true
+    }
+
     /** Number of shapes in a tree (a layout copied counts as some, by its size). */
     class Tree {
         @JvmField var size = 1
@@ -142,6 +186,9 @@ class Shape private constructor(
     companion object {
         /** Maps with more properties than this are kept in dictionary mode. */
         const val MAX_SHARED_SIZE = 128
+
+        /** Most entries of a shape's [found]. */
+        private const val MAX_FOUND = 64
 
         /** Bound on the number of shapes per transition tree (bounds memory under adversarial key patterns). */
         const val MAX_TREE_SIZE = 16384

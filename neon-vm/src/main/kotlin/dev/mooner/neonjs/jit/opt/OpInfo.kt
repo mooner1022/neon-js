@@ -21,6 +21,9 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
      */
     open fun location(i: Inst, g: Graph): Pair<Any?, Int>? = null
 
+    /** For a store with [WRITES_SLOT]: the locations it may write, one of them. */
+    open fun locations(i: Inst, g: Graph): List<Pair<Any?, Int>> = listOf(location(i, g)!!)
+
     /**
      * For an allocation whose object's fields are its inputs, in order, and nothing else until written (an object
      * literal): their keys; null for every other instruction. Scalar replacement does not make such an object where

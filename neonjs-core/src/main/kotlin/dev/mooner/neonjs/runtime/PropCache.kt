@@ -16,6 +16,8 @@ class PropSite(key: Any) {
     @JvmField val key: Any = if (key is String) key.intern() else key
     @JvmField var entry: PropIC? = null
     @JvmField var fills = 0
+    /** Where [Shape.found] looks for the key. */
+    @JvmField val hash: Int = (if (this.key is IdentityKey) this.key.hash else this.key.hashCode()).let { it xor (it ushr 15) }
     /**
      * An exotic receiver's own cache for this site (JSObject.getAt; a host object's: the member the key names in its
      * class): an immutable record, written with a single write.
@@ -41,8 +43,12 @@ class PropIC(
     @JvmField val link: PropIC?,
     /** For [PropCache.GETTER] and [PropCache.SETTER]: the code of the function there then, a closure's (a hint); else null. */
     @JvmField val target: dev.mooner.neonjs.compiler.CodeBlock? = null,
+    /** In a shape's own table of what was found ([Shape.found]): the key, and where the key's sites look ([PropSite.hash]). */
+    @JvmField val key: Any? = null,
+    @JvmField val hash: Int = 0,
 ) {
     fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l, target)
+    fun of(site: PropSite) = PropIC(shape, chain, slot, kind, next, null, target, site.key, site.hash)
 }
 
 object PropCache {
@@ -55,7 +61,8 @@ object PropCache {
     const val ADD = 4
     const val SETTER = 5
 
-    private const val MAX_POLY = 4
+    /** Most shapes a site's cache holds. */
+    const val MAX_POLY = 8
     private const val MAX_FILLS = 32
     private const val MAX_DEPTH = 8
     private const val SPECIAL_ACCESS = JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS
@@ -99,7 +106,27 @@ object PropCache {
             }
             e = e.link
         }
-        return getMiss(o, site, sh)
+        return if (site.fills >= MAX_FILLS && sh != null) getFound(o, site, sh) else getMiss(o, site, sh)
+    }
+
+    /**
+     * [[Get]] at a site that saw more shapes than its cache holds: what was found for the key in an object of shape [sh]
+     * before is kept with the shape. It holds as a cache's entry does: while the prototypes have the shapes they had.
+     */
+    private fun getFound(o: JSObject, site: PropSite, sh: Shape): Any? {
+        val e = sh.found(site, false)
+        if (e != null) {
+            val c = e.chain
+            val h = if (c == null) o else walk(o, c)
+            if (h != null) {
+                if (e.kind == ABSENT) return Undefined
+                val v = h.at(e.slot)
+                return if (e.kind == DATA) v else callGetter(v, o)
+            }
+        }
+        if (o is JSArray && site.key == "length") return Ops.num(o.length)
+        if (sh.shared) buildGet(o, site.key, sh)?.let { sh.keep(it.of(site)) }
+        return o.getAt(site)
     }
 
     /**
@@ -302,7 +329,24 @@ object PropCache {
             }
             e = e.link
         }
-        return putMiss(o, site, v, sh)
+        return if (site.fills >= MAX_FILLS && sh != null) putFound(o, site, v, sh) else putMiss(o, site, v, sh)
+    }
+
+    /** As [getFound]. */
+    private fun putFound(o: JSObject, site: PropSite, v: Any?, sh: Shape): Boolean {
+        val e = sh.found(site, true)
+        if (e != null) {
+            if (e.kind == STORE) {
+                o.put(e.slot, v)
+                return true
+            }
+            if (e.kind == ADD && o.extensible && (e.chain == null || walk(o, e.chain) != null)) {
+                o.ensureProps().addTransition(e.next!!, v)
+                return true
+            }
+        }
+        if (sh.shared) buildPut(o, site.key, sh)?.let { if (it.kind != SETTER) sh.keep(it.of(site)) }
+        return o.set(site.key, v, o)
     }
 
     private fun putMiss(o: JSObject, site: PropSite, v: Any?, sh: Shape?): Boolean {

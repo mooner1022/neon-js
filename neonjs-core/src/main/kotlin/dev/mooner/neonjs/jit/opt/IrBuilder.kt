@@ -173,6 +173,7 @@ internal class IrBuilder(
                 i.op == JsIr.STORE_SLOT ->
                     if (!JT.isNum(kinds.of(i.inputs[1]))) loads.keys.removeIf { it.second == i.b }
                     else loads[i.inputs[0] to i.b]?.let { if (g.data[it.a] === g.data[i.a]) found[i] = it }
+                i.op == JsIr.STORE_SLOTS && i.b == 0 -> (g.data[i.a] as JsIr.SlotCases).slots.let { s -> loads.keys.removeIf { it.second in s } }
                 !g.ops.clean(i, kinds) -> loads.clear()
             }
         }
@@ -893,7 +894,7 @@ internal class IrBuilder(
                             // its field or bean property: read by the member's invoker
                             val obj = pop()
                             stack.add(add(cur, Inst(JsIr.HOST_GET, arrayOf(obj), a, g.dataIndex(member), 0, pc, stmt).also { it.hasResult = true }))
-                        } else inst(op, arrayOf(pop()), result = true)
+                        } else if (!slotCases(at)) inst(op, arrayOf(pop()), result = true)
                     }
                     else {
                         // the receiver's shape (and its prototypes', for an inherited property) as the cache saw it,
@@ -1036,7 +1037,8 @@ internal class IrBuilder(
                 // (through `call` or `apply` it is the builtin the interpreter calls from this frame, which stays)
                 val last = op == Op.TAIL_CALL && pc != through
                 val tail = last && site == null
-                var target = inlineTarget(pc)
+                val several = inlineTargets(pc, tail)
+                var target = several?.first() ?: inlineTarget(pc)
                 if (tail && target != null && DirectCalls.tailCalls(target)) target = null
                 val replaces = last && (bc[pc + len] == Op.RETURN || bc[pc + len] == Op.JUMP)
                 if (target == null && (builtin(at, argc) || hostedCall(at, argc) || hostedCallback(at, argc))) {
@@ -1052,7 +1054,8 @@ internal class IrBuilder(
                     val flags = if (tail) 0 else (if (replaces) JsIr.CALL_TAIL else 0) or (if (pc == through) JsIr.CALL_THROUGH else 0)
                     stack.add(add(cur, Inst(if (tail) Op.TAIL_CALL else if (host) JsIr.HOST_CALL else Op.CALL, inputs, argc, if (host) 0 else flags, 0, pc, stmt)).also { it.hasResult = true })
                 } else {
-                    cur = inline(cur, target, pc, argc, stmt, regs, stack, given = given, shownAt = if (replaces) pc + len else pc)
+                    cur = inline(cur, target, pc, argc, stmt, regs, stack, given = given, shownAt = if (replaces) pc + len else pc,
+                        rest = several?.drop(1) ?: emptyList())
                 }
                 through = -1
             }
@@ -1953,6 +1956,38 @@ internal class IrBuilder(
             }
         }
 
+        /**
+         * GET_PROP (obj -- value) of a data property, or PUT_PROP (obj v -- v) of an own one, where the cache saw objects of
+         * several shapes, each looked for in turn; where an exit was taken there before (or a check of the value failed),
+         * with the helper for all others.
+         */
+        private fun slotCases(at: At): Boolean {
+            with(at) {
+                val site = code.constants[a] as? PropSite ?: return false
+                val failed = code.t2FailedAt(pc) || !exits
+                if (!speculate || site.fills > PropCache.MAX_POLY) return false
+                val seen = generateSequence(site.entry) { it.link }.toList()
+                val store = op == Op.PUT_PROP
+                if (seen.size < (if (failed) 1 else 2) || seen.any { e ->
+                        e.kind != (if (store) PropCache.STORE else PropCache.DATA) || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
+                            e.shape.ownerClass === java.lang.Double::class.java ||
+                            JsIr.lazySlot(e.chain?.lastOrNull() ?: e.shape, e.slot)
+                    }) return false
+                val cases = JsIr.SlotCases(IntArray(seen.size) { g.dataIndex(seen[it].shape) },
+                    IntArray(seen.size) { k -> seen[k].chain?.takeIf { it.isNotEmpty() }?.let { shapesIndex(it) } ?: -1 },
+                    IntArray(seen.size) { seen[it].slot }, a)
+                val v = if (store) stack.last() else null
+                val i = Inst(if (store) JsIr.STORE_SLOTS else JsIr.LOAD_SLOTS, if (v != null) arrayOf(stack[stack.size - 2], v) else arrayOf(stack.last()),
+                    g.dataIndex(cases), if (failed) 1 else 0, 0, pc, stmt)
+                if (!failed) before(i)
+                pop()
+                if (store) pop()
+                add(cur, i).hasResult = !store
+                stack.add(v ?: i)
+                return true
+            }
+        }
+
         /** PUT_PROP (obj v -- v), through what its site's cache saw. */
         private fun putProp(at: At) {
             with(at) {
@@ -1976,7 +2011,7 @@ internal class IrBuilder(
                     if (obj in madeShapes) madeShapes[obj] = add.next!!
                     stack.add(v)
                 } else if (ic == null || JsIr.lazySlot(ic.shape, ic.slot)) {
-                    if (setter(at)) return
+                    if (setter(at) || slotCases(at)) return
                     val v = pop()
                     inst(op, arrayOf(pop(), v), result = true)
                 } else {
@@ -2050,6 +2085,20 @@ internal class IrBuilder(
             return if (inlines(target, construct)) target else null
         }
 
+        /**
+         * The code blocks to compile the CALL at [pc] inlined with where it called several functions, no more than the
+         * feedback holds and all small: each in place behind a test of its own. Null where that is not so.
+         */
+        private fun inlineTargets(pc: Int, tail: Boolean): List<CodeBlock>? {
+            if (!speculate || jcode.callFeedback == null) return null
+            val fb = feedback(pc) ?: return null
+            val all = fb.targets?.filterNotNull() ?: return null
+            if (fb.more || fb.intrinsic != 0 || all.size < 2 || fb.changes!!.sum() < Inlining.MIN_COUNT) return null
+            if (inlined + all.sumOf { it.code.size } > INLINE_BUDGET) return null
+            if (all.any { it.code.size > MAX_SHARED_CODE || !inlines(it, false) || tail && DirectCalls.tailCalls(it) }) return null
+            return all.indices.sortedByDescending { fb.changes!![it] }.map { all[it] }
+        }
+
         /** Whether a call (or, [construct], a construction) of [target] here may be compiled inlined. */
         private fun inlines(target: CodeBlock, construct: Boolean): Boolean {
             // (a builtin's bytecode around a callback is no call that counts)
@@ -2098,7 +2147,7 @@ internal class IrBuilder(
          */
         private fun inline(cur: Block, target: CodeBlock, pc: Int, argc: Int, stmt: Int, regs: Array<Value?>, stack: ArrayList<Value>,
                            construct: Boolean = false, hosted: Value? = null, accessor: Value? = null, given: FrameState? = null,
-                           shownAt: Int = pc): Block {
+                           shownAt: Int = pc, rest: List<CodeBlock> = emptyList()): Block {
             // (fn, this, args) or (fn, args), or an accessor's (this, args)
             val n = if (construct || accessor != null) argc + 1 else argc + 2
             if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -2111,7 +2160,9 @@ internal class IrBuilder(
             // function is called as a call, on a branch of its own; elsewhere the guard leaves before the call, which the
             // interpreter then makes. A parameter never assigned is the same all through a loop: its site is built so
             // tentatively, the guard's state kept (Unswitch copies the loop on the test, or makes it a guard)
-            val polymorphic = hosted == null && accessor == null && (code.t2FailedAt(pc) || !exits)
+            // (or one of [rest], tested for there)
+            val known = exits && !code.t2FailedAt(pc)
+            val polymorphic = hosted == null && accessor == null && (!known || rest.isNotEmpty())
             val tentative = !polymorphic && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
             var start = cur
             var other: Block? = null
@@ -2122,6 +2173,7 @@ internal class IrBuilder(
                 val test = add(cur, Inst(Ir.IS_CLOSURE, arrayOf(fn), g.dataIndex(target), if (tentative) 1 else 0, 0, pc, stmt).also { it.hasResult = true })
                 if (tentative) tested = given ?: FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
                 test.state = tested
+                if (polymorphic && known) tested = given ?: FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
                 start = newBlock(pc, site).also { it.handler = cur.handler }
                 other = newBlock(pc, site).also { it.handler = cur.handler }
                 add(cur, Inst(Ir.BRANCH, arrayOf(test), Op.JUMP_IF_FALSE, 0, 0, pc, stmt)).targets = listOf(other, start)
@@ -2191,11 +2243,19 @@ internal class IrBuilder(
                 if (accessor == null || argc == 0) stack.add(result)
                 return end
             }
-            if (pc == through) callable(other, fn, pc, stmt)
-            // (a tail call of the function compiled stays one: its frame does not wait for it)
-            val tail = !construct && site == null && bc[pc] == Op.TAIL_CALL && pc != through
-            val flags = if (construct || tail) 0 else (if (shownAt != pc) JsIr.CALL_TAIL else 0) or (if (pc == through) JsIr.CALL_THROUGH else 0)
-            val called = add(other, Inst(if (construct) Op.NEW else if (tail) Op.TAIL_CALL else Op.CALL, ops.toTypedArray(), argc, flags, 0, pc, stmt).also { it.hasResult = true })
+            val called: Value
+            if (rest.isNotEmpty()) {
+                val s = ArrayList(stack)
+                s.addAll(ops)
+                other = inline(other, rest[0], pc, argc, stmt, regs, s, given = given, shownAt = shownAt, rest = rest.drop(1))
+                called = s.last()
+            } else {
+                if (pc == through) callable(other, fn, pc, stmt)
+                // (a tail call of the function compiled stays one: its frame does not wait for it)
+                val tail = !construct && site == null && bc[pc] == Op.TAIL_CALL && pc != through
+                val flags = if (construct || tail) 0 else (if (shownAt != pc) JsIr.CALL_TAIL else 0) or (if (pc == through) JsIr.CALL_THROUGH else 0)
+                called = add(other, Inst(if (construct) Op.NEW else if (tail) Op.TAIL_CALL else Op.CALL, ops.toTypedArray(), argc, flags, 0, pc, stmt).also { it.hasResult = true })
+            }
             val join = newBlock(pc, site)
             join.handler = cur.handler
             if (body.returned.isNotEmpty()) {
@@ -2316,6 +2376,9 @@ internal class IrBuilder(
         /** Calls compiled inlined into one another at most; bytecode ints of one callee and of all of them, at most. */
         const val MAX_INLINE_DEPTH = 3
         const val MAX_CALLEE_CODE = 400
+
+        /** Largest body inlined where a call has several ([inlineTargets]). */
+        const val MAX_SHARED_CODE = 120
         const val INLINE_BUDGET = 2000
 
         fun isJumpOp(op: Int) = op == Op.JUMP || op == Op.JUMP_IF_TRUE || op == Op.JUMP_IF_FALSE || op == Op.JUMP_IF_NULLISH ||

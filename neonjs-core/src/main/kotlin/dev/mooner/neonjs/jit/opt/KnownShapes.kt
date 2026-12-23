@@ -137,6 +137,7 @@ internal object KnownShapes {
                     facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, if (same) fact!!.chain else null)
                     facts[cell] = i
                 }
+                JsIr.STORE_SLOTS -> if (i.b == 1) ended(i, facts) else writtenIn((g.data[i.a] as JsIr.SlotCases).slots, facts)
                 JsIr.CELL_LOAD -> {
                     val key = Key(ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0]), propOf(g.data[i.a], i.b), i.b, null)
                     val held = facts[key]
@@ -236,6 +237,12 @@ internal object KnownShapes {
             facts.keys.removeAll(ends.toSet())
         }
 
+        /** What a write of one of [slots] of some object ends (STORE_SLOTS): what is known of them in all that something else holds. */
+        private fun writtenIn(slots: IntArray, facts: HashMap<Any, Any>) {
+            val fresh = facts.keys.mapNotNullTo(HashSet()) { (it as? Fresh)?.v }
+            facts.keys.removeIf { k -> k is Key && k.slot in slots && (k.chain != null || k.obj !in fresh) || k is Cell && k.slot in slots && k.obj !in fresh }
+        }
+
         /** What [i] may end: of objects, of what loads read, of environments. */
         private fun ended(i: Inst, facts: HashMap<Any, Any>) {
             if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
@@ -254,6 +261,7 @@ internal object KnownShapes {
             when (i.op) {
                 JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD, JsIr.CHECK_SHAPE, JsIr.CHECK_ABSENT -> {}
                 JsIr.STORE_SLOT -> written(i, ctx.r(i.inputs[0]), facts)
+                JsIr.STORE_SLOTS -> if (i.b == 1) ended(i, facts) else writtenIn((g.data[i.a] as JsIr.SlotCases).slots, facts)
                 JsIr.CELL_STORE -> facts.keys.removeIf { it is Key && it.slot == i.b }
                 // (the object it adds to may be any of its shape, or a prototype of any)
                 JsIr.ADD_SLOT -> {

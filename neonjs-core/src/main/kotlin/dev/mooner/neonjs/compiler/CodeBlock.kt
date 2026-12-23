@@ -144,10 +144,44 @@ class CallFeedback {
     fun record(cb: CodeBlock) {
         if (target === cb) {
             if (++count == dev.mooner.neonjs.jit.Inlining.MIN_COUNT) cb.calledAtSites = true
-        } else if (count == 0) {
+            return
+        }
+        target?.let {
+            saw(it)
+            saw(cb)
+        }
+        if (count == 0) {
             target = cb
             count = 1
         } else count--
+    }
+
+    /**
+     * Where more than one function was called: the first [MAX_TARGETS] of them, in the order seen, and how often each was
+     * where the one before was another; [more] where there were others.
+     */
+    @JvmField var targets: Array<CodeBlock?>? = null
+    @JvmField var changes: IntArray? = null
+    @JvmField var more = false
+
+    private fun saw(cb: CodeBlock) {
+        val all = targets ?: arrayOfNulls<CodeBlock>(MAX_TARGETS).also {
+            changes = IntArray(MAX_TARGETS)
+            targets = it
+        }
+        for (k in all.indices) {
+            val c = all[k]
+            if (c == null) all[k] = cb
+            if (c == null || c === cb) {
+                changes!![k]++
+                return
+            }
+        }
+        more = true
+    }
+
+    companion object {
+        const val MAX_TARGETS = 8
     }
 }
 

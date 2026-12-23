@@ -137,7 +137,7 @@ internal object KnownValues {
             JsIr.NEW_THIS, JsIr.ARRAY_LITERAL -> TRUTHY
             JsIr.DIRECT -> if (dev.mooner.neonjs.builtins.Direct.entries[v.a].result.let { it == 'O' || it == 'U' }) ANY else PRIMITIVE
             JsIr.BUILTIN -> if (v.a == MathIntrinsic.ARRAY_PUSH || v.a == MathIntrinsic.MAP_HAS || v.a == MathIntrinsic.SET_HAS) PRIMITIVE else ANY
-            JsIr.PARAM, Op.CALL, Op.NEW, Op.GET_PROP, Op.GET_ELEM, JsIr.LOAD_SLOT, JsIr.ELEM_LOAD, JsIr.ARRAY_ITEM, JsIr.HOST_CALL,
+            JsIr.PARAM, Op.CALL, Op.NEW, Op.GET_PROP, Op.GET_ELEM, JsIr.LOAD_SLOT, JsIr.LOAD_SLOTS, JsIr.ELEM_LOAD, JsIr.ARRAY_ITEM, JsIr.HOST_CALL,
             JsIr.HOST_GET -> ANY
             else -> ALL
         }

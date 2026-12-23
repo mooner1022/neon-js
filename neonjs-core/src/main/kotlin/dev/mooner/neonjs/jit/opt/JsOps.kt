@@ -61,6 +61,7 @@ internal object JsOps : OpTable {
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR || i.op == JsIr.ACCESSOR -> " ${i.a}"
+        i.op == JsIr.LOAD_SLOTS || i.op == JsIr.STORE_SLOTS -> " ${i.a}" + (if (i.b == 1) " or any" else "")
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
@@ -211,6 +212,16 @@ internal object JsOps : OpTable {
                 val code = ScalarReplacement.codeOf(g, i)
                 return (code.constants[code.code[i.pc + 1]] as? PropSite)?.key
             }
+        })
+        def(JsIr.LOAD_SLOTS, object : OpInfo(JsIr.name(JsIr.LOAD_SLOTS), REMOVABLE, HOIST_OBJECT_LOAD) {
+            override fun flagsOf(i: Inst) = if (i.b == 1) ANYTHING else flags
+            override fun hoistOf(i: Inst) = if (i.b == 1) HOIST_NEVER else hoist
+            override fun readsField(i: Inst, g: Graph): Any? =
+                (ScalarReplacement.codeOf(g, i).constants[(g.data[i.a] as JsIr.SlotCases).site] as? PropSite)?.key
+        })
+        def(JsIr.STORE_SLOTS, object : OpInfo(JsIr.name(JsIr.STORE_SLOTS), WRITES_SLOT or WRITES_FIRST or OBJECT_OPERANDS, HOIST_NEVER) {
+            override fun flagsOf(i: Inst) = if (i.b == 1) ANYTHING or OBJECT_OPERANDS else flags
+            override fun locations(i: Inst, g: Graph) = (g.data[i.a] as JsIr.SlotCases).let { c -> c.shapes.indices.map { g.data[c.shapes[it]] to c.slots[it] } }
         })
         def(JsIr.STORE_SLOT, object : SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or WRITES_FIRST or OBJECT_OPERANDS, HOIST_NEVER) {
             override fun flagsOf(i: Inst) = if (i.known and KnownShapes.NUMBER != 0) flags or IN_PLACE else flags
