@@ -98,7 +98,9 @@ internal object Inlining {
     }
 
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD)) a[op] = true
+        // (a call like any other there: the body it would replace has no frame of its own)
+        a[Op.TAIL_CALL] = true
     }
 
     private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a -> a[Op.CREATE_REST] = true }

@@ -546,7 +546,7 @@ internal object FunctionBuiltins {
             val arr = args.arg(1)
             val list = if (arr === Undefined || arr === Null) EMPTY_ARGS else Ops.createListFromArrayLike(arr)
             (t as JSObject).call(args.arg(0), list)
-        }
+        }.intrinsic = MathIntrinsic.FN_APPLY
         proto.method(realm, "bind", 1) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Bind must be called on a function")
             val target = t as JSObject
@@ -571,7 +571,7 @@ internal object FunctionBuiltins {
         proto.method(realm, "call", 1) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Function.prototype.call was called on ${Ops.describe(t)}, which is not a function")
             (t as JSObject).call(args.arg(0), if (args.size > 1) args.copyOfRange(1, args.size) else EMPTY_ARGS)
-        }
+        }.intrinsic = MathIntrinsic.FN_CALL
         proto.method(realm, "toString", 0) { _, t, _, _ ->
             when (t) {
                 is JSFunction -> t.sourceText()

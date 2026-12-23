@@ -64,7 +64,8 @@ internal object DirectCalls {
         private fun find(i: Inst): Form {
             if (!NUMBERS || i.a > MAX_NUMBERS) return BOXED
             val code = (i.origin ?: i.block!!.site?.code ?: g.code) as CodeBlock
-            val target = code.callFeedback?.getOrNull(i.pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target
+            val target = code.callFeedback?.getOrNull(i.pc)?.let { if (i.op == Op.CALL && i.b and JsIr.CALL_THROUGH != 0) it.inner else it }
+                ?.takeIf { it.count >= Inlining.MIN_COUNT }?.target
                 ?: return if (STRESS) guess(i) else BOXED
             if (target === g.code) return if (i.a == g.direct) Form(g.numbers, g.numResult) else BOXED
             val c = target.compiled

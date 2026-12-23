@@ -68,6 +68,8 @@ object JitRt {
     /** A call compiled inlined live at an exit, inside [inner] (Deopt.Inlined): built by the optimizing tier's exits. */
     @JvmStatic fun inlined(fn: Any?, thisV: Any?, args: Array<Any?>, env: Any?, pc: Int, values: Array<Any?>, inner: Any?): Any =
         Deopt.Inlined(fn.cast<JSClosure>(), thisV, args, env as Env?, pc, values, inner as Deopt.Inlined?)
+    @JvmStatic fun inlinedTail(fn: Any?, thisV: Any?, args: Array<Any?>, env: Any?, pc: Int, values: Array<Any?>, inner: Any?): Any =
+        Deopt.Inlined(fn.cast<JSClosure>(), thisV, args, env as Env?, pc, values, inner as Deopt.Inlined?, true)
 
     // ------------------------------------------------------------ suspensions (generators, async functions)
 
@@ -746,7 +748,9 @@ object JitRt {
     }
 
     // calls from an inlined body: the frame's pc stays at the inlined call, and the body's position is inlinePc
-    @JvmStatic fun icall(fnv: Any?, thisV: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
+    @JvmStatic fun icall(fnv: Any?, thisV: Any?, args: Array<Any?>, f: Frame, at: Int): Any? {
+        // (a tail call the body is replaced by where it is of a function of JS's only: Interpreter.tailCall)
+        val pc = if (fnv is JSClosure) at else Rt.calledAt(f.inlineFn!!.code, at)
         f.inlinePc = pc
         if (fnv is JSClosure) return Interpreter.callClosure(fnv, thisV, args)
         if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) return fnv.call(thisV, args)
@@ -1577,6 +1581,15 @@ object JitRt {
     @JvmStatic fun plainIteration(f: Frame): Boolean = Iteration.plainIteration(f.realm)
     /** [v] if it is an array only read by a pattern (Iteration.plainIterable), else null. */
     @JvmStatic fun plainIterable(v: Any?, f: Frame): Any? = Iteration.plainIterable(f.realm, v)
+    /** ARRAY_OF: [v] where it is a plain array of [n] elements, [spread] 1: that iterating gives; else null. */
+    @JvmStatic fun arrayOf(v: Any?, n: Int, spread: Int, f: Frame): Any? =
+        if (v is JSArray && v.javaClass === JSArray::class.java && v.denseLen == n && v.length == n.toLong() &&
+            (spread == 0 || Iteration.plainIterable(f.realm, v) != null)) v else null
+    @JvmStatic fun checkFunction(fn: Any?, id: Int) {
+        if (fn is JSClosure || Ops.isCallable(fn)) return
+        val name = if (id == MathIntrinsic.FN_CALL) "call" else "apply"
+        throw JSException.typeError("Function.prototype.$name was called on ${Ops.describe(fn)}, which is not a function")
+    }
     /** ARRAY_REST: the elements of array [a] from [k] on in a new array, null where one is not dense. */
     @JvmStatic fun arrayRest(a: Any?, k: Int, f: Frame): Any? {
         a as JSArray

@@ -379,6 +379,16 @@ object Interpreter {
         val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
         val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
         fb.recordIntrinsic(id)
+        if (MathIntrinsic.callsThis(id)) {
+            if (id == MathIntrinsic.FN_APPLY && args.size > 1) fb.recordLength(args[1])
+            val inner = fb.inner ?: CallFeedback().also { fb.inner = it }
+            if (thisV is JSClosure) inner.record(thisV.code)
+            else if (thisV is NativeFunction) {
+                inner.recordIntrinsic(thisV.intrinsic)
+                if (id == MathIntrinsic.FN_CALL && args.size > 1 && MathIntrinsic.takesCallback(thisV.intrinsic)) inner.recordHosted(args[0], args[1])
+            }
+            return work
+        }
         if (!MathIntrinsic.takesCallback(id) || args.isEmpty()) return work
         fb.recordHosted(thisV, args[0])
         if (cb.profile == null || thisV !is JSArray) return work
@@ -392,6 +402,23 @@ object Interpreter {
     /** The work (Jit.LOOP_WORK) an element handled by a builtin counts as, and the most elements counted of one call. */
     private const val HOSTED_TURN = 32
     private const val HOSTED_MOST = dev.mooner.neonjs.jit.Jit.LOOP_WORK / HOSTED_TURN
+
+    /** Whether [cb] is run with a profile, for the optimizing tier. */
+    private fun profiled(cb: CodeBlock) = cb.profile != null && dev.mooner.neonjs.jit.Inlining.ENABLED
+
+    /** Notes what the ARRAY_SPREAD at [pc] in [cb] spread. */
+    private fun recordSpread(cb: CodeBlock, pc: Int, v: Any?) {
+        if (!profiled(cb)) return
+        val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordLength(v)
+    }
+
+    /** Notes what the CALL_SPREAD at [pc] in [cb] called, as a CALL does. */
+    private fun recordSpreadCall(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>) {
+        if (!profiled(cb)) return
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
+        else if (fn is NativeFunction && fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, 1)
+    }
 
     /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
     private fun recordCall(cb: CodeBlock, pc: Int, callee: CodeBlock) {
@@ -1072,6 +1099,7 @@ object Interpreter {
                     val fnv = s[sp - 1]
                     f.pc = opStart
                     val args = Rt.arrayToArgs(arr)
+                    recordSpreadCall(cb, opStart, fnv, thisV, args)
                     s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                     else throw Rt.notCallable(fnv, cb, opStart)
                 }
@@ -1151,6 +1179,7 @@ object Interpreter {
                 Op.ARRAY_SPREAD -> {
                     val v = s[--sp]
                     s[sp] = null
+                    recordSpread(cb, opStart, v)
                     Rt.arraySpread(realm, s[sp - 1] as JSArray, v)
                 }
                 Op.DEFINE_FIELD_ELEM -> {

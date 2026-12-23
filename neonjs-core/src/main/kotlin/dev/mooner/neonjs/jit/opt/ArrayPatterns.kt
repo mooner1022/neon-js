@@ -84,7 +84,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         }
         // (the array with no element yet is a literal of none; those half made only states hold)
         make(first, 0, true)
-        for ((k, p) in pushes.withIndex()) make(p, k + 1, k < pushes.size - 1)
+        // (nor is one nothing takes: the arguments of a call they were spread for)
+        for ((k, p) in pushes.withIndex()) make(p, k + 1, k < pushes.size - 1 || uses[p].isNullOrEmpty())
         // (the last one's uses are read through [resolved])
         for ((k, v) in made) resolved[k] = v
         changed = true

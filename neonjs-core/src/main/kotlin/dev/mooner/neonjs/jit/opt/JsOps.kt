@@ -147,6 +147,8 @@ internal object JsOps : OpTable {
         def(JsIr.PLAIN_ITERATION, 0, HOIST_OBJECT_LOAD)
         def(JsIr.PLAIN_ITERABLE, 0, HOIST_OBJECT_LOAD)
         def(JsIr.ARRAY_ITEM, 0)
+        def(JsIr.ARRAY_OF, 0)
+        def(JsIr.CHECK_FUNCTION, THROWS)
         def(JsIr.ARRAY_REST, ALLOCATES)
         def(JsIr.HELD_ITERATOR, REMOVABLE)
         def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)

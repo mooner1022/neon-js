@@ -93,8 +93,13 @@ object MathIntrinsic {
     /** Number.prototype.toString, of none or one argument (JsIr.NUMBER_STRING). */
     const val NUMBER_TO_STRING = 39
 
+    /** Function.prototype.call and apply: the call they make is made in their place (CallFeedback.inner). */
+    const val FN_CALL = 40
+    const val FN_APPLY = 41
+    fun callsThis(id: Int) = id == FN_CALL || id == FN_APPLY
+
     /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
-    fun arity(id: Int) = if (id == TYPED_LENGTH || takesCallback(id)) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
+    fun arity(id: Int) = if (id == TYPED_LENGTH || takesCallback(id) || callsThis(id)) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
 
     /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS

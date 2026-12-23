@@ -929,6 +929,29 @@ value which sorts it can be (undefined, null, falsy, truthy, not initialized), a
   shapes (`CHECK_ABSENT`), which leaves loops and is not repeated while they are known. The check is no input of
   anything and is never removed as unused: the branches decided by the `undefined` rely on it.
 
+## Calls through `call` and `apply`, spread arguments, tail calls
+
+A call names its callee in more ways than `f(x)`, and each is built as that call once it is known what it calls
+(`IrBuilder.called`):
+
+- `f.call(x, ...)` and `f.apply(x, [...])`: the interpreter notes the callee behind the builtin as well
+  (`CallFeedback.inner`). `CHECK_INTRINSIC` holds the callee to `Function.prototype.call`/`apply`; the operands on the
+  stack are then those of a call of `f`, which goes on as any other (in place, directly, or `CHECK_FUNCTION` and a call).
+- `f(...list)`, `f(a, ...list)` and `apply`'s list: where the list always had the same length, up to `MAX_SPREAD`, its
+  elements are read after a check of it and of the iteration of arrays. An array literal that only this reads is never made.
+- `return f(x)` in strict code (classes and modules: most methods that pass a call on) is a `TAIL_CALL`. In place it is as
+  any call; the frame it replaces is gone all the same, in what an error's trace shows (`SITE_TAIL`, `Inlined.tail`,
+  `Agent.walkStack`) as in what an exit makes of it. A function's tail call of itself stays a call that replaces the
+  frame: it may go on without end.
+
+An exit in the middle of such a call returns to before the instruction, with the operands it had (`At.given`): the
+builtin's call has not begun there. An argument that the callee only ever saw as a number is checked to be one before the
+call, where the check may leave a loop, not in the body.
+
+Measured (ns, HotSpot | ART): `return this.h(k)` in a method 38 → 1.0 | 93 → 1.0; `add.call(null, i, 1)` 37 → 1.0 |
+160 → 1.0; `add.apply(null, [i, 1])` 45 → 1.3 | 260 → 74; `sum3(...arr)` 102 → 8 | 296 → 45. The baseline tier does not
+build these in place.
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

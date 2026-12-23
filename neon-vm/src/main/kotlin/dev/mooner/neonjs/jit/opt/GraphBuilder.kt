@@ -472,8 +472,11 @@ abstract class GraphBuilder(
                 stmt = stmtOf[pc]
             }
 
+            /** The state before this instruction, where its operands on the stack were replaced by others for it; or null. */
+            var given: FrameState? = null
+
             /** The interpreter's state at [pc] with the registers and stack as they are. */
-            fun state(pc: Int) = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+            fun state(pc: Int) = given?.takeIf { it.pc == pc } ?: FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
 
             /** Register [r] changed: its home too, where a handler may read it. */
             fun home(r: Int) {

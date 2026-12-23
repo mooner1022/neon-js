@@ -904,6 +904,23 @@ object Rt {
         v.capturedAt = null
     }
 
+    /**
+     * Where compiled code left the position of a body built in place, or of its own frame, when it called what replaces it:
+     * after its TAIL_CALL, at an instruction that calls nothing. A trace of the stack has no such frame, as there is none in
+     * the interpreter ([replaced]).
+     */
+    private fun afterTailCall(code: CodeBlock, pc: Int): Boolean {
+        val c = code.code
+        return pc >= 2 && pc < c.size && (c[pc] == Op.RETURN || c[pc] == Op.JUMP) && c[pc - 2] == Op.TAIL_CALL
+    }
+
+    /** The TAIL_CALL's own position where [pc] is after it ([afterTailCall]), of a callee that does not replace the caller. */
+    @JvmStatic fun calledAt(code: CodeBlock, pc: Int): Int = if (afterTailCall(code, pc)) pc - 2 else pc
+
+    /** Whether the call of [code] at [pc] was replaced by its call of [callee]. */
+    fun replaced(code: CodeBlock, pc: Int, callee: CodeBlock?): Boolean =
+        callee != null && afterTailCall(code, pc) && callee.flags and (CodeBlock.CLASS_CTOR or CodeBlock.GENERATOR or CodeBlock.ASYNC or CodeBlock.HOSTED) == 0
+
     /** The position of [f] at [pc] (of the body inlined there, if any) in its source, or null without one. */
     @JvmStatic
     fun locationAt(f: Frame, pc: Int): SourceLocation? {

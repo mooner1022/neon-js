@@ -291,6 +291,17 @@ object JsIr {
      * [Inst.c] (an array; -1: it has none), where a property the cache asked for is absent (PropCache.ABSENT).
      */
     const val CHECK_ABSENT = 2074
+    /**
+     * (value) The value, or an exit to [Inst.state] unless it is a plain array of [Inst.a] elements ([Inst.b] 1: that
+     * iterating gives as they are). Its elements follow as ARRAY_ITEMs: a spread argument's, `apply`'s.
+     */
+    const val ARRAY_OF = 2075
+    /** (fn) Throws what Function.prototype.call ([Inst.a]: MathIntrinsic.FN_CALL) or apply does where fn is no function. */
+    const val CHECK_FUNCTION = 2076
+
+    /** Of an Op.CALL, [Inst.b]: it is a tail call, of a body built in place; it is the call `call` or `apply` makes. */
+    const val CALL_TAIL = 1
+    const val CALL_THROUGH = 2
 
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
@@ -378,6 +389,8 @@ object JsIr {
         PLAIN_ITERATION -> "PlainIteration"
         PLAIN_ITERABLE -> "PlainIterable"
         ARRAY_ITEM -> "ArrayItem"
+        ARRAY_OF -> "ArrayOf"
+        CHECK_FUNCTION -> "CheckFunction"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"

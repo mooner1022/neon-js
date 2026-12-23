@@ -25,7 +25,8 @@ object Deopt {
     /**
      * A call compiled inlined, live at an exit: the closure called, its `this` (bound as the call bound it), arguments
      * and environment, and its state: at [pc] with [values] (registers, then the operand stack), or, with [inner],
-     * at the CALL at [pc] with [values] below that call's operands.
+     * at the CALL at [pc] with [values] below that call's operands. [tail]: a tail call, whose caller's frame would not
+     * be there in the interpreter: it waits after the call, for a trace of the stack (Rt.replaced).
      */
     class Inlined(
         @JvmField val fn: JSClosure,
@@ -35,6 +36,7 @@ object Deopt {
         @JvmField val pc: Int,
         @JvmField val values: Array<Any?>,
         @JvmField val inner: Inlined?,
+        @JvmField val tail: Boolean = false,
     )
 
     /** Exits taken, and those inside calls compiled inlined; loops moved to a later version of their code (VmDeopt). */
@@ -83,6 +85,7 @@ object Deopt {
         try {
             // a construction's new.target: the constructor at a NEW, the frame's own at its super()
             val op = f.code.code[callPc]
+            if (c.tail) f.pc = callPc + Op.length(f.code.code, callPc)
             val r = call(c, if (op == Op.NEW) c.fn else if (op == Op.SUPER_CALL) f.newTarget else null)
             // (a setter's result is nothing: the value assigned is on the stack already)
             if (op != Op.PUT_PROP) f.slots[f.sp++] = r

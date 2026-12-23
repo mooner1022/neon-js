@@ -963,25 +963,8 @@ internal class IrBuilder(
                         cur = inline(cur, target, pc, a, stmt, regs, stack, construct = true)
                     }
                 }
-                Op.CALL -> {
-                    if (site?.hosted == true) numberArgs(at, a)
-                    val target = inlineTarget(pc)
-                    if (target == null && (builtin(at, a) || hostedCall(at, a) || hostedCallback(at, a))) {
-                        // computed in place
-                    } else if (target == null || stack.size < a + 2) {
-                        val n = a + 2
-                        if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                        val inputs = Array(n) { stack[stack.size - n + it] }
-                        repeat(n) { stack.removeAt(stack.size - 1) }
-                        // a host method read above (HOST_METHOD): called through its invoker
-                        val host = a <= HOST_CALL_ARGS && (inputs[0] as? Inst)?.op == JsIr.HOST_METHOD
-                        inst(if (host) JsIr.HOST_CALL else op, inputs, result = true)
-                    } else {
-                        cur = inline(cur, target, pc, a, stmt, regs, stack)
-                    }
-                }
-                // (`return a.map(f)` in strict code: the call, then the RETURN after it)
-                Op.TAIL_CALL -> if (!hostedCall(at, a)) generic(at)
+                Op.CALL, Op.TAIL_CALL, Op.CALL_SPREAD -> called(at)
+                Op.ARRAY_SPREAD -> if (!spread(at)) generic(at)
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
                 Op.GET_ELEM, Op.PUT_ELEM -> {
                     val form = elemForm(pc, pc)
@@ -1010,6 +993,135 @@ internal class IrBuilder(
                 }
             }
             false
+        }
+
+        /** The CALL, TAIL_CALL or CALL_SPREAD whose feedback is that of the call made through it (CallFeedback.inner), or -1. */
+        private var through = -1
+
+        /** What the interpreter saw the call at [pc] call. */
+        private fun feedback(pc: Int): CallFeedback? = jcode.callFeedback?.getOrNull(pc)?.let { if (pc == through) it.inner else it }
+
+        /**
+         * A call: in place where the feedback has what it calls, a function's body or a builtin.
+         *
+         * A tail call in a body built in place is a call like any other: the frame it would replace is not there, the one
+         * that is is the caller's. One of the function compiled is built in place too, but for a function that makes tail
+         * calls itself: these would be calls in this frame, and two functions that call each other so without end need
+         * their frames replaced.
+         */
+        private fun called(at: At) {
+            with(at) {
+                val argc: Int
+                if (op == Op.CALL_SPREAD) {
+                    argc = spreadCall(at)
+                    if (argc < 0) return generic(at)
+                } else {
+                    if (site?.hosted == true) numberArgs(at, a)
+                    argc = callThis(at, a)
+                }
+                // (through `call` or `apply` it is the builtin the interpreter calls from this frame, which stays)
+                val last = op == Op.TAIL_CALL && pc != through
+                val tail = last && site == null
+                var target = inlineTarget(pc)
+                if (tail && target != null && DirectCalls.tailCalls(target)) target = null
+                val replaces = last && (bc[pc + len] == Op.RETURN || bc[pc + len] == Op.JUMP)
+                if (target == null && (builtin(at, argc) || hostedCall(at, argc) || hostedCallback(at, argc))) {
+                    // computed in place
+                } else if (target == null || stack.size < argc + 2) {
+                    val n = argc + 2
+                    if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                    val inputs = Array(n) { stack[stack.size - n + it] }
+                    repeat(n) { stack.removeAt(stack.size - 1) }
+                    if (pc == through) callable(cur, inputs[0], pc, stmt)
+                    // a host method read above (HOST_METHOD): called through its invoker
+                    val host = argc <= HOST_CALL_ARGS && (inputs[0] as? Inst)?.op == JsIr.HOST_METHOD
+                    val flags = if (tail) 0 else (if (replaces) JsIr.CALL_TAIL else 0) or (if (pc == through) JsIr.CALL_THROUGH else 0)
+                    stack.add(add(cur, Inst(if (tail) Op.TAIL_CALL else if (host) JsIr.HOST_CALL else Op.CALL, inputs, argc, if (host) 0 else flags, 0, pc, stmt)).also { it.hasResult = true })
+                } else {
+                    cur = inline(cur, target, pc, argc, stmt, regs, stack, given = given, shownAt = if (replaces) pc + len else pc)
+                }
+                through = -1
+            }
+        }
+
+        /** Function.prototype.call or apply ([through]) called on [fn] in the place of what the call's operands were: a function, or the builtin's error. */
+        private fun callable(b: Block, fn: Value, pc: Int, stmt: Int) {
+            add(b, Inst(JsIr.CHECK_FUNCTION, arrayOf(fn), jcode.callFeedback!![pc]!!.intrinsic, 0, 0, pc, stmt))
+        }
+
+        /**
+         * The CALL of [argc] arguments where the feedback saw Function.prototype.call or apply: the operands of the call it
+         * makes in place of its own ([At.given] being the state with those), behind a check that it is that builtin. The
+         * number of arguments of that call, or [argc]. (What fails here is noted inside the CALL: [numberArgs].)
+         */
+        private fun callThis(at: At, argc: Int): Int {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc + 1) || stack.size < argc + 2) return argc
+                val fb = jcode.callFeedback?.getOrNull(pc) ?: return argc
+                if (!MathIntrinsic.callsThis(fb.intrinsic) || fb.inner == null || fb.count >= Inlining.MIN_COUNT) return argc
+                val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
+                val list = if (fb.intrinsic == MathIntrinsic.FN_APPLY && argc > 1) ops[3] else null
+                val none = list is Const && (list.value === dev.mooner.neonjs.runtime.Undefined || list.value === Null)
+                if (list != null && !none && fb.length !in 0..MAX_SPREAD) return argc
+                val before = state(pc)
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(ops[0]), fb.intrinsic, 0, 0, pc + 1, stmt)).state = before
+                val made = ArrayList<Value>()
+                made.add(ops[1])
+                made.add(if (argc > 0) ops[2] else dead())
+                if (fb.intrinsic == MathIntrinsic.FN_CALL) for (k in 1 until argc) made.add(ops[2 + k])
+                else if (list != null && !none) items(at, list, fb.length, 0, pc + 1, before, made)
+                give(at, argc + 2, made, before)
+                through = pc
+                return made.size - 2
+            }
+        }
+
+        /** The [n] operands on top of the stack replaced by [values]; [before] is the state with those they were. */
+        private fun give(at: At, n: Int, values: List<Value>, before: FrameState) {
+            repeat(n) { at.stack.removeAt(at.stack.size - 1) }
+            at.stack.addAll(values)
+            at.given = before
+        }
+
+        /** The [n] elements of array [v] added to [out]: ARRAY_OF ([spread]: iterated), then an ARRAY_ITEM each. */
+        private fun items(at: At, v: Value, n: Int, spread: Int, notedAt: Int, before: FrameState, out: MutableList<Value>) {
+            fun made(i: Inst) = add(at.cur, i).also { it.hasResult = true; it.state = before }
+            val array = made(Inst(JsIr.ARRAY_OF, arrayOf(v), n, spread, 0, notedAt, at.stmt))
+            for (k in 0 until n) out.add(made(Inst(JsIr.ARRAY_ITEM, arrayOf(array), k, 0, 0, notedAt, at.stmt)))
+        }
+
+        /** ARRAY_SPREAD (arr v -- arr) of an array of as many elements as every one the interpreter saw there: each pushed. */
+        private fun spread(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < 2) return false
+                val n = jcode.callFeedback?.getOrNull(pc)?.length ?: return false
+                if (n !in 0..MAX_SPREAD) return false
+                val values = ArrayList<Value>()
+                items(at, stack.last(), n, 1, pc, state(pc), values)
+                pop()
+                for (v in values) stack.add(add(cur, Inst(Op.ARRAY_PUSH, arrayOf(pop(), v), 0, 0, 0, pc, stmt)).also { it.hasResult = true })
+                return true
+            }
+        }
+
+        /** CALL_SPREAD (fn this arr -- r) of an array just made of values known here: they are the operands. Their number, or -1. */
+        private fun spreadCall(at: At): Int {
+            with(at) {
+                if (stack.size < 3) throw JitBailout("operand stack underflow at $pc")
+                val values = ArrayList<Value>()
+                var v = stack.last()
+                while (true) {
+                    if (v !is Inst || v.block?.site !== site) return -1
+                    if (v.op == Op.NEW_ARRAY) break
+                    if (v.op != Op.ARRAY_PUSH || values.size == 2 * MAX_SPREAD) return -1
+                    values.add(v.inputs[1])
+                    v = v.inputs[0]
+                }
+                val before = state(pc)
+                values.reverse()
+                give(at, 1, values, before)
+                return values.size
+            }
         }
 
         /**
@@ -1128,7 +1240,7 @@ internal class IrBuilder(
 
         /** The builtin's bytecode for the CALL at [pc] of [fn] ([hostedCall]), with what the feedback saw there; or null. */
         private fun hostedSite(pc: Int, argc: Int, fn: Value): HostedSite? {
-            var fb = jcode.callFeedback?.getOrNull(pc)
+            var fb = feedback(pc)
             if (fb == null && T2.STRESS) {
                 // (nothing has run: a method of the name is taken for the builtin)
                 val at = fn as? Inst ?: return null
@@ -1201,7 +1313,7 @@ internal class IrBuilder(
         private fun hostedCallback(at: At, argc: Int): Boolean {
             with(at) {
                 if (site?.hosted != true || !speculate || code.t2FailedAt(pc) || stack.size < argc + 2) return false
-                val target = jcode.callFeedback?.getOrNull(pc)?.target ?: return false
+                val target = feedback(pc)?.target ?: return false
                 val n = DirectCalls.params(target)
                 if (n !in 0 until argc) return false
                 val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
@@ -1834,9 +1946,8 @@ internal class IrBuilder(
         private fun inlineTarget(pc: Int, construct: Boolean = false): CodeBlock? {
             // (where a call made there was another function before, CodeBlock.t2Failed, the call is made as a call when
             // it is another again: inline)
-            val fb = jcode.callFeedback
-            val target = (if (fb == null) (if (construct) null else jcode.callHint(pc))
-            else fb.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target) ?: return null
+            val target = (if (jcode.callFeedback == null) (if (construct) null else jcode.callHint(pc))
+            else feedback(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target) ?: return null
             return if (inlines(target, construct)) target else null
         }
 
@@ -1865,9 +1976,9 @@ internal class IrBuilder(
         /** The Math builtin (MathIntrinsic) the CALL at [pc] with [argc] arguments always called, or 0. */
         private fun intrinsicAt(pc: Int, argc: Int): Int {
             if (!speculate || code.t2FailedAt(pc)) return 0
-            val id = jcode.callFeedback?.getOrNull(pc)?.intrinsic ?: return 0
+            val id = feedback(pc)?.intrinsic ?: return 0
             return when {
-                id <= 0 -> 0
+                id <= 0 || MathIntrinsic.callsThis(id) -> 0
                 id >= Direct.FIRST || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0 -> id
                 // (Math.max of three or four is of two, twice or three times)
                 (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) && argc in 2..4 -> id
@@ -1881,9 +1992,12 @@ internal class IrBuilder(
          * block where the body's returns meet, where the caller goes on. With [hosted], [target] is a builtin's
          * bytecode, and [hosted] its function, checked already: the function called is the builtin ([hostedCall]). With
          * [accessor], the instruction is a property's read or write and [accessor] the getter or setter ([accessor]).
+         * [given] is the state before the instruction where it had other operands (At.given), [shownAt] where the caller is
+         * while the body runs, for a trace of the stack.
          */
         private fun inline(cur: Block, target: CodeBlock, pc: Int, argc: Int, stmt: Int, regs: Array<Value?>, stack: ArrayList<Value>,
-                           construct: Boolean = false, hosted: Value? = null, accessor: Value? = null): Block {
+                           construct: Boolean = false, hosted: Value? = null, accessor: Value? = null, given: FrameState? = null,
+                           shownAt: Int = pc): Block {
             // (fn, this, args) or (fn, args), or an accessor's (this, args)
             val n = if (construct || accessor != null) argc + 1 else argc + 2
             if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -1902,9 +2016,11 @@ internal class IrBuilder(
             var other: Block? = null
             // (the state the guard leaves to, where there is one: what else is checked before the body does too)
             var guarded: FrameState? = null
+            var tested: FrameState? = null
             if (polymorphic || tentative) {
                 val test = add(cur, Inst(Ir.IS_CLOSURE, arrayOf(fn), g.dataIndex(target), if (tentative) 1 else 0, 0, pc, stmt).also { it.hasResult = true })
-                if (tentative) test.state = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+                if (tentative) tested = given ?: FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+                test.state = tested
                 start = newBlock(pc, site).also { it.handler = cur.handler }
                 other = newBlock(pc, site).also { it.handler = cur.handler }
                 add(cur, Inst(Ir.BRANCH, arrayOf(test), Op.JUMP_IF_FALSE, 0, 0, pc, stmt)).targets = listOf(other, start)
@@ -1912,8 +2028,23 @@ internal class IrBuilder(
                 other.preds.add(cur)
             } else if (hosted == null) {
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
-                guarded = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+                guarded = given ?: FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
                 guard.state = guarded
+            }
+            // parameters that only ever received numbers are taken as such, as at the start of the function ([entry]), with
+            // an exit before the call: the values of a slot or an array are of no kind known here
+            val taken = Array(argc) { ops[ops.size - argc + it] }
+            val params = (target as CodeBlock).profile?.params
+            val before = guarded ?: tested
+            if (speculate && before != null && params != null && !target.t2FailedAt(target.code.size)) for (k in 0 until minOf(argc, params.size)) {
+                val v = taken[k]
+                if (v is Inst && !JsIr.likelyNumber(v)) numberCheck(params[k].toInt() and 0xFF)?.let { op ->
+                    val check = add(start, Inst(op, arrayOf(v), 0, 0, 0, -1, stmt))
+                    check.hasResult = true
+                    check.origin = target
+                    check.state = before
+                    taken[k] = check
+                }
             }
             repeat(n) { stack.removeAt(stack.size - 1) }
             // (a setter: the value assigned, whatever it returns)
@@ -1924,7 +2055,7 @@ internal class IrBuilder(
             // (a derived class's `this` is its super()'s, in a register of the body: SITE_DERIVED)
             val derivedCtor = construct && target.flags and CodeBlock.DERIVED != 0
             val made = if (!construct || derivedCtor) null else newInstance(start, fn, null, target, target, guarded, pc, stmt)
-            val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
+            val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), shownAt, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
             val thisValue = if (made != null) made else if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
                 // (strict code's is what it is called with)
@@ -1933,7 +2064,7 @@ internal class IrBuilder(
             } else dead()
             val args = Array(argc) { ops[ops.size - argc + it] }
             val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, thisValue, args, env),
-                if (!construct) 0 else if (derivedCtor) SITE_CONSTRUCT or SITE_DERIVED else SITE_CONSTRUCT)
+                if (!construct) (if (shownAt != pc) SITE_TAIL else 0) else if (derivedCtor) SITE_CONSTRUCT or SITE_DERIVED else SITE_CONSTRUCT)
             enter.callee = calleeSite
             g.dataIndex(target.constants)
             val body = JsBody(target, calleeSite, cur.handler)
@@ -1942,7 +2073,7 @@ internal class IrBuilder(
             end.handler = cur.handler
             body.join = end
             val calleeRegs = Array<Value>(target.numRegs) { dead() }
-            target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < argc) calleeRegs[r] = args[i] }
+            target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < argc) calleeRegs[r] = taken[i] }
             body.build(start, calleeRegs)
             var result: Value = when (body.returned.size) {
                 0 -> dead() // it never returns: the block is not reached
@@ -1959,7 +2090,11 @@ internal class IrBuilder(
                 if (accessor == null || argc == 0) stack.add(result)
                 return end
             }
-            val called = add(other, Inst(if (construct) Op.NEW else Op.CALL, ops.toTypedArray(), argc, 0, 0, pc, stmt).also { it.hasResult = true })
+            if (pc == through) callable(other, fn, pc, stmt)
+            // (a tail call of the function compiled stays one: its frame does not wait for it)
+            val tail = !construct && site == null && bc[pc] == Op.TAIL_CALL && pc != through
+            val flags = if (construct || tail) 0 else (if (shownAt != pc) JsIr.CALL_TAIL else 0) or (if (pc == through) JsIr.CALL_THROUGH else 0)
+            val called = add(other, Inst(if (construct) Op.NEW else if (tail) Op.TAIL_CALL else Op.CALL, ops.toTypedArray(), argc, flags, 0, pc, stmt).also { it.hasResult = true })
             val join = newBlock(pc, site)
             join.handler = cur.handler
             if (body.returned.isNotEmpty()) {
@@ -2042,6 +2177,8 @@ internal class IrBuilder(
     companion object {
         /** The most arguments of a call made through a host method's invoker in place (HOST_CALL). */
         const val HOST_CALL_ARGS = 4
+        /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
+        const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
 
         /** Instructions with no [arity] that the builder builds itself (iteration, the finally dispatch, methods). */

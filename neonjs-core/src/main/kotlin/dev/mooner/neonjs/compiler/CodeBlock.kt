@@ -115,6 +115,16 @@ class CallFeedback {
      */
     @JvmField var callback: CallFeedback? = null
     @JvmField var elements = 0
+    /** Of a call of Function.prototype.call or apply (MathIntrinsic.callsThis): the call it made. */
+    @JvmField var inner: CallFeedback? = null
+    /** The number of elements of the array spread there, or given to `apply`: -1 none seen, -2 no one number, or no array. */
+    @JvmField var length = -1
+
+    fun recordLength(v: Any?) {
+        val n = if (v is dev.mooner.neonjs.runtime.JSArray) v.denseLen else -2
+        length = if (length == -1 || length == n) n else -2
+    }
+
     /** The builtin as the optimizing tier builds it at the call (a jit.opt.HostedSite). */
     @JvmField var hosted: Any? = null
 

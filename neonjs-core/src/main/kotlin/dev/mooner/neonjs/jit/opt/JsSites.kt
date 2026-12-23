@@ -12,6 +12,8 @@ internal const val SITE_CONSTRUCT = 1
  * (JsIr.DERIVED_RESULT).
  */
 internal const val SITE_DERIVED = 2
+/** A tail call: the body takes the caller's place in a trace of the stack (Rt.replaced). */
+internal const val SITE_TAIL = 4
 
 internal fun jsFrame(fn: Value, thisValue: Value, args: Array<Value>, env: Value): Array<Value> = arrayOf(fn, thisValue, *args, env)
 

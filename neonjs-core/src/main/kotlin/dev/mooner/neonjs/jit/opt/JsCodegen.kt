@@ -239,6 +239,13 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
+            JsIr.CHECK_FUNCTION -> {
+                storePc(i)
+                load(i.inputs[0], JT.ANY)
+                iconst(i.a)
+                rt("checkFunction", "(${OBJ}I)V")
+                return
+            }
             JsIr.CHECK_INTRINSIC -> {
                 val l = Label()
                 load(i.inputs[0], JT.ANY)
@@ -588,7 +595,7 @@ internal class JsCodegen(
                 hostedPush(i)
                 return
             }
-            in JsIr.ARRAY_LITERAL..JsIr.ARRAY_REST -> return arrayPattern(i)
+            in JsIr.ARRAY_LITERAL..JsIr.ARRAY_REST, JsIr.ARRAY_OF -> return arrayPattern(i)
             Op.ITER_STEP_U -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -1022,9 +1029,12 @@ internal class JsCodegen(
             tails.add(made to i)
         }
         for (v in i.inputs) load(v, JT.ANY)
-        if (!emitHelper(op, i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
+        if (!emitHelper(op, if (op == Op.CALL) calledFrom(i) else i.pc, i.a, i.b, i.c)) throw JitBailout("no code for ${JsIr.name(op)}")
         if (i.hasResult) done(i, JT.ANY)
     }
+
+    /** The position CALL [i] leaves its body at: past a tail call, which takes the body's place (Rt.replaced). */
+    private fun calledFrom(i: Inst) = if (i.b and JsIr.CALL_TAIL != 0) i.pc + 2 else i.pc
 
     // ------------------------------------------------------------------ direct calls
 
@@ -1050,7 +1060,7 @@ internal class JsCodegen(
     /** CALL with a JS function's arguments as JVM parameters: JitRt.directTarget(fn, f).directN(f, fn, this, args...). */
     private fun directCall(i: Inst) {
         frame()
-        iconst(curSite.shownPc(i.pc))
+        iconst(curSite.shownPc(calledFrom(i)))
         mv.visitFieldInsn(PUTFIELD, FRAME, if (curSite.shown() != null) "inlinePc" else "pc", "I")
         load(i.inputs[0], JT.ANY)
         frame()
@@ -1408,11 +1418,16 @@ internal class JsCodegen(
                 rt("plainIteration", "($FRAME_D)Z")
                 mv.visitJumpInsn(IFEQ, l)
             }
-            JsIr.PLAIN_ITERABLE, JsIr.ARRAY_REST -> {
+            JsIr.PLAIN_ITERABLE, JsIr.ARRAY_REST, JsIr.ARRAY_OF -> {
                 load(i.inputs[0], JT.ANY)
-                if (i.op == JsIr.ARRAY_REST) iconst(i.a)
+                if (i.op != JsIr.PLAIN_ITERABLE) iconst(i.a)
+                if (i.op == JsIr.ARRAY_OF) iconst(i.b)
                 frame()
-                if (i.op == JsIr.ARRAY_REST) rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ") else rt("plainIterable", "($OBJ$FRAME_D)$OBJ")
+                when (i.op) {
+                    JsIr.ARRAY_REST -> rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ")
+                    JsIr.ARRAY_OF -> rt("arrayOf", "(${OBJ}II$FRAME_D)$OBJ")
+                    else -> rt("plainIterable", "($OBJ$FRAME_D)$OBJ")
+                }
                 mv.visitInsn(DUP)
                 val ok = Label()
                 mv.visitJumpInsn(IFNONNULL, ok)
@@ -3187,7 +3202,7 @@ internal class JsCodegen(
         em.iconst(state.pc)
         array(state.values)
         em.mv.visitVarInsn(ALOAD, inner)
-        em.rt("inlined", "($OBJ$OBJ$CONSTS_D${OBJ}I$CONSTS_D$OBJ)$OBJ")
+        em.rt(if (site.flags and SITE_TAIL != 0) "inlinedTail" else "inlined", "($OBJ$OBJ$CONSTS_D${OBJ}I$CONSTS_D$OBJ)$OBJ")
     }
 
     override fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit) {
