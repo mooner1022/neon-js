@@ -72,6 +72,9 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
          */
         const val IN_PLACE = 2048
 
+        /** It gives the activation another environment (a scope entered or left). */
+        const val CHANGES_ENV = 4096
+
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 
@@ -84,8 +87,10 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_LOAD = 4
         /** A load of a [location]: out of a loop that writes nothing but other locations. */
         const val HOIST_SLOT_LOAD = 5
-        /** A load of a variable of the body's environment: out of a loop that writes no environment. */
+        /** A load of a variable of an environment (the activation's, or its input): out of a loop that writes no environment. */
         const val HOIST_ENV_LOAD = 6
+        /** A load of a constant of the activation's environment ([Inst.b]): out of a loop that keeps that environment. */
+        const val HOIST_ENV_CONSTANT = 9
         /** A load of the container at a [location]: out of a loop whose writes there are all [IN_PLACE]. */
         const val HOIST_CONTAINER = 7
         /** A load of objects no location names: out of a loop that writes no object at all. */
@@ -122,6 +127,9 @@ interface OpTable {
     /** Whether [i] neither runs code nor writes an object (its shape or its slots). */
     fun keepsObjects(i: Inst, kinds: Kinds): Boolean =
         flags(i, kinds) and (OpInfo.RUNS_CODE or OpInfo.WRITES_HEAP or OpInfo.WRITES_SLOT) == 0
+
+    /** Whether [i] may run code of the program. */
+    fun runsCode(i: Inst, kinds: Kinds): Boolean = flags(i, kinds) and OpInfo.RUNS_CODE != 0
 
     /** The operands of [i] as the IR's printed form shows them (after its name), "" for none. */
     fun operandText(i: Inst): String = ""

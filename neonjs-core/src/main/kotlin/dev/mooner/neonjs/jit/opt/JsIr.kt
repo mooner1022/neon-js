@@ -232,6 +232,15 @@ object JsIr {
     const val CHECK_IS = 2060
     const val PRIVATE_METHOD = 2061
 
+    /**
+     * ([env]) a variable of an environment, that of the activation or the input's (an inlined body's: its closure's):
+     * [Inst.b]'s of the one [Inst.a] out. [Inst.c]: [ENV_CONSTANT], it never changes once initialized; [ENV_CHECKED], an exit
+     * to [Inst.state], before the instruction, where it is not initialized.
+     */
+    const val ENV_LOAD = 2062
+    const val ENV_CONSTANT = 1
+    const val ENV_CHECKED = 2
+
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
@@ -318,6 +327,7 @@ object JsIr {
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"
+        ENV_LOAD -> "EnvLoad"
         PRIVATE_METHOD -> "PrivateMethod"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"

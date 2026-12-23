@@ -652,7 +652,11 @@ internal class IrBuilder(
                 }
                 Op.CHECK_REG_TDZ -> add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(regs[a]!!), bb, 0, 0, pc, stmt))
                 // an inlined body's `this` was bound when it was entered
-                Op.LOAD_THIS -> site.let { s -> if (s != null) stack.add(s.thisValue) else inst(op, NO_VALUES, result = true) }
+                Op.LOAD_THIS -> site.let { s ->
+                    if (s != null) stack.add(s.thisValue)
+                    else stack.add(add(cur, Inst(op, NO_VALUES, if (jcode.flags and CodeBlock.DERIVED != 0) 1 else 0, 0, 0, pc, stmt).also { it.hasResult = true }))
+                }
+                Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ -> envLoad(at)
                 // an inlined body's arguments are the call's: undefined past them, those left in an array (a rest parameter)
                 Op.LOAD_ARG -> site.let { s ->
                     if (s == null) inst(op, NO_VALUES, result = true)
@@ -853,7 +857,7 @@ internal class IrBuilder(
                         // the binding, or the global object's slot, the cache saw; anything else leaves before the
                         // instruction
                         val load = before(
-                            if (ic.shape == null) Inst(JsIr.LOAD_GLOBAL_LEX, NO_VALUES, g.dataIndex(ic.token), ic.index, 0, pc, stmt)
+                            if (ic.shape == null) Inst(JsIr.LOAD_GLOBAL_LEX, NO_VALUES, g.dataIndex(ic.token), ic.index, if (ic.constant) 1 else 0, pc, stmt)
                             else Inst(JsIr.LOAD_GLOBAL_SLOT, NO_VALUES, g.dataIndex(ic.shape), ic.slot, ic.epoch, pc, stmt),
                         )
                         add(cur, load).hasResult = true
@@ -1502,6 +1506,20 @@ internal class IrBuilder(
                     add(cur, store)
                     stack.add(v)
                 }
+            }
+        }
+
+        /** LOAD_ENV and LOAD_ENV_TDZ, a variable's value; CHECK_ENV_TDZ, that it is initialized. */
+        private fun envLoad(at: At) {
+            with(at) {
+                val checked = op != Op.LOAD_ENV
+                if (checked && (!speculate || !exits || code.t2FailedAt(pc))) return generic(at)
+                val constant = op != Op.CHECK_ENV_TDZ && jcode.constantPcs?.get(pc) == true
+                val load = Inst(JsIr.ENV_LOAD, site.let { s -> if (s == null) NO_VALUES else arrayOf(s.env) }, a, bb,
+                    (if (constant) JsIr.ENV_CONSTANT else 0) or (if (checked) JsIr.ENV_CHECKED else 0), pc, stmt)
+                if (checked) before(load)
+                add(cur, load).hasResult = true
+                if (op != Op.CHECK_ENV_TDZ) stack.add(load)
             }
         }
 

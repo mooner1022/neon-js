@@ -42,6 +42,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         cb.completionReg = completionReg
         // only regions with an instruction that behaves differently in strict code matter (and keep the block from
         // being JIT-compiled): a plain `class C {}` in sloppy code needs none
+        cb.constantPcs = constantPcs
         cb.strictPcs = strictPcs?.takeIf { bits -> bits.stream().anyMatch { isStrictSensitive(code[it]) } }
         if (callTargetSites.isNotEmpty()) analyzer.addCallSites(cb, ArrayList(callTargetSites))
     }

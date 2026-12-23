@@ -52,18 +52,25 @@ internal object Licm {
         if (!natural(h, body)) return
         var opaque = false
         var envStores = false
+        // whether the loop changes the activation's environment, and the variables (their numbers in any) it stores
+        var envChanges = false
+        val envVars = HashSet<Int>()
         val stores = ArrayList<Pair<Any?, Int>>()
         val replaced = ArrayList<Pair<Any?, Int>>()
         val ops = g.ops
         for (b in body) for (i in b.insts) {
             val f = ops.info(i.op).flagsOf(i)
+            if (f and OpInfo.CHANGES_ENV != 0) envChanges = true
             when {
                 f and OpInfo.WRITES_SLOT != 0 -> {
                     val at = ops.info(i.op).location(i, g)!!
                     stores.add(at)
                     if (f and OpInfo.IN_PLACE == 0) replaced.add(at)
                 }
-                f and OpInfo.WRITES_ENV != 0 -> envStores = true
+                f and OpInfo.WRITES_ENV != 0 -> {
+                    envStores = true
+                    envVars.add(i.b)
+                }
                 !ops.clean(i, kinds) -> opaque = true
             }
         }
@@ -88,8 +95,9 @@ internal object Licm {
             OpInfo.HOIST_OBJECT_LOAD -> !opaque && stores.isEmpty()
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
             OpInfo.HOIST_CONTAINER -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> replaced.none { it.first === token && it.second == slot } }
-            // its environment: the header's body's, the same where no instruction of the loop changes the frame's
-            OpInfo.HOIST_ENV_LOAD -> !opaque && !envStores && b.site === h.site
+            // its environment: the header's body's, the same where no instruction of the loop changes the frame's; or its input
+            OpInfo.HOIST_ENV_LOAD -> !opaque && !envStores && !envChanges && (i.inputs.isNotEmpty() || b.site === h.site)
+            OpInfo.HOIST_ENV_CONSTANT -> !envChanges && i.b !in envVars && b.site === h.site
             else -> false
         }
         val e = Block(-1, h.pc, h.site)

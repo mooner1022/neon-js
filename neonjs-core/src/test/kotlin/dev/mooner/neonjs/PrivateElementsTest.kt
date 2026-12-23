@@ -11,12 +11,13 @@ class PrivateElementsTest {
     private val cls = "class A { #x = 1; #n = 0.5; #m(v) { return v + this.#x } sum(n) { var s = 0; for (var i = 0; i < n; i++) s += this.#x; return s } " +
         "add(v) { this.#n += v } call(v) { var r = this.#m(v); return r } get #g() { return 1 } g() { return this.#g } }"
 
-    /** A field is read from its slot, and written there. */
+    /** A field is read from its slot, and in a loop the checks are made before it. */
     @Test
     fun aFieldIsASlot() {
         val sum = Programs.ir(cls, "A.prototype.sum", "new A().sum(9)")
         assertFalse("GET_PRIVATE" in sum, sum)
-        assertTrue("CheckIs" in sum && "LoadSlot" in sum, sum)
+        val loop = sum.substringAfter(" loop\n")
+        assertTrue("CheckIs" in sum && "CheckIs" !in loop && "LoadSlot" !in loop, sum)
         val add = Programs.ir(cls, "A.prototype.add", "new A().add(w / 3)")
         assertTrue(("StoreSlot" in add || "CellStore" in add) && "PUT_PRIVATE" !in add, add)
     }

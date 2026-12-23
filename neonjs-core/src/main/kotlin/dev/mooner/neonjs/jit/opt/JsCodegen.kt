@@ -28,6 +28,9 @@ private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
 private const val NOT_FOUND = "dev/mooner/neonjs/runtime/NotFound"
 private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
+private const val ENV = "dev/mooner/neonjs/runtime/Env"
+private const val ENV_D = "L$ENV;"
+private const val DECL_ENV = "dev/mooner/neonjs/runtime/DeclEnv"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
 private const val SHAPE_D = "L$SHAPE;"
@@ -290,6 +293,7 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
+            JsIr.ENV_LOAD -> return envLoad(i)
             JsIr.CHECK_UNINIT -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -1401,6 +1405,33 @@ internal class JsCodegen(
                 done(i, JT.ANY)
             }
         }
+        exits.add(specExit(l, i))
+    }
+
+    /** ENV_LOAD: the environment, out of [Inst.a] scopes, and its variable. */
+    private fun envLoad(i: Inst) {
+        if (i.inputs.isEmpty()) {
+            frame()
+            mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
+        } else {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, ENV)
+        }
+        repeat(i.a) { mv.visitFieldInsn(GETFIELD, ENV, "parent", ENV_D) }
+        mv.visitTypeInsn(CHECKCAST, DECL_ENV)
+        mv.visitFieldInsn(GETFIELD, DECL_ENV, "slots", CONSTS_D)
+        iconst(i.b)
+        mv.visitInsn(AALOAD)
+        if (i.c and JsIr.ENV_CHECKED == 0) return done(i, JT.ANY)
+        val l = Label()
+        val ok = Label()
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETSTATIC, "dev/mooner/neonjs/runtime/Uninitialized", "INSTANCE", "Ldev/mooner/neonjs/runtime/Uninitialized;")
+        mv.visitJumpInsn(IF_ACMPNE, ok)
+        mv.visitInsn(POP)
+        mv.visitJumpInsn(GOTO, l)
+        mv.visitLabel(ok)
+        done(i, JT.ANY)
         exits.add(specExit(l, i))
     }
 

@@ -366,7 +366,9 @@ class GlobalSite(@JvmField val name: String) {
  * [token], or data property [slot] of a global object whose map has [shape] while the environment's lexical epoch is
  * [epoch] (a newer lexical declaration could shadow the property). Holds no realm objects.
  */
-class GlobalIC(@JvmField val token: Any?, @JvmField val index: Int, @JvmField val shape: Shape?, @JvmField val slot: Int, @JvmField val epoch: Int)
+class GlobalIC(@JvmField val token: Any?, @JvmField val index: Int, @JvmField val shape: Shape?, @JvmField val slot: Int, @JvmField val epoch: Int,
+    /** A lexical binding that is a constant. */
+    @JvmField val constant: Boolean = false)
 
 object GlobalCache {
     @JvmStatic
@@ -422,7 +424,7 @@ object GlobalCache {
         val b = ge.lexical[name]
         if (b != null) {
             val i = ge.lexicalList.indexOf(b)
-            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0)
+            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0, !b.mutable)
             return
         }
         val g = ge.global

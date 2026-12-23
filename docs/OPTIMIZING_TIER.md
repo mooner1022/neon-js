@@ -844,6 +844,26 @@ Nothing that lists an object's keys gives them: it takes the strings and symbols
 A new instance gets its private methods and the fields whose initializers are constants at once (`InstancePlan`), up to
 the first initializer that runs code, from whatever shape its class's instances start.
 
+## Variables of environments, `this` and guards
+
+A captured variable is a value like any other between the places that may change it. Its load (`EnvLoad`) names the
+environment by the scopes to go out from the activation's, or from the closure's in an inlined body; an exit takes the place
+of the error where it is not initialized.
+
+- Read again (`KnownShapes`): the value read or stored before is taken until a variable of that number is stored in any
+  environment (two may be one environment), code runs, or, for the activation's own, a scope is entered or left
+  (`CHANGES_ENV`: the only operations that write `Frame.env`). A constant's (`const`, a class's name in its body, a private name, a captured
+  `this`: `CodeBlock.constantPcs`, by the kind of binding the analyzer resolved) outlives calls. So does a global `const`
+  (`GlobalIC.constant`).
+- Moved before a loop (`Licm`): a variable where the loop writes none and runs no code; a constant whatever the loop calls,
+  unless a scope is entered or left in it or its number is stored: the constants of a turn of `for (let ...)` stay there.
+- `this`, the function and new.target are the activation's for good. The frame's `this` of a derived constructor is not:
+  super() sets it.
+- Whatever `Licm` may move out of any loop, its inputs being all it depends on (a guard, a closure's environment), is
+  made once on a path.
+
+So a shape is checked once for `this.a`, `this.b` and `this.a` again, and for the constants of a module.
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

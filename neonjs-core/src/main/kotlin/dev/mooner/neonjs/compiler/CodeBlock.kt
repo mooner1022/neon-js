@@ -347,6 +347,12 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
      */
     @JvmField var strictPcs: java.util.BitSet? = null
 
+    /**
+     * The LOAD_ENV and LOAD_ENV_TDZ of variables that nothing changes once they are initialized (a `const`, a class's name
+     * in its body, a private name, a function's `this` captured), for the optimizing tier; null: none.
+     */
+    @JvmField var constantPcs: java.util.BitSet? = null
+
     /** Whether the instruction at [pc] of this sloppy code block is strict mode code (see [strictPcs]). */
     fun strictAt(pc: Int): Boolean {
         val s = strictPcs ?: return false

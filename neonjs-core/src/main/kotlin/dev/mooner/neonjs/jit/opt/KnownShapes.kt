@@ -1,5 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.Op
+
 /**
  * What the shape checks established, used again (docs/OPTIMIZING_TIER.md, P4). A LOAD_SLOT, STORE_SLOT or ADD_SLOT past
  * its checks makes facts about its object: its shape (an ADD_SLOT's: the one it moved to), that it is extensible (an
@@ -10,6 +12,11 @@ package dev.mooner.neonjs.jit.opt
  * for the prototypes' shapes and the values read from them, an ADD_SLOT of any other object (one of the prototypes,
  * perhaps, its new property hiding the one read); a STORE_SLOT ends the
  * values held of its slot. A number check (CHECK_NUMBER, CHECK_INT32) of a value checked so before is that check.
+ *
+ * Likewise what else an instruction read before is read once: whatever LICM moves out of any loop (`this`, a closure's
+ * environment, a guard) for good, its other loads until code runs or something else writes ([Pure], [Load]), a variable of an
+ * environment until one of its number is stored or code runs, a constant one for as long as the activation keeps its
+ * environment ([Env]).
  *
  * A check whose fact holds is not made ([Inst.known]; with none left, no exit), and a LOAD_SLOT of a value held is that
  * value. Where facts hold from block to block: [Facts].
@@ -34,6 +41,12 @@ internal object KnownShapes {
     private data class Cell(val obj: Value, val slot: Int)
     /** A check of a value: the check (CHECK_NUMBER, CHECK_INT32 or CHECK_STRING) and the value. */
     private data class Check(val op: Int, val v: Value)
+
+    /** An instruction by what it computes: from its inputs alone, or from the heap too, as it is until something writes it. */
+    private data class Pure(val op: Int, val a: Int, val b: Int, val c: Int, val inputs: List<Value>)
+    private data class Load(val op: Int, val a: Int, val b: Int, val c: Int, val inputs: List<Value>)
+    /** Variable [slot] of the environment [hops] out of [env], an inlined body's, or the activation's (null). */
+    private data class Env(val env: Value?, val hops: Int, val slot: Int, val constant: Boolean)
 
     private class Rules(private val g: Graph, private val kinds: Kinds) : FactRules {
         override fun transfer(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx) {
@@ -122,9 +135,38 @@ internal object KnownShapes {
                     facts[Key(obj, null, next.size - 1, null)] = ctx.r(i.inputs[1])
                 }
                 // a new object: extensible (a class's field initializers run code, which may change that)
-                JsIr.NEW_THIS -> if (i.a == 0) facts[Obj(i)] = Fact(null, true, null) else forgetObjects(facts)
-                else -> if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
+                JsIr.NEW_THIS -> if (i.a == 0) facts[Obj(i)] = Fact(null, true, null) else ended(i, facts)
+                JsIr.ENV_LOAD -> {
+                    val k = Env(if (i.inputs.isEmpty()) null else ctx.r(i.inputs[0]), i.a, i.b, i.c and JsIr.ENV_CONSTANT != 0)
+                    val held = facts[k] ?: facts[k.copy(constant = !k.constant)]
+                    if (held != null) ctx.drop(held as Value) else facts[k] = i
+                }
+                Op.STORE_ENV -> {
+                    ended(i, facts)
+                    val v = ctx.r(i.inputs[0])
+                    if (!(v is Const && v.value === dev.mooner.neonjs.runtime.Uninitialized)) facts[Env(i.block!!.site?.env?.let { ctx.r(it) }, i.a, i.b, false)] = v
+                }
+                else -> {
+                    ended(i, facts)
+                    val k: Any = when (if (i.op == Ir.IS_CLOSURE || i.isTerminator) OpInfo.HOIST_NEVER else g.ops.info(i.op).hoistOf(i)) {
+                        OpInfo.HOIST_ALWAYS -> Pure(i.op, i.a, i.b, i.c, i.inputs.map { ctx.r(it) })
+                        OpInfo.HOIST_LOAD -> Load(i.op, i.a, i.b, i.c, i.inputs.map { ctx.r(it) })
+                        else -> return
+                    }
+                    val held = facts[k]
+                    if (held != null) ctx.drop(held as Value) else facts[k] = i
+                }
             }
+        }
+
+        /** What [i] may end: of objects, of what loads read, of environments. */
+        private fun ended(i: Inst, facts: HashMap<Any, Any>) {
+            if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
+            if (!g.ops.clean(i, kinds)) facts.keys.removeIf { it is Load }
+            val f = g.ops.info(i.op).flagsOf(i)
+            if (f and OpInfo.WRITES_ENV != 0) facts.keys.removeIf { it is Env && it.slot == i.b }
+            if (f and OpInfo.CHANGES_ENV != 0) facts.keys.removeIf { it is Env && it.env == null }
+            if (g.ops.runsCode(i, kinds)) facts.keys.removeIf { it is Env && !it.constant }
         }
 
         override fun loop(i: Inst, facts: HashMap<Any, Any>) {
@@ -142,8 +184,7 @@ internal object KnownShapes {
                         if (e.key is Obj && (v as Fact).chain != null) e.setValue(v.copy(chain = null))
                     }
                 }
-                JsIr.NEW_THIS -> if (i.a != 0) forgetObjects(facts)
-                else -> if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
+                else -> ended(i, facts)
             }
         }
     }

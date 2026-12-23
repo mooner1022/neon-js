@@ -8,6 +8,8 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ALLOCATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ANYTHING
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ALWAYS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_CONTAINER
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.CHANGES_ENV
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_CONSTANT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
@@ -55,6 +57,7 @@ internal object JsOps : OpTable {
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR -> " ${i.a}"
+        i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
@@ -94,7 +97,29 @@ internal object JsOps : OpTable {
         })
 
         for (op in intArrayOf(Op.SEQ, Op.SNE, Op.NOT, Op.TYPEOF, JsIr.TYPEOF_IS)) def(op, REMOVABLE)
-        def(Op.LOAD_ENV, REMOVABLE, HOIST_ENV_LOAD)
+        // `this`, the function and new.target are the activation's for good (but the `this` of a derived constructor's frame,
+        // a == 1: set by super())
+        def(Op.LOAD_THIS, object : OpInfo(JsIr.name(Op.LOAD_THIS), REMOVABLE, HOIST_ALWAYS) {
+            override fun flagsOf(i: Inst) = if (i.a == 0) flags else ANYTHING
+            override fun hoistOf(i: Inst) = if (i.a == 0) hoist else HOIST_NEVER
+        })
+        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET)) def(op, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.ENV_LOAD, object : OpInfo(JsIr.name(JsIr.ENV_LOAD), REMOVABLE) {
+            // (a variable not initialized is an error, read for nothing or not)
+            override fun flagsOf(i: Inst) = if (i.c and JsIr.ENV_CHECKED != 0) 0 else flags
+            override fun hoistOf(i: Inst) = when {
+                i.c and JsIr.ENV_CONSTANT == 0 -> HOIST_ENV_LOAD
+                i.inputs.isEmpty() -> HOIST_ENV_CONSTANT
+                else -> HOIST_ALWAYS
+            }
+        })
+        // (scopes: an environment made, none written)
+        for (op in intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.SET_ENV, Op.PUSH_WITH)) def(op, ALLOCATES or THROWS or LICM_BARRIER or CHANGES_ENV)
+        // a function made: a new object, over the environment
+        for (op in intArrayOf(Op.MAKE_CLOSURE, Op.CREATE_REST)) def(op, ALLOCATES or THROWS or LICM_BARRIER)
+        def(Op.REQUIRE_COERCIBLE, THROWS)
+        def(Op.HAS_PRIVATE, THROWS)
+        def(Op.CHECK_ENV_TDZ, THROWS)
         // a TDZ check throws
         def(Op.LOAD_ENV_TDZ, THROWS)
         def(JsIr.CHECK_TDZ, THROWS or LICM_BARRIER)
@@ -173,7 +198,10 @@ internal object JsOps : OpTable {
         // (the object's shape moves on)
         def(JsIr.ADD_SLOT, WRITES_HEAP or OBJECT_OPERANDS)
         def(JsIr.ADD_SLOTS, WRITES_HEAP or OBJECT_OPERANDS)
-        def(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_LOAD)
+        def(JsIr.LOAD_GLOBAL_LEX, object : OpInfo(JsIr.name(JsIr.LOAD_GLOBAL_LEX), REMOVABLE, HOIST_LOAD) {
+            // (c == 1: a constant)
+            override fun hoistOf(i: Inst) = if (i.c == 1) HOIST_ALWAYS else hoist
+        })
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
         // (a string never changes)

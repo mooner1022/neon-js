@@ -64,6 +64,9 @@ internal abstract class EmitterBase(
     /** Instructions of strict regions in sloppy code (CodeBlock.strictPcs). */
     protected var strictPcs: java.util.BitSet? = null
 
+    /** Loads of environment variables that never change once initialized (CodeBlock.constantPcs). */
+    protected var constantPcs: java.util.BitSet? = null
+
     private fun markStrict() {
         if (strictDepth > 0 && !fi.strict) (strictPcs ?: java.util.BitSet().also { strictPcs = it }).set(pc)
     }
@@ -379,6 +382,7 @@ internal abstract class EmitterBase(
             if (checkTdz) emit(Op.LOAD_REG_TDZ, b.reg, const(tdzName(b))) else emit(Op.LOAD_REG, b.reg)
         } else {
             val h = hops(b.scope)
+            if (b.kind.isConst || b.kind == BKind.PRIVATE || b.kind == BKind.THIS && !b.tdz) (constantPcs ?: java.util.BitSet().also { constantPcs = it }).set(pc)
             if (b.kind == BKind.IMPORT) emit(Op.LOAD_IMPORT, h, b.slot)
             else if (checkTdz) emit(Op.LOAD_ENV_TDZ, h, b.slot, const(tdzName(b))) else emit(Op.LOAD_ENV, h, b.slot)
         }
