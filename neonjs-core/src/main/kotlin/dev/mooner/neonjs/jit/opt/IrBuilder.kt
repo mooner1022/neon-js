@@ -466,7 +466,11 @@ internal class IrBuilder(
             var v = i.inputs[0]
             if (v is Inst && v.op == Op.TO_NUMERIC) v = v.inputs[0]
             val where = (if (i.op == Op.INC) below[v] else above[v]) ?: continue
-            if (where.any { dominates(it, b) }) i.state = null
+            if (where.any { dominates(it, b) }) {
+                i.state = null
+                // (an int without its exit too: kinds inferred again, after the facts, made every such counter a double)
+                i.wraps = true
+            }
         }
     }
 

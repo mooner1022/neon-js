@@ -55,4 +55,36 @@ class InPlaceTest {
         val ir = graph("function f(a, b) { var h = 1; for (var i = 0; i < a.length; i++) h = (a[i] | 0) * (b[i] | 0) + h | 0; return h }", "f", "f([1, 2], [3, 4])")
         assertTrue(Regex("(?i) mul .*wraps").find(ir) == null, ir)
     }
+
+    /** A counter stays an int when the kinds are inferred again (a property read twice is one read: Facts). */
+    @Test
+    fun countersStayInts() {
+        val ir = graph("function f(a) { var s = 0; for (var i = 0; i < a.length; i++) { var o = a[i]; s += o.x * o.y + o.x } return s }", "f", "var a = []; for (var i = 0; i < 50; i++) a.push({ x: i + 0.5, y: 2 }); f(a); f(a)")
+        assertTrue(Regex("INC .*:int").containsMatchIn(ir) && Regex("phi .*:int").containsMatchIn(ir), ir)
+    }
+
+    /** What is known of an object before a loop is known in it: `o`'s shape is checked once, `p`'s for each `p`. */
+    @Test
+    fun factsHoldInLoops() {
+        val warmUp = "var o = { x: 1, y: 2 }, a = []; for (var i = 0; i < 50; i++) a.push({ x: i, y: 0.5 }); f(a, o); f(a, o)"
+        val ir = graph("function f(a, o) { var s = o.x; for (var i = 0; i < a.length; i++) { var p = a[i]; p.y = s; s += o.y + p.x; o.x = s } return s }", "f", warmUp)
+        assertEquals(1, Regex("StoreSlot .*known=5").findAll(ir).count { "StoreSlot v1" in it.value || "StoreSlot v2" in it.value }, ir)
+    }
+
+    /**
+     * A loop entered from the interpreter, after an exit before it: what the code checked before the loop was not checked
+     * of that activation. (`o.y` was read from the slot of the shape the first loop's object had.)
+     */
+    @Test
+    fun aLoopEnteredFromTheInterpreterChecksItsObjects() {
+        val src = """
+            function f(o, n) { var t = o.x, s = 0; for (var i = 0; i < n; i++) s += o.y; return s + t }
+            function g(o, p, n) { var t = o.x, s = 0; for (var i = 0; i < n; i++) { for (var j = 0; j < 3; j++) s += o.y + p.y; p.y = i } return s + t }
+            var a = { x: 1, y: 2 }, others = [{ y: 10, x: 100 }, { x: 5, z: 7, y: 1000 }, { x: 1 }, { y: 1 }, 'str', { get x() { return 3 }, get y() { return 4 } }]
+            for (var k = 0; k < 40; k++) { f(a, 100); g(a, { y: 1 }, 100) }
+            others.map(o => [f(o, 20000), g(o, { y: 1 }, 20000), g(a, Object.assign({}, o), 20000)].join()).join(';')
+        """.trimIndent()
+        fun run(mode: ExecutionMode, threshold: Int) = context(mode, threshold).use { it.eval(src).asString() }
+        assertEquals(run(ExecutionMode.INTERPRETER, 1), run(ExecutionMode.ADAPTIVE, 6))
+    }
 }

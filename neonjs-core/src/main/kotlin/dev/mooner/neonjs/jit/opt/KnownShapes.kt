@@ -12,8 +12,7 @@ package dev.mooner.neonjs.jit.opt
  * values held of its slot. A number check (CHECK_NUMBER, CHECK_INT32) of a value checked so before is that check.
  *
  * A check whose fact holds is not made ([Inst.known]; with none left, no exit), and a LOAD_SLOT of a value held is that
- * value. A block with one predecessor starts with its facts, one with several (all built before it) with those all of
- * them hold, and a loop header (its back edges are built after it) or a catch entry with none.
+ * value. Where facts hold from block to block: [Facts].
  */
 internal object KnownShapes {
     /** [Inst.known] bits: the receiver's shape, that it is extensible, the prototypes' shapes. */
@@ -93,6 +92,24 @@ internal object KnownShapes {
                 }
                 // a new object: extensible (a class's field initializers run code, which may change that)
                 JsIr.NEW_THIS -> if (i.a == 0) facts[Obj(i)] = Fact(null, true, null) else forgetObjects(facts)
+                else -> if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
+            }
+        }
+
+        override fun loop(i: Inst, facts: HashMap<Any, Any>) {
+            when (i.op) {
+                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT -> {}
+                JsIr.STORE_SLOT -> facts.keys.removeIf { it is Key && it.slot == i.b }
+                // (the object it adds to may be any of its shape, or a prototype of any)
+                JsIr.ADD_SLOT -> {
+                    val shape = g.data[i.a]
+                    facts.entries.removeIf { (k, v) -> k is Obj && (v as Fact).shape === shape || k is Key && k.chain != null }
+                    for (e in facts.entries) {
+                        val v = e.value
+                        if (e.key is Obj && (v as Fact).chain != null) e.setValue(v.copy(chain = null))
+                    }
+                }
+                JsIr.NEW_THIS -> if (i.a != 0) forgetObjects(facts)
                 else -> if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
             }
         }

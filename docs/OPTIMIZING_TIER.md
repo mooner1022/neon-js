@@ -700,6 +700,12 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     (it changes with the next write): any other LOAD_SLOT gives the number's box, and leaves it in the slot. ART:
     `o.x = o.x + 0.5` 18.1 -> 8.4 ns, `nbody` 2.6 times as fast; objects read and never written so pay the test of each
     slot read (`binaryTrees` 3-4%).
+  - facts in loops (`Facts`): a loop starts with what is known on the way into it and nothing in it may end, so an
+    object looked at before a loop has no checks in it. A loop an activation may enter from the interpreter starts with
+    what the blocks made again then establish, and those blocks with nothing: they checked too little before, and such
+    an activation read slots of a shape its object did not have.
+  - a counter whose `++` cannot leave the range stays an int when the kinds are inferred again after the facts (it became
+    a double wherever a property was read twice). `matmul` of `compare.js` 834 -> 366 ms on HotSpot.
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's array of values past the fourth once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).

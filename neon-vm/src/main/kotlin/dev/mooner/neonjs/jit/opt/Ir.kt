@@ -185,8 +185,8 @@ class Inst(
     /** For an instruction LICM moved out of its loop: the code block it was made from (its exits note failures there). */
     @JvmField var origin: dev.mooner.neonjs.compiler.CodeUnit? = null
     /**
-     * For int32 arithmetic whose every use truncates to 32 bits (ADD, SUB, SHR: IrBuilder.intArith): the int result
-     * wraps around, with no exit.
+     * For int32 arithmetic whose every use truncates to 32 bits (ADD, SUB, SHR: IrBuilder.intArith), whose int result
+     * wraps around, or a step that cannot leave the range (IrBuilder.boundedSteps): an int with no exit.
      */
     @JvmField var wraps = false
     /** For LOAD_SLOT, STORE_SLOT and ADD_SLOT: the checks not made, their facts holding there (KnownShapes bits). */
