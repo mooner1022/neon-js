@@ -753,18 +753,7 @@ internal class JsCodegen(
                 val key = kindOf(i.inputs[1])
                 val value = kindOf(i.inputs[2])
                 val stored = kinds.result(i)
-                if (JT.isNum(stored)) {
-                    storePc(i)
-                    load(i.inputs[0], JT.ANY)
-                    load(i.inputs[1], key)
-                    load(i.inputs[2], value)
-                    frame()
-                    val k = if (key == JT.INT) "I" else "D"
-                    val v = if (stored == JT.INT) "I" else "D"
-                    rt("setElem$k$v", "($OBJ$k$v$FRAME_D)$v")
-                    done(i, stored)
-                    return
-                }
+                if (JT.isNum(stored)) return putNumber(i, key, value, stored)
                 if (key == JT.INT && value != JT.NUM) {
                     // an array's dense element written in place (JSArray.trySetIndexFast's first case), the helper
                     // otherwise
@@ -2675,6 +2664,47 @@ internal class JsCodegen(
             done(c, JT.NUM)
         }
         exits.add(specExit(exit, c))
+    }
+
+    /** PUT_ELEM of a number, its result [stored]: an array's dense element that is there written in place, the helper otherwise. */
+    private fun putNumber(i: Inst, key: Byte, value: Byte, stored: Byte) {
+        storePc(i)
+        val slow = Label()
+        val end = Label()
+        if (key == JT.INT) {
+            val o = temp()
+            val k = temp()
+            load(i.inputs[0], JT.ANY)
+            mv.visitVarInsn(ASTORE, o)
+            load(i.inputs[1], JT.INT)
+            mv.visitVarInsn(ISTORE, k)
+            val a = denseIndex(o, k, slow)
+            val d = temp()
+            mv.visitVarInsn(ALOAD, a)
+            mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+            mv.visitVarInsn(ASTORE, d)
+            mv.visitVarInsn(ALOAD, d)
+            mv.visitVarInsn(ILOAD, k)
+            mv.visitInsn(AALOAD)
+            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+            mv.visitJumpInsn(IF_ACMPEQ, slow)
+            mv.visitVarInsn(ALOAD, d)
+            mv.visitVarInsn(ILOAD, k)
+            load(i.inputs[2], JT.ANY)
+            mv.visitInsn(AASTORE)
+            load(i.inputs[2], stored)
+            mv.visitJumpInsn(GOTO, end)
+        }
+        mv.visitLabel(slow)
+        load(i.inputs[0], JT.ANY)
+        load(i.inputs[1], key)
+        load(i.inputs[2], value)
+        frame()
+        val k = if (key == JT.INT) "I" else "D"
+        val v = if (stored == JT.INT) "I" else "D"
+        rt("setElem$k$v", "($OBJ$k$v$FRAME_D)$v")
+        mv.visitLabel(end)
+        done(i, stored)
     }
 
     /**
