@@ -440,11 +440,11 @@ object JvmCompiler {
     /**
      * What the body of a call compiled inlined reads instead of its own frame's state (see Gen.emitInlineCall), and what
      * an exit in it needs of the call: its pc, the kinds of the caller's values below its operands (on the JVM stack
-     * while the body runs), the function and the arguments.
+     * while the body runs, or in locals: belowTemps), the function and the arguments.
      */
     private class InlineCtx(
         val constsLocal: Int, val envLocal: Int, val thisLocal: Int, val resultLocal: Int, val resultKind: Byte, val exit: Label,
-        val callPc: Int, val below: ByteArray, val fnLocal: Int, val argLocals: IntArray, val argKinds: ByteArray,
+        val callPc: Int, val below: ByteArray, val belowTemps: IntArray?, val fnLocal: Int, val argLocals: IntArray, val argKinds: ByteArray,
     )
 
     private class Gen(
@@ -969,6 +969,9 @@ object JvmCompiler {
             for (i in n - 1 downTo 0) temps[i] = storeTemp(kinds[i])
             repeat(n) { st.pop() }
             val below = st.toArray()
+            // (HotSpot compiles a running loop only where nothing else is on the operand stack: "stack not empty at OSR
+            // entry point". A function that goes round a loop of the body for long would stay in its interpreter.)
+            val belowTemps = if (below.isNotEmpty() && backEdgeTargets(callee.code).isNotEmpty()) spill(below) else null
             var end = first
             if (r != JT.ANY) simulateRegion(first, below.copyOf(below.size + 1).also { it[below.size] = r }, allowPop = true, ta)?.let { end = it.end }
             val slow = Label()
@@ -1025,12 +1028,13 @@ object JvmCompiler {
             val exit = Label()
             callee.inl = InlineCtx(
                 constsLocal, envLocal, thisLocal, resultLocal, r, exit,
-                pc, below, fn, IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] },
+                pc, below, belowTemps, fn, IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] },
             )
             callee.emitInlined(IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] })
             mv.visitLabel(exit)
             frame()
             rt("inlineExit", "($FRAME_D)V")
+            belowTemps?.let { unspill(below, it) }
             st.set(below)
             loadTemp(r, resultLocal)
             st.push(r)
@@ -1039,6 +1043,7 @@ object JvmCompiler {
             mv.visitJumpInsn(GOTO, merge)
             // the ordinary call
             mv.visitLabel(slow)
+            belowTemps?.let { unspill(below, it) }
             st.set(below)
             for (i in 0 until n) {
                 loadTemp(kinds[i], temps[i])
@@ -1053,6 +1058,17 @@ object JvmCompiler {
             mv.visitLabel(merge)
             inlinedCalls.incrementAndGet()
             return end
+        }
+
+        /** The values on the JVM operand stack, of [kinds], into locals; [unspill] puts them back. */
+        private fun spill(kinds: ByteArray): IntArray {
+            val temps = IntArray(kinds.size)
+            for (k in kinds.indices.reversed()) temps[k] = storeTemp(kinds[k])
+            return temps
+        }
+
+        private fun unspill(kinds: ByteArray, temps: IntArray) {
+            for (k in kinds.indices) loadTemp(kinds[k], temps[k])
         }
 
         /**
@@ -1082,8 +1098,7 @@ object JvmCompiler {
                     rt("deopt", "(${FRAME_D}I$CONSTS_D)$OBJ")
                 } else {
                     val o = outer!!
-                    val belowTemps = IntArray(inl.below.size)
-                    for (k in inl.below.indices.reversed()) belowTemps[k] = storeTemp(inl.below[k])
+                    val belowTemps = inl.belowTemps ?: spill(inl.below)
                     frame()
                     iconst(inl.callPc)
                     o.values(ByteArray(o.cb.numRegs) { o.ta!!.regKind(inl.callPc, it) }, inl.below, belowTemps)

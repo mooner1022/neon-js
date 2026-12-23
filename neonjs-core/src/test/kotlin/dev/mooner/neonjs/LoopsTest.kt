@@ -1,11 +1,18 @@
 package dev.mooner.neonjs
 
+import dev.mooner.neonjs.jit.CodeDefiner
+import dev.mooner.neonjs.jit.CodeDefiners
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.jit.opt.T2Code
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.Label
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
 
 /** What is made once instead of at every turn of a loop: strings that grow (Appends), and scopes (T2Code.startedAgain). */
 class LoopsTest {
@@ -53,5 +60,60 @@ class LoopsTest {
             out.joinToString()
         }
         assertEquals(run(ExecutionMode.INTERPRETER), run(ExecutionMode.ADAPTIVE))
+    }
+
+    /**
+     * HotSpot compiles a loop that is running only where the JVM's operand stack has nothing on it ("stack not empty at
+     * OSR entry point"): a function with another loop would stay in its interpreter. The baseline tier has what is below
+     * an inlined call in locals while a loop of the callee runs.
+     */
+    @Test
+    fun nothingIsOnTheStackAtLoops() {
+        val classes = HashMap<String, ByteArray>()
+        val real = CodeDefiners.default
+        val definer = object : CodeDefiner by real {
+            override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
+                classes[name] = bytes
+                return real.define(name, bytes, parent)
+            }
+
+            override fun defineAll(classes: List<dev.mooner.neonjs.jit.GeneratedClass>, parent: ClassLoader) = classes.map { define(it.name, it.bytes, parent) }
+        }
+        val src = """
+            function find(r, k) { while (r) { if (k === r.k) return 1; r = k < r.k ? r.l : r.r } return 0 }
+            var t = { k: 5, l: { k: 3, l: null, r: { k: 4, l: null, r: null } }, r: { k: 9, l: null, r: null } }
+            function stackedLoops(n) { var s = 0.5; for (var i = 0; i < n; i++) s += i + (i & 1 ? 'x' : 1).length + find(t, i % 11) * 2; return s }
+            var r = []; for (var q = 0; q < 60; q++) r.push(stackedLoops(q)); r.join()
+        """
+        fun run(mode: ExecutionMode) = NeonEngine.builder().executionMode(mode).jitThreshold(20).backgroundCompilation(false)
+            .codeDefiner(definer).console(null).build().newContext().use { it.agent.config.tier2 = false; it.eval(src).asString() }
+        assertEquals(run(ExecutionMode.INTERPRETER), run(ExecutionMode.ADAPTIVE))
+        val name = classes.keys.single { "stackedLoops" in it }
+        val loops = loopStacks(classes[name]!!)
+        assertEquals(2, loops.size, "its own loop and the one of the call inlined: $loops")
+        assertEquals(listOf(0, 0), loops)
+    }
+
+    /** How many values are on the operand stack at each target of a backward jump in method `run` of the class [bytes]. */
+    private fun loopStacks(bytes: ByteArray): List<Int> {
+        val at = HashMap<Label, Int>()
+        val targets = LinkedHashSet<Label>()
+        ClassReader(bytes).accept(object : ClassVisitor(Opcodes.ASM9) {
+            override fun visitMethod(access: Int, name: String, desc: String, signature: String?, exceptions: Array<String>?): MethodVisitor? =
+                if (name != "run") null else object : MethodVisitor(Opcodes.ASM9) {
+                    private val seen = HashSet<Label>()
+                    private val here = ArrayList<Label>()
+                    override fun visitLabel(label: Label) { seen.add(label); here.add(label) }
+                    override fun visitFrame(type: Int, numLocal: Int, local: Array<Any>?, numStack: Int, stack: Array<Any>?) {
+                        for (l in here) at[l] = numStack
+                    }
+                    override fun visitInsn(opcode: Int) = here.clear()
+                    override fun visitVarInsn(opcode: Int, varIndex: Int) = here.clear()
+                    override fun visitFieldInsn(opcode: Int, owner: String, name: String, descriptor: String) = here.clear()
+                    override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) = here.clear()
+                    override fun visitJumpInsn(opcode: Int, label: Label) { here.clear(); if (label in seen) targets.add(label) }
+                }
+        }, ClassReader.EXPAND_FRAMES)
+        return targets.map { at[it]!! }
     }
 }
