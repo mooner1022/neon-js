@@ -4,6 +4,7 @@ import dev.mooner.neonjs.jit.JitBailout
 import org.objectweb.asm.Opcodes.*
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AbstractInsnNode
+import org.objectweb.asm.tree.FieldInsnNode
 import org.objectweb.asm.tree.IincInsnNode
 import org.objectweb.asm.tree.InsnList
 import org.objectweb.asm.tree.InsnNode
@@ -1909,6 +1910,82 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             is InsnNode -> 1
             else -> if (insn.opcode < 0) 0 else 3
         }
+
+        /** The most bytes of code without a jump that are one block ([breakBlocks]), about. */
+        private const val LONG_BLOCK = 1500
+
+        /**
+         * A method is cut between its blocks: where [m] has more than [LONG_BLOCK] bytes in a row that no jump leaves
+         * or comes to (a loop unrolled whole, as of a hash function), a jump to the next instruction ends the block, at
+         * a place where the operand stack is as it was at the block's start.
+         */
+        fun breakBlocks(m: MethodNode) {
+            val targets = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<LabelNode, Boolean>())
+            for (insn in m.instructions) when (insn) {
+                is JumpInsnNode -> targets.add(insn.label)
+                is TableSwitchInsnNode -> { targets.add(insn.dflt); targets.addAll(insn.labels) }
+                is LookupSwitchInsnNode -> { targets.add(insn.dflt); targets.addAll(insn.labels) }
+            }
+            for (t in m.tryCatchBlocks) { targets.add(t.start); targets.add(t.end); targets.add(t.handler) }
+            var bytes = 0
+            var depth = 0
+            for (insn in m.instructions.toArray()) {
+                if (insn is LabelNode && insn in targets) {
+                    bytes = 0
+                    depth = 0
+                    continue
+                }
+                bytes += sizeOf(insn)
+                if (insn is JumpInsnNode || insn is TableSwitchInsnNode || insn is LookupSwitchInsnNode || insn.opcode in IRETURN..RETURN || insn.opcode == ATHROW) {
+                    bytes = 0
+                    depth = 0
+                    continue
+                }
+                if (insn.opcode < 0) continue
+                depth += stackChange(insn)
+                if (bytes > LONG_BLOCK && depth == 0) {
+                    val next = LabelNode()
+                    m.instructions.insert(insn, next)
+                    m.instructions.insert(insn, JumpInsnNode(GOTO, next))
+                    bytes = 0
+                }
+            }
+        }
+
+        /** How many slots more the operand stack has after [insn], which is no jump, than before it. */
+        private fun stackChange(insn: AbstractInsnNode): Int = when (insn) {
+            is VarInsnNode -> when (insn.opcode) {
+                ILOAD, FLOAD, ALOAD -> 1
+                LLOAD, DLOAD -> 2
+                LSTORE, DSTORE -> -2
+                else -> -1
+            }
+            is LdcInsnNode -> if (insn.cst is Long || insn.cst is Double) 2 else 1
+            is FieldInsnNode -> Type.getType(insn.desc).size.let {
+                when (insn.opcode) { GETSTATIC -> it; PUTSTATIC -> -it; GETFIELD -> it - 1; else -> -it - 1 }
+            }
+            is MethodInsnNode -> Type.getArgumentsAndReturnSizes(insn.desc).let { (it and 3) - (it shr 2) + if (insn.opcode == INVOKESTATIC) 1 else 0 }
+            is InvokeDynamicInsnNode -> Type.getArgumentsAndReturnSizes(insn.desc).let { (it and 3) - (it shr 2) + 1 }
+            is MultiANewArrayInsnNode -> 1 - insn.dims
+            is IntInsnNode -> if (insn.opcode == NEWARRAY) 0 else 1
+            is TypeInsnNode -> if (insn.opcode == NEW) 1 else 0
+            is InsnNode -> CHANGES[insn.opcode] - 'E'
+            else -> 0
+        }
+
+        /** By opcode, for those without operands: 'E' and as many letters on (or back) as slots are added (or taken). */
+        private val CHANGES: String = CharArray(256) { 'E' }.also { c ->
+            fun set(change: Int, vararg ops: Int) { for (o in ops) c[o] = 'E' + change }
+            set(1, ACONST_NULL, ICONST_M1, ICONST_0, ICONST_1, ICONST_2, ICONST_3, ICONST_4, ICONST_5, FCONST_0, FCONST_1, FCONST_2)
+            set(2, LCONST_0, LCONST_1, DCONST_0, DCONST_1, DUP2, DUP2_X1, DUP2_X2)
+            set(-1, IALOAD, FALOAD, AALOAD, BALOAD, CALOAD, SALOAD, POP, MONITORENTER, MONITOREXIT)
+            set(-3, IASTORE, FASTORE, AASTORE, BASTORE, CASTORE, SASTORE, LCMP, DCMPL, DCMPG)
+            set(-4, LASTORE, DASTORE)
+            set(-2, POP2, LADD, LSUB, LMUL, LDIV, LREM, LAND, LOR, LXOR, DADD, DSUB, DMUL, DDIV, DREM)
+            set(1, DUP, DUP_X1, DUP_X2, I2L, I2D, F2L, F2D)
+            set(-1, IADD, ISUB, IMUL, IDIV, IREM, IAND, IOR, IXOR, ISHL, ISHR, IUSHR, LSHL, LSHR, LUSHR, FADD, FSUB, FMUL, FDIV, FREM)
+            set(-1, FCMPL, FCMPG, L2I, L2F, D2I, D2F)
+        }.concatToString()
 
         private fun push(out: InsnList, n: Int) {
             out.add(when (n) {

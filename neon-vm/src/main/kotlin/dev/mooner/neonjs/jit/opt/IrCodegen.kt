@@ -1087,6 +1087,7 @@ abstract class IrCodegen(
              */
             fun split(target: Int, limit: Int): ByteArray {
                 separate(run, L_REGS)
+                MethodSplitter.breakBlocks(run)
                 // (with what an earlier run counted, SplitProfile: the blocks that ran seldom put at the end; in a
                 // run that counts, the blocks made to count. Of `run` as it was generated, which is what has the
                 // same blocks in both runs)

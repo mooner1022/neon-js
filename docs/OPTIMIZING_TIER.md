@@ -504,7 +504,10 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
       - Where it cuts. Only where the operand stack is empty, and not between the ends of a jump that carries
         values on it. A handler in another region than the code it covers is entered with the exception in
         `refs[0]`. A block that ends the method and is only jumped to (an exit to the interpreter) is copied into
-        the regions that jump to it, so that leaving compiled code costs no round through the arrays.
+        the regions that jump to it, so that leaving compiled code costs no round through the arrays. Code without a
+        jump is one block however long (a hash function's rounds, unrolled): past 1,500 bytes it is given one, to the
+        next instruction, where the stack is empty (`breakBlocks`). Before that, a block of more than a method's
+        bytes was not split, and its function never compiled.
       - A loop that fits no region: an interpreter's, with a switch of an arm per instruction. Where a switch and
         its ways do not fit a region, each way starts one, and so do the loop around the switch and what follows
         it (a way is where the switch's jump ends up: an edge's block of a jump alone is passed through). The
