@@ -412,4 +412,20 @@ class LanguageTest {
             r.join(' | ')""",
             "420000 | 2 | 103 | B>A.g:1 | B>A.g:2 | B>A.s:B | B>A.s:C |  | function |  | A.v=5@1 | 1 | 10 | o>proto.p:o | 1001 | 2101 | 2 | other1 | B>og | other1100 | 2 | 103 | getter:11 | getter:21100 | TypeError | 2 | TypeError | zz:true")
     }
+
+    /** A return through finally leaves the scopes it is in: the block runs in the one its statement is in. */
+    @Test
+    fun finallyRunsInItsOwnScopeAfterReturn() {
+        both("""var r = [];
+            r.push((() => { let a = 1, b = 2, c = 3; const g = () => a + b + c; try { if (a) return a + g(); const f = () => g; f(); } finally { c--; r.push(g()); } })());
+            r.push((() => { let a = 1, c = 3; const g = () => a + c; try { const f = () => a; return f(); } catch (e) { return e } finally { c--; r.push(g()); } })());
+            r.push((() => { let a = 1; const out = []; for (let i = 0; i < 3; i++) { const h = () => i; try { for (let j = 0; j < 3; j++) { const k = () => i + j;
+              try { if (j == 1) return out.join() + k() + h() } finally { a += k(); out.push('in' + a); } } } finally { a += h() + 1; r.push('out' + a + out.join()); } } })());
+            r.push((() => { const o = []; function* gen() { let x = 5; const h = () => x; try { const y = 7, i = () => y; yield i(); } finally { x++; o.push(h()); } }
+              for (const v of gen()) { o.push(v); break } return o.join() })());
+            r.push((() => { let n = 0; class A {} class B extends A { constructor() { super(); const s = () => this; try { const q = 4, p = () => q; return } finally { n++; s().y = n } } } return new B().y })());
+            r.push(new Function('o', 'var d = 5; var g = function () { return d }; with (o) { try { let q = 1; var h = function () { return q + d }; with ({ e: 2 }) { return h() + e } } finally { d++; o.p = g() + p } }')(r.o = { p: 100 }), r.o.p);
+            r.join(' | ')""",
+            "5 | 7 | 3 | 1 | out3in1,in2 | in110 | 7,6 | 1 | 8 | 106")
+    }
 }

@@ -359,8 +359,12 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
 
     override fun emitReturnValue() {
         var c = ctl
+        // (a finally block runs in the scope its statement is in, so the scopes inside that one are left, as emitJumpTo
+        // leaves them; a return through none leaves them with the activation)
+        val toFinally = generateSequence(ctl) { it.parent }.any { it is FinallyCtl }
         while (c != null) {
             when (c) {
+                is ScopeCtl -> if (toFinally) emit(Op.POP_SCOPE)
                 is FinallyCtl -> {
                     emit(Op.STORE_REG, c.valueReg)
                     val k = finallyKinds++
