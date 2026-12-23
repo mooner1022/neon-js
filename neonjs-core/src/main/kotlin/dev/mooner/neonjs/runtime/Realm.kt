@@ -92,6 +92,9 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var regExpLiteralProto: JSObject? = null
     @JvmField var regExpLiteralLayout: PropertyMap.Layout? = null
 
+    /** The legacy static properties of %RegExp% (RegExpBuiltins.statics). */
+    @JvmField internal var regExpStatics: dev.mooner.neonjs.builtins.LegacyRegExpStatics? = null
+
     /** The layout of iterator results (`value`, `done`), which Iteration.createIterResult makes them with. */
     @JvmField var iterResultLayout: PropertyMap.Layout? = null
     /** The original `next` of string, Map and Set iterators, whose steps Iteration.stepValue makes without a result object. */

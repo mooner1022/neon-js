@@ -11,15 +11,15 @@ class RegExpStackOverflowError : RuntimeException("regular expression backtracki
  * choice points and capture undo records live on an explicit IntArray stack whose size is bounded by [MAX_STACK].
  *
  * Positions are UTF-16 code unit indices into [input]; in unicode mode surrogate pairs are read as one character.
- * Not thread-safe: create one matcher per match operation.
+ * Not thread-safe: one matcher per match operation at a time ([reuse]).
  *
  * A program matched often is compiled ([RegExpJit]): its code does what [run] does, on this matcher's captures and
  * stack, and calls back the public members marked "generated code".
  */
 class RegExpMatcher internal constructor(
-    private val prog: RegExpProgram,
+    @JvmField internal val prog: RegExpProgram,
     private var input: String,
-    private var interrupt: Runnable?,
+    private val interrupt: Runnable?,
     /** The program's generated code, or null: interpreted ([run]). */
     @JvmField internal val compiled: RegExpCode? = null,
 ) {
@@ -27,8 +27,11 @@ class RegExpMatcher internal constructor(
     private val unicode = prog.isUnicode
     private val captureSlots = prog.captureCount * 2
 
-    /** Capture positions (start, end per group; -1 = undefined) followed by the loop registers. */
-    @JvmField val cap = IntArray(captureSlots + prog.registerCount)
+    /**
+     * Capture positions (start, end per group; -1 = undefined) followed by the loop registers and a slot nothing reads
+     * (generated code). After a search that found nothing they are not defined.
+     */
+    @JvmField val cap = IntArray(captureSlots + prog.registerCount + 1)
     /** Backtracking stack (kept here between matches; generated code). */
     @JvmField var stack = IntArray(48)
     /** Steps left until the next interrupt check (generated code). */
@@ -41,11 +44,16 @@ class RegExpMatcher internal constructor(
     private var sb: StringBuilder? = null
     private var caseMap: UnicodeTables.CaseMap? = null
 
-    /** Makes this the matcher of another operation, on [s] ([RegExpProgram.release]). */
-    internal fun reuse(s: String, check: Runnable?) {
+    /** Makes this the matcher of another operation, on [s]. */
+    internal fun reuse(s: String) {
         input = s
-        interrupt = check
         interruptCounter = INTERRUPT_INTERVAL
+    }
+
+    /** Lets go of the input, where this is kept for another operation; false if it is too large to be kept. */
+    internal fun rest(): Boolean {
+        input = ""
+        return stack.size <= MAX_KEPT_STACK
     }
 
     /** Start index of capture group [i] after a successful match, or -1. */
@@ -74,6 +82,8 @@ class RegExpMatcher internal constructor(
         if (unicode && p > 0 && p < end && s[p].isLowSurrogate() && s[p - 1].isHighSurrogate()) p--
         val kind = prog.startKind
         if (kind == RegExpProgram.START_ANCHOR) return p == 0 && attempt(0)
+        val c = compiled
+        if (c != null) return c.run(this, p, s, end)
         while (true) {
             if (kind != RegExpProgram.START_ANY) {
                 p = nextCandidate(p, kind)
@@ -87,9 +97,9 @@ class RegExpMatcher internal constructor(
     }
 
     private fun attempt(p: Int): Boolean {
-        java.util.Arrays.fill(cap, 0, captureSlots, -1)
         val c = compiled
-        if (c != null) return c.run(this, p, input)
+        if (c != null) return c.run(this, p, input, p)
+        java.util.Arrays.fill(cap, 0, captureSlots, -1)
         prog.heat++
         return run(p)
     }
@@ -673,6 +683,9 @@ class RegExpMatcher internal constructor(
             }
             return false
         }
+
+        /** Largest backtracking stack of a matcher kept between operations, in ints. */
+        private const val MAX_KEPT_STACK = 1024
 
         /** Maximum backtracking stack size in ints (256 MB). */
         const val MAX_STACK = 1 shl 26

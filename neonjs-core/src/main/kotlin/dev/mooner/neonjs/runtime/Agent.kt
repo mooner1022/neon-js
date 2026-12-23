@@ -41,6 +41,8 @@ interface ModuleLoaderHooks {
 /** Frames Agent.framePool keeps at most, and arguments arrays of each length Agent.argsPool. */
 const val FRAME_POOL = 64
 const val ARGS_POOL = 16
+/** Places of Agent.matchers (a power of two). */
+private const val MATCHERS = 16
 
 /**
  * Whether calls of compiled code reuse the frames of returned ones (Agent.framePool): on ART, where allocating and
@@ -83,6 +85,14 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
 
     /** Hook for `debugger` statements. */
     @JvmField var debuggerHook: ((Frame) -> Unit)? = null
+
+    /**
+     * Matchers of regular expressions, by their program's id, between matches (RegExpBuiltins.newMatcher): a short match
+     * costs less than its matcher's arrays do (on ART most).
+     */
+    @JvmField internal val matchers = arrayOfNulls<dev.mooner.neonjs.regexp.RegExpMatcher>(MATCHERS)
+    /** [checkInterrupt], as they call it. */
+    @JvmField internal val interruptCheck = Runnable { checkInterrupt() }
 
     /** Creates RegExp objects for literals (installed by the RegExp builtin). */
     @JvmField var regexpFactory: (Realm, RegExpSite) -> JSObject = { _, _ -> throw JSException.syntaxError("RegExp not supported") }

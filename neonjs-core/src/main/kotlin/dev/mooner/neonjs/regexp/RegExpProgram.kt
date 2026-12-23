@@ -124,28 +124,43 @@ class RegExpProgram internal constructor(
                 arg = pc
             }
         }
-        if (kind == START_ANY && findStartSet(pc, BooleanArray(code.size), intArrayOf(MAX_START_STEPS))) {
-            // (a set of everything skips nothing)
-            if (startLow != -1L || startHigh != -1L || !startOther) kind = START_SET
+        val set = if (kind == START_ANY) firstSet(pc) else null
+        // (a set of everything skips nothing)
+        if (set != null && (set.low != -1L || set.high != -1L || !set.other)) {
+            kind = START_SET
+            startLow = set.low
+            startHigh = set.high
+            startOther = set.other
         }
         startKind = kind
         startArg = arg
     }
 
     /**
-     * Adds to the start set the characters the first consuming instruction of any path from [from] can match, taking
-     * assertions as passed (they only rule matches out). False where a path consumes nothing, or one cannot be told.
+     * The characters some match can start with: those below 128 a bit each ([low]: 0-63), and whether it can be any
+     * other ([other]; not told apart).
      */
-    private fun findStartSet(from: Int, seen: BooleanArray, steps: IntArray): Boolean {
+    internal class FirstSet(@JvmField var low: Long = 0, @JvmField var high: Long = 0, @JvmField var other: Boolean = false)
+
+    /** What a match of the program from [pc] on starts with; null where it may consume nothing, or it cannot be told. */
+    internal fun firstSet(pc: Int): FirstSet? {
+        val r = FirstSet()
+        return if (addFirst(r, pc, HashSet(), intArrayOf(MAX_START_STEPS))) r else null
+    }
+
+    /**
+     * Adds to [r] the characters the first consuming instruction of any path from [from] can match, taking assertions
+     * as passed (they only rule matches out). False where a path consumes nothing, or one cannot be told.
+     */
+    private fun addFirst(r: FirstSet, from: Int, seen: HashSet<Int>, steps: IntArray): Boolean {
         var pc = from
         while (true) {
-            if (seen[pc]) return true
-            seen[pc] = true
+            if (!seen.add(pc)) return true
             if (--steps[0] < 0) return false
             val next = pc + Op.size(code, pc)
             when (code[pc]) {
                 Op.CHAR, Op.CHAR_I, Op.DOT, Op.ANY, Op.SPACE, Op.NOT_SPACE, Op.RANGE, Op.RANGE_I -> {
-                    addStartSet(pc)
+                    addFirstOf(r, pc)
                     return true
                 }
                 Op.SAVE_START, Op.SAVE_END, Op.SAVE_RESET, Op.SET_I32, Op.SET_CHAR_POS, Op.CHECK_ADVANCE, Op.LINE_START, Op.LINE_START_M,
@@ -153,7 +168,7 @@ class RegExpProgram internal constructor(
                 Op.GOTO, Op.LOOKAHEAD, Op.NEGATIVE_LOOKAHEAD -> pc = next + code[next - 1]
                 Op.SPLIT_GOTO_FIRST, Op.SPLIT_NEXT_FIRST, Op.LOOP, Op.LOOP_SPLIT_GOTO_FIRST, Op.LOOP_SPLIT_NEXT_FIRST,
                 Op.LOOP_CHECK_ADV_SPLIT_GOTO_FIRST, Op.LOOP_CHECK_ADV_SPLIT_NEXT_FIRST -> {
-                    if (!findStartSet(next + code[next - 1], seen, steps)) return false
+                    if (!addFirst(r, next + code[next - 1], seen, steps)) return false
                     pc = next
                 }
                 else -> return false
@@ -161,15 +176,16 @@ class RegExpProgram internal constructor(
         }
     }
 
-    private fun addStartSet(pc: Int) {
+    /** Adds the characters the one-character instruction at [pc] matches to [r]. */
+    internal fun addFirstOf(r: FirstSet, pc: Int) {
         val ic = code[pc] == Op.CHAR_I || code[pc] == Op.RANGE_I
         val set = RegExpJit.charSet(code, pc)!!
         for (c in 0 until 128) {
             val x = if (!ic) c else if (isUnicode) (if (c in 'A'.code..'Z'.code) c + 32 else c) else (if (c in 'a'.code..'z'.code) c - 32 else c)
             if (!dev.mooner.neonjs.unicode.CharRanges.contains(set, x)) continue
-            if (c < 64) startLow = startLow or (1L shl c) else startHigh = startHigh or (1L shl (c - 64))
+            if (c < 64) r.low = r.low or (1L shl c) else r.high = r.high or (1L shl (c - 64))
         }
-        if (ic || set.isNotEmpty() && set[set.size - 1] > 128) startOther = true
+        if (ic || set.isNotEmpty() && set[set.size - 1] > 128) r.other = true
     }
 
     /** How much the program was matched, interpreted (attempts; not exact: shared by threads). [RegExpJit] compiles hot ones. */
@@ -178,32 +194,17 @@ class RegExpProgram internal constructor(
     @JvmField @Volatile internal var compiled: RegExpCode? = null
     @JvmField internal val jitAsked = java.util.concurrent.atomic.AtomicBoolean()
 
+    /** Tells programs apart cheaply (Agent.matchers). */
+    @JvmField internal val id = ids.getAndIncrement()
+
     /**
      * Creates a matcher for [input]; [interrupt] is called periodically during long matches. [compiled]: the program's
      * generated code to match with ([RegExpJit.codeFor]).
      */
-    fun matcher(input: String, interrupt: Runnable? = null, compiled: RegExpCode? = null): RegExpMatcher {
-        val m = spare.getAndSet(null)
-        if (m != null && m.compiled === compiled) {
-            m.reuse(input, interrupt)
-            return m
-        }
-        return RegExpMatcher(this, input, interrupt, compiled)
-    }
-
-    /** A matcher nobody uses, for the next match: a short one costs less than its matcher's arrays (on ART most). */
-    private val spare = java.util.concurrent.atomic.AtomicReference<RegExpMatcher?>()
-
-    /** Gives back [m], a matcher of this program its user is done with. */
-    fun release(m: RegExpMatcher) {
-        if (m.stack.size > MAX_SPARE_STACK) return
-        m.reuse("", null)
-        spare.set(m)
-    }
+    fun matcher(input: String, interrupt: Runnable? = null, compiled: RegExpCode? = null): RegExpMatcher = RegExpMatcher(this, input, interrupt, compiled)
 
     companion object {
-        /** Largest backtracking stack kept with a spare matcher, in ints. */
-        private const val MAX_SPARE_STACK = 1024
+        private val ids = java.util.concurrent.atomic.AtomicInteger()
 
         internal const val START_ANY = 0
         internal const val START_ANCHOR = 1

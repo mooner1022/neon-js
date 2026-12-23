@@ -56,8 +56,13 @@ internal class LegacyRegExpStatics {
     @JvmField var input: String? = ""
     /** Subject of the recorded match; null when the match slots are empty (invalidated). */
     @JvmField var subject: String? = ""
-    /** Start / end of the match (0, 1), of captures 1-9 (2..19, -1 when unmatched) and of the last capture (20, 21). */
+    /**
+     * Start / end of the match (0, 1), of the first [captures] captures (2..19, -1 when unmatched) and of the last capture
+     * (20, 21).
+     */
     @JvmField val pos = IntArray(22).also { it.fill(-1); it[0] = 0; it[1] = 0 }
+    /** The captures there are positions of, of the first 9. */
+    @JvmField var captures = 0
 
     /** UpdateLegacyRegExpStaticProperties from the current match of [m] ([captures] = number of capture groups). */
     fun update(s: String, start: Int, end: Int, m: RegExpMatcher, captures: Int) {
@@ -65,27 +70,25 @@ internal class LegacyRegExpStatics {
         subject = s
         pos[0] = start
         pos[1] = end
-        for (i in 1..9) {
-            pos[2 * i] = if (i <= captures) m.start(i) else -1
-            pos[2 * i + 1] = if (i <= captures) m.end(i) else -1
+        val n = minOf(captures, 9)
+        for (i in 1..n) {
+            pos[2 * i] = m.start(i)
+            pos[2 * i + 1] = m.end(i)
         }
+        this.captures = n
         pos[20] = if (captures > 0) m.start(captures) else -1
         pos[21] = if (captures > 0) m.end(captures) else -1
     }
 
-    /** UpdateLegacyRegExpStaticProperties from capture positions in the layout of RegExpBuiltins.capturePositions. */
-    fun update(s: String, caps: IntArray) {
+    /** UpdateLegacyRegExpStaticProperties from the positions at [at] of [caps], as RegExpBuiltins.capturePositions leaves them. */
+    fun update(s: String, caps: IntArray, at: Int, captures: Int) {
         input = s
         subject = s
-        val captures = caps.size / 2 - 1
-        pos[0] = caps[0]
-        pos[1] = caps[1]
-        for (i in 1..9) {
-            pos[2 * i] = if (i <= captures) caps[2 * i] else -1
-            pos[2 * i + 1] = if (i <= captures) caps[2 * i + 1] else -1
-        }
-        pos[20] = if (captures > 0) caps[2 * captures] else -1
-        pos[21] = if (captures > 0) caps[2 * captures + 1] else -1
+        val n = minOf(captures, 9)
+        System.arraycopy(caps, at, pos, 0, 2 * n + 2)
+        this.captures = n
+        pos[20] = if (captures > 0) caps[at + 2 * captures] else -1
+        pos[21] = if (captures > 0) caps[at + 2 * captures + 1] else -1
     }
 
     /** InvalidateLegacyRegExpStaticProperties */
@@ -97,6 +100,7 @@ internal class LegacyRegExpStatics {
     /** Match slot [k] (0 = lastMatch, 1-9 = $1-$9, 10 = lastParen); "" for unmatched captures, null when empty. */
     fun slot(k: Int): String? {
         val s = subject ?: return null
+        if (k in captures + 1..9) return ""
         val i = if (k == 10) 20 else 2 * k
         val a = pos[i]
         val b = pos[i + 1]
@@ -295,10 +299,8 @@ internal object RegExpBuiltins {
 
     // ------------------------------------------------------------------ legacy static properties
 
-    private const val STATICS = "%RegExpLegacyStatics%"
-
     private fun statics(realm: Realm): LegacyRegExpStatics =
-        realm.intrinsicsAny.getOrPut(STATICS) { LegacyRegExpStatics() } as LegacyRegExpStatics
+        realm.regExpStatics ?: LegacyRegExpStatics().also { realm.regExpStatics = it }
 
     /**
      * The statics to update after a successful match of [r] while [realm] is the current realm, or null: after
@@ -473,8 +475,49 @@ internal object RegExpBuiltins {
         agent.work(s.length.toLong())
         val config = agent.config
         val compiled = if (config.executionMode == dev.mooner.neonjs.jit.Jit.MODE_INTERPRETER) null else RegExpJit.codeFor(prog, config)
-        return prog.matcher(s, { agent.checkInterrupt() }, compiled)
+        val i = prog.id and (agent.matchers.size - 1)
+        val m = agent.matchers[i]
+        if (m == null || m.prog !== prog || m.compiled !== compiled) return prog.matcher(s, agent.interruptCheck, compiled)
+        // (whoever matches meanwhile, a replacer say, does not find it)
+        agent.matchers[i] = null
+        m.reuse(s)
+        return m
     }
+
+    /** Gives back [m], a matcher its user is done with, for the next match of its program. */
+    private fun release(realm: Realm, m: RegExpMatcher) {
+        val ms = realm.agent.matchers
+        if (m.rest()) ms[m.prog.id and (ms.size - 1)] = m
+    }
+
+    /**
+     * Whether [r]'s first property is the `lastIndex` it was made with, as it is for any but one whose properties were
+     * moved: not configurable, it is not deleted, and a data property.
+     */
+    private fun ownsLastIndex(r: JSRegExp): Boolean = r.shape != null && r.layout.used > 0 && r.layout.keys[0] == "lastIndex"
+
+    /** ToLength(Get([r], "lastIndex")) */
+    private fun lastIndexOf(r: JSRegExp): Long {
+        if (ownsLastIndex(r)) {
+            val v = r.slots[0]
+            val d = if (v is PropertyMap.NumberCell) v.value else if (v is Double) v else -1.0
+            val i = d.toInt()
+            if (i >= 0 && i.toDouble() == d) return i.toLong()
+        }
+        return Ops.toLength(r.get("lastIndex", r))
+    }
+
+    /** Set([r], "lastIndex", [i], true) */
+    private fun setLastIndex(r: JSRegExp, i: Int) {
+        if (ownsLastIndex(r) && r.layout.flags[0] and Attr.WRITABLE != 0) PropertyMap.putNumber(r.slots, 0, i.toDouble(), r)
+        else r.setOrThrow("lastIndex", i.toDouble())
+    }
+
+    /**
+     * Where the match of [m] looked for from [from] starts, for its result. (In unicode mode one looked for from the
+     * middle of a surrogate pair may start before it: at [from] then, unless it ends there.)
+     */
+    private fun startOf(m: RegExpMatcher, from: Int): Int = maxOf(m.start(0), minOf(from, m.end(0)))
 
     private inline fun <T> guardStack(block: () -> T): T = try {
         block()
@@ -485,28 +528,28 @@ internal object RegExpBuiltins {
     /** RegExpBuiltinExec(R, S); when ![wantResult] returns `true` instead of the match array on success. */
     fun builtinExec(realm: Realm, r: JSRegExp, s: String, wantResult: Boolean = true): Any? {
         val length = s.length
-        var lastIndex = Ops.toLength(r.get("lastIndex", r))
+        var lastIndex = lastIndexOf(r)
         val prog = programOf(r)
         val flags = prog.flags
         val global = flags and FLAG_GLOBAL != 0
         val sticky = flags and FLAG_STICKY != 0
         if (!global && !sticky) lastIndex = 0
         if (lastIndex > length) {
-            r.setOrThrow("lastIndex", 0.0) // only global or sticky regexps get here: lastIndex is 0 otherwise
+            setLastIndex(r, 0) // only global or sticky regexps get here: lastIndex is 0 otherwise
             return Null
         }
         val m = newMatcher(realm, prog, s)
         if (!guardStack { m.match(lastIndex.toInt()) }) {
-            prog.release(m)
-            if (global || sticky) r.setOrThrow("lastIndex", 0.0)
+            release(realm, m)
+            if (global || sticky) setLastIndex(r, 0)
             return Null
         }
-        val matchStart = maxOf(m.start(0), lastIndex.toInt())
+        val matchStart = startOf(m, lastIndex.toInt())
         val e = m.end(0)
-        if (global || sticky) r.setOrThrow("lastIndex", e.toDouble())
+        if (global || sticky) setLastIndex(r, e)
         legacyTarget(realm, r)?.update(s, matchStart, e, m, prog.captureCount - 1)
         val result: Any = if (wantResult) buildResult(realm, prog, s, m, matchStart, e) else true
-        prog.release(m)
+        release(realm, m)
         return result
     }
 
@@ -524,15 +567,13 @@ internal object RegExpBuiltins {
         return false
     }
 
-    /** Captures of the current match of [m] as code unit positions (start, end pairs; -1 = undefined). */
-    private fun capturePositions(m: RegExpMatcher, n: Int, matchStart: Int): IntArray {
-        val a = IntArray(2 * n)
-        for (i in 0 until n) {
-            a[2 * i] = m.start(i)
-            a[2 * i + 1] = m.end(i)
-        }
-        a[0] = matchStart
-        return a
+    /**
+     * Writes the captures of the current match of [m] ([n] with the match itself) to [a] at [at], as code unit positions
+     * (start, end pairs; -1 = undefined).
+     */
+    private fun capturePositions(m: RegExpMatcher, n: Int, matchStart: Int, a: IntArray, at: Int) {
+        System.arraycopy(m.cap, 0, a, at, 2 * n)
+        a[at] = matchStart
     }
 
     private fun buildResult(realm: Realm, prog: RegExpProgram, s: String, m: RegExpMatcher, matchStart: Int, matchEnd: Int): JSArray {
@@ -659,7 +700,7 @@ internal object RegExpBuiltins {
             var legacy: LegacyRegExpStatics? = null
             val agent = realm.agent
             while (li <= s.length && guardStack { m.match(li.toInt()) }) {
-                val start = maxOf(m.start(0), li.toInt())
+                val start = startOf(m, li.toInt())
                 val e = m.end(0)
                 agent.tick()
                 if (out.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(out.size * 64L)
@@ -668,6 +709,7 @@ internal object RegExpBuiltins {
                 legacy?.update(s, start, e, m, prog.captureCount - 1)
                 li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
             }
+            release(realm, m)
             rx.setOrThrow("lastIndex", 0.0)
             return if (out.isEmpty()) Null else Builtins.arrayOf(realm, out)
         }
@@ -806,74 +848,74 @@ internal object RegExpBuiltins {
         val prog = programOf(rx)
         val n = prog.captureCount
         val m = newMatcher(realm, prog, s)
-        val matches = ArrayList<IntArray>()
-        if (global) {
-            var li = 0L
-            while (li <= s.length && guardStack { m.match(li.toInt()) }) {
-                val start = maxOf(m.start(0), li.toInt())
-                val e = m.end(0)
-                matches.add(capturePositions(m, n, start))
-                li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
+        val replacement = if (fn == null) ReplacementTemplate(template, n - 1, prog.groupNames) else null
+        val acc = CharBuffer(realm.agent, s.length)
+        var end = 0 // what is replaced ends, in s
+        // the positions of each match, kept for [fn]: it runs when all are found (without it, only the last's are)
+        var caps = IntArray(2 * n)
+        var used = 0
+        var li = 0L
+        while (li <= s.length && guardStack { m.match(li.toInt()) }) {
+            val start = startOf(m, li.toInt())
+            val e = m.end(0)
+            if (fn != null && used != 0) {
+                if (used + 2 * n > caps.size) {
+                    realm.agent.reserveAllocation(caps.size * 8L)
+                    caps = caps.copyOf(caps.size * 2)
+                }
+            } else used = 0
+            capturePositions(m, n, start, caps, used)
+            used += 2 * n
+            if (replacement != null) {
+                acc.append(s, end, start)
+                replacement.append(acc, s, caps)
+                end = e
             }
-        } else if (guardStack { m.match(0) }) {
-            matches.add(capturePositions(m, n, m.start(0)))
+            if (!global) break
+            li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
         }
-        if (matches.isNotEmpty()) legacyTarget(realm, rx)?.update(s, matches[matches.size - 1])
-        if (global) rx.setOrThrow("lastIndex", 0.0)
-        val names = prog.groupNames
-        val simpleTemplate = fn == null && template.indexOf('$') < 0
-        val acc = StringBuilder()
-        var nextSourcePosition = 0
-        for (caps in matches) {
-            val position = caps[0]
-            val matched = s.substring(position, caps[1])
-            val replacement: String
-            if (simpleTemplate) {
-                replacement = template
-            } else {
-                val captures = ArrayList<Any?>(n)
-                for (i in 1 until n) {
-                    val cs = caps[2 * i]
-                    val ce = caps[2 * i + 1]
-                    captures.add(if (cs < 0 || ce < 0) Undefined else s.substring(cs, ce))
-                }
-                var groups: Any? = Undefined
-                if (names != null) {
-                    val g = JSObject(null)
-                    var matchedNames: HashSet<String>? = null
-                    for (i in 1 until n) {
-                        val name = names[i] ?: continue
-                        if (matchedNames != null && name in matchedNames) continue
-                        val v = captures[i - 1]
-                        if (v !== Undefined) {
-                            if (matchedNames == null) matchedNames = HashSet()
-                            matchedNames.add(name)
-                        }
-                        g.createDataPropertyOrThrow(PK.fromString(name), v)
-                    }
-                    groups = g
-                }
-                replacement = if (fn != null) {
-                    val args = ArrayList<Any?>(n + 3)
-                    args.add(matched)
-                    args.addAll(captures)
-                    args.add(position.toDouble())
-                    args.add(s)
-                    if (groups !== Undefined) args.add(groups)
-                    Ops.toString(fn.call(Undefined, args.toTypedArray()))
-                } else {
-                    StringBuiltins.getSubstitution(realm, matched, s, position, captures, groups, template)
-                }
-            }
-            if (position >= nextSourcePosition) {
-                val total = acc.length.toLong() + (position - nextSourcePosition) + replacement.length
-                if (total > 65536) realm.agent.checkStringLength(total)
-                acc.append(s, nextSourcePosition, position).append(replacement)
-                nextSourcePosition = position + matched.length
-            }
+        release(realm, m)
+        if (used > 0) legacyTarget(realm, rx)?.update(s, caps, used - 2 * n, n - 1)
+        if (global) setLastIndex(rx, 0)
+        if (used == 0) return s
+        if (fn != null) for (at in 0 until used step 2 * n) {
+            acc.append(s, end, caps[at])
+            val r = Ops.toString(fn.call(Undefined, replacerArguments(s, prog, caps, at)))
+            acc.append(r, 0, r.length)
+            end = caps[at + 1]
         }
-        if (nextSourcePosition < s.length) acc.append(s, nextSourcePosition, s.length)
+        acc.append(s, end, s.length)
         return acc.toString()
+    }
+
+    /** What a replacer is called with for the match whose positions are at [at] of [caps]. */
+    private fun replacerArguments(s: String, prog: RegExpProgram, caps: IntArray, at: Int): Array<Any?> {
+        val n = prog.captureCount
+        val names = prog.groupNames
+        val args = arrayOfNulls<Any?>(n + (if (names != null) 3 else 2))
+        for (i in 0 until n) {
+            val cs = caps[at + 2 * i]
+            val ce = caps[at + 2 * i + 1]
+            args[i] = if (cs < 0 || ce < 0) Undefined else s.substring(cs, ce)
+        }
+        args[n] = Ops.num(caps[at])
+        args[n + 1] = s
+        if (names != null) {
+            val g = JSObject(null)
+            var matched: HashSet<String>? = null
+            for (i in 1 until n) {
+                val name = names[i] ?: continue
+                if (matched != null && name in matched) continue
+                val v = args[i]
+                if (v !== Undefined) {
+                    if (matched == null) matched = HashSet()
+                    matched.add(name)
+                }
+                g.createDataPropertyOrThrow(PK.fromString(name), v)
+            }
+            args[n + 2] = g
+        }
+        return args
     }
 
     fun symbolSearch(realm: Realm, t: Any?, string: Any?): Any? {
@@ -966,7 +1008,7 @@ internal object RegExpBuiltins {
         var matched = false
         while (q < size) {
             if (!guardStack { m.search(q) }) break
-            val qm = maxOf(m.start(0), q)
+            val qm = startOf(m, q)
             if (qm >= size) break
             if (!matched) {
                 matched = true
@@ -989,6 +1031,7 @@ internal object RegExpBuiltins {
             }
             q = p
         }
+        release(realm, m)
         out.add(s.substring(p, size))
         return Builtins.arrayOf(realm, out)
     }

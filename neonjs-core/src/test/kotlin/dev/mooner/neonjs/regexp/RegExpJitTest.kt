@@ -89,6 +89,36 @@ class RegExpJitTest {
         return (0..r.nextInt(3)).joinToString("|") { (0..r.nextInt(4)).joinToString("") { term() } }
     }
 
+    /** Patterns starting with a loop a search tries once in a run of its characters, and those that look like one. */
+    @Test
+    fun patternsStartingWithLoops() {
+        val r = Random(20261223)
+        val starts = listOf("\\d+", "\\w+", "(\\d{1,3})", "\\b(\\w{1,3})", "[a-c]{2}", "\\b\\d+", "(a{2,3})", "([^ ]+)", "\\b(a+)", "\\w{2,}", "((\\d{1,3}))\\b", "(\\w+)", "\\B\\w+", "a{1}", "\\b[a-z.]+")
+        val follow = listOf("", "$", "\\.", "-", " ", "@\\w+", "\\.(\\d+)", "(?= )", "(?!\\.)", "(-|\\.)+", "[.@]\\1", "\\b", "(?<=\\w\\w) ", "K", "(?:\\.\\w+)*\\n")
+        val chars = listOf("a", "b", "c", "K", "1", "2", "3", " ", ".", "-", "@", "\n", "é", "\uD83D\uDE00", "ab", "123", "12", "a.1")
+        var n = 0
+        for (a in starts) for (b in follow) for (flags in listOf("", "i", "u", "y", "m")) {
+            val prog = try { RegExpEngine.compile(a + b, flags) } catch (_: RegExpSyntaxError) { continue }
+            val code = RegExpJit.compile(prog, definer) ?: fail("/$a$b/$flags not compiled")
+            compare(prog, code, List(8) { (0 until r.nextInt(16)).joinToString("") { chars[r.nextInt(chars.size)] } }, "/$a$b/$flags")
+            n++
+        }
+        assertTrue(n > 1000, "$n")
+    }
+
+    /** One run is looked at once for each of the positions a sticky program is matched at, not to its end each time. */
+    @Test
+    fun longRunsAreNotScannedAgain() {
+        val s = "7".repeat(200_000)
+        for ((p, flags) in listOf("\\d{4}x" to "y", "\\d{1,3}x" to "y", "\\d+x" to "", "\\b\\d{2}x" to "", "[0-9]{4}-" to "")) {
+            val prog = RegExpEngine.compile(p, flags)
+            val m = prog.matcher(s, null, RegExpJit.compile(prog, definer))
+            val start = System.nanoTime()
+            if (flags == "y") for (i in s.indices) assertFalse(m.match(i)) else assertFalse(m.match(0))
+            assertTrue(System.nanoTime() - start < 5_000_000_000L, "/$p/$flags")
+        }
+    }
+
     @Test
     fun randomPatterns() {
         val r = Random(20261222)
