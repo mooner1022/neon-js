@@ -413,7 +413,9 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     basic.js classes is the object model, a JSObject, its PropertyMap and its arrays for each object made property by
     property. Maps now share the layouts of the shapes they move to (ARCHITECTURE "Shapes and inline caches"):
     objects made in a loop 2x faster on ART, a loop of `new` of a class 115 -> 97 ms, NeonBench alloc +8-10%. And an
-    object is its own map now, two allocations instead of three: `binaryTrees` on ART 2149 -> 1604 ms.
+    object is its own map, two allocations instead of three: `binaryTrees` on ART 2149 -> 1604 ms; and holds its first
+    four values itself, one allocation (`binaryTrees` on HotSpot 745 -> 463 ms). A run of additions is one instruction
+    (`AddSlots`), which writes the values and then the last shape.
   - arrays: with an int key, a JS array's dense elements are read and written in place (the helpers otherwise), and
     `.length` (int32s in the profile) of an array or a string is read in place (`Length`, exiting for other objects:
     a typed array's length is a prototype getter, which may be replaced). On ART: NeonBench mono 39K -> 240K.
@@ -689,7 +691,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     `o.x = o.x + 0.5` 18.1 -> 8.4 ns, `nbody` 2.6 times as fast; objects read and never written so pay the test of each
     slot read (`binaryTrees` 3-4%).
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
-    share locals, a block reads an object's slots array once.
+    share locals, a block reads an object's array of values past the fourth once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).
   - what the code of small loops lacked against Java written by hand with the same boxes, on ART:
     - comparisons of values of any kind give a `boolean` that the branch takes (`===`, `==`, `<` of Objects went through

@@ -3,6 +3,7 @@ package dev.mooner.neonjs
 import dev.mooner.neonjs.runtime.Attr
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.JSSymbol
+import dev.mooner.neonjs.runtime.ObjectLiteralSite
 import dev.mooner.neonjs.runtime.PropertyMap
 import dev.mooner.neonjs.runtime.Shape
 import org.junit.jupiter.api.Assertions.*
@@ -36,7 +37,7 @@ class PropertyMapTest {
         val keys: List<Any> = (0 until keyCount).map { k ->
             when (k % 5) { 0 -> k; 1 -> JSSymbol("s$k"); else -> "k$k" }
         } + if (keyCount > 20) listOf("AaAa", "BBBB", "AaBB", "BBAa") else emptyList()
-        val sets = List(5) { keys.shuffled(r).take(1 + r.nextInt(minOf(keys.size, PropertyMap.MAX_LAYOUT))) }
+        val sets = List(5) { keys.shuffled(r).take(1 + r.nextInt(minOf(keys.size, ObjectLiteralSite.MAX_KEYS))) }
         val attrs = intArrayOf(Attr.ALL, Attr.ALL, Attr.ALL, Attr.WC, Attr.NONE, Attr.ENUMERABLE)
         val all = ArrayList<Model>()
         fun fresh(): Model {
@@ -54,14 +55,14 @@ class PropertyMapTest {
                     assertEquals(m.values.containsKey(key), at >= 0)
                     val v: Any = step.toDouble()
                     if (at >= 0) {
-                        o.slots[at] = v
+                        o.put(at, v)
                         m.values[key] = v to m.values[key]!!.second
                     } else {
                         val a = attrs[r.nextInt(if (r.nextInt(3) == 0) attrs.size else 1)]
                         // by the transition a cache would have noted, where the shape is a shared one
                         val s = o.shape ?: Shape.emptyShapeOf(o)
                         val next = if (s != null && s.shared && r.nextBoolean()) s.append(key, a) else null
-                        if (next != null && next.shared) o.ensureProps().addTransition(next, v) else o.ensureProps().add(key, v, a)
+                        if (next != null) o.ensureProps().addTransition(next, v) else o.ensureProps().add(key, v, a)
                         m.values[key] = v to a
                     }
                 }
@@ -81,9 +82,14 @@ class PropertyMapTest {
                 8 -> o.changeProto(protos[r.nextInt(protos.size)])
                 9, 10 -> if (o.props == null) {
                     val set = sets[r.nextInt(sets.size)]
-                    val l = PropertyMap.layoutOf(Shape.emptyShapeOf(o), set.toTypedArray())
-                    if (l != null) {
-                        o.start(l, Array(set.size) { -it.toDouble() })
+                    val s = Shape.emptyShapeOf(o)?.appendAll(set.toTypedArray())
+                    if (s != null) {
+                        assertTrue(s.isUnder(Shape.emptyShapeOf(o)))
+                        val from = r.nextInt(3)
+                        if (r.nextInt(3) == 0) {
+                            o.startUnset(s)
+                            for (i in set.indices) o.put(i, -i.toDouble())
+                        } else o.start(s, Array(from + set.size) { -(it - from).toDouble() }, from)
                         set.forEachIndexed { i, k -> m.values[k] = -i.toDouble() to Attr.ALL }
                     }
                 }
@@ -91,14 +97,14 @@ class PropertyMapTest {
                     val from = all[r.nextInt(all.size)]
                     if (from.o.props != null && from.o.proto === o.proto && from.o.javaClass === o.javaClass && o.startAs(from.o)) {
                         m.values.putAll(from.values)
-                        assertNotSame(from.o.slots, o.slots)
+                        if (o.more != null) assertNotSame(from.o.more, o.more)
                     }
                 }
                 12 -> if (o.props != null) {
                     // a number written in place by the optimizing tier's code, then read or not
                     val at = o.find(key)
                     if (at >= 0) {
-                        PropertyMap.putNumber(o.slots, at, step + 0.5, o)
+                        o.putNumber(at, step + 0.5)
                         m.values[key] = (step + 0.5) to m.values[key]!!.second
                     }
                 }
@@ -119,7 +125,8 @@ class PropertyMapTest {
         if (o.props == null) return assertTrue(m.values.isEmpty(), at)
         assertSame(o, o.props)
         assertEquals(m.values.size, o.count, at)
-        assertTrue(o.slots.size >= o.used, at)
+        // (nothing is kept past the entries)
+        for (i in o.used until PropertyMap.INLINE + (o.more?.size ?: 0)) assertNull(o.slot(i), at)
         val live = ArrayList<Any>()
         o.forEachLive { live.add(o.keys[it]!!) }
         assertEquals(m.values.keys.toList(), live, at)
@@ -135,7 +142,8 @@ class PropertyMapTest {
             assertEquals(s.size, o.used, at)
             assertEquals(o.used, o.count, at)
         }
-        if (o.layout.shared) for (i in o.used until o.layout.keys.size) fail<Unit>("a shared layout with room")
+        val absent = "absent"
+        assertEquals(-1, o.find(absent), at)
     }
 
     /** What the inline caches rely on: one cacheable shape, one layout, one prototype and class. */
@@ -163,7 +171,7 @@ class PropertyMapTest {
     fun objectsWithoutProperties() {
         val o = JSObject(JSObject(null))
         assertNull(o.props)
-        assertNull(o.slots as Any?)
+        assertNull(o.more)
         assertTrue(o.ownPropertyKeys().isEmpty())
         assertTrue(o.delete("x"))
         assertFalse(o.hasOwnProperty("x"))
@@ -175,5 +183,60 @@ class PropertyMapTest {
         assertTrue(o.ownPropertyKeys().isEmpty())
         o.createDataProperty("y", 2.0)
         assertEquals(listOf<Any>("y"), o.ownPropertyKeys())
+    }
+
+    /**
+     * Objects of one prototype that get many properties one by one, along the same path and along others that leave it at
+     * every point: they share their keys as far as they go together, and each is what it was made of.
+     */
+    @Test
+    fun pathsThatPart() {
+        val proto = JSObject(null)
+        val r = Random(7)
+        val names = List(60) { if (it % 9 == 4) it else "p$it" }
+        val made = ArrayList<Pair<JSObject, List<Any>>>()
+        for (n in 0 until 400) {
+            val o = JSObject(proto)
+            val part = r.nextInt(names.size)
+            val keys = names.take(part) + names.drop(part).shuffled(r).take(r.nextInt(names.size - part))
+            for ((i, k) in keys.withIndex()) o.ensureProps().add(k, "$n/$i", Attr.ALL)
+            made.add(o to keys)
+        }
+        val shapes = java.util.IdentityHashMap<Shape, List<Any>>()
+        for ((n, m) in made.withIndex()) {
+            val (o, keys) = m
+            if (keys.isEmpty()) continue
+            assertTrue(o.shape!!.shared)
+            assertEquals(keys.size, o.used)
+            assertEquals(keys, o.keys.take(o.used))
+            assertEquals(keys.any { it is Int }, o.hasIndexKeys)
+            for ((i, k) in keys.withIndex()) {
+                assertEquals(i, o.find(k))
+                assertEquals("$n/$i", o.at(i))
+            }
+            // (a key further down the path another object went)
+            for (k in names) if (k !in keys) assertEquals(-1, o.find(k))
+            shapes.put(o.shape!!, keys)?.let { assertEquals(it, keys) }
+        }
+    }
+
+    /** Past the largest shared shape a map has a layout of its own, and so has one something was deleted from. */
+    @Test
+    fun largeMaps() {
+        val proto = JSObject(null)
+        val os = List(3) { JSObject(proto) }
+        for (k in 0 until 1000) for ((n, o) in os.withIndex()) o.ensureProps().add("k$k", k * 10 + n, Attr.ALL)
+        for ((n, o) in os.withIndex()) {
+            assertFalse(o.shape!!.shared)
+            for (k in 0 until 1000) assertEquals(k * 10 + n, o.at(o.find("k$k")))
+        }
+        val a = os[0]
+        for (k in 0 until 1000) if (k % 5 != 0) a.removeAt(a.find("k$k"))
+        for (k in 0 until 600) a.add("n$k", -k, Attr.ALL)
+        assertEquals(800, a.count)
+        assertEquals((0 until 1000 step 5).map { "k$it" } + (0 until 600).map { "n$it" }, a.ownPropertyKeys())
+        for (k in 0 until 1000 step 5) assertEquals(k * 10, a.at(a.find("k$k")))
+        for (k in 0 until 600) assertEquals(-k, a.at(a.find("n$k")))
+        for (k in 0 until 1000) assertEquals(k * 10 + 1, os[1].at(os[1].find("k$k")))
     }
 }

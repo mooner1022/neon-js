@@ -252,12 +252,12 @@ class FieldStep(@JvmField val before: dev.mooner.neonjs.runtime.Shape, @JvmField
 /**
  * The public fields of distinct keys and constant values that a class's instance fields start with
  * ([JSClosure.fieldPlan]; [count] of them, possibly none): a new object without properties gets them at once, as an
- * object literal's (the layout of the last root it was made for is kept, a record replaced with one write). [total] is
+ * object literal's ([shape]: the last one it was made in, replaced with one write). [total] is
  * the number of field records it was made from.
  */
 class FieldPlan(@JvmField val keys: Array<Any>, @JvmField val values: Array<Any?>, @JvmField val total: Int) {
     @JvmField val count = keys.size
-    @JvmField var layout: dev.mooner.neonjs.runtime.PropertyMap.Layout? = null
+    @JvmField var shape: dev.mooner.neonjs.runtime.Shape? = null
 }
 
 /** Private name (unique per class evaluation). */

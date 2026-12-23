@@ -49,7 +49,7 @@ object Rt {
         if (pm != null) {
             val i = pm.find(name)
             if (i >= 0 && pm.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) == Attr.WRITABLE) {
-                pm.slots[i] = value
+                pm.put(i, value)
                 return
             }
         }
@@ -367,7 +367,7 @@ object Rt {
         val extra = ctor.extraInitializers
         if (extra != null) for (init in extra) init.call(o, EMPTY_ARGS)
         val fields = ctor.fields ?: return
-        // the constant public fields the class starts with, on a new object without properties: its map at once (FieldPlan)
+        // the constant public fields the class starts with, on a new object without properties: all at once (FieldPlan)
         var plan = ctor.fieldPlan
         if (plan == null || plan.total != fields.size) {
             plan = fieldPlan(fields)
@@ -376,13 +376,13 @@ object Rt {
         var from = 0
         if (plan.count > 0 && o.props == null && o.special and JSObject.SPECIAL_ALL == 0 && o.extensible) {
             val root = Shape.emptyShapeOf(o)
-            var l = plan.layout
-            if (l == null || l.root !== root) {
-                l = PropertyMap.layoutOf(root, plan.keys)
-                if (l != null) plan.layout = l
+            var s = plan.shape
+            if (s == null || !s.isUnder(root)) {
+                s = root?.appendAll(plan.keys)
+                if (s != null) plan.shape = s
             }
-            if (l != null) {
-                o.start(l, plan.values.clone())
+            if (s != null) {
+                o.start(s, plan.values)
                 from = plan.count
             }
         }
@@ -391,14 +391,14 @@ object Rt {
 
     /**
      * The [FieldPlan] of [fields]: the public fields of distinct keys and constant values they start with (up to the
-     * first private or decorated field, or initializer to call), at most as many as a layout holds.
+     * first private or decorated field, or initializer to call), at most [ObjectLiteralSite.MAX_KEYS].
      */
     private fun fieldPlan(fields: ArrayList<FieldRecord>): FieldPlan {
         val keys = ArrayList<Any>()
         val values = ArrayList<Any?>()
         for (fr in fields) {
             val key = fr.key
-            if (keys.size == PropertyMap.MAX_LAYOUT || key is PrivateName || fr.decoratorInitializers != null || fr.extraInitializers != null) break
+            if (keys.size == ObjectLiteralSite.MAX_KEYS || key is PrivateName || fr.decoratorInitializers != null || fr.extraInitializers != null) break
             if (fieldMode(fr) != FieldRecord.CONST || keys.contains(key)) break
             keys.add(key)
             values.add(fr.constant)
@@ -549,13 +549,12 @@ object Rt {
 
     private val CLOSURE_KEYS = arrayOf<Any>("length", "name", "arguments", "caller", "prototype")
     private val CLOSURE_ATTRS = intArrayOf(Attr.CONFIGURABLE, Attr.CONFIGURABLE, Attr.NONE, Attr.NONE, Attr.WRITABLE)
-    private val PROTOTYPE_KEYS = arrayOf<Any>("constructor")
 
     /**
      * The own properties of a new closure ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
-     * `caller`, a constructor's or generator's `prototype`) installed at once from a layout the realm keeps per kind,
+     * `caller`, a constructor's or generator's `prototype`) made at once in a shape the realm keeps per kind,
      * as an object literal's are: defined one by one, each was a lookup, a shape transition and a copy, and a function
-     * expression took 200 ns to evaluate. False where there is no shared layout (the caller defines them).
+     * expression took 200 ns to evaluate. False where there is no shared shape (the caller defines them).
      */
     private fun makeClosureProps(realm: Realm, fn: JSClosure, code: CodeBlock): Boolean {
         val flags = code.flags
@@ -578,8 +577,8 @@ object Rt {
         }
         if (root == null) return false
         val idx = pi * 8 + variant
-        var l = realm.closureLayouts[idx]
-        if (l == null || l.root !== root) {
+        var s = realm.closureShapes[idx]
+        if (s == null || !s.isUnder(root)) {
             val n = 1 + (if (named) 1 else 0) + (if (sloppy) 2 else 0) + (if (withProto) 1 else 0)
             val keys = arrayOfNulls<Any>(n)
             val attrs = IntArray(n)
@@ -589,20 +588,20 @@ object Rt {
                 if (on) { keys[k] = CLOSURE_KEYS[i]; attrs[k] = CLOSURE_ATTRS[i]; k++ }
             }
             @Suppress("UNCHECKED_CAST")
-            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
-            realm.closureLayouts[idx] = l
+            s = root.appendAll(keys as Array<Any>, attrs) ?: return false
+            realm.closureShapes[idx] = s
         }
-        val values = arrayOfNulls<Any?>(l.keys.size)
-        var k = 0
-        values[k++] = Ops.num(code.length)
-        if (named) values[k++] = when (code.kind) {
+        fn.startUnset(s)
+        fn.s0 = Ops.num(code.length)
+        if (named) fn.s1 = when (code.kind) {
             FunctionKind.GETTER -> "get " + code.name
             FunctionKind.SETTER -> "set " + code.name
             else -> code.name
         }
+        var k = if (named) 2 else 1
         if (sloppy) {
-            values[k++] = Undefined
-            values[k++] = Undefined
+            fn.put(k++, Undefined)
+            fn.put(k++, Undefined)
         }
         if (withProto) {
             val p: JSObject
@@ -610,16 +609,18 @@ object Rt {
             else {
                 p = JSObject(realm.objectPrototype)
                 val proot = Shape.emptyShapeOf(p)
-                var pl = realm.prototypeLayout
-                if (pl == null || pl.root !== proot) {
-                    pl = PropertyMap.layoutOf(proot, PROTOTYPE_KEYS, Attr.WC)
-                    realm.prototypeLayout = pl
+                var ps = realm.prototypeShape
+                if (ps == null || !ps.isUnder(proot)) {
+                    ps = proot?.append("constructor", Attr.WC)
+                    realm.prototypeShape = ps
                 }
-                if (pl != null) p.start(pl, arrayOf(fn)) else p.defineOwn("constructor", fn, Attr.WC)
+                if (ps != null) {
+                    p.s0 = fn
+                    p.shape = ps
+                } else p.defineOwn("constructor", fn, Attr.WC)
             }
-            values[k] = p
+            fn.put(k, p)
         }
-        fn.start(l, values)
         return true
     }
 
@@ -784,7 +785,7 @@ object Rt {
     // ------------------------------------------------------------------ arguments objects
 
     /**
-     * The properties of arguments object [o] of up to 5 arguments, installed at once from a layout the realm keeps per
+     * The properties of arguments object [o] of up to 5 arguments, made at once in a shape the realm keeps per
      * count (`length`, the indices, @@iterator, `callee`: [callee], or the accessors that throw where it is null), as
      * [makeClosureProps] does a closure's: defined one by one they took 250 ns. False where it does not apply.
      */
@@ -793,8 +794,8 @@ object Rt {
         if (n > 5) return false
         val root = Shape.emptyShapeOf(o) ?: return false
         val idx = (if (callee == null) 0 else 6) + n
-        var l = realm.argumentsLayouts[idx]
-        if (l == null || l.root !== root) {
+        var s = realm.argumentsShapes[idx]
+        if (s == null || !s.isUnder(root)) {
             val keys = arrayOfNulls<Any>(n + 3)
             val attrs = IntArray(n + 3)
             keys[0] = "length"; attrs[0] = Attr.WC
@@ -802,15 +803,15 @@ object Rt {
             keys[n + 1] = JSSymbol.iterator; attrs[n + 1] = Attr.WC
             keys[n + 2] = "callee"; attrs[n + 2] = if (callee == null) Attr.NONE or Attr.ACCESSOR else Attr.WC
             @Suppress("UNCHECKED_CAST")
-            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
-            realm.argumentsLayouts[idx] = l
+            s = root.appendAll(keys as Array<Any>, attrs) ?: return false
+            realm.argumentsShapes[idx] = s
         }
-        val values = arrayOfNulls<Any?>(n + 3)
-        values[0] = Ops.num(n)
-        System.arraycopy(args, 0, values, 1, n)
-        values[n + 1] = realm.arrayProtoValues
-        values[n + 2] = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
-        o.start(l, values)
+        val last = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
+        o.startUnset(s)
+        o.s0 = Ops.num(n)
+        for (i in 0 until n) o.put(i + 1, args[i])
+        o.put(n + 1, realm.arrayProtoValues)
+        o.put(n + 2, last)
         return true
     }
 

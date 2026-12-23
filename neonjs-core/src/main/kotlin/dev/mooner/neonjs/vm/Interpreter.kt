@@ -693,9 +693,9 @@ object Interpreter {
                             val site = k[code[pc++]] as ObjectLiteralSite
                             val n = code[pc++]
                             sp -= n
-                            val vals = s.copyOfRange(sp, sp + n)
+                            val o = site.create(realm.objectPrototype, s, sp)
                             for (i in sp until sp + n) s[i] = null
-                            s[sp++] = site.create(realm.objectPrototype, vals)
+                            s[sp++] = o
                         }
                         Op.NEW_ARRAY -> s[sp++] = JSArray(realm.arrayPrototype)
                         Op.ARRAY_PUSH -> {

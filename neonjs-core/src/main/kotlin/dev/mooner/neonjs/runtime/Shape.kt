@@ -14,7 +14,8 @@ package dev.mooner.neonjs.runtime
  * Transition trees are per prototype object, so they are only touched by the agent that owns that object (contexts
  * are single-threaded) and never shared between contexts; they die with their prototype.
  *
- * Objects with overridden `[[Get]]`/`[[Set]]`/`[[HasProperty]]` (proxies, host objects, namespaces...) carry [UNCACHEABLE].
+ * Objects with overridden `[[Get]]`/`[[Set]]`/`[[HasProperty]]` (proxies, host objects, namespaces...) carry [UNCACHEABLE],
+ * their maps an [uncacheable] shape.
  */
 class Shape private constructor(
     /** Key appended by the edge from the parent (null for roots and unique shapes). */
@@ -28,6 +29,13 @@ class Shape private constructor(
     /** Owner class (roots only). */
     @JvmField val ownerClass: Class<*>?,
     @JvmField val cacheable: Boolean,
+    /**
+     * The entries of the maps that have this shape: the first [size] of a shared shape's (see [Layout]), all of another's,
+     * which has one map. (Null for [UNCACHEABLE] alone, which no map has.) Only the thread that runs the context reads it.
+     */
+    @JvmField val layout: Layout?,
+    /** Whether an Int key is among those of a shared shape. */
+    @JvmField val hasIndexKeys: Boolean,
 ) {
     /**
      * Not the root itself: a shape held elsewhere (an inline cache of code shared by the engine's contexts, the
@@ -39,31 +47,22 @@ class Shape private constructor(
     /** True when the shape belongs to a transition tree (append transitions are deterministic). */
     @JvmField val shared: Boolean = ownerClass != null || tree != null
 
-    /**
-     * For a shared shape of at most [PropertyMap.MAX_LAYOUT] slots: the keys, attributes and hashes every map with
-     * this shape has, which maps grown along transitions share (PropertyMap.addShared), made by the first.
-     */
-    @JvmField var layout: PropertyMap.Layout? = null
-
     /** The enumerable keys of the objects of this (shared) shape: an EnumCache.Entry, EnumCache.NONE, or null until asked. */
     @JvmField var enumCache: Any? = null
 
     /** Single transition (Shape) or a map of them (HashMap<TransitionKey, Shape>). */
     private var transitions: Any? = null
 
-    /** Number of shapes in a tree. */
+    /** Number of shapes in a tree (a layout copied counts as some, by its size). */
     class Tree {
         @JvmField var size = 1
     }
 
     private data class TransitionKey(val key: Any, val attrs: Int)
 
-    /**
-     * Shape after appending [key] with [attrs], or a unique shape if the tree is full or the map is too large (the map
-     * then continues in dictionary mode).
-     */
-    fun append(key: Any, attrs: Int): Shape {
-        if (!shared || size >= MAX_SHARED_SIZE) return unique()
+    /** Shape after appending [key] with [attrs], or null where the map is to have a shape of its own: the tree is full, or the map too large. */
+    fun append(key: Any, attrs: Int): Shape? {
+        if (!shared || size >= MAX_SHARED_SIZE) return null
         val t = transitions
         if (t is Shape) {
             if (t.attrs == attrs && t.key == key) return t
@@ -72,9 +71,16 @@ class Shape private constructor(
             (t as HashMap<TransitionKey, Shape>)[TransitionKey(key, attrs)]?.let { return it }
         }
         val tr = tree!!
-        if (tr.size >= MAX_TREE_SIZE) return unique()
+        if (tr.size >= MAX_TREE_SIZE) return null
+        // on in this shape's layout where no other shape did, else in a copy of its entries
+        var l = layout!!
+        if (l.used != size || size == 0) {
+            l = l.copy(size, maxOf(4, size + 1))
+            tr.size += size shr 2
+        }
+        l.add(key, attrs)
         tr.size++
-        val child = Shape(key, attrs, size + 1, tr, null, true)
+        val child = Shape(key, attrs, size + 1, tr, null, true, l, hasIndexKeys || key is Int)
         when (t) {
             null -> transitions = child
             is Shape -> {
@@ -91,6 +97,26 @@ class Shape private constructor(
         return child
     }
 
+    /** The shape after appending [keys] (distinct) in order, key i with attributes `attrs[i]`; null as [append]'s. */
+    fun appendAll(keys: Array<Any>, attrs: IntArray): Shape? {
+        var s = this
+        for (i in keys.indices) s = s.append(keys[i], attrs[i]) ?: return null
+        return s
+    }
+
+    /** [appendAll] with every key's attributes [attrs]. */
+    fun appendAll(keys: Array<Any>, attrs: Int = Attr.ALL): Shape? {
+        var s = this
+        for (k in keys) s = s.append(k, attrs) ?: return null
+        return s
+    }
+
+    /**
+     * Whether this shape is of the tree of [root] (an empty shape; null has none): what is made of a shape kept from
+     * another object holds for one whose empty shape is [root].
+     */
+    fun isUnder(root: Shape?): Boolean = root != null && tree != null && tree === root.tree
+
     override fun toString(): String = when {
         !cacheable -> "Shape(uncacheable)"
         !shared -> "Shape(unique@${Integer.toHexString(System.identityHashCode(this))})"
@@ -104,13 +130,16 @@ class Shape private constructor(
         /** Bound on the number of shapes per transition tree (bounds memory under adversarial key patterns). */
         const val MAX_TREE_SIZE = 16384
 
-        /** Shape of maps whose owner has exotic `[[Get]]`/`[[Set]]`: never cached, never changes. */
-        @JvmField val UNCACHEABLE = Shape(null, 0, 0, null, null, false)
+        /** Shape of an object without a map that has exotic `[[Get]]`/`[[Set]]`: never cached. */
+        @JvmField val UNCACHEABLE = Shape(null, 0, 0, null, null, false, null, false)
 
-        /** A fresh token not shared with any other map. */
-        @JvmStatic fun unique(): Shape = Shape(null, 0, 0, null, null, true)
+        /** The shape of a map whose owner has [UNCACHEABLE], with its own layout [l]. */
+        @JvmStatic fun uncacheable(l: Layout): Shape = Shape(null, 0, 0, null, null, false, l, false)
 
-        @JvmStatic fun newRoot(cls: Class<*>): Shape = Shape(null, 0, 0, null, cls, true)
+        /** A fresh token not shared with any other map, for one whose own layout is [l]. */
+        @JvmStatic fun unique(l: Layout): Shape = Shape(null, 0, 0, null, null, true, l, false)
+
+        @JvmStatic fun newRoot(cls: Class<*>): Shape = Shape(null, 0, 0, null, cls, true, Layout.NONE, false)
 
         private const val SPECIAL_ACCESS = JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS
 

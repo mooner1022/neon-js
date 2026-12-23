@@ -9,8 +9,14 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     @JvmField var dense: Array<Any?> = if (capacity == 0) EMPTY else arrayOfNulls(capacity)
     @JvmField var denseLen = 0
     @JvmField var length: Long = 0
-    @JvmField var lengthWritable = true
-    @JvmField var sparse = false
+    var lengthWritable: Boolean
+        get() = special and LENGTH_FIXED == 0
+        set(b) { special = if (b) special and LENGTH_FIXED.inv() else special or LENGTH_FIXED }
+
+    /** Whether the elements are in [props]: [dense] is empty then. */
+    var sparse: Boolean
+        get() = special and SPARSE != 0
+        private set(b) { special = if (b) special or SPARSE else special and SPARSE.inv() }
 
     init {
         special = special or EXOTIC_OWN

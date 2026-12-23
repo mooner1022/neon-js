@@ -14,151 +14,135 @@ object Attr {
 
 /**
  * Insertion-ordered property storage. Keys are property keys as produced by [PK]: Int (array index), String or
- * JSSymbol. Small maps use linear search; larger maps use an open-addressing index.
+ * JSSymbol. What the entries are, but for their values, is the shape's ([Shape.layout]).
  *
- * Every object is its own map ([JSObject] extends this, so that an object with properties is two allocations: itself
- * and [slots]); one without properties has none of the three fields yet ([shape] null, [JSObject.props] null).
+ * Every object is its own map ([JSObject] extends this), and holds the values of its first [INLINE] properties itself,
+ * so that an object of a few properties is one allocation; one without properties has no map yet ([shape] null,
+ * [JSObject.props] null).
  */
 abstract class PropertyMap {
     /**
-     * Structure token for inline caches (see [Shape]); null while the object has no map. Changes on every structural
-     * modification; value writes keep it. Structural changes must therefore only happen through this class's methods,
-     * never by writing [layout] or what it holds.
+     * Structure token for inline caches (see [Shape]) and what the entries are; null while the object has no map.
+     * Changes on every structural modification; value writes keep it. Structural changes must therefore only happen
+     * through this class's methods (and where the optimizing tier's code adds a property, which does what
+     * [addTransition] does).
      */
     @JvmField var shape: Shape? = null
+
     /**
-     * The entries' values, but for a [NumberCell]: read through [at] only (and by the optimizing tier's slot
-     * instructions, which know the cells). A value written replaces a cell as any other value. At least as many as the
-     * layout's keys; (null while there is no map).
+     * The values of the entries 0 to 3, but for a [NumberCell]: read through [at] only (and by the optimizing tier's
+     * slot instructions, which know the cells). A value written replaces a cell as any other value.
      */
-    @JvmField var slots: Array<Any?> = null.cast()
-    /** The entries' keys and attributes, the map's own or shared with others of its shape (null while there is no map). */
-    @JvmField var layout: Layout = null.cast()
+    @JvmField var s0: Any? = null
+    @JvmField var s1: Any? = null
+    @JvmField var s2: Any? = null
+    @JvmField var s3: Any? = null
 
-    /** Whether a slot ever held a [NumberCell] (few maps' do, and reading this costs less than the value's class). */
-    @JvmField var cells = false
+    /** The values of the entries from [INLINE] on, as [s0]; null while there are none. */
+    @JvmField var more: Array<Any?>? = null
 
-    /** The entries' keys (some deleted: [isLive]) and attributes, to be read only. */
+    /** The bits of [JSObject]'s companion. */
+    @JvmField var special = 0
+
+    private val layout: Layout get() = shape!!.layout!!
+
+    /** The entries' keys (of the first [used]; some deleted: [isLive]) and attributes, to be read only. */
     val keys: Array<Any?> get() = layout.keys
     val flags: IntArray get() = layout.flags
+
     /** Number of used entry slots, including deleted ones. */
-    val used: Int get() = layout.used
-    /** Number of live entries. */
-    val count: Int get() = layout.count
-    /** True once an Int key was ever added (to speed up ownKeys ordering). */
-    val hasIndexKeys: Boolean get() = layout.hasIndexKeys
-
-    private object Deleted
-
-    /**
-     * What the entries are, but for their values: keys, attributes and hashes in order. [shared] by the maps of a shape
-     * (object literals', [layoutOf]; those grown property by property, [addShared]) it never changes: a map makes its own
-     * before it changes the structure ([own]).
-     */
-    class Layout(
-        /** The empty shape the keys were added to (identifies the prototype, class and context); a shared layout's. */
-        @JvmField val root: Shape?,
-        /** The shape reached (a shared layout's). */
-        @JvmField val shape: Shape?,
-        @JvmField var keys: Array<Any?>,
-        @JvmField var flags: IntArray,
-        /** Key hash codes (parallel to [keys]) so that mismatching keys are rejected without a virtual equals call. */
-        @JvmField var hashes: IntArray,
-        @JvmField var used: Int,
-        @JvmField var hasIndexKeys: Boolean,
-        @JvmField val shared: Boolean,
-    ) {
-        @JvmField var count = used
-        @JvmField var index: IntArray? = null
-        /**
-         * Whether the index is by [seededHash]: once keys were seen to pile up in it (strings of one `String.hashCode`
-         * are easy to make: "Aa" and "BB", and their combinations), which made n properties cost n^2 probes: an object of
-         * 65,536 such keys took 40 s to parse from JSON.
-         */
-        @JvmField var seeded = false
-
-        /** A copy for one map, with room for [n] entries. */
-        fun copy(n: Int): Layout {
-            val l = Layout(null, null, keys.copyOf(n), flags.copyOf(n), hashes.copyOf(n), used, hasIndexKeys, false)
-            l.count = count
-            l.index = index?.copyOf()
-            l.seeded = seeded
-            return l
-        }
+    val used: Int get() {
+        val s = shape!!
+        return if (s.shared) s.size else s.layout!!.used
     }
 
-    /** The value of entry [i]. */
-    fun at(i: Int): Any? = if (cells) valueAt(i) else slots[i]
+    /** Number of live entries. */
+    val count: Int get() {
+        val s = shape!!
+        return if (s.shared) s.size else s.layout!!.count
+    }
 
-    private fun valueAt(i: Int): Any? {
-        val v = slots[i]
-        return if (v is NumberCell) number(slots, i, v) else v
+    /** True once an Int key was ever added (to speed up ownKeys ordering). */
+    val hasIndexKeys: Boolean get() {
+        val s = shape!!
+        return if (s.shared) s.hasIndexKeys else s.layout!!.hasIndexKeys
+    }
+
+    /** Whether a slot ever held a [NumberCell] (few maps' do, and reading this costs less than the value's class). */
+    val cells: Boolean get() = special and JSObject.CELLS != 0
+
+    /** The value of entry [i]. */
+    fun at(i: Int): Any? {
+        val v = slot(i)
+        return if (special and JSObject.CELLS != 0 && v is NumberCell) number(i, v) else v
+    }
+
+    /** What entry [i]'s slot holds: its value or a [NumberCell]. */
+    fun slot(i: Int): Any? =
+        // (compared in halves: as a `when` of five it was 10% of an inline cache's read on ART)
+        if (i >= INLINE) more!![i - INLINE]
+        else if (i < 2) { if (i == 0) s0 else s1 }
+        else if (i == 2) s2 else s3
+
+    /** Writes the value of entry [i]. */
+    fun put(i: Int, v: Any?) {
+        if (i >= INLINE) more!![i - INLINE] = v
+        else if (i < 2) { if (i == 0) s0 = v else s1 = v }
+        else if (i == 2) s2 = v else s3 = v
+    }
+
+    /** Writes the value of entry [i], about to be added as one of layout [l]'s. */
+    private fun putNew(i: Int, v: Any?, l: Layout) {
+        if (i >= INLINE) {
+            val m = more
+            if (m == null || i - INLINE >= m.size) more = grown(m, i - INLINE, l)
+        }
+        put(i, v)
+    }
+
+    /** Room for value [k] of [more], past those [m] has: where other objects went on in layout [l], as many as they have. */
+    private fun grown(m: Array<Any?>?, k: Int, l: Layout): Array<Any?> {
+        val known = l.used - INLINE
+        val n = if (known > k + 1) minOf(known, k * 2 + 12) else maxOf(4, k * 2)
+        return m?.copyOf(n) ?: arrayOfNulls(n)
     }
 
     fun find(key: Any): Int {
-        val l = layout
-        val ks = l.keys
-        val idx = l.index
-        if (idx == null) {
-            val hs = l.hashes
-            val h = keyHash(key)
-            for (i in 0 until l.used) {
-                if (hs[i] != h) continue
-                val k = ks[i]
-                if (k === key || k == key) return i
-            }
-            return -1
-        }
-        val mask = idx.size - 1
-        var h = slot(l, key) and mask
-        while (true) {
-            val e = idx[h]
-            if (e == 0) return -1
-            val k = ks[e - 1]
-            if (k === key || (k !== Deleted && k == key)) return e - 1
-            h = (h + 1) and mask
-        }
-    }
-
-    /** Hash of a property key without a megamorphic virtual call (keys are String, Int or JSSymbol). */
-    private fun keyHash(key: Any): Int = when (key) {
-        is String -> key.hashCode()
-        is Int -> key
-        else -> System.identityHashCode(key)
-    }
-
-    private fun spread(h: Int): Int = h xor (h ushr 16) xor (h ushr 7)
-
-    /** Where [key] starts in the index of [l] (before the mask). */
-    private fun slot(l: Layout, key: Any): Int = if (l.seeded) seededHash(key) else spread(keyHash(key))
-
-    /** A hash of [key] no script can predict: of a string's characters and the process's seed. */
-    private fun seededHash(key: Any): Int {
-        var h = SEED
-        when (key) {
-            is String -> for (i in 0 until key.length) h = (h xor key[i].code) * -0x61c88647 + (h ushr 15)
-            is Int -> h = (h xor key) * -0x61c88647
-            else -> h = h xor System.identityHashCode(key)
-        }
-        h = (h xor (h ushr 16)) * -0x7a143595
-        h = (h xor (h ushr 13)) * -0x3d4d51cb
-        return h xor (h ushr 16)
+        val s = shape!!
+        val l = s.layout!!
+        return l.find(key, if (s.shared) s.size else l.used)
     }
 
     /** Starts the map of an object without one, whose empty shape is [root] (null: a map of a shape of its own). */
     protected fun start(root: Shape?) {
-        // (slots for four values: objects made property by property mostly have a few)
-        slots = arrayOfNulls(4)
-        layout = if (root != null && root.shared && root.size == 0) NO_ENTRIES
-        else Layout(null, null, arrayOfNulls(4), IntArray(4), IntArray(4), 0, false, false)
-        shape = root ?: Shape.unique()
+        shape = when {
+            root == null -> Shape.unique(Layout(4))
+            root.cacheable -> root
+            else -> Shape.uncacheable(Layout(4))
+        }
     }
 
-    /** Gives an object without a map all of [l]'s properties, with [values] (used as the map's own values array). */
-    fun start(l: Layout, values: Array<Any?>) {
-        slots = values
-        layout = l
-        shape = l.shape
+    /** Gives an object without a map all the properties of shared shape [s] (of its root's tree), with [values]. */
+    fun start(s: Shape, values: Array<Any?>) = start(s, values, 0)
+
+    /** [start] with the values from [from] on in [values]. */
+    fun start(s: Shape, values: Array<Any?>, from: Int) {
+        val n = s.size
+        if (n > INLINE) more = values.copyOfRange(from + INLINE, from + n)
+        if (n > 3) s3 = values[from + 3]
+        if (n > 2) s2 = values[from + 2]
+        if (n > 1) s1 = values[from + 1]
+        if (n > 0) s0 = values[from]
+        shape = s
+    }
+
+    /**
+     * Gives an object without a map the properties of shared shape [s] (of its root's tree), without their values: the
+     * caller [put]s each before anything else sees the object.
+     */
+    fun startUnset(s: Shape) {
+        if (s.size > INLINE) more = arrayOfNulls(s.size - INLINE)
+        shape = s
     }
 
     /**
@@ -169,35 +153,40 @@ abstract class PropertyMap {
      */
     fun startAs(from: PropertyMap): Boolean {
         val s = from.shape!!
-        val l = from.layout
-        if (!s.shared || l.used != s.size || l.count != l.used) return false
-        slots = from.ownValues(if (l.shared) maxOf(4, l.used) else from.slots.size)
-        layout = if (l.shared) l else l.copy(l.keys.size)
+        if (!s.shared) return false
+        s0 = from.s0
+        s1 = from.s1
+        s2 = from.s2
+        s3 = from.s3
+        val m = from.more
+        if (m != null) more = m.copyOf(maxOf(0, s.size - INLINE))
+        if (from.cells) {
+            // (a cell belongs to one slot)
+            for (i in 0 until s.size) {
+                val v = slot(i)
+                if (v is NumberCell) put(i, Ops.num(v.value))
+            }
+        }
         shape = s
         return true
     }
 
-    /** The values for another map ([n] of them): a cell belongs to one slot. */
-    private fun ownValues(n: Int): Array<Any?> {
-        val vs = slots.copyOf(n)
-        if (!cells) return vs
-        for (i in vs.indices) {
-            val v = vs[i]
-            if (v is NumberCell) vs[i] = Ops.num(v.value)
-        }
-        return vs
-    }
-
     /** Adds a new entry (caller guarantees the key is absent). Returns entry index. */
     fun add(key: Any, value: Any?, attrs: Int): Int {
-        val before = shape!!
-        if (sharesAlong(before)) {
-            val next = before.append(key, attrs)
-            if (next.shared) return addShared(next, key, attrs, value)
-        }
-        val i = append(key, value, attrs)
         val s = shape!!
-        if (s.cacheable) shape = s.append(key, attrs)
+        if (s.shared) {
+            val next = s.append(key, attrs)
+            if (next != null) {
+                addTransition(next, value)
+                return s.size
+            }
+        }
+        val l = own()
+        if (l.isSparse()) compact(l)
+        val i = l.used
+        putNew(i, value, l)
+        l.add(key, attrs)
+        restructured(l)
         return i
     }
 
@@ -206,200 +195,66 @@ abstract class PropertyMap {
      * as computed earlier by an inline cache. Equivalent to [add].
      */
     fun addTransition(next: Shape, value: Any?) {
-        val before = shape!!
-        if (sharesAlong(before)) {
-            addShared(next, next.key!!, next.attrs, value)
-            return
-        }
-        append(next.key!!, value, next.attrs)
-        // a shared shape implies no deleted slots, so append cannot have compacted; stay safe regardless
-        shape = if (shape === before) next else Shape.unique()
-    }
-
-    /**
-     * Whether the map shares its layout with every map of its shape [s] (exactly its entries), and may go on sharing
-     * those of the shape it moves to.
-     */
-    private fun sharesAlong(s: Shape): Boolean {
-        val l = layout
-        return l.shared && s.shared && l.used == s.size && l.used < MAX_LAYOUT
-    }
-
-    /**
-     * Appends [key] ([attrs], [value]) moving to shared shape [next], whose layout ([Shape.layout], made here for the
-     * first map) replaces the map's: a map made property by property owns its values only, as a literal's does.
-     */
-    private fun addShared(next: Shape, key: Any, attrs: Int, value: Any?): Int {
-        val l = next.layout ?: layoutAfter(next, key, attrs)
-        val i = l.used - 1
-        var vs = slots
-        if (i == vs.size) {
-            vs = vs.copyOf(maxOf(4, i * 2))
-            slots = vs
-        }
-        vs[i] = value
-        layout = l
+        putNew(next.size - 1, value, next.layout!!)
         shape = next
-        return i
     }
 
-    private fun layoutAfter(next: Shape, key: Any, attrs: Int): Layout {
-        val l = layout
-        val i = l.used
-        val n = i + 1
-        val ks = l.keys.copyOf(n)
-        val fs = l.flags.copyOf(n)
-        val hs = l.hashes.copyOf(n)
-        ks[i] = key
-        fs[i] = attrs
-        hs[i] = keyHash(key)
-        val r = Layout(next, next, ks, fs, hs, n, l.hasIndexKeys || key is Int, true)
-        next.layout = r
-        return r
-    }
-
-    /** The map's own layout, a copy of the shared one from here on, before it is changed. */
+    /** The map's own layout, a copy of the shared one where it has none, to be changed and then passed to [restructured]. */
     private fun own(): Layout {
-        var l = layout
-        if (l.shared) {
-            l = l.copy(l.keys.size)
-            layout = l
-        }
-        return l
+        val s = shape!!
+        val l = s.layout!!
+        return if (s.shared) l.copy(s.size, maxOf(4, s.size + (s.size shr 1))) else l
+    }
+
+    /** After a change to the map's structure, now [l]'s: no cache of the shape before holds of it. */
+    private fun restructured(l: Layout) {
+        if (shape!!.cacheable) shape = Shape.unique(l)
     }
 
     /** Changes the attribute flags of entry [i]. */
     fun setFlags(i: Int, f: Int) {
         if (layout.flags[i] == f) return
-        own().flags[i] = f
-        if (shape!!.cacheable) shape = Shape.unique()
+        val l = own()
+        l.flags[i] = f
+        restructured(l)
     }
 
     /** Called after the owner's prototype changed: [newRoot] is the empty shape for the new (prototype, class). */
     fun reroot(newRoot: Shape?) {
         val s = shape!!
         if (!s.cacheable) return
-        if (newRoot === Shape.UNCACHEABLE) {
-            shape = newRoot
+        if (newRoot != null && !newRoot.cacheable) {
+            shape = Shape.uncacheable(own())
             return
         }
-        if (newRoot == null || !s.shared || !newRoot.shared) {
-            shape = Shape.unique()
-            return
-        }
-        val l = layout
-        var t: Shape = newRoot
-        for (i in 0 until l.used) {
-            t = t.append(l.keys[i]!!, l.flags[i])
-            if (!t.shared) break
-        }
-        shape = t
-    }
-
-    private fun append(key: Any, value: Any?, attrs: Int): Int {
-        if (layout.used == layout.keys.size) grow()
-        val l = own()
-        val i = l.used++
-        l.keys[i] = key
-        slots[i] = value
-        l.flags[i] = attrs
-        l.hashes[i] = keyHash(key)
-        l.count++
-        if (key is Int) l.hasIndexKeys = true
-        val idx = l.index
-        if (idx != null) {
-            if (l.used * 2 > idx.size) rebuildIndex(l, idx.size * 2)
-            else if (insertIndex(l, idx, key, i) && !l.seeded) {
-                l.seeded = true
-                rebuildIndex(l, idx.size)
-            }
-        } else if (l.used > 8) rebuildIndex(l, 32)
-        return i
-    }
-
-    /** Returns whether the key's place was more than [MAX_PROBES] from where it starts. */
-    private fun insertIndex(l: Layout, idx: IntArray, key: Any, entry: Int): Boolean {
-        val mask = idx.size - 1
-        val h0 = slot(l, key) and mask
-        var h = h0
-        while (idx[h] != 0) h = (h + 1) and mask
-        idx[h] = entry + 1
-        return ((h - h0) and mask) > MAX_PROBES
-    }
-
-    private fun rebuildIndex(l: Layout, size: Int) {
-        var sz = size
-        while (sz < l.used * 2) sz *= 2
-        var idx = IntArray(sz)
-        var far = false
-        for (i in 0 until l.used) {
-            val k = l.keys[i]
-            if (k !== Deleted && insertIndex(l, idx, k!!, i)) far = true
-        }
-        if (far && !l.seeded) {
-            l.seeded = true
-            idx = IntArray(sz)
-            for (i in 0 until l.used) {
-                val k = l.keys[i]
-                if (k !== Deleted) insertIndex(l, idx, k!!, i)
+        if (newRoot != null && s.shared) {
+            val l = s.layout!!
+            var t: Shape? = newRoot
+            for (i in 0 until s.size) t = t?.append(l.keys[i]!!, l.flags[i])
+            if (t != null) {
+                shape = t
+                return
             }
         }
-        l.index = idx
-    }
-
-    /** Room for another entry, in a layout of the map's own. */
-    private fun grow() {
-        val l = layout
-        if (l.count < l.used && l.count <= l.used / 2) {
-            compact(own())
-            if (layout.used < layout.keys.size) return
-        }
-        val n = maxOf(4, l.keys.size * 2, slots.size)
-        slots = slots.copyOf(n)
-        if (l.shared) layout = l.copy(n)
-        else {
-            l.flags = l.flags.copyOf(n)
-            l.hashes = l.hashes.copyOf(n)
-            l.keys = l.keys.copyOf(n)
-        }
+        shape = Shape.unique(own())
     }
 
     private fun compact(l: Layout) {
-        var j = 0
-        for (i in 0 until l.used) {
-            val k = l.keys[i]
-            if (k !== Deleted) {
-                l.keys[j] = k
-                slots[j] = slots[i]
-                l.flags[j] = l.flags[i]
-                l.hashes[j] = l.hashes[i]
-                j++
-            }
-        }
-        for (i in j until l.used) {
-            l.keys[i] = null; slots[i] = null
-        }
-        l.used = j
-        if (shape!!.cacheable) shape = Shape.unique()
-        if (l.index != null) {
-            if (l.used > 8) rebuildIndex(l, 32) else l.index = null
-        }
+        val before = l.used
+        l.compact { i, j -> put(j, slot(i)) }
+        for (i in l.used until before) put(i, null)
     }
 
     fun removeAt(i: Int) {
         val l = own()
-        if (shape!!.cacheable) shape = Shape.unique()
-        l.keys[i] = Deleted
-        slots[i] = null
-        l.count--
-        if (l.count == 0) {
-            for (j in 0 until l.used) { l.keys[j] = null; slots[j] = null }
-            l.used = 0
-            l.index = null
-        }
+        val before = l.used
+        l.remove(i)
+        restructured(l)
+        put(i, null)
+        if (l.used == 0) for (j in 0 until before) put(j, null)
     }
 
-    fun isLive(i: Int): Boolean = layout.keys[i] !== Deleted
+    fun isLive(i: Int): Boolean = layout.isLive(i)
 
     inline fun forEachLive(f: (Int) -> Unit) {
         for (i in 0 until used) if (isLive(i)) f(i)
@@ -413,86 +268,65 @@ abstract class PropertyMap {
      */
     class NumberCell(@JvmField var value: Double)
 
+    /** Entry [i], whose slot holds cell [c], read as a value. */
+    private fun number(i: Int, c: NumberCell): Any {
+        val v = Ops.num(c.value)
+        put(i, v)
+        return v
+    }
+
+    /** Writes the number [d] to entry [i]: into its slot's cell, which it gets when it held a number before. */
+    fun putNumber(i: Int, d: Double) {
+        val v = slot(i)
+        if (v is NumberCell) v.value = d else newNumber(i, d, v)
+    }
+
+    // (apart, so that ART inlines putNumber and at into their callers)
+    private fun newNumber(i: Int, d: Double, before: Any?) {
+        if (CELLS && before is Double) {
+            special = special or JSObject.CELLS
+            put(i, NumberCell(d))
+        } else put(i, Ops.num(d))
+    }
+
     companion object {
+        /** The entries whose values the object itself holds ([s0] to [s3]). */
+        const val INLINE = 4
+
         /** `-Dneonjs.jit.numberCells=false`: every number written is a box. */
         @JvmField val CELLS = System.getProperty("neonjs.jit.numberCells") != "false"
 
-        /** Slot [i] of [slots], which holds cell [c], read as a value. */
+        /** [number] for compiled code: entry [i]'s slot of [o] holds a cell. */
         @JvmStatic
-        fun number(slots: Array<Any?>, i: Int, c: NumberCell): Any {
-            val v = Ops.num(c.value)
-            slots[i] = v
-            return v
+        fun cellAt(o: PropertyMap, i: Int): Any = o.number(i, o.slot(i) as NumberCell)
+
+        /** [putNumber] for compiled code, the first slots each without a choice. */
+        @JvmStatic
+        fun putNumberAt(o: PropertyMap, d: Double, i: Int) = o.putNumber(i, d)
+
+        @JvmStatic
+        fun putNumber0(o: PropertyMap, d: Double) {
+            val v = o.s0
+            if (v is NumberCell) v.value = d else o.newNumber(0, d, v)
         }
 
-        /** [number] for compiled code: slot [i] of [slots] holds a cell. */
         @JvmStatic
-        fun cellAt(slots: Array<Any?>, i: Int): Any = number(slots, i, slots[i] as NumberCell)
-
-        /** Writes the number [d] to slot [i] of [slots], [o]'s: into its cell, which a slot gets when it held a number before. */
-        @JvmStatic
-        fun putNumber(slots: Array<Any?>, i: Int, d: Double, o: Any) {
-            val v = slots[i]
-            if (v is NumberCell) v.value = d else newNumber(slots, i, d, o)
+        fun putNumber1(o: PropertyMap, d: Double) {
+            val v = o.s1
+            if (v is NumberCell) v.value = d else o.newNumber(1, d, v)
         }
 
-        // (apart, so that ART inlines putNumber and at into their callers)
-        private fun newNumber(slots: Array<Any?>, i: Int, d: Double, o: Any) {
-            if (CELLS && slots[i] is Double) {
-                (o as PropertyMap).cells = true
-                slots[i] = NumberCell(d)
-            } else slots[i] = Ops.num(d)
+        @JvmStatic
+        fun putNumber2(o: PropertyMap, d: Double) {
+            val v = o.s2
+            if (v is NumberCell) v.value = d else o.newNumber(2, d, v)
         }
 
-        /** Probes after which an index goes by [seededHash] (a table half full has runs of a few tens at most). */
-        private const val MAX_PROBES = 128
-        private val SEED = java.security.SecureRandom().nextInt()
-
-        /** Largest literal built from a [Layout] (larger maps need the hash index). */
-        const val MAX_LAYOUT = 8
-
-        /**
-         * The layout of a map with [keys] (distinct, all with attributes [Attr.ALL]) added in order to the empty
-         * shape [root]; null when the result would not be a shared shape.
-         */
         @JvmStatic
-        fun layoutOf(root: Shape?, keys: Array<Any>): Layout? = layoutOf(root, keys, Attr.ALL)
-
-        /** [layoutOf] with every key's attributes [attrs]. */
-        @JvmStatic
-        fun layoutOf(root: Shape?, keys: Array<Any>, attrs: Int): Layout? = layoutOf(root, keys, IntArray(keys.size) { attrs })
-
-        /** [layoutOf] with key i's attributes `attrs[i]`. */
-        @JvmStatic
-        fun layoutOf(root: Shape?, keys: Array<Any>, attrsOf: IntArray): Layout? {
-            if (root == null || !root.shared || keys.size > MAX_LAYOUT) return null
-            var s: Shape = root
-            val ks = arrayOfNulls<Any?>(keys.size)
-            val fs = IntArray(keys.size)
-            val hs = IntArray(keys.size)
-            var hasIndex = false
-            for (i in keys.indices) {
-                val k = keys[i]
-                val attrs = attrsOf[i]
-                s = s.append(k, attrs)
-                if (!s.shared) return null
-                ks[i] = k
-                fs[i] = attrs
-                hs[i] = when (k) {
-                    is String -> k.hashCode()
-                    is Int -> k
-                    else -> System.identityHashCode(k)
-                }
-                if (k is Int) hasIndex = true
-            }
-            return Layout(root, s, ks, fs, hs, ks.size, hasIndex, true)
+        fun putNumber3(o: PropertyMap, d: Double) {
+            val v = o.s3
+            if (v is NumberCell) v.value = d else o.newNumber(3, d, v)
         }
-
-        /**
-         * The layout of a map without entries yet whose shape is a shared one: it goes on to those of the shapes it moves
-         * to ([addShared]).
-         */
-        private val NO_ENTRIES = Layout(null, null, arrayOfNulls(0), IntArray(0), IntArray(0), 0, false, true)
     }
 }
 

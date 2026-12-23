@@ -443,15 +443,17 @@ internal object RegExpBuiltins {
         val o = JSRegExp(proto)
         o.realm = realm
         o.legacyFeatures = true
-        // `lastIndex` from the layout of the realm's literals (the shape defineOwn reaches, made once)
+        // `lastIndex` with the shape of the realm's literals (the one defineOwn reaches, looked up once)
         val root = Shape.emptyShapeOf(o)
-        var l = realm.regExpLiteralLayout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, arrayOf("lastIndex"), Attr.WRITABLE)
-            realm.regExpLiteralLayout = l
+        var s = realm.regExpLiteralShape
+        if (s == null || !s.isUnder(root)) {
+            s = root?.append("lastIndex", Attr.WRITABLE)
+            realm.regExpLiteralShape = s
         }
-        if (l != null) o.start(l, arrayOf(0.0))
-        else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
+        if (s != null) {
+            o.s0 = 0.0
+            o.shape = s
+        } else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
         o.originalSource = site.pattern
         o.originalFlags = site.flags
         o.program = prog
@@ -494,12 +496,12 @@ internal object RegExpBuiltins {
      * Whether [r]'s first property is the `lastIndex` it was made with, as it is for any but one whose properties were
      * moved: not configurable, it is not deleted, and a data property.
      */
-    private fun ownsLastIndex(r: JSRegExp): Boolean = r.shape != null && r.layout.used > 0 && r.layout.keys[0] == "lastIndex"
+    private fun ownsLastIndex(r: JSRegExp): Boolean = r.shape != null && r.used > 0 && r.keys[0] == "lastIndex"
 
     /** ToLength(Get([r], "lastIndex")) */
     private fun lastIndexOf(r: JSRegExp): Long {
         if (ownsLastIndex(r)) {
-            val v = r.slots[0]
+            val v = r.s0
             val d = if (v is PropertyMap.NumberCell) v.value else if (v is Double) v else -1.0
             val i = d.toInt()
             if (i >= 0 && i.toDouble() == d) return i.toLong()
@@ -509,7 +511,7 @@ internal object RegExpBuiltins {
 
     /** Set([r], "lastIndex", [i], true) */
     private fun setLastIndex(r: JSRegExp, i: Int) {
-        if (ownsLastIndex(r) && r.layout.flags[0] and Attr.WRITABLE != 0) PropertyMap.putNumber(r.slots, 0, i.toDouble(), r)
+        if (ownsLastIndex(r) && r.flags[0] and Attr.WRITABLE != 0) PropertyMap.putNumber0(r, i.toDouble())
         else r.setOrThrow("lastIndex", i.toDouble())
     }
 
@@ -634,24 +636,27 @@ internal object RegExpBuiltins {
 
     private val RESULT_KEYS: Array<Any> = arrayOf("index", "input", "groups")
 
-    /** The layout of exec results' named properties; its root identifies the realm (as ObjectLiteralSite keeps one). */
-    private var resultLayout: PropertyMap.Layout? = null
+    /** The shape of exec results; its tree identifies the realm (as ObjectLiteralSite keeps one). */
+    private var resultShape: Shape? = null
 
     /** Gives exec result [a] its `index`, `input` and `groups`, in that order (the groups made before are unobservable). */
     private fun resultProps(a: JSArray, index: Double, input: String, groups: Any?) {
         val root = Shape.emptyShapeOf(a)
-        var l = resultLayout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, RESULT_KEYS)
-            if (l == null) {
+        var s = resultShape
+        if (s == null || !s.isUnder(root)) {
+            s = root?.appendAll(RESULT_KEYS)
+            if (s == null) {
                 a.defineOwn("index", index, Attr.ALL)
                 a.defineOwn("input", input, Attr.ALL)
                 a.defineOwn("groups", groups, Attr.ALL)
                 return
             }
-            resultLayout = l
+            resultShape = s
         }
-        a.start(l, arrayOf(index, input, groups))
+        a.s0 = index
+        a.s1 = input
+        a.s2 = groups
+        a.shape = s
     }
 
     private fun pair(realm: Realm, a: Int, b: Int): JSArray = JSArray.of(realm.arrayPrototype, arrayOf(a.toDouble(), b.toDouble()))

@@ -11,12 +11,36 @@ package dev.mooner.neonjs.runtime
 open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
     /** The object's property map, itself; null while it has none (no property was ever added). */
     val props: PropertyMap? get() = if (shape == null) null else this
-    @JvmField var extensible = true
-    @JvmField var special = 0
-    /** Private elements: PrivateName -> value (fields) or PrivateElement (methods/accessors). */
-    @JvmField var privateElements: java.util.IdentityHashMap<Any, Any?>? = null
+    var extensible: Boolean
+        get() = special and NOT_EXTENSIBLE == 0
+        set(b) { special = if (b) special and NOT_EXTENSIBLE.inv() else special or NOT_EXTENSIBLE }
+
+    /** What few objects have: [childShapes] itself, or a [Rare] with that and [privateElements]. */
+    @JvmField var rare: Any? = null
+
+    private class Rare(@JvmField var childShapes: Any?, @JvmField var privateElements: java.util.IdentityHashMap<Any, Any?>?)
+
     /** Roots of the shape trees of objects that have this object as prototype (see [Shape.emptyShapeOf]). */
-    @JvmField var childShapes: Any? = null
+    var childShapes: Any?
+        get() {
+            val e = rare
+            return if (e is Rare) e.childShapes else e
+        }
+        set(v) {
+            val e = rare
+            if (e is Rare) e.childShapes = v else rare = v
+        }
+
+    /** Private elements: PrivateName -> value (fields) or PrivateElement (methods/accessors). */
+    var privateElements: java.util.IdentityHashMap<Any, Any?>?
+        get() {
+            val e = rare
+            return if (e is Rare) e.privateElements else null
+        }
+        set(m) {
+            val e = rare
+            if (e is Rare) e.privateElements = m else rare = Rare(e, m)
+        }
 
     companion object {
         const val EXOTIC_OWN = 1
@@ -35,6 +59,14 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         const val FOREIGN_MAP = 1024
         /** A host date-time shown as a JS Date (a [ForeignDate] read by Date.prototype's getters), as in GraalJS. */
         const val FOREIGN_DATE = 2048
+        /** Not [extensible]. */
+        const val NOT_EXTENSIBLE = 4096
+        /** An array whose `length` is read-only ([JSArray.lengthWritable]). */
+        const val LENGTH_FIXED = 16384
+        /** An array whose elements are properties ([JSArray.sparse]). */
+        const val SPARSE = 32768
+        /** A slot ever held a [PropertyMap.NumberCell] ([cells]). */
+        const val CELLS = 8192
         const val SPECIAL_ALL = EXOTIC_OWN or SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS
     }
 
@@ -113,15 +145,17 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
     open fun getAt(site: PropSite): Any? = get(site.key, this)
 
     open fun getOwnValue(key: Any, receiver: Any?): Any? {
-        val p = props ?: return NotFound
-        val i = p.find(key)
+        val s = shape ?: return NotFound
+        val l = s.layout!!
+        val i = l.find(key, if (s.shared) s.size else l.used)
         if (i < 0) return NotFound
-        if (p.flags[i] and Attr.ACCESSOR != 0) {
-            val g = p.at(i).cast<Accessor>().getter
+        val v = at(i)
+        if (l.flags[i] and Attr.ACCESSOR != 0) {
+            val g = v.cast<Accessor>().getter
             if (g is JSObject) return g.call(receiver, EMPTY_ARGS)
             return Undefined
         }
-        return p.at(i)
+        return v
     }
 
     /**
@@ -183,10 +217,10 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         val enumerable = if (desc.hasEnumerable) desc.enumerable else curEnumerable
         val ce = (if (configurable) Attr.CONFIGURABLE else 0) or (if (enumerable) Attr.ENUMERABLE else 0)
         if (!curAccessor && desc.isAccessor) {
-            p.slots[i] = Accessor(if (desc.hasGet) desc.getter else Undefined, if (desc.hasSet) desc.setter else Undefined)
+            p.put(i, Accessor(if (desc.hasGet) desc.getter else Undefined, if (desc.hasSet) desc.setter else Undefined))
             p.setFlags(i, Attr.ACCESSOR or ce)
         } else if (curAccessor && desc.isData) {
-            p.slots[i] = if (desc.hasValue) desc.value else Undefined
+            p.put(i, if (desc.hasValue) desc.value else Undefined)
             p.setFlags(i, ce or (if (desc.hasWritable && desc.writable) Attr.WRITABLE else 0))
         } else if (curAccessor) {
             val a = p.at(i).cast<Accessor>()
@@ -194,7 +228,7 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
             if (desc.hasSet) a.setter = desc.setter
             p.setFlags(i, Attr.ACCESSOR or ce)
         } else {
-            if (desc.hasValue) p.slots[i] = desc.value
+            if (desc.hasValue) p.put(i, desc.value)
             val w = if (desc.hasWritable) desc.writable else f and Attr.WRITABLE != 0
             p.setFlags(i, ce or (if (w) Attr.WRITABLE else 0))
         }
@@ -250,7 +284,7 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
                     }
                     if (f and Attr.WRITABLE == 0) return false
                     if (receiver === o) {
-                        p.slots[i] = value
+                        p.put(i, value)
                         return true
                     }
                     return setOnReceiver(key, value, receiver)
@@ -284,7 +318,7 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
             if (i >= 0) {
                 val f = p!!.flags[i]
                 if (f and Attr.ACCESSOR != 0 || f and Attr.WRITABLE == 0) return false
-                p.slots[i] = value
+                p.put(i, value)
                 return true
             }
             if (!receiver.isExtensible()) return false
@@ -358,7 +392,7 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         val p = ensureProps()
         val i = p.find(key)
         if (i >= 0) {
-            p.slots[i] = value
+            p.put(i, value)
             p.setFlags(i, attrs)
         } else p.add(key, value, attrs)
     }
@@ -368,7 +402,7 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         val i = p.find(key)
         val a = Accessor(getter ?: Undefined, setter ?: Undefined)
         if (i >= 0) {
-            p.slots[i] = a
+            p.put(i, a)
             p.setFlags(i, attrs or Attr.ACCESSOR)
         } else p.add(key, a, attrs or Attr.ACCESSOR)
     }

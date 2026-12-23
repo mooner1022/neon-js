@@ -41,15 +41,15 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var functionConstructor: JSObject
     lateinit var arrayConstructor: JSObject
     /**
-     * The property layouts closures are made with (Rt.makeClosure), by prototype (4) and own properties (8), each with
+     * The shapes closures are made with (Rt.makeClosure), by prototype (4) and own properties (8), each with
      * the prototype's roots it was built from ([closureRoots]: its `childShapes` then, and the root shape of closures).
      */
-    @JvmField val closureLayouts = arrayOfNulls<PropertyMap.Layout>(32)
+    @JvmField val closureShapes = arrayOfNulls<Shape>(32)
     @JvmField val closureRoots = arrayOfNulls<Any?>(8)
-    /** The layouts of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
-    @JvmField val argumentsLayouts = arrayOfNulls<PropertyMap.Layout>(12)
-    /** The layout of a constructor's `prototype` object: `constructor` alone. */
-    @JvmField var prototypeLayout: PropertyMap.Layout? = null
+    /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
+    @JvmField val argumentsShapes = arrayOfNulls<Shape>(12)
+    /** The shape of a constructor's `prototype` object: `constructor` alone. */
+    @JvmField var prototypeShape: Shape? = null
     /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
     @JvmField var arraySpeciesGetter: Any? = null
     lateinit var throwTypeError: JSObject
@@ -86,17 +86,17 @@ class Realm(@JvmField val agent: Agent) {
 
     /**
      * What regular expression literals of this realm are made from (RegExpBuiltins.literal): %RegExp.prototype% and
-     * the layout of their one property, `lastIndex`, so that each evaluation of a literal makes its object without a
+     * the shape of their one property, `lastIndex`, so that each evaluation of a literal makes its object without a
      * lookup or a shape transition.
      */
     @JvmField var regExpLiteralProto: JSObject? = null
-    @JvmField var regExpLiteralLayout: PropertyMap.Layout? = null
+    @JvmField var regExpLiteralShape: Shape? = null
 
     /** The legacy static properties of %RegExp% (RegExpBuiltins.statics). */
     @JvmField internal var regExpStatics: dev.mooner.neonjs.builtins.LegacyRegExpStatics? = null
 
-    /** The layout of iterator results (`value`, `done`), which Iteration.createIterResult makes them with. */
-    @JvmField var iterResultLayout: PropertyMap.Layout? = null
+    /** The shape of iterator results (`value`, `done`), which Iteration.createIterResult makes them with. */
+    @JvmField var iterResultShape: Shape? = null
     /** The original `next` of string, Map and Set iterators, whose steps Iteration.stepValue makes without a result object. */
     @JvmField var stringIteratorNext: JSObject? = null
     @JvmField var mapIteratorNext: JSObject? = null

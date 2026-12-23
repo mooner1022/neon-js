@@ -346,12 +346,11 @@ present generator follows them, and so must anything added next to it:
 - **Property keys**: `Int` for array indices ≤ `Int.MAX_VALUE`, otherwise `String`; or `JSSymbol` (`PK`).
 - **`JSObject`** implements the ordinary internal methods; exotic objects override them and must set `special`
   bits (`EXOTIC_OWN`, `SPECIAL_GET/SET/HAS`) so generic algorithms and caches treat them correctly.
-- **`PropertyMap`** stores keys, values, flags and key hashes in insertion order (linear search for small maps, an
-  open-addressing index beyond 8 entries). It is `JSObject`'s superclass: an object is its own map, of three fields, a
-  `Shape`, the values (`slots`) and a `Layout` (keys, flags, hashes, index). One without properties has none of them:
-  `shape` is null then, and so is `JSObject.props`, which is the object itself otherwise. An object with properties is so
-  two allocations. (Values in fields of the object as well would be one, but an access by a slot number, which is what
-  the inline caches make, was measured slower on ART: 3.8 ns for 1.7.)
+- **`PropertyMap`** stores properties in insertion order. It is `JSObject`'s superclass: an object is its own map, of a
+  `Shape`, the values of its first four properties (`s0` to `s3`) and an array of the others' (`more`), so an object of up
+  to four properties is one allocation. The keys, flags, hashes and index are the shape's (`Shape.layout`, a `Layout`:
+  linear search for small maps, an open-addressing index beyond 8 entries). An object without properties has no map:
+  `shape` is null then, and so is `JSObject.props`, which is the object itself otherwise.
 
 ### Shapes and inline caches
 
@@ -360,10 +359,11 @@ Java class)*; appending a property follows a transition. Any other structural ch
 compaction, prototype change that cannot be replayed — gives the map a fresh unique token. Hence two maps with the
 same cacheable shape have the same keys, slots, attributes, prototype and class.
 
-So maps of one shared shape can share their `Layout`: an object literal's map takes its site's (`ObjectLiteralSite`),
-and a map that starts empty with a shared shape takes, at each property added along a transition, the layout of the shape
-it moves to (`Shape.layout`, made by the first map there, up to 8 properties). Such a map owns its values only; any other
-change copies the layout first (`PropertyMap.own`). `PropertyMapTest` changes objects at random against a model.
+So a map owns its values only, and what its entries are is the shape's. The shapes of a transition tree share `Layout`s
+too: a shape's entries are its layout's first `size` ones, the first shape made from another goes on in the other's
+layout, and the next ones copy it. Any change that is not an addition along a transition gives the map a shape and a
+layout of its own first (`PropertyMap.own`). A value is written before the shape that has it, so that an object is never
+seen with a property that has no value. `PropertyMapTest` changes objects at random against a model.
 
 `PropCache` (property sites) caches own data/accessor hits, prototype-chain hits (validated by the shapes of every
 object on the chain), absent properties, existing-slot stores, add-property transitions and prototype setters, up
@@ -375,8 +375,8 @@ by shape. Cache entries are immutable and published with a single field write be
 are shared by contexts running on different threads; shapes belong to one context, so entries never hit across
 contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 
-**Invariant:** never write what a `PropertyMap.layout` holds directly (it may be shared) — use `add`, `setFlags`, `removeAt`
-(`JSObject.defineOwn`, `defineOwnProperty`...). Writing `slots[i]` for an existing data slot is fine; reading a value
+**Invariant:** never write what a `Layout` holds directly (it is shared) — use `add`, `setFlags`, `removeAt`
+(`JSObject.defineOwn`, `defineOwnProperty`...). Writing an existing data slot (`put(i, v)`) is fine; reading a value
 goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
 again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves
 the map: `at` gives the number and puts its box back, a copied map gets boxes. Only the tier's code makes cells.

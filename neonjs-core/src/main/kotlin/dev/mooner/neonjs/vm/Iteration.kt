@@ -479,15 +479,17 @@ object Iteration {
     @JvmStatic
     fun createIterResult(realm: Realm, value: Any?, done: Boolean): JSObject {
         val o = JSObject(realm.objectPrototype)
-        // both properties at once, from the layout kept for the prototype's empty shape
+        // both properties at once, in the shape kept for the prototype's empty one
         val root = Shape.emptyShapeOf(o)
-        var l = realm.iterResultLayout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, arrayOf("value", "done"))
-            if (l != null) realm.iterResultLayout = l
+        var s = realm.iterResultShape
+        if (s == null || !s.isUnder(root)) {
+            s = root?.append("value", Attr.ALL)?.append("done", Attr.ALL)
+            if (s != null) realm.iterResultShape = s
         }
-        if (l != null) {
-            o.start(l, arrayOf(value, done))
+        if (s != null) {
+            o.s0 = value
+            o.s1 = done
+            o.shape = s
             return o
         }
         val pm = o.ensureProps()

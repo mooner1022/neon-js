@@ -21,27 +21,47 @@ class NumberCellTest {
         val m = o.ensureProps()
         val i = m.add("x", 0.5, Attr.ALL)
         assertFalse(m.cells)
-        PropertyMap.putNumber(m.slots, i, 1.5, o)
-        val cell = m.slots[i]
+        m.putNumber(i, 1.5)
+        val cell = m.slot(i)
         assertTrue(cell is PropertyMap.NumberCell)
-        PropertyMap.putNumber(m.slots, i, -0.0, o)
-        assertSame(cell, m.slots[i])
+        assertTrue(m.cells)
+        m.putNumber(i, -0.0)
+        assertSame(cell, m.slot(i))
         assertEquals(-0.0, m.at(i))
-        assertEquals(-0.0, m.slots[i])
+        assertEquals(-0.0, m.slot(i))
         // (what the slot held was no number: a value, not a cell)
-        m.slots[i] = "s"
-        PropertyMap.putNumber(m.slots, i, 2.5, o)
-        assertEquals(2.5, m.slots[i])
+        m.put(i, "s")
+        m.putNumber(i, 2.5)
+        assertEquals(2.5, m.slot(i))
+    }
+
+    /** What compiled code calls, for the slots of the object and those of its array. */
+    @Test
+    fun everySlotOfCompiledCode() {
+        val o = JSObject(null)
+        val m = o.ensureProps()
+        for (k in 0 until 7) m.add("k$k", k + 0.5, Attr.ALL)
+        val put = listOf<(Double) -> Unit>({ PropertyMap.putNumber0(o, it) }, { PropertyMap.putNumber1(o, it) }, { PropertyMap.putNumber2(o, it) },
+            { PropertyMap.putNumber3(o, it) }, { PropertyMap.putNumberAt(o, it, 4) }, { PropertyMap.putNumberAt(o, it, 5) }, { PropertyMap.putNumberAt(o, it, 6) })
+        for (round in 1..3) for (k in 0 until 7) {
+            put[k](k * 10.25 + round)
+            assertTrue(m.slot(k) is PropertyMap.NumberCell)
+            for (j in 0 until 7) if (j != k && round == 1 && j > k) assertEquals(j + 0.5, m.at(j))
+        }
+        for (k in 0 until 7) {
+            assertEquals(k * 10.25 + 3, PropertyMap.cellAt(o, k))
+            assertEquals(k * 10.25 + 3, m.slot(k))
+        }
     }
 
     @Test
     fun aCopiedMapHasValuesOfItsOwn() = context(ExecutionMode.INTERPRETER).use { ctx ->
         val o = ctx.eval("({ x: 0.5, y: 1 })").raw as JSObject
         val m = o.props!!
-        PropertyMap.putNumber(m.slots, 0, 1.5, o)
+        m.putNumber(0, 1.5)
         val copy = JSObject(o.proto)
         assertTrue(copy.startAs(m))
-        PropertyMap.putNumber(m.slots, 0, 2.5, o)
+        m.putNumber(0, 2.5)
         assertEquals(1.5, copy.at(0))
         assertEquals(2.5, m.at(0))
     }
@@ -49,7 +69,7 @@ class NumberCellTest {
     @Test
     fun theTierWritesInPlace() = context(ExecutionMode.ADAPTIVE).use { ctx ->
         val o = ctx.eval("function f(o, n) { for (var i = 0; i < n; i++) o.x = o.x + 0.5 } var o = { x: 0.5 }; for (var k = 0; k < 100; k++) f(o, 50); o").raw as JSObject
-        assertTrue(o.props!!.slots[0] is PropertyMap.NumberCell)
+        assertTrue(o.props!!.slot(0) is PropertyMap.NumberCell)
         assertEquals(2500.5, ctx.eval("o.x").asDouble())
     }
 

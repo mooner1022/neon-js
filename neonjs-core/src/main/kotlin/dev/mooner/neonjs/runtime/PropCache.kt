@@ -265,7 +265,7 @@ object PropCache {
             if (e.shape === sh) {
                 when (e.kind) {
                     STORE -> {
-                        o.slots[e.slot] = v
+                        o.put(e.slot, v)
                         return true
                     }
                     ADD -> if (o.extensible) {
@@ -334,8 +334,7 @@ object PropCache {
             }
             h = p
         }
-        val next = sh.append(key, Attr.ALL)
-        if (!next.shared) return null
+        val next = sh.append(key, Attr.ALL) ?: return null
         return PropIC(sh, if (chain.isEmpty()) null else chain.toTypedArray(), -1, ADD, next, null)
     }
 
@@ -397,7 +396,7 @@ object GlobalCache {
             } else {
                 val pm = ge.global
                 if (pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
-                    pm.slots[ic.slot] = value
+                    pm.put(ic.slot, value)
                     return
                 }
             }

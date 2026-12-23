@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit
 
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.runtime.PropertyMap
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
@@ -348,19 +349,22 @@ internal interface JsEmit : Emit {
             Op.INIT_INSTANCE -> rt("initInstance", "($OBJ$OBJ)$OBJ")
             Op.NEW_OBJECT -> { frame(); rt("newObject", "($FRAME_D)$OBJ") }
             Op.NEW_OBJECT_LITERAL -> {
-                // (v1..vn -- obj): move the values into an Object[] that becomes the object's values array
-                iconst(b)
-                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
-                for (i in b - 1 downTo 0) {
-                    mv.visitInsn(DUP_X1)   // .. arr v arr
-                    mv.visitInsn(SWAP)     // .. arr arr v
-                    iconst(i)
-                    mv.visitInsn(SWAP)     // .. arr arr i v
-                    mv.visitInsn(AASTORE)  // .. arr
+                // (v1..vn -- obj): those past the object's own slots into an Object[] that becomes its array of them
+                val own = minOf(b, PropertyMap.INLINE)
+                if (b > own) {
+                    iconst(b - own)
+                    mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                    for (i in b - own - 1 downTo 0) {
+                        mv.visitInsn(DUP_X1)   // .. arr v arr
+                        mv.visitInsn(SWAP)     // .. arr arr v
+                        iconst(i)
+                        mv.visitInsn(SWAP)     // .. arr arr i v
+                        mv.visitInsn(AASTORE)  // .. arr
+                    }
                 }
                 constant(a)
                 frame()
-                rt("newObjectLiteral", "([$OBJ$OBJ$FRAME_D)$OBJ")
+                rt(if (b > own) "literalN" else "literal$b", "(" + OBJ.repeat(own) + (if (b > own) CONSTS_D else "") + "$OBJ$FRAME_D)$OBJ")
             }
             Op.NEW_ARRAY -> { frame(); rt("newArray", "($FRAME_D)$OBJ") }
             Op.ARRAY_PUSH -> rt("arrayPush", "($OBJ$OBJ)$OBJ")

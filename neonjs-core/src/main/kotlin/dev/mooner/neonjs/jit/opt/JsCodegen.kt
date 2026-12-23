@@ -3,8 +3,11 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
+import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.MathIntrinsic
 import dev.mooner.neonjs.runtime.Null
+import dev.mooner.neonjs.runtime.PropertyMap
+import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.runtime.Undefined
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
@@ -26,6 +29,8 @@ private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
 private const val ARRAY_ITER = "dev/mooner/neonjs/builtins/ArrayIteratorObject"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
+private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
+private const val SHAPE_D = "L$SHAPE;"
 private const val PMAP_D = "L$PMAP;"
 private const val NUMBER_CELL = "$PMAP\$NumberCell"
 private const val SUPER = IrCodegen.SUPER
@@ -519,12 +524,8 @@ internal class JsCodegen(
                     mv.visitVarInsn(ASTORE, g0)
                     shapeCheck(g0, i.a, l)
                     mv.visitVarInsn(ALOAD, g0)
-                    mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
-                    mv.visitVarInsn(ASTORE, g0)
-                    mv.visitVarInsn(ALOAD, g0)
-                    iconst(i.b)
-                    mv.visitInsn(AALOAD)
-                    slotValue(-1) { mv.visitVarInsn(ALOAD, g0); iconst(i.b) }
+                    getSlot(i.b)
+                    slotValue(g0, i.b)
                 }
                 done(i, JT.ANY)
                 exits.add(specExit(l, i))
@@ -1178,9 +1179,6 @@ internal class JsCodegen(
         mv.visitInsn(DUP)
         mv.visitVarInsn(ASTORE, arr)
         mv.visitJumpInsn(IFNULL, slow)
-        mv.visitVarInsn(ALOAD, arr)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "sparse", "Z")
-        mv.visitJumpInsn(IFNE, slow)
         mv.visitVarInsn(ALOAD, rec)
         mv.visitFieldInsn(GETFIELD, ITER_RECORD, "iterator", "Ldev/mooner/neonjs/runtime/JSObject;")
         mv.visitTypeInsn(CHECKCAST, ARRAY_ITER)
@@ -1236,19 +1234,14 @@ internal class JsCodegen(
             JsIr.STRING_SLOT -> {
                 val exit = Label()
                 val proto = temp()
-                val slots = temp()
                 frame()
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
                 mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getStringPrototype", "()Ldev/mooner/neonjs/runtime/JSObject;", false)
                 mv.visitVarInsn(ASTORE, proto)
                 shapeCheck(proto, i.a, exit)
                 mv.visitVarInsn(ALOAD, proto)
-                mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
-                mv.visitVarInsn(ASTORE, slots)
-                mv.visitVarInsn(ALOAD, slots)
-                iconst(i.b)
-                mv.visitInsn(AALOAD)
-                slotValue(proto) { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
+                getSlot(i.b)
+                slotValue(proto, i.b)
                 done(i, JT.ANY)
                 exits.add(specExit(exit, i))
             }
@@ -1568,14 +1561,17 @@ internal class JsCodegen(
     private fun addSlot(i: Inst) {
         val op = i.op
             // the receiver's shape and its prototypes' as the cache saw them, an extensible object (PropCache.put's
-            // ADD case), then the transition (a run's: the last shape's map made at once, JitRt.addSlots)
+            // ADD case), then what PropertyMap.addTransition does: the value, then the shape (a run's: all values, then
+            // the last shape)
             val l = Label()
             val o = temp()
             receiver(i, o, l)
             if (i.known and KnownShapes.EXTENSIBLE == 0) {
                 mv.visitVarInsn(ALOAD, o)
-                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "extensible", "Z")
-                mv.visitJumpInsn(IFEQ, l)
+                mv.visitFieldInsn(GETFIELD, PMAP, "special", "I")
+                iconst(JSObject.NOT_EXTENSIBLE)
+                mv.visitInsn(IAND)
+                mv.visitJumpInsn(IFNE, l)
             }
             if (i.c >= 0 && i.known and KnownShapes.CHAIN == 0) {
                 val chain = g.data[i.c] as Array<*>
@@ -1599,25 +1595,35 @@ internal class JsCodegen(
                     shapeCheckWith(h, t, l)
                 }
             }
-            mv.visitVarInsn(ALOAD, o)
-            mv.visitVarInsn(ALOAD, dataLocal)
-            iconst(i.b)
-            mv.visitInsn(AALOAD)
-            if (op == JsIr.ADD_SLOTS) {
-                val n = i.inputs.size - 1
-                iconst(n)
-                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
-                for (k in 0 until n) {
-                    mv.visitInsn(DUP)
-                    iconst(k)
-                    load(i.inputs[1 + k], JT.ANY)
-                    mv.visitInsn(AASTORE)
-                }
-                rt("addSlots", "(Ldev/mooner/neonjs/runtime/JSObject;$OBJ$CONSTS_D)V")
-            } else {
-                mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/Shape")
+            val first = (g.data[i.b] as Shape).size - (i.inputs.size - 1)
+            if (op == JsIr.ADD_SLOT && first >= PropertyMap.INLINE) {
+                mv.visitVarInsn(ALOAD, o)
+                shape(i.b)
                 load(i.inputs[1], JT.ANY)
                 rt("addSlot", "(Ldev/mooner/neonjs/runtime/JSObject;Ldev/mooner/neonjs/runtime/Shape;$OBJ)V")
+            } else {
+                // (a run starts from an object without properties: it has no array yet)
+                val n = i.inputs.size - 1
+                for (k in 0 until minOf(n, PropertyMap.INLINE - first)) {
+                    mv.visitVarInsn(ALOAD, o)
+                    load(i.inputs[1 + k], JT.ANY)
+                    mv.visitFieldInsn(PUTFIELD, PMAP, "s${first + k}", OBJ)
+                }
+                if (first + n > PropertyMap.INLINE) {
+                    mv.visitVarInsn(ALOAD, o)
+                    iconst(n - PropertyMap.INLINE)
+                    mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                    for (k in PropertyMap.INLINE until n) {
+                        mv.visitInsn(DUP)
+                        iconst(k - PropertyMap.INLINE)
+                        load(i.inputs[1 + k], JT.ANY)
+                        mv.visitInsn(AASTORE)
+                    }
+                    mv.visitFieldInsn(PUTFIELD, PMAP, "more", CONSTS_D)
+                }
+                mv.visitVarInsn(ALOAD, o)
+                shape(i.b)
+                mv.visitFieldInsn(PUTFIELD, PMAP, "shape", SHAPE_D)
             }
             if (i.state != null) exits.add(specExit(l, i))
     }
@@ -1895,8 +1901,8 @@ internal class JsCodegen(
     }
 
     /**
-     * The array in local [o] (a JSArray, not sparse) with int [k] (local) within its dense elements, in a new local;
-     * anything else jumps to [slow].
+     * The array in local [o] (a JSArray) with int [k] (local) within its dense elements (a sparse one has none), in a new
+     * local; anything else jumps to [slow].
      */
     private fun denseIndex(o: Int, k: Int, slow: Label): Int {
         mv.visitVarInsn(ALOAD, o)
@@ -1906,9 +1912,6 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, o)
         mv.visitTypeInsn(CHECKCAST, ARRAY)
         mv.visitVarInsn(ASTORE, a)
-        mv.visitVarInsn(ALOAD, a)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "sparse", "Z")
-        mv.visitJumpInsn(IFNE, slow)
         mv.visitVarInsn(ILOAD, k)
         mv.visitJumpInsn(IFLT, slow)
         mv.visitVarInsn(ILOAD, k)
@@ -2421,7 +2424,7 @@ internal class JsCodegen(
     private fun caughtLocal(): Int = caught
 
     /**
-     * The values arrays (PropertyMap.slots) of the block's objects that a later slot access of the block reads again:
+     * The values arrays (PropertyMap.more) of the block's objects that a later slot access of the block reads again:
      * the local that holds it, while nothing can give the object another array ([afterInst]).
      */
     private val slotArrays = HashMap<Value, Int>()
@@ -2439,10 +2442,28 @@ internal class JsCodegen(
         val obj = i.inputs[0]
         for (k in insts.indexOf(i) + 1 until insts.size) {
             val n = insts[k]
-            if ((n.op == JsIr.LOAD_SLOT || n.op == JsIr.STORE_SLOT) && n.c < 0 && n.inputs[0] === obj) return n.known and KnownShapes.SHAPE != 0
+            if ((n.op == JsIr.LOAD_SLOT || n.op == JsIr.STORE_SLOT) && n.c < 0 && n.b >= PropertyMap.INLINE && n.inputs[0] === obj) return n.known and KnownShapes.SHAPE != 0
             if (n.op != JsIr.STORE_SLOT && !g.ops.keepsObjects(n, kinds)) return false
         }
         return false
+    }
+
+    /** The graph's data [k], a shape. */
+    private fun shape(k: Int) {
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(k)
+        mv.visitInsn(AALOAD)
+        mv.visitTypeInsn(CHECKCAST, SHAPE)
+    }
+
+    /** What slot [n] of the object on the stack holds: a value or a cell. */
+    private fun getSlot(n: Int) {
+        if (n < PropertyMap.INLINE) mv.visitFieldInsn(GETFIELD, PMAP, "s$n", OBJ)
+        else {
+            mv.visitFieldInsn(GETFIELD, PMAP, "more", CONSTS_D)
+            iconst(n - PropertyMap.INLINE)
+            mv.visitInsn(AALOAD)
+        }
     }
 
     /** LOAD_SLOT and STORE_SLOT: a property's slot, read or written once the shapes its cache saw are checked. */
@@ -2450,10 +2471,48 @@ internal class JsCodegen(
         // the receiver's property map has the shape the cache saw (then the prototypes' do), else an exit
         val l = Label()
         val own = i.c < 0
+        val load = i.op == JsIr.LOAD_SLOT
+        val number = !load && kindOf(i.inputs[1]) == JT.NUM
+        // (what a number check right after takes, a cell or a box, needs no object)
+        val value = load && i !in slotsAsNumbers
+        if (i.b >= PropertyMap.INLINE && !number) return slotInArray(i, l, value)
+        if (own) ownMap(i, l)
+        else {
+            val holder = temp()
+            receiver(i, holder, l)
+            holderOf(i, holder, l)
+            mv.visitVarInsn(ALOAD, holder)
+        }
+        if (load) {
+            val map = if (value) temp() else -1
+            if (value) {
+                mv.visitInsn(DUP)
+                mv.visitVarInsn(ASTORE, map)
+            }
+            getSlot(i.b)
+            if (value) slotValue(map, i.b)
+            done(i, JT.ANY)
+        } else if (number) {
+            load(i.inputs[1], JT.NUM)
+            if (i.b < PropertyMap.INLINE) mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber${i.b}", "(L$PMAP;D)V", false)
+            else {
+                iconst(i.b)
+                mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumberAt", "(L$PMAP;DI)V", false)
+            }
+        } else {
+            load(i.inputs[1], JT.ANY)
+            mv.visitFieldInsn(PUTFIELD, PMAP, "s${i.b}", OBJ)
+        }
+        if (i.state != null) exits.add(specExit(l, i))
+    }
+
+    /** [slot] for one of the values array: the array is read once for the block's accesses of the object that follow. */
+    private fun slotInArray(i: Inst, l: Label, value: Boolean) {
+        val own = i.c < 0
         val held = if (own && i.known and KnownShapes.SHAPE != 0) slotArrays[i.inputs[0]] else null
         val again = own && held == null && slotsReadAgain(i)
         val slots = held ?: if (again) keptTemp() else temp()
-        val map = if (held == null && i.op == JsIr.LOAD_SLOT && i !in slotsAsNumbers) temp() else -1
+        val map = if (value) temp() else -1
         if (held == null) {
             if (own) ownMap(i, l)
             else {
@@ -2462,25 +2521,24 @@ internal class JsCodegen(
                 holderOf(i, holder, l)
                 mv.visitVarInsn(ALOAD, holder)
             }
-            if (map >= 0) {
+            if (value) {
+                mv.visitInsn(DUP)
                 mv.visitVarInsn(ASTORE, map)
-                mv.visitVarInsn(ALOAD, map)
             }
-            mv.visitFieldInsn(GETFIELD, PMAP, "slots", CONSTS_D)
+            mv.visitFieldInsn(GETFIELD, PMAP, "more", CONSTS_D)
             mv.visitVarInsn(ASTORE, slots)
             if (again) slotArrays[i.inputs[0]] = slots
+        } else if (value) {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, PMAP)
+            mv.visitVarInsn(ASTORE, map)
         }
         mv.visitVarInsn(ALOAD, slots)
-        iconst(i.b)
+        iconst(i.b - PropertyMap.INLINE)
         if (i.op == JsIr.LOAD_SLOT) {
             mv.visitInsn(AALOAD)
-            // (its number check right after takes the cell or the box)
-            if (i !in slotsAsNumbers) slotValue(map) { mv.visitVarInsn(ALOAD, slots); iconst(i.b) }
+            if (value) slotValue(map, i.b)
             done(i, JT.ANY)
-        } else if (kindOf(i.inputs[1]) == JT.NUM) {
-            load(i.inputs[1], JT.NUM)
-            load(i.inputs[0], JT.ANY)
-            mv.visitMethodInsn(INVOKESTATIC, PMAP, "putNumber", "($CONSTS_D" + "ID$OBJ)V", false)
         } else {
             load(i.inputs[1], JT.ANY)
             mv.visitInsn(AASTORE)
@@ -2514,22 +2572,23 @@ internal class JsCodegen(
     }
 
     /**
-     * What a slot holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell) for the cell. Tested first
-     * where the object is in local [map] (not -1): whether it has cells at all.
+     * What slot [n] of the object in local [map] holds, on the stack, as a value: a cell's number (PropertyMap.NumberCell)
+     * for the cell. Whether the object has cells at all is tested first.
      */
-    private inline fun slotValue(map: Int, slot: () -> Unit) {
+    private fun slotValue(map: Int, n: Int) {
         val value = Label()
-        if (map >= 0) {
-            mv.visitVarInsn(ALOAD, map)
-            mv.visitFieldInsn(GETFIELD, PMAP, "cells", "Z")
-            mv.visitJumpInsn(IFEQ, value)
-        }
+        mv.visitVarInsn(ALOAD, map)
+        mv.visitFieldInsn(GETFIELD, PMAP, "special", "I")
+        iconst(JSObject.CELLS)
+        mv.visitInsn(IAND)
+        mv.visitJumpInsn(IFEQ, value)
         mv.visitInsn(DUP)
         mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
         mv.visitJumpInsn(IFEQ, value)
         mv.visitInsn(POP)
-        slot()
-        mv.visitMethodInsn(INVOKESTATIC, PMAP, "cellAt", "($CONSTS_D" + "I)$OBJ", false)
+        mv.visitVarInsn(ALOAD, map)
+        iconst(n)
+        mv.visitMethodInsn(INVOKESTATIC, PMAP, "cellAt", "(L$PMAP;I)$OBJ", false)
         mv.visitLabel(value)
     }
 

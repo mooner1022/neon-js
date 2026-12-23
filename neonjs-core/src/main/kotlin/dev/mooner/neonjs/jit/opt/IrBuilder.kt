@@ -130,11 +130,10 @@ internal class IrBuilder(
 
     /**
      * The additions of properties to an object without any (a constructor's `this.a = a; this.b = b`) as one
-     * ADD_SLOTS: where the object is still without a property map, the map of the last shape is made at once, as an
-     * object literal's is, in place of an empty map moved along a transition per property. The run starts at an
+     * ADD_SLOTS: the values, then the last shape, in place of a transition per property. The run starts at an
      * ADD_SLOT of an object of an empty shape (its checks and its exit stay, the instruction's) and goes on over
      * ADD_SLOTs of the same object with nothing left to check (KnownShapes: the shape is the one the addition before
-     * moved to); the last shape must have its layout (a map got there property by property).
+     * moved to).
      *
      * For an object the code just made (NEW_THIS), instructions between the additions that only compute (`this.n = a
      * + 1`: no exit, no effect, the object not among their inputs) stay before the run, which is made at its last
@@ -157,7 +156,7 @@ internal class IrBuilder(
                 val run = arrayListOf(first)
                 var blk = b
                 var at = k
-                while (at < blk.insts.size && run.size < dev.mooner.neonjs.runtime.PropertyMap.MAX_LAYOUT) {
+                while (at < blk.insts.size && run.size < dev.mooner.neonjs.runtime.ObjectLiteralSite.MAX_KEYS) {
                     val next = blk.insts[at]
                     if (next.op == JsIr.ADD_SLOT) {
                         if (next.inputs[0] !== obj || next.known != all || next.state != null || g.data[next.a] !== g.data[run.last().b]) break
@@ -177,10 +176,9 @@ internal class IrBuilder(
                 }
                 // (one addition too: the map of an object's first property made with it)
                 val shapes = Array(run.size) { g.data[run[it].b] as dev.mooner.neonjs.runtime.Shape }
-                val layout = shapes.last().layout ?: continue
-                if (layout.shape !== shapes.last() || layout.keys.size != run.size || shapes.withIndex().any { (n, s) -> s.size != n + 1 }) continue
+                if (shapes.withIndex().any { (n, s) -> s.size != n + 1 }) continue
                 val fused = Inst(JsIr.ADD_SLOTS, arrayOf(obj, *Array(run.size) { run[it].inputs[1] }), first.a,
-                    g.dataIndex(dev.mooner.neonjs.jit.SlotRun(layout, shapes)), first.c, first.pc, first.stmt)
+                    g.dataIndex(shapes.last()), first.c, first.pc, first.stmt)
                 fused.state = first.state
                 fused.known = first.known
                 // (its exit is the first addition's, in that one's code, wherever the run ends)
