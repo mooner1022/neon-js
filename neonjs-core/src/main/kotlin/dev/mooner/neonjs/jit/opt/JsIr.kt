@@ -326,6 +326,16 @@ object JsIr {
     const val STORE_SLOTS = 2082
 
     /**
+     * Environments as values of the code (Environments): () the activation's at its start; (parent) a scope entered, its
+     * ScopeInfo constant [Inst.a] of the body's code; (env) a loop's for its next iteration, the variables as they are;
+     * (env) the one around it. ENV_LOAD, STORE_ENV (value env), the checks and what makes functions take theirs as an input.
+     */
+    const val FRAME_ENV = 2083
+    const val NEW_ENV = 2084
+    const val COPY_ENV = 2085
+    const val ENV_PARENT = 2086
+
+    /**
      * The cases of a LOAD_SLOTS or STORE_SLOTS: the receiver's shape and the prototypes' (or -1: an own property), as indices of the
      * graph's data, and the slot; and the constant of the instruction's PropSite.
      */
@@ -429,6 +439,10 @@ object JsIr {
         CHECK_ARGS -> "CheckArgs"
         LOAD_SLOTS -> "LoadSlots"
         STORE_SLOTS -> "StoreSlots"
+        FRAME_ENV -> "FrameEnv"
+        NEW_ENV -> "NewEnv"
+        COPY_ENV -> "CopyEnv"
+        ENV_PARENT -> "EnvParent"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"

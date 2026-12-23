@@ -88,8 +88,8 @@ internal object Inlining {
 
     /**
      * [eligible] for the optimizing tier, whose inlined bodies may also read `super.name` (the home object is the
-     * callee closure's: JsIr.CLOSURE_HOME) and have a rest parameter (an array of the arguments left, whose number the
-     * call gives).
+     * callee closure's: JsIr.CLOSURE_HOME), have a rest parameter (an array of the arguments left, whose number the
+     * call gives), enter scopes and make functions ([SCOPES]).
      */
     fun eligibleInTier(callee: CodeBlock, maxCode: Int): Boolean {
         val f = callee.flags
@@ -100,7 +100,11 @@ internal object Inlining {
     /** Those that read the call's arguments: known where it is built in place. */
     private val ARGUMENTS = intArrayOf(Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.APPLY_ARGS, Op.SPREAD_ARGS)
 
+    /** Scopes and closures: the environment is a value of the tier's graphs (Environments). */
+    private val SCOPES = intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.MAKE_CLOSURE)
+
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in SCOPES) a[op] = true
         for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
         for (op in ARGUMENTS) a[op] = true
         // (a call like any other there: the body it would replace has no frame of its own)
@@ -108,6 +112,7 @@ internal object Inlining {
     }
 
     private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in SCOPES) a[op] = true
         for (op in intArrayOf(Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
         for (op in ARGUMENTS) a[op] = true
     }
@@ -133,7 +138,9 @@ internal object Inlining {
         val code = callee.code
         if (code.size > maxCode) return false
         // null: no parameter in a register (none at all, or ones read with LOAD_ARG)
-        callee.paramRegs?.let { pr -> for (r in pr) if (r < 0) return false }
+        if (allowed === ALLOWED) callee.paramRegs?.let { pr -> for (r in pr) if (r < 0) return false }
+        // (its scopes are the graph's own, whoever may name their variables: not the frame's)
+        else if (callee.flags and CodeBlock.HAS_EVAL != 0) return false
         var pc = 0
         while (pc < code.size) {
             val op = code[pc]

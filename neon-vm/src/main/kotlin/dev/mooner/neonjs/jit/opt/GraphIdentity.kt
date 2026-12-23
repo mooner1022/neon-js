@@ -16,7 +16,7 @@ import java.io.DataOutputStream
  */
 internal object GraphIdentity {
     /** Changes when what is hashed, or the code generated from it, changes. */
-    private const val FORMAT = 4
+    private const val FORMAT = 5
 
     fun of(g: Graph, classFileVersion: Int): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
@@ -140,7 +140,9 @@ internal object GraphIdentity {
             out.writeInt(s.flags)
             out.writeInt(s.depth)
             out.writeBoolean(s.quiet)
+            out.writeByte(s.hidden)
         }
+        out.writeByte(g.hidden)
         // the data the code reads, by type (what it casts them to)
         out.writeInt(g.data.size)
         for (d in g.data) out.writeUTF(d?.javaClass?.name ?: "null")

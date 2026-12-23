@@ -62,6 +62,7 @@ internal object JsOps : OpTable {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR || i.op == JsIr.ACCESSOR -> " ${i.a}"
         i.op == JsIr.LOAD_SLOTS || i.op == JsIr.STORE_SLOTS -> " ${i.a}" + (if (i.b == 1) " or any" else "")
+        i.op == JsIr.NEW_ENV -> " ${i.a}"
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
@@ -120,8 +121,13 @@ internal object JsOps : OpTable {
         })
         // (scopes: an environment made, none written)
         for (op in intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.SET_ENV, Op.PUSH_WITH)) def(op, ALLOCATES or THROWS or LICM_BARRIER or CHANGES_ENV)
+        // (as values: the activation's at its start for good, the one around another too)
+        def(JsIr.FRAME_ENV, REMOVABLE)
+        def(JsIr.ENV_PARENT, REMOVABLE, HOIST_ALWAYS)
+        for (op in intArrayOf(JsIr.NEW_ENV, JsIr.COPY_ENV)) def(op, REMOVABLE or ALLOCATES)
         // a function made: a new object, over the environment
-        for (op in intArrayOf(Op.MAKE_CLOSURE, Op.CREATE_REST)) def(op, ALLOCATES or THROWS or LICM_BARRIER)
+        def(Op.MAKE_CLOSURE, REMOVABLE or ALLOCATES or OBJECT_OPERANDS)
+        def(Op.CREATE_REST, ALLOCATES or THROWS or LICM_BARRIER)
         def(Op.REQUIRE_COERCIBLE, THROWS)
         def(Op.HAS_PRIVATE, THROWS)
         def(Op.CHECK_ENV_TDZ, THROWS)

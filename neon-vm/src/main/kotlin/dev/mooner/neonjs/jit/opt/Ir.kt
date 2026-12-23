@@ -35,6 +35,8 @@ class Graph(
      * an entry at each.
      */
     @JvmField var osrDeclined = 0
+    /** How many registers of the language's own the function's body has (GraphBuilder.Body.hidden), after the bytecode's. */
+    @JvmField var hidden = 0
     /** Objects the code needs at run time (T2Code.data), each once. */
     @JvmField val data = ArrayList<Any?>()
     /**
@@ -255,6 +257,8 @@ class InlineSite(
 ) {
     /** 1 for a call in the function compiled, 2 for a call in that callee's body, and so on. */
     @JvmField val depth: Int = (parent?.depth ?: 0) + 1
+    /** How many registers of the language's own the body has (GraphBuilder.Body.hidden): in its states, after the bytecode's. */
+    @JvmField var hidden = 0
     /** Whether nothing can see the call from outside the frame: it is entered and left without a record (QuietInlines). */
     @JvmField var quiet = false
 
@@ -326,7 +330,10 @@ object Ir {
      * the block where the activation resumes ([Block.resumeEntry]), which the code's entry dispatch enters.
      */
     const val SUSPEND = 1106
-    /** (no inputs) slot [Inst.a] of the frame (a register, or the operand stack past them), where it resumes. */
+    /**
+     * (no inputs) slot [Inst.a] of the frame (a register, or the operand stack past them), where it resumes; with
+     * [Inst.b] 1 the language's own register [Inst.a] ([Graph.hidden]).
+     */
     const val RESUME_SLOT = 1026
 
     fun isCore(op: Int) = op in 1000..1999

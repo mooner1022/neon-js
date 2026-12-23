@@ -246,6 +246,10 @@ abstract class IrCodegen(
                 m.visitInsn(AASTORE)
             }
         }
+        /** The language's own registers of the function compiled to the frame (those the interpreter reads yet). */
+        fun hidden() {
+            for (k in 0 until g.hidden) hiddenOf(s0(e.state), k)?.let { v -> leaveHidden(em, k) { value(v) } }
+        }
         // the calls compiled inlined, innermost first (the language's records, each inside the next), then the frame's state
         val inner = em.temp()
         m.visitInsn(ACONST_NULL)
@@ -264,7 +268,9 @@ abstract class IrCodegen(
             m.visitVarInsn(ALOAD, L_FRAME)
             m.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
             m.visitVarInsn(ASTORE, slots)
-            for ((k, v) in s.values.withIndex()) {
+            hidden()
+            val held = slotsOf(s)
+            for ((k, v) in held.withIndex()) {
                 m.visitVarInsn(ALOAD, slots)
                 em.iconst(k)
                 value(v)
@@ -272,7 +278,7 @@ abstract class IrCodegen(
             }
             m.visitVarInsn(ALOAD, L_FRAME)
             em.iconst(s.pc)
-            em.iconst(s.values.size)
+            em.iconst(held.size)
             suspendCall(em, e.suspend, ::value)
             m.visitInsn(ARETURN)
             m.visitMaxs(0, 0)
@@ -281,19 +287,21 @@ abstract class IrCodegen(
         }
         if (e.tierUp) {
             // (at a loop header of the function compiled) the later version goes on, from the header's registers
+            hidden()
             m.visitVarInsn(ALOAD, L_FRAME)
             em.iconst(s.pc)
-            array(s.values)
+            array(slotsOf(s))
             m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "tierUp", "(${VM_FRAME_D}I$CONSTS_D)$OBJ", false)
             m.visitInsn(ARETURN)
             m.visitMaxs(0, 0)
             m.visitEnd()
             return
         }
+        hidden()
         if (e.counted) m.visitVarInsn(ALOAD, 0)
         m.visitVarInsn(ALOAD, L_FRAME)
         em.iconst(s.pc)
-        array(s.values)
+        array(slotsOf(s))
         m.visitVarInsn(ALOAD, inner)
         if (e.counted) {
             if (specParam) m.visitVarInsn(ILOAD, specLocal) else em.iconst(e.spec)
@@ -303,6 +311,30 @@ abstract class IrCodegen(
         m.visitMaxs(0, 0)
         m.visitEnd()
     }
+
+    /** State [s] of the function compiled at the outermost of the calls [s] is in. */
+    private fun s0(s: FrameState): FrameState {
+        var x = s
+        while (true) x = (x.site ?: return x).callerState
+    }
+
+    /** The values of [s] that the interpreter's frame has slots for: the bytecode's registers, then the operand stack. */
+    protected fun slotsOf(s: FrameState): Array<Value> {
+        val h = s.site?.hidden ?: g.hidden
+        if (h == 0) return s.values
+        val n = (s.site?.code ?: g.code).numRegs
+        return Array(s.values.size - h) { s.values[if (it < n) it else it + h] }
+    }
+
+    /** The language's own register [k] in [s] (GraphBuilder.Body.hidden), null where it is dead or the frame has it. */
+    protected fun hiddenOf(s: FrameState, k: Int): Value? =
+        s.values[(s.site?.code ?: g.code).numRegs + k].takeIf { it !== KEEP && !(it is Const && it.dead) }
+
+    /** In an exit method: the frame's own register [k] becomes what [value] pushes. */
+    protected open fun leaveHidden(em: Emit, k: Int, value: () -> Unit): Unit = throw JitBailout("no registers of its own")
+
+    /** Pushes the frame's own register [k] (an Object). */
+    protected open fun loadHidden(k: Int): Unit = throw JitBailout("no registers of its own")
 
     // ------------------------------------------------------------------ values
 
@@ -327,8 +359,6 @@ abstract class IrCodegen(
                 used.addAll(i.inputs)
                 i.state?.let { s -> used.addAll(s.values); s.site?.let { used.addAll(it.values()) } } // an exit reads them
             }
-            // an inlined body reads its environment from its local
-            b.site?.let { used.addAll(siteLocals(it)) }
             // a move to the tier's code at a loop header passes the header's registers as each back edge gives them
             if (g.tierUp && b.site == null && b.loopHeader) b.entryRegs?.let { regs -> for (p in b.preds) used.addAll(edgeRegs(p, b, regs)) }
         }
@@ -386,7 +416,7 @@ abstract class IrCodegen(
         }
         for (b in g.blocks) {
             b.entryRegs?.let { shared.addAll(expand(it.asList())) }
-            b.site?.let { shared.addAll(expand(it.values())); shared.addAll(siteLocals(it)) }
+            b.site?.let { shared.addAll(expand(it.values())) }
             for (p in b.phis) for ((k, v) in p.inputs.withIndex()) read(v, b.preds[k], b.preds[k].insts.size)
             for ((k, i) in b.insts.withIndex()) {
                 for (v in expand(i.inputs.asList())) read(v, b, k)
@@ -570,7 +600,8 @@ abstract class IrCodegen(
                 mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
                 mv.visitVarInsn(ASTORE, slots)
                 val regs = b.entryRegs!!
-                val kinds = CharArray(regs.size) { r -> regs[r].let { v -> if (v is Const) '.' else ks.osrCode(v) } }
+                val named = g.code.numRegs
+                val kinds = CharArray(regs.size) { r -> regs[r].let { v -> if (v is Const || r >= named) '.' else ks.osrCode(v) } }
                 if (kinds.any { it != '.' }) {
                     mv.visitVarInsn(ALOAD, slots)
                     ks.osrCheck(this, String(kinds).trimEnd('.'))
@@ -578,6 +609,7 @@ abstract class IrCodegen(
                 }
                 val first = LinkedHashMap<Value, Int>()
                 for ((r, v) in regs.withIndex()) {
+                    if (r >= named) continue
                     if (!ks.speculates) {
                         if (v !is Const) first.putIfAbsent(v, r)
                         continue
@@ -599,6 +631,21 @@ abstract class IrCodegen(
                     iconst(r)
                     ks.osrRead(this, v)
                     store(v)
+                }
+                // the language's own, which no slot holds
+                for (r in named until regs.size) regs[r].let { v ->
+                    if (v is Const) return@let
+                    if (v in first) {
+                        // (a register has the same one)
+                        loadHidden(r - named)
+                        mv.visitVarInsn(ALOAD, slots)
+                        iconst(first[v]!!)
+                        mv.visitInsn(AALOAD)
+                        mv.visitJumpInsn(IF_ACMPNE, none)
+                    } else if (local[v] != null) {
+                        loadHidden(r - named)
+                        store(v)
+                    }
                 }
             }
             /**
@@ -762,10 +809,12 @@ abstract class IrCodegen(
 
     /** Where a suspended activation resumes: slot [Inst.a] of the frame, as the interpreter holds it. */
     private fun resumeSlot(i: Inst) {
-        frame()
-        mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
-        iconst(i.a)
-        mv.visitInsn(AALOAD)
+        if (i.b == 1) loadHidden(i.a) else {
+            frame()
+            mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
+            iconst(i.a)
+            mv.visitInsn(AALOAD)
+        }
         done(i, ks.any)
     }
 
@@ -959,9 +1008,6 @@ abstract class IrCodegen(
      * SUSPENDED) on the stack.
      */
     protected abstract fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit)
-
-    /** The values the code of an inlined call's body reads from locals besides its instructions' (its environment). */
-    protected abstract fun siteLocals(site: InlineSite): List<Value>
 
     /** An emitter of the language's code for exit method [m], its locals from [first] on. */
     protected abstract fun newEmitter(m: MethodVisitor, first: Int): Emit

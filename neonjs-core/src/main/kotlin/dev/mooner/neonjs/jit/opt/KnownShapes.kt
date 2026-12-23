@@ -209,7 +209,7 @@ internal object KnownShapes {
                 Op.STORE_ENV -> {
                     ended(i, facts)
                     val v = ctx.r(i.inputs[0])
-                    if (!(v is Const && v.value === dev.mooner.neonjs.runtime.Uninitialized)) facts[Env(i.block!!.site?.env?.let { ctx.r(it) }, i.a, i.b, false)] = v
+                    if (!(v is Const && v.value === dev.mooner.neonjs.runtime.Uninitialized)) facts[Env(i.inputs.getOrNull(1)?.let { ctx.r(it) }, i.a, i.b, false)] = v
                 }
                 else -> {
                     ended(i, facts)

@@ -103,6 +103,7 @@ internal object Unswitch {
             val cs = s.callerState
             val n = InlineSite(site(s.parent), s.code, s.callPc, FrameState(cs.pc, cs.values.copyOf(), site(cs.site)), s.frame.copyOf(), s.flags)
             n.quiet = s.quiet
+            n.hidden = s.hidden
             smap[s] = n
             return n
         }

@@ -82,7 +82,8 @@ internal class JsCodegen(
     }
     // an inlined body reads its own constants and environment, and its calls record their position in Frame.inlinePc
     override fun consts() = mv.visitVarInsn(ALOAD, curSite?.let { constsLocal[it.code]!! } ?: L_CONSTS)
-    override fun inlinedEnv(): Int = curSite?.let { local[it.env]!! } ?: -1
+    // (an inlined body's instructions have theirs as an input)
+    override fun inlinedEnv(): Int = if (curSite == null) -1 else throw JitBailout("the frame's environment in an inlined body")
     override val inInlinedBody: Boolean get() = curSite != null
 
     /** In an exit method: pushes the constants of [cb], the frame's code block's or one in T2Code.data. */
@@ -339,6 +340,8 @@ internal class JsCodegen(
                 return
             }
             JsIr.ENV_LOAD -> return envLoad(i)
+            JsIr.FRAME_ENV, JsIr.NEW_ENV, JsIr.COPY_ENV, JsIr.ENV_PARENT, Op.STORE_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT,
+            Op.MAKE_CLOSURE, Op.MAKE_METHOD, Op.MAKE_CLASS -> if (environment(i)) return
             JsIr.ACCESSOR -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, ACCESSOR)
@@ -631,16 +634,6 @@ internal class JsCodegen(
                 rt(if (op == Op.ITER_CLOSE) "iterClose" else "iterCloseThrow", "($OBJ)V")
                 return
             }
-            Op.MAKE_METHOD -> {
-                storePc(i)
-                load(i.inputs[0], JT.ANY)
-                frame()
-                consts()
-                iconst(i.a)
-                rt("makeMethod", "($OBJ$FRAME_D${CONSTS_D}I)$OBJ")
-                done(i, JT.ANY)
-                return
-            }
             Ir.STRESS_EXIT -> {
                 val l = Label()
                 mv.visitVarInsn(ALOAD, L_AGENT)
@@ -892,20 +885,6 @@ internal class JsCodegen(
                 iconst(i.a)
                 consts()
                 rt("setFunctionName", "($OBJ${OBJ}I$CONSTS_D)V")
-                return
-            }
-            Op.MAKE_CLASS -> {
-                // the baseline's call (JvmEmitter), its pair kept: two Part instructions take the prototype and constructor
-                storePc(i)
-                var k = 0
-                if (i.b and 1 != 0) load(i.inputs[k++], JT.ANY)
-                else getstatic("dev/mooner/neonjs/runtime/NotFound", "INSTANCE", "Ldev/mooner/neonjs/runtime/NotFound;")
-                if (i.b and 2 != 0) load(i.inputs[k], JT.ANY) else mv.visitInsn(ACONST_NULL)
-                frame()
-                consts()
-                iconst(i.a)
-                rt("makeClass", "($OBJ$OBJ$FRAME_D${CONSTS_D}I)$CONSTS_D")
-                done(i, JT.ANY)
                 return
             }
             Op.INIT_THIS_REG -> {
@@ -1533,19 +1512,110 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
-    /** ENV_LOAD: the environment, out of [Inst.a] scopes, and its variable. */
-    private fun envLoad(i: Inst) {
-        if (i.inputs.isEmpty()) {
+    /** Pushes the array of variables of the environment [i] names, out of [Inst.a] scopes ([from]; null: the frame's), and which. */
+    private fun variable(i: Inst, from: Value?) {
+        if (from == null) {
             frame()
             mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
         } else {
-            load(i.inputs[0], JT.ANY)
+            load(from, JT.ANY)
             mv.visitTypeInsn(CHECKCAST, ENV)
         }
         repeat(i.a) { mv.visitFieldInsn(GETFIELD, ENV, "parent", ENV_D) }
         mv.visitTypeInsn(CHECKCAST, DECL_ENV)
         mv.visitFieldInsn(GETFIELD, DECL_ENV, "slots", CONSTS_D)
         iconst(i.b)
+    }
+
+    /** What makes, leaves, writes or captures an environment that is a value of the code ([Environments]); false: the frame's. */
+    private fun environment(i: Inst): Boolean {
+        when (i.op) {
+            JsIr.FRAME_ENV -> {
+                frame()
+                mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
+            }
+            JsIr.NEW_ENV -> {
+                load(i.inputs[0], JT.ANY)
+                consts()
+                iconst(i.a)
+                rt("newEnv", "($OBJ${CONSTS_D}I)$OBJ")
+            }
+            JsIr.COPY_ENV -> {
+                load(i.inputs[0], JT.ANY)
+                rt("copyEnv", "($OBJ)$OBJ")
+            }
+            JsIr.ENV_PARENT -> {
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, ENV)
+                mv.visitFieldInsn(GETFIELD, ENV, "parent", ENV_D)
+            }
+            Op.STORE_ENV -> {
+                variable(i, i.inputs.getOrNull(1))
+                load(i.inputs[0], JT.ANY)
+                mv.visitInsn(AASTORE)
+                return true
+            }
+            Op.MAKE_CLOSURE -> {
+                if (i.inputs.isEmpty()) return false
+                storePc(i)
+                for (v in i.inputs) load(v, JT.ANY)
+                frame()
+                consts()
+                iconst(i.a)
+                if (i.inputs.size == 2) rt("makeArrowE", "($OBJ$OBJ$FRAME_D${CONSTS_D}I)$OBJ")
+                else rt("makeClosureE", "($OBJ$FRAME_D${CONSTS_D}I)$OBJ")
+            }
+            Op.MAKE_METHOD -> {
+                storePc(i)
+                for (v in i.inputs) load(v, JT.ANY)
+                frame()
+                consts()
+                iconst(i.a)
+                if (i.inputs.size == 2) rt("makeMethodE", "($OBJ$OBJ$FRAME_D${CONSTS_D}I)$OBJ")
+                else rt("makeMethod", "($OBJ$FRAME_D${CONSTS_D}I)$OBJ")
+            }
+            Op.MAKE_CLASS -> {
+                // the baseline's call (JvmEmitter), its pair kept: two Part instructions take the prototype and constructor
+                storePc(i)
+                var k = 0
+                if (i.b and 1 != 0) load(i.inputs[k++], JT.ANY)
+                else getstatic("dev/mooner/neonjs/runtime/NotFound", "INSTANCE", "Ldev/mooner/neonjs/runtime/NotFound;")
+                if (i.b and 2 != 0) load(i.inputs[k++], JT.ANY) else mv.visitInsn(ACONST_NULL)
+                val given = k < i.inputs.size
+                if (given) load(i.inputs[k], JT.ANY)
+                frame()
+                consts()
+                iconst(i.a)
+                rt(if (given) "makeClassE" else "makeClass", "($OBJ$OBJ${if (given) OBJ else ""}$FRAME_D${CONSTS_D}I)$CONSTS_D")
+            }
+            else -> {
+                // (they throw where the variable is not initialized)
+                if (i.inputs.isEmpty()) return false
+                storePc(i)
+                load(i.inputs[0], JT.ANY)
+                iconst(i.a)
+                iconst(i.b)
+                if (i.op == Op.LOAD_IMPORT) {
+                    rt("loadEnvE", "(${OBJ}II)$OBJ")
+                    mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/vm/Modules", "deref", "($OBJ)$OBJ", false)
+                } else {
+                    iconst(i.c)
+                    consts()
+                    rt("loadEnvTdzE", "(${OBJ}III$CONSTS_D)$OBJ")
+                    if (i.op == Op.CHECK_ENV_TDZ) {
+                        mv.visitInsn(POP)
+                        return true
+                    }
+                }
+            }
+        }
+        done(i, JT.ANY)
+        return true
+    }
+
+    /** ENV_LOAD: the environment, out of [Inst.a] scopes, and its variable. */
+    private fun envLoad(i: Inst) {
+        variable(i, i.inputs.getOrNull(0))
         mv.visitInsn(AALOAD)
         if (i.c and JsIr.ENV_CHECKED == 0) return done(i, JT.ANY)
         val l = Label()
@@ -3361,9 +3431,10 @@ internal class JsCodegen(
         value(site.fn)
         value(site.thisValue)
         array(site.args)
-        value(site.env)
+        // (where the body has another by now, that)
+        value((if (site.hidden > 0) hiddenOf(state, 0) else null) ?: site.env)
         em.iconst(state.pc)
-        array(state.values)
+        array(slotsOf(state))
         em.mv.visitVarInsn(ALOAD, inner)
         em.rt(if (site.flags and SITE_TAIL != 0) "inlinedTail" else "inlined", "($OBJ$OBJ$CONSTS_D${OBJ}I$CONSTS_D$OBJ)$OBJ")
     }
@@ -3376,9 +3447,20 @@ internal class JsCodegen(
         em.rt("suspend", "(${FRAME_D}II${OBJ}II)$OBJ")
     }
 
-    override fun stressExit(em: Emit) = em.rt("deoptChain", "(${FRAME_D}I$CONSTS_D$OBJ)$OBJ")
+    override fun leaveHidden(em: Emit, k: Int, value: () -> Unit) {
+        em.mv.visitVarInsn(ALOAD, L_FRAME)
+        em.mv.visitTypeInsn(CHECKCAST, FRAME)
+        value()
+        em.mv.visitTypeInsn(CHECKCAST, ENV)
+        em.mv.visitFieldInsn(PUTFIELD, FRAME, "env", ENV_D)
+    }
 
-    override fun siteLocals(site: InlineSite): List<Value> = listOf(site.env)
+    override fun loadHidden(k: Int) {
+        frame()
+        mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
+    }
+
+    override fun stressExit(em: Emit) = em.rt("deoptChain", "(${FRAME_D}I$CONSTS_D$OBJ)$OBJ")
 
     override fun newEmitter(m: MethodVisitor, first: Int): Emit = object : JvmEmitter(m), JsEmit {
         var top = first

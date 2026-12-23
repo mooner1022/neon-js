@@ -171,9 +171,20 @@ abstract class GraphBuilder(
         @JvmField val site: InlineSite?,
         /** For an inlined body: the handler around its call. */
         @JvmField val outerHandler: Block? = null,
+        /**
+         * How many registers of the language's own the body has, after the bytecode's: what else of an activation changes
+         * as it runs (JavaScript's environment). They are registers here in all but that no bytecode names them: read and
+         * written as [regsRead] and [regWritten] say, and in an exit's state, which the code generator takes them from
+         * (IrCodegen.leaveHidden).
+         */
+        @JvmField val hidden: Int = 0,
     ) {
         val bc = code.code
-        val nregs = code.numRegs
+        val nregs = code.numRegs + hidden
+
+        init {
+            if (site == null) g.hidden = hidden else site.hidden = hidden
+        }
         /** The block of each bytecode block, by its first pc. */
         val blockAt = HashMap<Int, Block>()
         /** Bytecode blocks in reverse post order. */
@@ -558,10 +569,12 @@ abstract class GraphBuilder(
                 s.targets = listOf(e)
                 e.preds.add(cur)
                 cur = e
-                fun slot(k: Int) = add(e, Inst(Ir.RESUME_SLOT, NO_VALUES, k, 0, 0, next, stmt).also { it.hasResult = true })
-                for (r in 0 until nregs) regs[r] = if (!liveIn[next][r]) dead() else slot(r)
-                for (k in stack.indices) stack[k] = slot(nregs + k)
-                if (received) stack.add(slot(nregs + stack.size))
+                fun slot(k: Int, hidden: Int = 0) = add(e, Inst(Ir.RESUME_SLOT, NO_VALUES, k, hidden, 0, next, stmt).also { it.hasResult = true })
+                // (the frame's slots: the bytecode's registers, then the stack)
+                val named = code.numRegs
+                for (r in 0 until nregs) regs[r] = if (!liveIn[next][r]) dead() else if (r < named) slot(r) else slot(r - named, 1)
+                for (k in stack.indices) stack[k] = slot(named + k)
+                if (received) stack.add(slot(named + stack.size))
                 if (homed) for (r in homeRegs) home(r)
             }
         }

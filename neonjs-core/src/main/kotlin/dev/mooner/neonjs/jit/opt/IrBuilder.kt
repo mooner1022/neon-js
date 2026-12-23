@@ -66,7 +66,8 @@ internal class IrBuilder(
     }
 
     override fun entry(start: Block): Array<Value> {
-        val regs = Array<Value>(cb.numRegs) { dead() }
+        val regs = Array<Value>(cb.numRegs + g.hidden) { dead() }
+        if (g.hidden > 0) regs[cb.numRegs] = add(start, Inst(JsIr.FRAME_ENV, NO_VALUES, 0, 0, 0, -1, -1).also { it.hasResult = true })
         cb.paramRegs?.forEachIndexed { i, r ->
             if (r >= 0) regs[r] = add(start, Inst(JsIr.PARAM, NO_VALUES, i, 0, 0, -1, -1).also { it.hasResult = true })
         }
@@ -89,9 +90,31 @@ internal class IrBuilder(
     override fun decided(br: Inst): Block? = KnownValues.goes(br.a, br.inputs[0])?.let { br.targets[if (it) 0 else 1] }
 
     override fun simplify() {
+        frameHasIt()
         checkedAlready()
         throughPrototypes()
         if (ArrayPatterns(g, dead()) { i, v -> replaced[i] = v }.run()) resolveAll()
+    }
+
+    /**
+     * The environment the activation started with, in the states of exits: the frame has it, unless an interpreter that
+     * was in another scope entered at a loop. Without such a loop no exit needs it kept.
+     */
+    private fun frameHasIt() {
+        if (g.hidden == 0) return
+        val at = cb.numRegs
+        fun own(v: Value) = v is Inst && v.op == JsIr.FRAME_ENV
+        if (g.blocks.any { b -> b.site == null && b.entryRegs?.let { !own(it[at]) } == true || b.resumeEntry }) return
+        val seen = HashSet<FrameState>()
+        fun state(s0: FrameState) {
+            var s = s0
+            while (seen.add(s)) {
+                val site = s.site
+                if (site != null) s = site.callerState
+                else if (own(s.values[at])) s.values[at] = dead().also { it.dead = true }
+            }
+        }
+        for (b in g.blocks) for (i in b.insts) i.state?.let { state(it) }
     }
 
     /** Checks of variables known to be initialized, and of values known to be neither undefined nor null: none. */
@@ -663,10 +686,30 @@ internal class IrBuilder(
         }
         if (folded) resolveAll()
     }
+
     /** A JavaScript function's body: its bytecode decoded, each instruction built. */
-    private inner class JsBody(code: CodeBlock, site: InlineSite?, outerHandler: Block? = null) : Body(code, site, outerHandler) {
+    private inner class JsBody(code: CodeBlock, site: InlineSite?, outerHandler: Block? = null) :
+        Body(code, site, outerHandler, if (Environments.explicit(code)) 1 else 0) {
         /** The body's code, as JavaScript's (Body's is the core's code unit). */
         private val jcode: CodeBlock = code
+
+        /** The register of the environment ([Body.hidden]), or -1: the same all through the body. */
+        private val envReg = if (hidden > 0) nregs - 1 else -1
+
+        /** The environment where [at] is: a value, or null where it is the frame's. */
+        private fun env(at: At): Value? = if (envReg >= 0) at.regs[envReg] else site?.env
+
+        /** The arguments of the call an inlined body is of, as they were checked for it. */
+        private var called = NO_VALUES
+
+        /** The registers of the body as it is entered: the parameters' the values of [args], the environment [env]. */
+        fun entered(args: Array<Value>, env: Value): Array<Value> {
+            called = args
+            val regs = Array<Value>(nregs) { dead() }
+            jcode.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < args.size) regs[r] = args[i] }
+            if (envReg >= 0) regs[envReg] = env
+            return regs
+        }
 
         override fun length(pc: Int): Int = Op.length(bc, pc)
 
@@ -698,7 +741,9 @@ internal class IrBuilder(
                 op in BUILT_OPS
         }
 
-        override fun regsRead(pc: Int): IntArray = when (bc[pc]) {
+        override fun regsRead(pc: Int): IntArray = named(pc).let { if (envReg >= 0 && Environments.reads(bc[pc])) it + envReg else it }
+
+        private fun named(pc: Int): IntArray = when (bc[pc]) {
             Op.LOAD_REG, Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ, Op.ITER_STEP, Op.ITER_STEP_U, Op.ITER_REST, Op.ITER_CLOSE,
             Op.ITER_CLOSE_THROW, Op.FOR_IN_NEXT, Op.JUMP_TABLE, Op.ITER_NEXT_CALL, Op.ITER_RESULT_STEP, Op.ASYNC_ITER_CLOSE ->
                 intArrayOf(bc[pc + 1])
@@ -713,6 +758,7 @@ internal class IrBuilder(
 
         override fun regWritten(pc: Int): Int = when (bc[pc]) {
             Op.STORE_REG, Op.INIT_THIS_REG -> bc[pc + 1]
+            Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.SET_ENV, Op.PUSH_WITH -> envReg
             else -> -1
         }
 
@@ -753,10 +799,12 @@ internal class IrBuilder(
                     else stack.add(add(cur, Inst(op, NO_VALUES, if (jcode.flags and CodeBlock.DERIVED != 0) 1 else 0, 0, 0, pc, stmt).also { it.hasResult = true }))
                 }
                 Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ -> envLoad(at)
+                Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.GET_ENV, Op.SET_ENV, Op.STORE_ENV, Op.LOAD_IMPORT, Op.MAKE_CLOSURE,
+                Op.MAKE_METHOD, Op.MAKE_CLASS -> inEnv(at)
                 // an inlined body's arguments are the call's: undefined past them, those left in an array (a rest parameter)
                 Op.LOAD_ARG -> site.let { s ->
                     if (s == null) inst(op, NO_VALUES, result = true)
-                    else stack.add(s.args.let { if (a < it.size) it[a] else dead() })
+                    else stack.add(called.let { if (a < it.size) it[a] else dead() })
                 }
                 Op.CREATE_REST -> site.let { s ->
                     inst(if (s == null) op else Op.NEW_ARRAY, NO_VALUES, result = true)
@@ -811,7 +859,6 @@ internal class IrBuilder(
                     inst(op, arrayOf(pop()), result = true).state = before
                 }
                 Op.ITER_CLOSE, Op.ITER_CLOSE_THROW -> inst(op, arrayOf(regs[a]!!), result = false)
-                Op.MAKE_METHOD -> inst(op, arrayOf(regs[bb]!!), result = true)
                 // suspensions: the generator's start, a yield, an await (its promise made first, in the code)
                 Op.GENERATOR_INIT -> suspend(op, null, received = false)
                 Op.YIELD, Op.YIELD_RAW -> suspend(op, pop(), received = true)
@@ -978,15 +1025,6 @@ internal class IrBuilder(
                 Op.INSTANCEOF -> if (!instanceOf(at)) generic(at)
                 // a method's home object: compiled inlined, the callee closure's
                 Op.LOAD_HOME -> site.let { s -> if (s == null) generic(at) else stack.add(add(cur, Inst(JsIr.CLOSURE_HOME, arrayOf(s.fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })) }
-                Op.MAKE_CLASS -> {
-                    // ([heritage] [name] -- proto ctor): the helper's pair, then each value of it
-                    val n = (if (bb and 1 != 0) 1 else 0) + (if (bb and 2 != 0) 1 else 0)
-                    if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                    val inputs = Array(n) { stack[stack.size - n + it] }
-                    repeat(n) { stack.removeAt(stack.size - 1) }
-                    val pair = add(cur, Inst(op, inputs, a, bb, c, pc, stmt).also { it.hasResult = true })
-                    for (k in 0..1) stack.add(add(cur, Inst(JsIr.PART, arrayOf<Value>(pair), k, 0, 0, pc, stmt).also { it.hasResult = true }))
-                }
                 Op.NEW, Op.NEW_SPREAD -> constructed(at)
                 Op.CALL, Op.TAIL_CALL, Op.CALL_SPREAD, Op.APPLY_ARGS -> called(at)
                 Op.ARRAY_SPREAD -> if (!spread(at)) generic(at)
@@ -1836,9 +1874,7 @@ internal class IrBuilder(
                 val end = newBlock(pc, site)
                 end.handler = cur.handler
                 body.join = end
-                val calleeRegs = Array<Value>(target.numRegs) { dead() }
-                target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < args.size) calleeRegs[r] = args[i] }
-                body.build(cur, calleeRegs)
+                body.build(cur, body.entered(args, env))
                 val result: Value = when (body.returned.size) {
                     0 -> dead() // it never returns: the block is not reached
                     1 -> body.returned[0]
@@ -2067,13 +2103,60 @@ internal class IrBuilder(
         private fun envLoad(at: At) {
             with(at) {
                 val checked = op != Op.LOAD_ENV
-                if (checked && (!speculate || !exits || code.t2FailedAt(pc))) return generic(at)
+                val inputs = env(at).let { if (it == null) NO_VALUES else arrayOf(it) }
+                if (checked && (!speculate || !exits || code.t2FailedAt(pc))) {
+                    inst(op, inputs, result = op != Op.CHECK_ENV_TDZ)
+                    return
+                }
                 val constant = op != Op.CHECK_ENV_TDZ && jcode.constantPcs?.get(pc) == true
-                val load = Inst(JsIr.ENV_LOAD, site.let { s -> if (s == null) NO_VALUES else arrayOf(s.env) }, a, bb,
+                val load = Inst(JsIr.ENV_LOAD, inputs, a, bb,
                     (if (constant) JsIr.ENV_CONSTANT else 0) or (if (checked) JsIr.ENV_CHECKED else 0), pc, stmt)
                 if (checked) before(load)
                 add(cur, load).hasResult = true
                 if (op != Op.CHECK_ENV_TDZ) stack.add(load)
+            }
+        }
+
+        /**
+         * What enters or leaves a scope, writes a variable or makes a function: with the environment a value of the graph
+         * ([env]), an input; else as the instruction, which takes the frame's.
+         */
+        private fun inEnv(at: At) {
+            with(at) {
+                val e = env(at)
+                val given = if (e == null) NO_VALUES else arrayOf(e)
+                if (envReg >= 0) when (op) {
+                    Op.PUSH_SCOPE, Op.COPY_SCOPE, Op.POP_SCOPE -> {
+                        val to = if (op == Op.PUSH_SCOPE) JsIr.NEW_ENV else if (op == Op.COPY_SCOPE) JsIr.COPY_ENV else JsIr.ENV_PARENT
+                        regs[envReg] = add(cur, Inst(to, given, a, 0, 0, pc, stmt).also { it.hasResult = true })
+                        return home(envReg)
+                    }
+                    Op.GET_ENV -> {
+                        stack.add(e!!)
+                        return
+                    }
+                    Op.SET_ENV -> {
+                        regs[envReg] = pop()
+                        return home(envReg)
+                    }
+                }
+                when (op) {
+                    Op.STORE_ENV -> inst(op, arrayOf(pop(), *given), result = false)
+                    Op.LOAD_IMPORT -> inst(op, given, result = true)
+                    Op.MAKE_METHOD -> inst(op, arrayOf(regs[bb]!!, *given), result = true)
+                    // (an arrow function takes `this`, which an inlined body has of its call)
+                    Op.MAKE_CLOSURE -> inst(op, site.let { s -> if (s != null && Environments.arrow(jcode, a)) arrayOf(e!!, s.thisValue) else given }, result = true)
+                    Op.MAKE_CLASS -> {
+                        // ([heritage] [name] -- proto ctor): the helper's pair, then each value of it
+                        val n = (if (bb and 1 != 0) 1 else 0) + (if (bb and 2 != 0) 1 else 0)
+                        if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                        val inputs = Array(n) { stack[stack.size - n + it] }
+                        repeat(n) { stack.removeAt(stack.size - 1) }
+                        val pair = add(cur, Inst(op, arrayOf(*inputs, *given), a, bb, c, pc, stmt).also { it.hasResult = true })
+                        for (k in 0..1) stack.add(add(cur, Inst(JsIr.PART, arrayOf<Value>(pair), k, 0, 0, pc, stmt).also { it.hasResult = true }))
+                    }
+                    else -> generic(at)
+                }
             }
         }
 
@@ -2262,9 +2345,7 @@ internal class IrBuilder(
             val end = newBlock(pc, site)
             end.handler = cur.handler
             body.join = end
-            val calleeRegs = Array<Value>(target.numRegs) { dead() }
-            target.paramRegs?.forEachIndexed { i, r -> if (r >= 0 && i < argc) calleeRegs[r] = taken[i] }
-            body.build(start, calleeRegs)
+            body.build(start, body.entered(taken, env))
             var result: Value = when (body.returned.size) {
                 0 -> dead() // it never returns: the block is not reached
                 1 -> body.returned[0]
@@ -2367,7 +2448,7 @@ internal class IrBuilder(
         val code = target.code
         var pc = 0
         while (pc < code.size) {
-            if (code[pc] == Op.LOAD_THIS) return true
+            if (code[pc] == Op.LOAD_THIS || code[pc] == Op.MAKE_CLOSURE && Environments.arrow(target, code[pc + 1])) return true
             pc += Op.length(code, pc)
         }
         return false

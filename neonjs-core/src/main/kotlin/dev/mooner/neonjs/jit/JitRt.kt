@@ -885,6 +885,10 @@ object JitRt {
         (e.cast<DeclEnv>()).slots[s] = v
     }
 
+    /** A scope entered, its environment a value of the code (JsIr.NEW_ENV), and a loop's for its next iteration (COPY_ENV). */
+    @JvmStatic fun newEnv(parent: Any?, consts: Array<Any?>, k: Int): Any? = DeclEnv(parent as Env?, consts[k].cast<ScopeInfo>())
+    @JvmStatic fun copyEnv(env: Any?): Any? = (env.cast<DeclEnv>()).copy()
+
     @JvmStatic fun loadEnvTdzE(env: Any?, h: Int, s: Int, k: Int, consts: Array<Any?>): Any? {
         val v = loadEnvE(env, h, s)
         if (v === Uninitialized) throw tdzError(consts[k].cast<String>())
@@ -1572,6 +1576,19 @@ object JitRt {
     @JvmStatic fun setFunctionName(key: Any?, fn: Any?, pk: Int, consts: Array<Any?>) =
         Rt.setFunctionName(fn.cast<JSObject>(), key!!, if (pk >= 0) consts[pk].cast<String>() else null)
     @JvmStatic fun makeClosure(f: Frame, consts: Array<Any?>, k: Int): Any? = Rt.makeClosureIn(f, consts[k].cast<CodeBlock>())
+    /** MAKE_CLOSURE over [env]; an arrow function's `this` is [f]'s, or ([makeArrowE]) [thisValue]. */
+    @JvmStatic fun makeClosureE(env: Any?, f: Frame, consts: Array<Any?>, k: Int): Any? {
+        val code = consts[k].cast<CodeBlock>()
+        val c = Rt.makeClosure(f.realm, code, env as Env?, null)
+        if (code.flags and CodeBlock.ARROW != 0) c.lexicalThis = f.thisValue
+        return c
+    }
+    @JvmStatic fun makeArrowE(env: Any?, thisValue: Any?, f: Frame, consts: Array<Any?>, k: Int): Any? =
+        Rt.makeClosure(f.realm, consts[k].cast<CodeBlock>(), env as Env?, null).also { it.lexicalThis = thisValue }
+    @JvmStatic fun makeMethodE(home: Any?, env: Any?, f: Frame, consts: Array<Any?>, k: Int): Any? =
+        Rt.makeClosure(f.realm, consts[k].cast<CodeBlock>(), env as Env?, home.cast<JSObject>())
+    @JvmStatic fun makeClassE(heritage: Any?, name: Any?, env: Any?, f: Frame, consts: Array<Any?>, k: Int): Array<Any?> =
+        Rt.makeClass(f.realm, consts[k].cast<CodeBlock>(), env as Env?, heritage, name)
     @JvmStatic fun makeMethod(home: Any?, f: Frame, consts: Array<Any?>, k: Int): Any? = Rt.makeClosure(f.realm, consts[k].cast<CodeBlock>(), f.env, home.cast<JSObject>())
     @JvmStatic fun makeClass(heritage: Any?, name: Any?, f: Frame, consts: Array<Any?>, k: Int): Array<Any?> =
         Rt.makeClass(f.realm, consts[k].cast<CodeBlock>(), f.env, heritage, name)

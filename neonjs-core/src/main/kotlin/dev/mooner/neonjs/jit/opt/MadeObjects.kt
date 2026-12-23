@@ -324,7 +324,10 @@ internal class MadeObjects(
             fun state(s: FrameState): FrameState = if (!mentions(s)) s else FrameState(s.pc, Array(s.values.size) { value(s.values[it]) }, s.site?.let { site(it) })
 
             private fun site(s: InlineSite): InlineSite = if (!mentions(s)) s else sites.getOrPut(s) {
-                InlineSite(s.parent?.let { site(it) }, s.code, s.callPc, state(s.callerState), Array(s.frame.size) { value(s.frame[it]) }, s.flags).also { it.quiet = s.quiet }
+                InlineSite(s.parent?.let { site(it) }, s.code, s.callPc, state(s.callerState), Array(s.frame.size) { value(s.frame[it]) }, s.flags).also {
+                    it.quiet = s.quiet
+                    it.hidden = s.hidden
+                }
             }
         }
     }

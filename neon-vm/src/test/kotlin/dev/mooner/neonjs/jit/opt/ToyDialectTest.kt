@@ -356,7 +356,6 @@ internal class ToyCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWr
         throw JitBailout("toy: no inlining")
     override fun stressExit(em: Emit) = throw JitBailout("toy: no exits")
     override fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit) = throw JitBailout("toy: no suspensions")
-    override fun siteLocals(site: InlineSite): List<Value> = emptyList()
     override fun newEmitter(m: MethodVisitor, first: Int): Emit = object : JvmEmitter(m) {
         var top = first
         override fun alloc(n: Int): Int = top.also { top += n }

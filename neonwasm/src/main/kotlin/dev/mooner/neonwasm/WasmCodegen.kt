@@ -1353,7 +1353,6 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         throw JitBailout("wasm: no inlining")
     override fun stressExit(em: Emit) = throw JitBailout("wasm: no exits")
     override fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit) = throw JitBailout("wasm: no suspensions")
-    override fun siteLocals(site: InlineSite): List<Value> = emptyList()
     override fun newEmitter(m: MethodVisitor, first: Int): Emit = object : JvmEmitter(m) {
         var top = first
         override fun alloc(n: Int): Int = top.also { top += n }

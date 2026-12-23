@@ -887,6 +887,26 @@ of the error where it is not initialized.
 
 So a shape is checked once for `this.a`, `this.b` and `this.a` again, and for the constants of a module.
 
+## Environments as values
+
+A function that enters a scope whose variables a closure captures (`for (let i ...) f(() => i)`) used to write
+`Frame.env` as it ran, which kept it from being built in place where it was called, and every scope entered hid what was
+known of the variables around it. In a body that enters scopes (`Environments.explicit`: unless something else in it asks
+the frame for its environment, as a direct eval, `with` or names looked up at run time do) the environment is now a
+register of the builder's own, after the bytecode's (`GraphBuilder.Body.hidden`):
+
+- `PUSH_SCOPE` is `NewEnv` of the environment around it, `COPY_SCOPE` (a loop's next turn) `CopyEnv`, `POP_SCOPE`
+  `EnvParent`; where paths meet, a phi. Loads, stores and closures made take the environment as an input.
+- `Frame.env` is written only where the interpreter goes on: at an exit and at a suspension (`IrCodegen.leaveHidden`). An
+  exit's state has the register after the bytecode's; the frame has no slot for it.
+- An activation that suspends reads it back where it resumes (`RESUME_SLOT` with b = 1), a loop entered while it runs at
+  its entry, a handler from the register's home, as any other register.
+- An inlined body has one of its own, which starts as its closure's environment (`ClosureEnv`). So functions that enter
+  scopes and make closures are built in place (`Inlining.TIER_ALLOWED`), and a closure returned by one is known to its
+  caller: `adder(i)(1)` has no call left, only what it allocates.
+- As scopes entered are values, entering one changes nothing: what `KnownShapes` and `Licm` know of the variables around
+  it holds (`CHANGES_ENV` stays for the bodies that keep `Frame.env`).
+
 ## Getters, setters and functions' prototypes
 
 A property's inline cache notes whose code the getter or setter it found was (`PropIC.target`, a hint as call feedback is).
