@@ -53,10 +53,21 @@ internal class HostedSite(@JvmField val id: Int, @JvmField val argc: Int) {
     }
 
     /** What the interpreter saw at the call: the callback's code, and [elements]. */
-    fun learn(callback: CodeBlock?, elements: Int) {
-        if (callback != null) {
-            for (pc in callPcs) block.callFeedback!![pc] = CallFeedback().also { it.target = callback; it.count = Inlining.MIN_COUNT }
-            callback.calledAtSites = true
+    fun learn(callback: CallFeedback?, elements: Int) {
+        val bound = callback != null && callback.count < Inlining.MIN_COUNT && callback.intrinsic == MathIntrinsic.BOUND
+        val target = (if (bound) callback!!.inner else callback)?.target
+        if (target != null) {
+            for (pc in callPcs) block.callFeedback!![pc] = CallFeedback().also {
+                val made = if (bound) CallFeedback() else it
+                made.target = target
+                made.count = Inlining.MIN_COUNT
+                if (bound) {
+                    it.intrinsic = MathIntrinsic.BOUND
+                    it.length = callback!!.length
+                    it.inner = made
+                }
+            }
+            target.calledAtSites = true
         }
         this.elements = this.elements or elements
     }

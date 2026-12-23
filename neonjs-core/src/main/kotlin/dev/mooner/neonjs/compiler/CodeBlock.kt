@@ -115,20 +115,37 @@ class CallFeedback {
      */
     @JvmField var callback: CallFeedback? = null
     @JvmField var elements = 0
-    /** Of a call of Function.prototype.call or apply (MathIntrinsic.callsThis): the call it made. */
+    /** Of a call of Function.prototype.call or apply, or of a bound function (MathIntrinsic.callsThis): the call it made. */
     @JvmField var inner: CallFeedback? = null
-    /** The number of elements of the array spread there, or given to `apply`: -1 none seen, -2 no one number, or no array. */
+    /**
+     * The number of elements of the array spread there, or given to `apply`, or of the arguments a function was bound
+     * to: -1 none seen, -2 no one number, or no array.
+     */
     @JvmField var length = -1
 
-    fun recordLength(v: Any?) {
-        val n = if (v is dev.mooner.neonjs.runtime.JSArray) v.denseLen else -2
+    fun recordLength(v: Any?) = recordLength(if (v is dev.mooner.neonjs.runtime.JSArray) v.denseLen else -2)
+
+    private fun recordLength(n: Int) {
         length = if (length == -1 || length == n) n else -2
+    }
+
+    /** The call of bound function [fn]. */
+    fun recordBound(fn: dev.mooner.neonjs.runtime.BoundFunction) {
+        recordIntrinsic(dev.mooner.neonjs.runtime.MathIntrinsic.BOUND)
+        recordLength(fn.boundArgs.size)
+        val inner = inner ?: CallFeedback().also { inner = it }
+        when (val target = fn.target) {
+            is dev.mooner.neonjs.vm.JSClosure -> inner.record(target.code)
+            is dev.mooner.neonjs.runtime.NativeFunction -> inner.recordIntrinsic(target.intrinsic)
+            else -> inner.recordIntrinsic(-1)
+        }
     }
 
     /** The builtin as the optimizing tier builds it at the call (a jit.opt.HostedSite). */
     @JvmField var hosted: Any? = null
 
     fun recordHosted(array: Any?, fn: Any?) {
+        if (fn is dev.mooner.neonjs.runtime.BoundFunction) (callback ?: CallFeedback().also { callback = it }).recordBound(fn)
         if (fn is dev.mooner.neonjs.vm.JSClosure) (callback ?: CallFeedback().also { callback = it }).let {
             if (it.target === fn.code) it.count++ else if (it.count == 0) { it.target = fn.code; it.count = 1 } else it.count--
         }

@@ -309,6 +309,12 @@ object JsIr {
     /** (fn) Throws what Function.prototype.call ([Inst.a]: MathIntrinsic.FN_CALL) or apply does where fn is no function. */
     const val CHECK_FUNCTION = 2076
     /**
+     * (fn) CHECK_BOUND: fn, an exit to [Inst.state] unless it is a function bound to [Inst.a] arguments (BoundFunction).
+     * (bound) BOUND_PART: what it is bound to, which never changes: the function (-2), `this` (-1), argument [Inst.a].
+     */
+    const val CHECK_BOUND = 2093
+    const val BOUND_PART = 2094
+    /**
      * A call's arguments where its function makes no object of them (Op.ARGS_LENGTH...). () ARGS_ARRAY: the frame's, an
      * exit to [Inst.state] where there is an object (Rt.argumentsObject); (values), [Inst.a] 1: those of a body built in
      * place, which may be none. On such an array: (array) ARGS_COUNT: how many; (array key) ARGS_ITEM: the one at key,
@@ -447,6 +453,8 @@ object JsIr {
         ARRAY_ITEM -> "ArrayItem"
         ARRAY_OF -> "ArrayOf"
         CHECK_FUNCTION -> "CheckFunction"
+        CHECK_BOUND -> "CheckBound"
+        BOUND_PART -> "BoundPart"
         ARGS_ARRAY -> "ArgsArray"
         ARGS_COUNT -> "ArgsCount"
         ARGS_ITEM -> "ArgsItem"

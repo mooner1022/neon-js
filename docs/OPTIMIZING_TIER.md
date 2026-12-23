@@ -1075,6 +1075,11 @@ Measured (ns, HotSpot | ART): `return this.h(k)` in a method 38 → 1.0 | 93 →
 160 → 1.0; `add.apply(null, [i, 1])` 45 → 1.3 | 260 → 74; `sum3(...arr)` 102 → 8 | 296 → 45. The baseline tier does not
 build these in place.
 
+A call of a bound function (`fn.bind(o, x)`) is such a call too: of its target, with what it is bound to before the
+arguments. `CHECK_BOUND` sees that the function is one bound to as many arguments as before, and `BOUND_PART` reads the
+target, `this` and each argument, which never change: all of it leaves loops. The target is then called, or built in
+place, as if the code had named it; so is a bound callback of `forEach` and the others (`HostedSite.learn`).
+
 ## `arguments` without an object
 
 A function that only reads `arguments.length` and `arguments[k]`, spreads `arguments`, or passes it to `apply` makes no

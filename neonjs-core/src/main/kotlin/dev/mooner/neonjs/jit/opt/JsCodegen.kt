@@ -309,6 +309,7 @@ internal class JsCodegen(
                 return
             }
             JsIr.INSTANCE_OF -> return instanceOf(i)
+            JsIr.CHECK_BOUND, JsIr.BOUND_PART -> return bound(i)
             JsIr.CHECK_CLASS -> {
                 val l = Label()
                 load(i.inputs[0], JT.ANY)
@@ -1635,6 +1636,36 @@ internal class JsCodegen(
         mv.visitInsn(POP)
         mv.visitJumpInsn(GOTO, l)
         mv.visitLabel(ok)
+        done(i, JT.ANY)
+        exits.add(specExit(l, i))
+    }
+
+    /** CHECK_BOUND and BOUND_PART. */
+    private fun bound(i: Inst) {
+        val cls = "dev/mooner/neonjs/runtime/BoundFunction"
+        val l = Label()
+        load(i.inputs[0], JT.ANY)
+        if (i.op == JsIr.CHECK_BOUND) {
+            mv.visitTypeInsn(INSTANCEOF, cls)
+            mv.visitJumpInsn(IFEQ, l)
+            load(i.inputs[0], JT.ANY)
+        }
+        mv.visitTypeInsn(CHECKCAST, cls)
+        if (i.op == JsIr.BOUND_PART && i.a < 0) {
+            if (i.a == -1) mv.visitFieldInsn(GETFIELD, cls, "boundThis", OBJ)
+            else mv.visitFieldInsn(GETFIELD, cls, "target", "Ldev/mooner/neonjs/runtime/JSObject;")
+            return done(i, JT.ANY)
+        }
+        mv.visitFieldInsn(GETFIELD, cls, "boundArgs", "[$OBJ")
+        if (i.op == JsIr.BOUND_PART) {
+            iconst(i.a)
+            mv.visitInsn(AALOAD)
+            return done(i, JT.ANY)
+        }
+        mv.visitInsn(ARRAYLENGTH)
+        iconst(i.a)
+        mv.visitJumpInsn(IF_ICMPNE, l)
+        load(i.inputs[0], JT.ANY)
         done(i, JT.ANY)
         exits.add(specExit(l, i))
     }

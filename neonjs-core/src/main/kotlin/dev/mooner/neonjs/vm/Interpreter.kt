@@ -457,7 +457,17 @@ object Interpreter {
     private fun recordSpreadCall(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>) {
         if (!profiled(cb)) return
         if (fn is JSClosure) recordCall(cb, pc, fn.code)
-        else if (fn is NativeFunction && fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, 1)
+        else recordOther(cb, pc, fn, thisV, args, 1)
+    }
+
+    /** Notes the call of [fn], no closure, at [pc] in [cb]; what is left of [work] ([recordIntrinsic]). */
+    private fun recordOther(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>, work: Int): Int {
+        if (fn is NativeFunction) return if (fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, work) else work
+        if (fn is dev.mooner.neonjs.runtime.BoundFunction) {
+            val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+            (all[pc] ?: CallFeedback().also { all[pc] = it }).recordBound(fn)
+        }
+        return work
     }
 
     /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
@@ -786,7 +796,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) work = recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args, work)
+                                else work = recordOther(cb, opStart, fnv, thisV, args, work)
                             }
                             s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                             else throw Rt.notCallable(fnv, cb, opStart)
@@ -802,7 +812,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) work = recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args, work)
+                                else work = recordOther(cb, opStart, fnv, thisV, args, work)
                             }
                             val r = tailCall(f, fnv, thisV, args)
                             if (r === TAIL) return r

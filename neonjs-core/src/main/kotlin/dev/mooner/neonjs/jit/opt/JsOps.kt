@@ -161,6 +161,8 @@ internal object JsOps : OpTable {
         def(JsIr.ARRAY_ITEM, 0)
         def(JsIr.ARRAY_OF, 0)
         def(JsIr.CHECK_FUNCTION, THROWS)
+        def(JsIr.CHECK_BOUND, REMOVABLE or SPECULATES, HOIST_ALWAYS)
+        def(JsIr.BOUND_PART, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.ARGS_ARRAY, REMOVABLE or SPECULATES, HOIST_ALWAYS)
         def(JsIr.ARGS_COUNT, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.ARGS_ITEM, REMOVABLE)

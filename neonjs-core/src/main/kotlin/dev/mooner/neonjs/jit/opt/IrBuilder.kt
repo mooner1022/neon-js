@@ -1152,13 +1152,14 @@ internal class IrBuilder(
 
         /** Function.prototype.call or apply ([through]) called on [fn] in the place of what the call's operands were: a function, or the builtin's error. */
         private fun callable(b: Block, fn: Value, pc: Int, stmt: Int) {
+            if (jcode.callFeedback!![pc]!!.intrinsic == MathIntrinsic.BOUND) return // (what is bound can be called)
             add(b, Inst(JsIr.CHECK_FUNCTION, arrayOf(fn), jcode.callFeedback!![pc]!!.intrinsic, 0, 0, pc, stmt))
         }
 
         /**
-         * The CALL of [argc] arguments where the feedback saw Function.prototype.call or apply: the operands of the call it
-         * makes in place of its own ([At.given] being the state with those), behind a check that it is that builtin. The
-         * number of arguments of that call, or [argc]. (What fails here is noted inside the CALL: [numberArgs].)
+         * The CALL of [argc] arguments where the feedback saw Function.prototype.call or apply, or a bound function: the
+         * operands of the call it makes in place of its own ([At.given] being the state with those), behind a check that
+         * it is that builtin, or one bound to as many arguments. The number of arguments of that call, or [argc]. (What fails here is noted inside the CALL: [numberArgs].)
          */
         private fun callThis(at: At, argc: Int): Int {
             with(at) {
@@ -1169,9 +1170,18 @@ internal class IrBuilder(
                 val list = if (fb.intrinsic == MathIntrinsic.FN_APPLY && argc > 1) ops[3] else null
                 val none = list is Const && (list.value === dev.mooner.neonjs.runtime.Undefined || list.value === Null)
                 if (list != null && !none && fb.length !in 0..MAX_SPREAD) return argc
+                if (fb.intrinsic == MathIntrinsic.BOUND && fb.length !in 0..MAX_SPREAD) return argc
                 val before = state(pc)
-                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(ops[0]), fb.intrinsic, 0, 0, pc + 1, stmt)).state = before
                 val made = ArrayList<Value>()
+                if (fb.intrinsic == MathIntrinsic.BOUND) {
+                    val fn = add(cur, Inst(JsIr.CHECK_BOUND, arrayOf(ops[0]), fb.length, 0, 0, pc + 1, stmt)).also { it.hasResult = true; it.state = before }
+                    for (k in -2 until fb.length) made.add(add(cur, Inst(JsIr.BOUND_PART, arrayOf(fn), k, 0, 0, pc, stmt)).also { it.hasResult = true })
+                    for (k in 0 until argc) made.add(ops[2 + k])
+                    give(at, argc + 2, made, before)
+                    through = pc
+                    return made.size - 2
+                }
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(ops[0]), fb.intrinsic, 0, 0, pc + 1, stmt)).state = before
                 made.add(ops[1])
                 made.add(if (argc > 0) ops[2] else dead())
                 if (fb.intrinsic == MathIntrinsic.FN_CALL) for (k in 1 until argc) made.add(ops[2 + k])
@@ -1439,7 +1449,7 @@ internal class IrBuilder(
             if (fb == null || fb.count >= Inlining.MIN_COUNT || !HostedSite.covers(fb.intrinsic, argc)) return null
             val h = (fb.hosted as HostedSite?)?.takeIf { it.id == fb.intrinsic && it.argc == argc }
                 ?: HostedSite(fb.intrinsic, argc).also { fb.hosted = it }
-            h.learn(fb.callback?.target, fb.elements)
+            h.learn(fb.callback, fb.elements)
             return h
         }
 

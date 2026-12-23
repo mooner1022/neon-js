@@ -100,8 +100,11 @@ class WebGlobalsTest {
         }
         // by default the same tasks share the budget of the runEventLoop call
         ctx(SandboxPolicy.builder().maxStatements(1_000_000).build()).use { c ->
-            c.eval(steps)
-            assertThrows<NeonResourceLimitException> { c.runEventLoop(5_000) }
+            // (or of the eval: a timer due while the script still runs is run by it)
+            assertThrows<NeonResourceLimitException> {
+                c.eval(steps)
+                c.runEventLoop(5_000)
+            }
         }
         // a new task's budget keeps an interrupt (requested until the loop ends: one before the loop starts is cleared)
         ctx(perTaskTime).use { c ->
