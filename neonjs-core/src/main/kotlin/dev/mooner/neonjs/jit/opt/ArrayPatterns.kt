@@ -1,0 +1,248 @@
+package dev.mooner.neonjs.jit.opt
+
+import dev.mooner.neonjs.compiler.Op
+
+/**
+ * Array literals and array patterns (`[a, b] = [b, a]`, `const [k, v] = entry`, `const [q, r] = divmod(x, y)`) without
+ * the objects between them (docs/OPTIMIZING_TIER.md):
+ *
+ * - A literal's NEW_ARRAY and ARRAY_PUSHes become one ARRAY_LITERAL of its elements. States that hold the array half
+ *   made hold a virtual literal of the elements so far.
+ * - A pattern's GET_ITERATOR, steps and ITER_CLOSE become reads of the array's elements, where nothing between them can
+ *   run code of the program, throw, or change what iterating an array is: then the iterator is not seen by anything, and
+ *   the pattern's handler (which closes it) is not reached. What the iteration is is checked once, at the start; an
+ *   element that is not there exits, before its step. States hold a virtual iterator record.
+ * - A literal only a pattern reads is not made: its elements are the values it is made of.
+ */
+internal class ArrayPatterns(private val g: Graph, private val undefined: Value, private val replace: (Value, Value) -> Unit) {
+    /** What reads each value: instructions, and [OTHER] for a phi, an inlined call's record, an on-stack replacement entry. */
+    private val uses = HashMap<Value, ArrayList<Any>>()
+    private val gone = HashSet<Inst>()
+    private var changed = false
+
+    fun run(): Boolean {
+        val news = ArrayList<Inst>()
+        val iterators = ArrayList<Inst>()
+        for (b in g.blocks) for (i in b.insts) when (i.op) {
+            Op.NEW_ARRAY -> if (b.site?.hosted != true) news.add(i)
+            Op.GET_ITERATOR -> iterators.add(i)
+        }
+        if (news.isEmpty() && iterators.isEmpty()) return false
+        findUses()
+        for (n in news) literal(n)
+        // (the inner patterns first: what they leave runs no code)
+        for (i in iterators.asReversed()) pattern(i)
+        // the states left on instructions that stay as they were
+        for (b in g.blocks) {
+            for (i in b.insts) if (i !in gone && (i.op == Op.GET_ITERATOR || i.op == Op.ITER_STEP_U || i.op == Op.ITER_REST)) i.state = null
+            if (gone.isNotEmpty()) b.insts.removeAll { it in gone }
+        }
+        return changed
+    }
+
+    private fun findUses() {
+        fun use(v: Value, by: Any) {
+            if (v is Inst) uses.getOrPut(v) { ArrayList(2) }.add(by)
+        }
+        val sites = HashSet<InlineSite>()
+        for (b in g.blocks) {
+            for (p in b.phis) for (v in p.inputs) use(v, OTHER)
+            b.entryRegs?.let { e -> if (b.site == null) for (v in e) use(v, OTHER) }
+            for (i in b.insts) for (v in i.inputs) use(v, i)
+            var s = b.site
+            while (s != null && sites.add(s)) {
+                for (v in s.frame) use(v, OTHER)
+                s = s.parent
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------------------------- literals
+
+    private fun literal(first: Inst) {
+        val pushes = ArrayList<Inst>()
+        var last = first
+        while (pushes.size < MAX_ELEMENTS) {
+            val next = uses[last]?.singleOrNull() as? Inst ?: break
+            if (next.op != Op.ARRAY_PUSH || next.inputs[0] !== last || next.inputs[1] === last || next.block!!.site !== first.block!!.site) break
+            pushes.add(next)
+            last = next
+        }
+        if (pushes.isEmpty()) return
+        val values = Array(pushes.size) { pushes[it].inputs[1] }
+        val made = HashMap<Value, Value>()
+        fun make(at: Inst, n: Int, virtual: Boolean) {
+            val l = Inst(JsIr.ARRAY_LITERAL, Array(n) { values[it] }, 0, 0, 0, at.pc, at.stmt)
+            l.hasResult = true
+            l.virtual = virtual
+            insertAfter(at, l)
+            gone.add(at)
+            made[at] = l
+            replace(at, l)
+            for (v in l.inputs) if (v is Inst) uses.getOrPut(v) { ArrayList(2) }.apply { remove(at); add(l) }
+            uses[at]?.let { uses[l] = it }
+        }
+        // (the array with no element yet is a literal of none; those half made only states hold)
+        make(first, 0, true)
+        for ((k, p) in pushes.withIndex()) make(p, k + 1, k < pushes.size - 1)
+        // (the last one's uses are read through [resolved])
+        for ((k, v) in made) resolved[k] = v
+        changed = true
+    }
+
+    private val resolved = HashMap<Value, Value>()
+
+    private fun insertAfter(at: Inst, i: Inst) {
+        val b = at.block!!
+        i.block = b
+        b.insts.add(b.insts.indexOf(at) + 1, i)
+    }
+
+    // -------------------------------------------------------------------------------------------- patterns
+
+    /** Where the walk over a pattern finds what it needs changed. */
+    private class Region {
+        /** The steps, the rest element's and the closing, with the number of steps before each. */
+        val steps = LinkedHashMap<Inst, Int>()
+        val closes = ArrayList<Inst>()
+        val states = LinkedHashMap<FrameState, Int>()
+        /** The step of a rest element, after which the iterator is done; -1: none. */
+        var rest = -1
+    }
+
+    private fun pattern(it: Inst) {
+        if (it.state == null) return
+        val r = region(it) ?: return
+        val source = it.inputs[0].let { v -> resolved[v] ?: v }
+        val literal = source is Inst && source.op == JsIr.ARRAY_LITERAL && !source.virtual && uses[source]?.all { u -> u === it } == true
+        val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), 0, 0, 0, it.pc, it.stmt)
+        check.state = it.state
+        check.hasResult = !literal
+        insertAfter(it, check)
+        gone.add(it)
+        val array: Value = if (literal) source else check
+        val size = if (literal) (source as Inst).inputs.size else Int.MAX_VALUE
+        // the record in the states, one virtual value per number of steps made
+        val held = HashMap<Int, Inst>()
+        fun record(k: Int) = held.getOrPut(k) {
+            Inst(JsIr.HELD_ITERATOR, arrayOf(array), k, if (k > size || r.rest in 0 until k) 1 else 0, 0, it.pc, it.stmt).also { h ->
+                h.hasResult = true
+                h.virtual = true
+                insertAfter(check, h)
+            }
+        }
+        for ((s, k) in r.states) for (n in s.values.indices) if (s.values[n] === it) s.values[n] = record(k)
+        for ((s, k) in r.steps) {
+            gone.add(s)
+            val v: Value = if (!literal) {
+                Inst(if (s.op == Op.ITER_REST) JsIr.ARRAY_REST else JsIr.ARRAY_ITEM, arrayOf(array), k, 0, 0, s.pc, s.stmt).also { e ->
+                    e.state = s.state
+                    e.hasResult = true
+                    insertAfter(s, e)
+                }
+            } else if (s.op == Op.ITER_REST) {
+                Inst(JsIr.ARRAY_LITERAL, (source as Inst).inputs.let { v -> if (k < v.size) v.copyOfRange(k, v.size) else NO_VALUES }, 0, 0, 0, s.pc, s.stmt).also { e ->
+                    e.hasResult = true
+                    insertAfter(s, e)
+                }
+            } else if (k < size) (source as Inst).inputs[k] else undefined
+            uses[s]?.let { u -> if (v is Inst) uses.getOrPut(v) { ArrayList(2) }.addAll(u) }
+            replace(s, v)
+            resolved[s] = v
+        }
+        gone.addAll(r.closes)
+        if (literal) (source as Inst).virtual = true
+        // (the handler's copy: not reached from here)
+        for (u in uses[it].orEmpty()) if (u is Inst && u.op == Ir.SET_HOME) u.inputs[0] = undefined
+        changed = true
+    }
+
+    /**
+     * The instructions of the pattern [it] starts, up to its ITER_CLOSE on every way: null unless they neither run code,
+     * nor throw, nor change a shape, and nothing but they and exits' states there use the iterator.
+     */
+    private fun region(it: Inst): Region? {
+        val r = Region()
+        val entered = HashMap<Block, Int>()
+        val sites = HashSet<InlineSite>()
+        val work = ArrayDeque<Block>()
+        // false: one state at two places
+        fun state(s0: FrameState?, k: Int): Boolean {
+            var s = s0
+            while (s != null) {
+                if (s.values.any { v -> v === it } && r.states.getOrPut(s) { k } != k) return false
+                s = s.site?.callerState
+            }
+            return true
+        }
+        fun walk(b: Block, from: Int, k0: Int): Boolean {
+            var k = k0
+            for (n in from until b.insts.size) {
+                val i = b.insts[n]
+                if (i in gone) continue
+                if (i.inputs.any { v -> v === it } && i.op != Ir.SET_HOME) when (i.op) {
+                    Op.ITER_STEP_U, Op.ITER_REST -> {
+                        if (i.state == null || !state(i.state, k)) return false
+                        if (i.op == Op.ITER_REST) r.rest = k
+                        r.steps[i] = k++
+                        continue
+                    }
+                    Op.ITER_CLOSE -> {
+                        r.closes.add(i)
+                        return true
+                    }
+                    else -> return false
+                }
+                val f = if (i.virtual) 0 else g.ops.info(i.op).flagsOf(i)
+                if (f and (OpInfo.RUNS_CODE or OpInfo.THROWS or OpInfo.WRITES_HEAP) != 0) return false
+                if (!state(i.state, k)) return false
+                if (i.isTerminator) {
+                    if (i.targets.isEmpty()) return false
+                    for (t in i.targets) {
+                        val was = entered[t]
+                        if (was == null) {
+                            entered[t] = k
+                            work.add(t)
+                        } else if (was != k) return false
+                    }
+                    if (i.op == Ir.SUSPEND) return false
+                }
+            }
+            return true
+        }
+        val b = it.block!!
+        if (!walk(b, b.insts.indexOf(it) + 1, 0)) return null
+        while (work.isNotEmpty()) {
+            val x = work.removeFirst()
+            if (x === b || x.resumeEntry) return null
+            if (!walk(x, 0, entered[x]!!)) return null
+        }
+        if (r.closes.isEmpty()) return null
+        // nothing outside uses the iterator, a state least of all
+        for (u in uses[it].orEmpty()) if (u !is Inst || !(u in r.steps || u in r.closes || u.op == Ir.SET_HOME)) return null
+        val inside = r.states.keys
+        for (x in g.blocks) {
+            for (i in x.insts) {
+                if (i in gone) continue
+                var s = i.state
+                while (s != null) {
+                    if (s.values.any { v -> v === it } && s !in inside) return null
+                    s = s.site?.callerState
+                }
+            }
+            var s = x.site
+            while (s != null && sites.add(s)) {
+                if (s.callerState.values.any { v -> v === it } && s.callerState !in inside) return null
+                s = s.parent
+            }
+        }
+        return r
+    }
+
+    companion object {
+        /** The most elements of a literal made at once: each is a value held until then, and in the exits before. */
+        const val MAX_ELEMENTS = 16
+        private val OTHER = Any()
+        private val NO_VALUES = arrayOf<Value>()
+    }
+}

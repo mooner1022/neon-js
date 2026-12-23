@@ -9,13 +9,69 @@ import dev.mooner.neonjs.builtins.StringIteratorObject
 import dev.mooner.neonjs.runtime.*
 
 /** Iterator Record. */
-class IteratorRecord(@JvmField val iterator: JSObject, @JvmField val nextMethod: Any?, @JvmField var done: Boolean = false) {
+class IteratorRecord {
+    private var made: JSObject?
+    @JvmField val nextMethod: Any?
+    @JvmField var done: Boolean
+
+    constructor(iterator: JSObject, nextMethod: Any?, done: Boolean = false) {
+        made = iterator
+        this.nextMethod = nextMethod
+        this.done = done
+    }
+
     /**
-     * For an array iterated by the original iterator and next method ([Iteration.getIterator]'s direct case, whose
-     * [iterator] is an ArrayIteratorObject of its values): the array, whose dense elements a step reads in place
-     * ([Iteration.stepInLoop]).
+     * Of [array] iterated by the original iterator and next method ([Iteration.getIterator]'s direct case), at [index]:
+     * the iterator object is made when something asks for it, which only a `return` method found on its prototypes does.
+     */
+    constructor(realm: Realm, array: JSArray, index: Int) {
+        made = null
+        nextMethod = realm.arrayIteratorNext
+        done = false
+        this.array = array
+        this.index = index
+    }
+
+    /**
+     * In the direct case the array until it is done, null else; [index] is then the iterator's, and a step reads the
+     * dense element there in place ([Iteration.stepInLoop]).
      */
     @JvmField var array: JSArray? = null
+    @JvmField var index: Int = 0
+
+    val iterator: JSObject get() = made ?: make()
+
+    private fun make(): JSObject {
+        // (without an array: at its end)
+        val it = ArrayIteratorObject((nextMethod as NativeFunction).realm.arrayIteratorPrototype, array, 1)
+        it.index = index.toLong()
+        array = null
+        made = it
+        return it
+    }
+
+    /** [stepValue][Iteration.stepValue] in the direct case, past the dense elements: a hole, what lies past them, the end. */
+    internal fun stepArray(a: JSArray): Any? {
+        val i = index
+        if (i >= a.length) {
+            done = true
+            array = null
+            return NotFound
+        }
+        index = i + 1
+        try {
+            val v = a.get(ArrayBuiltins.key(i.toLong()), a)
+            // (an index past the ints is the iterator object's to count)
+            if (index == Int.MAX_VALUE) make()
+            return v
+        } catch (e: Throwable) {
+            done = true
+            throw e
+        }
+    }
+
+    /** Whether no iterator object was made yet. */
+    internal val direct: Boolean get() = made == null
 }
 
 /** for-in key enumeration (EnumerateObjectProperties). */
@@ -86,7 +142,7 @@ object Iteration {
         // call), as destructuring (`const [a, b] = arr`), spread and for-of start
         if (!async && obj is JSArray && obj.javaClass === JSArray::class.java && obj.proto === realm.arrayPrototype &&
             (obj.props?.find(JSSymbol.iterator) ?: -1) < 0 && arrayIterationIntact(realm)) {
-            return IteratorRecord(ArrayIteratorObject(realm.arrayIteratorPrototype, obj, 1), realm.arrayIteratorNext).also { it.array = obj }
+            return IteratorRecord(realm, obj, 0)
         }
         if (async) {
             val m = Ops.getMethod(obj, JSSymbol.asyncIterator)
@@ -120,12 +176,11 @@ object Iteration {
     fun stepInLoop(rec: IteratorRecord): Any? {
         val a = rec.array
         if (a != null) {
-            val it = rec.iterator as ArrayIteratorObject
-            val i = it.index
-            if (!a.sparse && i < a.denseLen) {
-                val v = a.dense[i.toInt()]
+            val i = rec.index
+            if (i < a.denseLen) {
+                val v = a.dense[i]
                 if (v !== Hole) {
-                    it.index = i + 1
+                    rec.index = i + 1
                     return v
                 }
             }
@@ -137,6 +192,20 @@ object Iteration {
     @JvmStatic
     fun stepValue(rec: IteratorRecord): Any? {
         val nm = rec.nextMethod
+        val array = rec.array
+        if (array != null) {
+            // the direct case (an intrinsic next's result object would be fresh, reading it unobservable)
+            (nm as NativeFunction).realm.agent.tick()
+            val i = rec.index
+            if (i < array.denseLen) {
+                val v = array.dense[i]
+                if (v !== Hole) {
+                    rec.index = i + 1
+                    return v
+                }
+            }
+            return rec.stepArray(array)
+        }
         val it = rec.iterator
         if (it is ArrayIteratorObject && nm is NativeFunction && nm === nm.realm.arrayIteratorNext && nm.realm.agent.currentRealm === nm.realm) {
             // the intrinsic next of an array iterator of the current realm: its result object would be fresh, reading it
@@ -148,10 +217,7 @@ object Iteration {
                 rec.done = true
                 throw e
             }
-            if (v === NotFound) {
-                rec.done = true
-                rec.array = null
-            }
+            if (v === NotFound) rec.done = true
             return v
         }
         if (it is JSGenerator && nm is NativeFunction && nm === nm.realm.generatorNext && nm.realm.agent.currentRealm === nm.realm) {
@@ -270,6 +336,22 @@ object Iteration {
     @JvmStatic
     fun rest(realm: Realm, rec: IteratorRecord): JSArray {
         val a = JSArray(realm.arrayPrototype)
+        val from = rec.array
+        if (from != null && from.length == from.denseLen.toLong()) {
+            // an array's elements left, copied at once up to the first hole
+            val n = from.denseLen
+            var end = rec.index
+            while (end < n && from.dense[end] !== Hole) end++
+            val count = end - rec.index
+            if (count > 0) {
+                realm.agent.work(count.toLong())
+                if (count >= 8192) realm.agent.reserveAllocation(count * 8L)
+                a.dense = from.dense.copyOfRange(rec.index, end)
+                a.denseLen = count
+                a.length = count.toLong()
+                rec.index = end
+            }
+        }
         while (!rec.done) {
             val v = stepValue(rec)
             if (v === NotFound) break
@@ -303,11 +385,16 @@ object Iteration {
      * original prototype chain (%ArrayIteratorPrototype%, %IteratorPrototype%, Object.prototype), none with a `return`.
      */
     private fun closesQuietly(rec: IteratorRecord): Boolean {
+        val nm = rec.nextMethod as? NativeFunction ?: return false
+        if (rec.direct) return closesQuietly(nm.realm)
         val it = rec.iterator
-        val nm = rec.nextMethod
-        if (it !is ArrayIteratorObject || it.props != null || nm !is NativeFunction) return false
+        if (it !is ArrayIteratorObject || it.props != null) return false
         val realm = nm.realm
-        if (nm !== realm.arrayIteratorNext || it.proto !== realm.arrayIteratorPrototype) return false
+        return nm === realm.arrayIteratorNext && it.proto === realm.arrayIteratorPrototype && closesQuietly(realm)
+    }
+
+    /** Whether no prototype of array iterators of [realm] has a `return` property. */
+    private fun closesQuietly(realm: Realm): Boolean {
         val aip = realm.arrayIteratorPrototype
         val ip = realm.iteratorPrototype
         val op = realm.objectPrototype
@@ -324,6 +411,19 @@ object Iteration {
         realm.closeOpShape = o.shape
         return true
     }
+
+    /**
+     * [v] where it is an array of [realm] that [getIterator] iterates directly and whose iterator, closed, does nothing:
+     * destructuring that runs no code of the program then only reads its elements. Null: anything else.
+     */
+    @JvmStatic
+    fun plainIterable(realm: Realm, v: Any?): JSArray? =
+        if (v is JSArray && v.javaClass === JSArray::class.java && v.proto === realm.arrayPrototype &&
+            (v.props?.find(JSSymbol.iterator) ?: -1) < 0 && plainIteration(realm)) v else null
+
+    /** [plainIterable] for an array the code just made. */
+    @JvmStatic
+    fun plainIteration(realm: Realm): Boolean = arrayIterationIntact(realm) && closesQuietly(realm)
 
     /** IteratorClose with a normal completion. */
     @JvmStatic

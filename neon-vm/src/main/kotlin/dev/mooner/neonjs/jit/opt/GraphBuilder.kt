@@ -36,6 +36,9 @@ abstract class GraphBuilder(
     /** The registers of the function compiled at its start, made in [start] (its parameters, their checks). */
     protected abstract fun entry(start: Block): Array<Value>
 
+    /** Before the passes, the graph as it was built: allocations of the language's own forms that are not to be made. */
+    protected open fun simplify() {}
+
     /** After the first inference of kinds: the language's refinements (which values stay ints, say), inferring again. */
     protected open fun refineKinds(kinds: Kinds) {}
 
@@ -63,7 +66,10 @@ abstract class GraphBuilder(
             removeTrivialPhis()
             removeDeadPhis()
         }
-        if (speculate) ScalarReplacement.run(g)
+        if (speculate) {
+            simplify()
+            ScalarReplacement.run(g)
+        }
         dropBoxedChecks()
         val kinds = Kinds(g.kindSystem)
         kinds.infer(g)

@@ -1547,6 +1547,33 @@ object JitRt {
     /** Returns the next value, or NotFound when done. */
     @JvmStatic fun iterStep(rec: Any?): Any? = Iteration.stepInLoop(rec.cast<IteratorRecord>())
     @JvmStatic fun isNotFound(v: Any?): Boolean = v === NotFound
+    /** ARRAY_LITERAL: a new array of [values], which become its elements. */
+    @JvmStatic fun arrayLiteral(values: Array<Any?>, f: Frame): Any? = JSArray.of(f.realm.arrayPrototype, values)
+    @JvmStatic fun plainIteration(f: Frame): Boolean = Iteration.plainIteration(f.realm)
+    /** [v] if it is an array only read by a pattern (Iteration.plainIterable), else null. */
+    @JvmStatic fun plainIterable(v: Any?, f: Frame): Any? = Iteration.plainIterable(f.realm, v)
+    /** ARRAY_REST: the elements of array [a] from [k] on in a new array, null where one is not dense. */
+    @JvmStatic fun arrayRest(a: Any?, k: Int, f: Frame): Any? {
+        a as JSArray
+        if (a.length != a.denseLen.toLong()) return null
+        val d = a.dense
+        for (i in k until a.denseLen) if (d[i] === Hole) return null
+        val n = a.denseLen - k
+        if (n <= 0) return JSArray(f.realm.arrayPrototype)
+        if (n >= 4096) {
+            f.realm.agent.work(n.toLong())
+            f.realm.agent.reserveAllocation(n * 8L)
+        }
+        return JSArray.of(f.realm.arrayPrototype, d.copyOfRange(k, a.denseLen))
+    }
+    /** HELD_ITERATOR: the record of iterating the array [v] holds, after [k] steps; [done] 1: past its end. */
+    @JvmStatic fun heldIterator(v: Array<Any?>, k: Int, done: Int, f: Frame): Any? =
+        IteratorRecord(f.realm, v[0] as JSArray, k).also {
+            if (done == 1) {
+                it.done = true
+                it.array = null
+            }
+        }
     @JvmStatic fun iterStepU(rec: Any?): Any? {
         val r = rec.cast<IteratorRecord>()
         if (r.done) return Undefined
@@ -1555,7 +1582,8 @@ object JitRt {
     }
     @JvmStatic fun iterRest(rec: Any?, f: Frame): Any? = Iteration.rest(f.realm, rec.cast<IteratorRecord>())
     @JvmStatic fun iterClose(rec: Any?) = Iteration.closeNormal(rec.cast<IteratorRecord>())
-    @JvmStatic fun iterCloseThrow(rec: Any?) = Iteration.closeOnThrow(rec.cast<IteratorRecord>())
+    /** (no record: that of a pattern that throws nothing, ArrayPatterns, in the handler no exception reaches) */
+    @JvmStatic fun iterCloseThrow(rec: Any?) { if (rec is IteratorRecord) Iteration.closeOnThrow(rec) }
     @JvmStatic fun forInStart(v: Any?, f: Frame): Any? = ForInIterator(Ops.toObject(f.realm, v))
     /** Next for-in key or null when done. */
     @JvmStatic fun forInNext(it: Any?): Any? = (it.cast<ForInIterator>()).next()

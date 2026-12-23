@@ -27,7 +27,6 @@ private const val JITRT = "dev/mooner/neonjs/jit/JitRt"
 private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
 private const val NOT_FOUND = "dev/mooner/neonjs/runtime/NotFound"
 private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
-private const val ARRAY_ITER = "dev/mooner/neonjs/builtins/ArrayIteratorObject"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
@@ -530,6 +529,7 @@ internal class JsCodegen(
                 hostedPush(i)
                 return
             }
+            in JsIr.ARRAY_LITERAL..JsIr.ARRAY_REST -> return arrayPattern(i)
             Op.ITER_STEP_U -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -1143,14 +1143,14 @@ internal class JsCodegen(
 
     /**
      * ITER_STEP (a for-of's step): the dense element of an array iterated by the original iterator read in place
-     * (Iteration.stepInLoop's case: the record's array, its iterator's index), anything else through the helper. The
-     * loop's back edge checks the limits.
+     * (Iteration.stepInLoop's case: the record's array and index), anything else through the helper. The loop's back edge
+     * checks the limits.
      */
     private fun iterStep(i: Inst) {
         storePc(i)
         val rec = temp()
         val arr = temp()
-        val it = temp()
+        val at = temp()
         val slow = Label()
         val hole = Label()
         val end = Label()
@@ -1163,32 +1163,24 @@ internal class JsCodegen(
         mv.visitVarInsn(ASTORE, arr)
         mv.visitJumpInsn(IFNULL, slow)
         mv.visitVarInsn(ALOAD, rec)
-        mv.visitFieldInsn(GETFIELD, ITER_RECORD, "iterator", "Ldev/mooner/neonjs/runtime/JSObject;")
-        mv.visitTypeInsn(CHECKCAST, ARRAY_ITER)
+        mv.visitFieldInsn(GETFIELD, ITER_RECORD, "index", "I")
         mv.visitInsn(DUP)
-        mv.visitVarInsn(ASTORE, it)
-        // index < denseLen (the index is a long: an array iterator's may pass 2^31 on an array-like)
-        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
+        mv.visitVarInsn(ISTORE, at)
         mv.visitVarInsn(ALOAD, arr)
         mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
-        mv.visitInsn(I2L)
-        mv.visitInsn(LCMP)
-        mv.visitJumpInsn(IFGE, slow)
+        mv.visitJumpInsn(IF_ICMPGE, slow)
         mv.visitVarInsn(ALOAD, arr)
         mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
-        mv.visitVarInsn(ALOAD, it)
-        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
-        mv.visitInsn(L2I)
+        mv.visitVarInsn(ILOAD, at)
         mv.visitInsn(AALOAD)
         mv.visitInsn(DUP)
         mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
         mv.visitJumpInsn(IF_ACMPEQ, hole)
-        mv.visitVarInsn(ALOAD, it)
-        mv.visitInsn(DUP)
-        mv.visitFieldInsn(GETFIELD, ARRAY_ITER, "index", "J")
-        mv.visitInsn(LCONST_1)
-        mv.visitInsn(LADD)
-        mv.visitFieldInsn(PUTFIELD, ARRAY_ITER, "index", "J")
+        mv.visitVarInsn(ALOAD, rec)
+        mv.visitVarInsn(ILOAD, at)
+        mv.visitInsn(ICONST_1)
+        mv.visitInsn(IADD)
+        mv.visitFieldInsn(PUTFIELD, ITER_RECORD, "index", "I")
         mv.visitJumpInsn(GOTO, end)
         mv.visitLabel(hole)
         mv.visitInsn(POP)
@@ -1333,6 +1325,67 @@ internal class JsCodegen(
         frame()
         rt("inlineExitNested", "($FRAME_D)V")
         storedPc = -2
+    }
+
+    /** An array literal, and an array pattern's reads of an array (ArrayPatterns). */
+    private fun arrayPattern(i: Inst) {
+        val l = Label()
+        when (i.op) {
+            JsIr.ARRAY_LITERAL -> {
+                iconst(i.inputs.size)
+                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                for ((k, v) in i.inputs.withIndex()) {
+                    mv.visitInsn(DUP)
+                    iconst(k)
+                    load(v, JT.ANY)
+                    mv.visitInsn(AASTORE)
+                }
+                frame()
+                rt("arrayLiteral", "($CONSTS_D$FRAME_D)$OBJ")
+                return done(i, JT.ANY)
+            }
+            JsIr.PLAIN_ITERATION -> {
+                frame()
+                rt("plainIteration", "($FRAME_D)Z")
+                mv.visitJumpInsn(IFEQ, l)
+            }
+            JsIr.PLAIN_ITERABLE, JsIr.ARRAY_REST -> {
+                load(i.inputs[0], JT.ANY)
+                if (i.op == JsIr.ARRAY_REST) iconst(i.a)
+                frame()
+                if (i.op == JsIr.ARRAY_REST) rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ") else rt("plainIterable", "($OBJ$FRAME_D)$OBJ")
+                mv.visitInsn(DUP)
+                val ok = Label()
+                mv.visitJumpInsn(IFNONNULL, ok)
+                mv.visitInsn(POP)
+                mv.visitJumpInsn(GOTO, l)
+                mv.visitLabel(ok)
+                done(i, JT.ANY)
+            }
+            JsIr.ARRAY_ITEM -> {
+                val arr = temp()
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, ARRAY)
+                mv.visitInsn(DUP)
+                mv.visitVarInsn(ASTORE, arr)
+                mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+                iconst(i.a)
+                mv.visitJumpInsn(IF_ICMPLE, l)
+                mv.visitVarInsn(ALOAD, arr)
+                mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitInsn(DUP)
+                mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+                val ok = Label()
+                mv.visitJumpInsn(IF_ACMPNE, ok)
+                mv.visitInsn(POP)
+                mv.visitJumpInsn(GOTO, l)
+                mv.visitLabel(ok)
+                done(i, JT.ANY)
+            }
+        }
+        exits.add(specExit(l, i))
     }
 
     /** DIRECT: the builtin's static method. */
@@ -2862,6 +2915,16 @@ internal class JsCodegen(
         if (v.op == JsIr.HELD_NUMBER) {
             em.iconst(v.a)
             return em.rt("heldNumber", "(${CONSTS_D}I)$OBJ")
+        }
+        if (v.op == JsIr.ARRAY_LITERAL) {
+            em.mv.visitVarInsn(ALOAD, L_FRAME)
+            return em.rt("arrayLiteral", "($CONSTS_D$FRAME_D)$OBJ")
+        }
+        if (v.op == JsIr.HELD_ITERATOR) {
+            em.iconst(v.a)
+            em.iconst(v.b)
+            em.mv.visitVarInsn(ALOAD, L_FRAME)
+            return em.rt("heldIterator", "(${CONSTS_D}II$FRAME_D)$OBJ")
         }
         // an object literal (NEW_OBJECT_LITERAL): its site, from the constants of its code
         constantsOf(em, ScalarReplacement.codeOf(g, v))

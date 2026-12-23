@@ -88,6 +88,8 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_ENV_LOAD = 6
         /** A load of the container at a [location]: out of a loop whose writes there are all [IN_PLACE]. */
         const val HOIST_CONTAINER = 7
+        /** A load of objects no location names: out of a loop that writes no object at all. */
+        const val HOIST_OBJECT_LOAD = 8
     }
 }
 

@@ -208,6 +208,22 @@ object JsIr {
      */
     const val HOSTED_ENTER = 2048
 
+    /**
+     * Array literals and what array patterns read of them ([ArrayPatterns]).
+     * - (values) ARRAY_LITERAL: a new array of them; virtual, one not made.
+     * - () PLAIN_ITERATION, (value) PLAIN_ITERABLE: that iterating a new array, or the value (then an array, the result),
+     *   is only reading its elements (Iteration.plainIterable), else an exit to [Inst.state], before the GET_ITERATOR.
+     * - (array) ARRAY_ITEM: its element [Inst.a]; one that is not there (past the end, a hole) exits, before the
+     *   ITER_STEP_U. ARRAY_REST: a new array of its elements from [Inst.a] on; exits where one is not there.
+     * - (array) HELD_ITERATOR, virtual: the iterator record of the array after [Inst.a] steps, [Inst.b] 1 where done.
+     */
+    const val ARRAY_LITERAL = 2054
+    const val PLAIN_ITERATION = 2055
+    const val PLAIN_ITERABLE = 2056
+    const val ARRAY_ITEM = 2057
+    const val ARRAY_REST = 2058
+    const val HELD_ITERATOR = 2059
+
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
@@ -287,6 +303,12 @@ object JsIr {
         SLOT_CELL -> "SlotCell"
         NUMBER_STRING -> "NumberString"
         DIRECT -> "Direct"
+        ARRAY_LITERAL -> "ArrayLiteral"
+        PLAIN_ITERATION -> "PlainIteration"
+        PLAIN_ITERABLE -> "PlainIterable"
+        ARRAY_ITEM -> "ArrayItem"
+        ARRAY_REST -> "ArrayRest"
+        HELD_ITERATOR -> "HeldIterator"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"

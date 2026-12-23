@@ -13,6 +13,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC_ARITH
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_OBJECT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_SLOT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.IN_PLACE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.LICM_BARRIER
@@ -53,7 +54,7 @@ internal object JsOps : OpTable {
 
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR -> " ${i.a}"
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
@@ -113,6 +114,13 @@ internal object JsOps : OpTable {
         def(JsIr.HOSTED_ENTER, 0)
         def(Op.ARRAY_PUSH, ALLOCATES or THROWS or LICM_BARRIER or OBJECT_OPERANDS)
         def(Op.ARRAY_HOLE, ALLOCATES or THROWS or LICM_BARRIER)
+        // (array patterns: what iteration is is read of objects' shapes, which code that runs may change)
+        def(JsIr.ARRAY_LITERAL, REMOVABLE or ALLOCATES or OBJECT_OPERANDS)
+        def(JsIr.PLAIN_ITERATION, 0, HOIST_OBJECT_LOAD)
+        def(JsIr.PLAIN_ITERABLE, 0, HOIST_OBJECT_LOAD)
+        def(JsIr.ARRAY_ITEM, 0)
+        def(JsIr.ARRAY_REST, ALLOCATES)
+        def(JsIr.HELD_ITERATOR, REMOVABLE)
         // `this` of a construction compiled inlined: a class constructor's fields are defined by code
         def(JsIr.NEW_THIS, object : OpInfo(JsIr.name(JsIr.NEW_THIS), ALLOCATES or OBJECT_OPERANDS) {
             override fun flagsOf(i: Inst) = if (i.a == 0) flags else flags or ANYTHING

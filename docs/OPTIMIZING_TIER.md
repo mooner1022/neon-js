@@ -829,6 +829,24 @@ On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `index
 `Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`
 takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id.
 
+## Array literals and patterns
+
+`[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.
+`jit.opt.ArrayPatterns`, before scalar replacement:
+
+- `NEW_ARRAY` and its `ARRAY_PUSH`es are one `ARRAY_LITERAL` of up to 16 elements; exits between them hold a virtual literal
+  of the elements so far.
+- A pattern's `GET_ITERATOR`, steps and `ITER_CLOSE` are `PLAIN_ITERABLE` and `ARRAY_ITEM`s, where nothing between them
+  runs code, throws or changes a shape. `Iteration.plainIterable` checks at the start what iterating an array is: the
+  original `Symbol.iterator` and `next`, no `return` on the iterator's prototypes. An element that is not there exits
+  before its step. Exits hold a virtual record (`HELD_ITERATOR`), which the interpreter goes on with.
+- A literal only a pattern reads is not made: a swap is two moves, `const [q, r] = divmod(a, b)` with `divmod` inlined
+  its two values.
+- The check moves out of a loop that writes no object: a write to a slot may replace the iterator's `next`.
+
+In every tier the iterator object of an array is made only when something asks for it (`IteratorRecord.iterator`): a
+`return` method found on its prototypes.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's
