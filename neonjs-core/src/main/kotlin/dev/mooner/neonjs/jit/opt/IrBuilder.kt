@@ -440,19 +440,24 @@ internal class IrBuilder(
      * After the kinds: the int32 arithmetic that stays on doubles needs no exit (its state goes); an int ADD or SUB whose
      * every use is a bitwise operator (which takes its operands to 32 bits) wraps around instead of exiting, as its
      * exact result would be truncated the same way; and so does `>>>` of numbers whose uses all are bitwise: its uint32
-     * stays the int of the same bits (Inst.wraps).
+     * stays the int of the same bits (Inst.wraps). The interpreter may use one otherwise all the same, on a way the graph
+     * does not have (a branch known not to go there while an assumption holds) or after a suspension: what holds it for
+     * the interpreter holds the exact number.
      */
     private fun intArith(kinds: Kinds) {
         val uses = users()
+        val held by lazy(LazyThreadSafetyMode.NONE) { Held() }
+        val exact = HashMap<Value, Value>()
         fun truncated(v: Inst) = uses[v]?.all {
             it is Inst && (JT.isBitwise(it.op) || (it.op == JsIr.ELEM_STORE && ElemForm.truncates(it.a) && it.inputs[1] !== v))
-        } == true
-        for (b in g.blocks) for (i in b.insts) {
+        } == true && v !in held.fixed
+        for (b in g.blocks) for (i in b.insts.toTypedArray()) {
             if (JsIr.intArith(i.op) && i.state != null) {
                 if (i.kind != JT.INT) i.state = null
                 else if ((i.op == Op.ADD || i.op == Op.SUB) && truncated(i)) {
                     i.wraps = true
                     i.state = null
+                    if (held.holds(i)) exact[i] = virtual(JsIr.HELD_NUMBER, i.op, i, i.inputs[0], i.inputs[1])
                 }
             } else if (i.op == JsIr.ELEM_STORE && i.a == ElemForm.ARRAY) {
                 // an element that was only checked to be a number, stored in another: the box it has
@@ -463,8 +468,10 @@ internal class IrBuilder(
             } else if (i.op == Op.SHR && ints && i.inputs.all { JT.isNum(kinds.of(it)) } && truncated(i)) {
                 i.kind = JT.INT
                 i.wraps = true
+                if (held.holds(i)) exact[i] = virtual(JsIr.HELD_NUMBER, Op.SHR, i, i)
             }
         }
+        if (exact.isNotEmpty()) held.replace(exact)
         boundedSteps(kinds)
     }
 
@@ -479,19 +486,29 @@ internal class IrBuilder(
     }
 
     /**
-     * The exits' states, and the values held where an exit cannot make them (a loop header's registers, which on-stack
-     * replacement fills; what an inlined call's records hold).
+     * What is held for the interpreter: by the exits' states and suspensions', the calls compiled inlined (their records
+     * and their callers' states, which only exits read); and the values held where no exit makes them ([fixed]: a loop
+     * header's registers, which on-stack replacement fills).
      */
     private inner class Held {
-        val states = HashSet<FrameState>()
+        private val states = HashSet<FrameState>()
+        private val sites = HashSet<InlineSite>()
+        private val values = HashSet<Value>()
         val fixed = HashSet<Value>()
 
         init {
-            val sites = HashSet<InlineSite>()
+            fun state(s0: FrameState) {
+                var s = s0
+                while (states.add(s)) {
+                    values.addAll(s.values)
+                    s = (s.site ?: return).callerState
+                }
+            }
             fun site(s0: InlineSite?) {
                 var s = s0
                 while (s != null && sites.add(s)) {
-                    fixed.addAll(s.values())
+                    values.addAll(s.frame)
+                    state(s.callerState)
                     s = s.parent
                 }
             }
@@ -500,15 +517,20 @@ internal class IrBuilder(
                 site(b.site)
                 site(b.entrySite)
                 for (i in b.insts) i.state?.let {
-                    states.add(it)
+                    state(it)
                     site(it.site)
                 }
             }
         }
 
-        /** The states that hold a key of [made] hold its value instead. */
+        /** Whether a state or a record holds [v]. */
+        fun holds(v: Value) = v in values
+
+        /** What holds a key of [made] for the interpreter holds its value instead. */
         fun replace(made: Map<out Value, Value>) {
-            if (made.isNotEmpty()) for (s in states) for (k in s.values.indices) made[s.values[k]]?.let { s.values[k] = it }
+            if (made.isEmpty()) return
+            for (s in states) for (k in s.values.indices) made[s.values[k]]?.let { s.values[k] = it }
+            for (s in sites) s.mapFrame { made[it] ?: it }
         }
     }
 
@@ -549,7 +571,7 @@ internal class IrBuilder(
             for (u in uses[c]!!) (u as Inst).inputs.let { inputs ->
                 for (k in inputs.indices) ((inputs[k] as? Const)?.value as? String)?.let { inputs[k] = Const(it[0].code.toDouble()) }
             }
-            if (held.states.any { s -> s.values.any { it === c } }) strings[c] = virtual(JsIr.HELD_CHAR, 0, c, c)
+            if (held.holds(c)) strings[c] = virtual(JsIr.HELD_CHAR, 0, c, c)
         }
         held.replace(strings)
         return found.isNotEmpty()
@@ -584,7 +606,7 @@ internal class IrBuilder(
         found.removeAll(found.filter { !(bound(it) <= 9007199254740992.0) }.toSet())
         fun low(i: Inst): Boolean {
             val us = uses[i] ?: return false
-            return us.all { bitwise(it, i) || it is Inst && it in found } && (i !in held.fixed || us.all { bitwise(it, i) }) &&
+            return us.all { bitwise(it, i) || it is Inst && it in found } && i !in held.fixed &&
                 i.inputs.all { it in found || kinds.of(it) == JT.INT }
         }
         while (found.removeAll { !low(it) }) Unit
@@ -592,12 +614,11 @@ internal class IrBuilder(
         fun exactly(i: Inst): Inst = exact.getOrPut(i) {
             virtual(JsIr.HELD_NUMBER, i.op, i, *Array(2) { k -> i.inputs[k].let { if (it is Inst && it in found) exactly(it) else it } })
         }
-        val inStates = HashSet<Value>()
-        for (s in held.states) inStates.addAll(s.values)
         for (i in found) {
             i.wraps = true
             i.state = null
-            if (i in inStates && !uses[i]!!.all { bitwise(it, i) }) exactly(i)
+            // (all of its uses bitwise ones or not: the interpreter may go where the graph does not)
+            if (held.holds(i)) exactly(i)
         }
         held.replace(exact)
         return found.isNotEmpty()

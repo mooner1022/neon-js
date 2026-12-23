@@ -641,6 +641,8 @@ object JitRt {
     /** At an exit: the number [op] gives of [v]'s two, which the code had the low bits of (JsIr.HELD_NUMBER). */
     @JvmStatic fun heldNumber(v: Array<Any?>, op: Int): Any? {
         val a = v[0] as Double
+        // (`>>>`: the uint32 of the int's bits)
+        if (op == Op.SHR) return (a.toInt().toLong() and 0xFFFFFFFFL).toDouble()
         val b = v[1] as Double
         return if (op == Op.ADD) a + b else if (op == Op.SUB) a - b else a * b
     }
