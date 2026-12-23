@@ -43,14 +43,17 @@ class JitTask internal constructor(
  * only (compiled mode, see [Jit.prepare]).
  *
  * System properties: `neonjs.jit.threads` (workers; 0 = no background compilation, everything is compiled on the
- * calling thread), `neonjs.jit.batch` (largest batch, default 32), `neonjs.jit.maxPending` (queued blocks beyond which
- * callers compile themselves, default 4096), `neonjs.jit.maxPendingPerContext` (the same for the blocks one context
- * queued, default 512: so that one cannot fill the queue the engines share). Work done by the workers is not charged to
- * any context's limits; what a caller compiles itself is.
+ * calling thread), `neonjs.jit.batch` (largest batch, default 32), `neonjs.jit.batchCode` (the instructions of a batch,
+ * default 8192; a larger block is one by itself), `neonjs.jit.maxPending` (queued blocks beyond which callers compile
+ * themselves, default 4096), `neonjs.jit.maxPendingPerContext` (the same for the blocks one context queued, default
+ * 512: so that one cannot fill the queue the engines share). Work done by the workers is not charged to any context's
+ * limits; what a caller compiles itself is.
  */
 object JitQueue {
     @JvmField val THREADS: Int = Integer.getInteger("neonjs.jit.threads", (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 2))
     private val BATCH: Int = Integer.getInteger("neonjs.jit.batch", 32).coerceAtLeast(1)
+    /** The instructions of a batch, but for one block of more. */
+    private val BATCH_CODE: Int = Integer.getInteger("neonjs.jit.batchCode", 8192)
     private val MAX_PENDING: Int = Integer.getInteger("neonjs.jit.maxPending", 4096)
     private val MAX_PENDING_PER_OWNER: Int = Integer.getInteger("neonjs.jit.maxPendingPerContext", 512)
 
@@ -194,7 +197,16 @@ object JitQueue {
             } catch (_: InterruptedException) {
                 continue
             }
-            queue.drainTo(batch, BATCH - 1)
+            // (a batch's code is installed once all of it is compiled, and all of it is held until then: large blocks go
+            // by few, or alone)
+            var size = batch[0].cb.code.size
+            while (batch.size < BATCH) {
+                val next = queue.peek() ?: break
+                if (size + next.cb.code.size > BATCH_CODE) break
+                val t = queue.poll() ?: break
+                batch.add(t)
+                size += t.cb.code.size
+            }
             for (t in batch) if (t.state.compareAndSet(JitTask.QUEUED, JitTask.RUNNING)) mine.add(t)
             if (mine.isEmpty()) continue
             for (t in mine) dequeued(t)
