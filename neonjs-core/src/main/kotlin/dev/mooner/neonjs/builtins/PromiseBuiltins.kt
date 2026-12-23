@@ -347,11 +347,7 @@ internal object GlobalBuiltins {
             while (j < n && s[j] in '0'..'9') { j++; ed++ }
             if (ed > 0) end = j
         }
-        var lit = s.substring(numStart, end)
-        if (lit.startsWith(".")) lit = "0$lit"
-        lit = lit.replace(".e", ".0e").replace(".E", ".0E")
-        if (lit.endsWith(".")) lit += "0"
-        val v = try { java.lang.Double.parseDouble(lit) } catch (_: NumberFormatException) { return Double.NaN }
+        val v = Decimals.read(s, numStart, end)
         return if (neg) -v else v
     }
 
@@ -382,7 +378,7 @@ internal object GlobalBuiltins {
         while (end < s.length && NumberConv.digitVal(s[end], r) >= 0) end++
         if (end == 0) return Double.NaN
         val v = if (r == 10 && end > 15) {
-            java.lang.Double.parseDouble(s.substring(0, end))
+            Decimals.read(s, 0, end)
         } else NumberConv.radixToDouble(s, 0, end, r)
         return sign * v
     }

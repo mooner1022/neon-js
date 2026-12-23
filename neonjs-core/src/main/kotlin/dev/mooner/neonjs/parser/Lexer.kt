@@ -482,7 +482,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
         if (cur() == 'n'.code) error("Invalid BigInt literal", numStart)
         type = T.NUM
         val s = sb.toString()
-        value = if (s == ".") 0.0 else java.lang.Double.parseDouble(if (s.startsWith(".")) "0$s" else s)
+        value = dev.mooner.neonjs.runtime.Decimals.read(s, 0, s.length)
         checkAfterNumber()
     }
 

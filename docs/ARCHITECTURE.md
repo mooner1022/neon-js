@@ -346,6 +346,13 @@ present generator follows them, and so must anything added next to it:
 
 - **Values**: `Undefined`, `Null`, `Boolean`, `Double` (all numbers), `String`/`Rope` (`CharSequence`),
   `BigInteger`, `JSSymbol`, `JSObject`. Internal sentinels: `Uninitialized` (TDZ), `Hole`, `NotFound`.
+- **Strings that grow**: a concatenation of some length is a `Rope`, flattened when its characters are asked for. One that
+  short strings were appended to several times in a row goes on in a buffer its versions share, each the start of it; only
+  the longest appends in place, and only on the thread that made the buffer. A string that leaves its context (a
+  `NeonValue`, a structured clone) is flat.
+- **Numbers as decimals** are written and read by `Decimals`: the shortest digits that read back as the number (which
+  `Double.toString` gives since JDK 19, and not on Android), and the nearest number to a literal, with the platform's
+  `parseDouble` for the few the 128-bit product does not decide.
 - **Property keys**: `Int` for array indices ≤ `Int.MAX_VALUE`, otherwise `String`; or `JSSymbol` (`PK`).
 - **`JSObject`** implements the ordinary internal methods; exotic objects override them and must set `special`
   bits (`EXOTIC_OWN`, `SPECIAL_GET/SET/HAS`) so generic algorithms and caches treat them correctly.
