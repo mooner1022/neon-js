@@ -356,13 +356,29 @@ object Interpreter {
 
     private fun newProfile(cb: CodeBlock): ValueProfile = ValueProfile(cb.code.size, cb.formalCount).also { cb.profile = it }
 
-    /** Notes that the CALL at [pc] in [cb] called the builtin intrinsic [id] (NativeFunction.intrinsic). */
-    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int, thisV: Any?, args: Array<Any?>) {
+    /**
+     * Notes that the CALL at [pc] in [cb] called the builtin intrinsic [id] (NativeFunction.intrinsic). Returns what is
+     * left of [work]: with the optimizing tier on, which builds a builtin that calls a function for each element of an
+     * array in [cb] itself, the elements are turns of a loop of [cb]'s (Jit.loop). A function that is little else than
+     * such calls was interpreted for seconds before.
+     */
+    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int, thisV: Any?, args: Array<Any?>, work: Int): Int {
         val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
         val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
         fb.recordIntrinsic(id)
-        if (MathIntrinsic.takesCallback(id) && args.isNotEmpty()) fb.recordHosted(thisV, args[0])
+        if (!MathIntrinsic.takesCallback(id) || args.isEmpty()) return work
+        fb.recordHosted(thisV, args[0])
+        if (cb.profile == null || thisV !is JSArray) return work
+        val left = work - minOf(thisV.denseLen, HOSTED_MOST) * HOSTED_TURN
+        if (left > 0) return left
+        // (a function without a loop of its own is compiled at its next call; one with a loop, at its next turn)
+        cb.invocationCount += 64
+        return 1
     }
+
+    /** The work (Jit.LOOP_WORK) an element handled by a builtin counts as, and the most elements counted of one call. */
+    private const val HOSTED_TURN = 32
+    private const val HOSTED_MOST = dev.mooner.neonjs.jit.Jit.LOOP_WORK / HOSTED_TURN
 
     /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
     private fun recordCall(cb: CodeBlock, pc: Int, callee: CodeBlock) {
@@ -678,7 +694,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args)
+                                else if (fnv is NativeFunction && fnv.intrinsic != 0) work = recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args, work)
                             }
                             s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                             else throw Rt.notCallable(fnv, cb, opStart)
@@ -694,7 +710,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args)
+                                else if (fnv is NativeFunction && fnv.intrinsic != 0) work = recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args, work)
                             }
                             val r = tailCall(f, fnv, thisV, args)
                             if (r === TAIL) return r
