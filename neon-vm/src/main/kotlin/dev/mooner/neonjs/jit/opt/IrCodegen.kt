@@ -1395,14 +1395,19 @@ abstract class IrCodegen(
                 var size = 0
                 repeat(12) {
                     val s = splitter.split(starts)
-                    val cw = writer(JitClassWriter())
-                    for (m in s.regions) m.accept(cw)
-                    s.run.accept(cw)
-                    for (m in exits) m.accept(cw)
-                    cw.visitEnd()
+                    fun written(cw: org.objectweb.asm.ClassWriter): ByteArray {
+                        writer(cw)
+                        for (m in s.regions) m.accept(cw)
+                        s.run.accept(cw)
+                        for (m in exits) m.accept(cw)
+                        cw.visitEnd()
+                        return cw.toByteArray()
+                    }
                     val large = BooleanArray(s.regions.size)
+                    // (where one may be too large, the sizes first, without the frames: those take most of the time)
+                    val sure = MethodSplitter.estimate(s.run) <= limit && s.regions.all { MethodSplitter.estimate(it) <= minOf(limit, wide) }
                     val bytes = try {
-                        cw.toByteArray()
+                        written(if (sure) JitClassWriter() else org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_MAXS))
                     } catch (e: org.objectweb.asm.MethodTooLargeException) {
                         size = e.codeSize
                         if (!e.methodName.startsWith("r$")) throw JitBailout("split: ${e.methodName} of $size bytes")
@@ -1430,7 +1435,7 @@ abstract class IrCodegen(
                         if (fit) {
                             regions = s.regions.size
                             largest = size
-                            return bytes
+                            return if (sure) bytes else written(JitClassWriter())
                         }
                     }
                     starts = splitter.halve(starts, large) ?: throw JitBailout("split: a region of $size bytes").also { oversize = size }

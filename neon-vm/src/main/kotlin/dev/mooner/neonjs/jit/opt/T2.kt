@@ -67,6 +67,13 @@ object T2 {
     fun codeLength(bytes: ByteArray, method: String): Int = IrCodegen.codeLength(bytes, method)
 
     /**
+     * The bytes of [run], such a class's (`splitBaseline`), as one method: Int.MAX_VALUE where they are more than a method
+     * holds. Found without its frames.
+     */
+    fun baselineSize(name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, head: (org.objectweb.asm.ClassWriter) -> Unit): Int =
+        IrCodegen.Companion.Emitted(name, version, null, emptyList(), run, head = head).size(0)
+
+    /**
      * The class of a baseline compiler of a language's own (JavaScript's T1), whose method `run` is [run] and which
      * [head] writes the rest of, with `run` in regions of [region] bytes or so (MethodSplitter): where it is too large
      * for [definer]'s platform to compile, or to inline what it calls. A JitBailout where it cannot be split.

@@ -312,23 +312,16 @@ object JvmCompiler {
     }
 
     /**
-     * Class [name]'s bytes ([whole]) with `run` split into methods (T2.splitBaseline) where the platform would not
-     * compile it (HotSpot past 8,000 bytes: the code ran in the JVM's interpreter, slower than this engine's), or, a
-     * function with loops, where HotSpot would inline nothing more into it (CodeDefiner.clipsInlining); [whole] where it
-     * is smaller or cannot be split. As deterministic as the code itself.
+     * Whether class [name], whose `run` takes [size] bytes, is written with `run` split into methods (T2.splitBaseline):
+     * where the platform would not compile it (HotSpot past 8,000 bytes: the code ran in the JVM's interpreter, slower
+     * than this engine's), or, a function with loops, where HotSpot would inline nothing more into it
+     * (CodeDefiner.clipsInlining). [whole] is the class with it as one method, which only some definers are asked of.
      */
-    private fun split(input: JitInput, name: String, version: Int, whole: ByteArray, definer: CodeDefiner): ByteArray {
-        val size = T2.codeLength(whole, "run")
+    private fun splits(input: JitInput, name: String, size: Int, definer: CodeDefiner, whole: () -> ByteArray): Boolean {
         val stress = T2.SPLIT_STRESS
-        val large = size > CodeDefiner.HOTSPOT_MAX && !definer.compilesMethod(name, whole, "run", size)
-        if (!(large || stress in 1 until size || ROOMY in 1 until size && definer.clipsInlining() && backEdgeTargets(input.code).isNotEmpty())) return whole
-        val cls = org.objectweb.asm.tree.ClassNode()
-        org.objectweb.asm.ClassReader(whole).accept(cls, org.objectweb.asm.ClassReader.SKIP_FRAMES)
-        return try {
-            split(input, name, version, cls.methods.first { it.name == "run" }, definer)
-        } catch (_: JitBailout) {
-            whole
-        }
+        if (size > CodeDefiner.HOTSPOT_MAX &&
+            (size > WHOLE_MAX || !definer.compilesLargeMethods() || !definer.compilesMethod(name, whole(), "run", size))) return true
+        return stress in 1 until size || ROOMY in 1 until size && definer.clipsInlining() && backEdgeTargets(input.code).isNotEmpty()
     }
 
     private fun split(input: JitInput, name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, definer: CodeDefiner): ByteArray =
@@ -340,6 +333,15 @@ object JvmCompiler {
      */
     private val ROOMY = Integer.getInteger("neonjs.jit.roomy", 3000)
     private val ROOMY_REGION = Integer.getInteger("neonjs.jit.roomyRegion", 2500)
+
+    /**
+     * The bytes past which no definer is asked whether its platform compiles a method: hardly any so large does (ART's
+     * limit is 10,000 code units), and writing its class to ask takes a time that grows with the square of its size.
+     */
+    private const val WHOLE_MAX = 3 * CodeDefiner.HOTSPOT_MAX
+
+    /** The ints of bytecode from which a function may take more than [ROOMY] bytes (four or five an int, seldom more than ten). */
+    private const val TREE_FIRST = 250
 
     /**
      * Whether generated code keeps numbers in unboxed `double` locals (see [TypeAnalysis]); `-Dneonjs.jit.typed=false`
@@ -392,25 +394,32 @@ object JvmCompiler {
         init.visitEnd()
     }
 
+    private fun runNode() = org.objectweb.asm.tree.MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+
     private fun classBytes(input: JitInput, name: String, version: Int, typed: Boolean, inline: Boolean, definer: CodeDefiner?): ByteArray {
-        val cw = JitClassWriter()
-        header(cw, input, name, version)
-        emitRun(input, cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null), typed, inline)
-        cw.visitEnd()
-        val split = definer != null && T2.SPLIT
-        val whole = try {
-            cw.toByteArray()
-        } catch (e: org.objectweb.asm.MethodTooLargeException) {
-            // more than a JVM method holds: again as a tree, which is split without having been a method
-            if (!split) throw e
-            val run = org.objectweb.asm.tree.MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
-            emitRun(input, run, typed, inline)
-            return split(input, name, version, run, definer!!)
+        fun whole(): ByteArray {
+            val cw = JitClassWriter()
+            header(cw, input, name, version)
+            emitRun(input, cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null), typed, inline)
+            cw.visitEnd()
+            return cw.toByteArray()
         }
-        return if (split) split(input, name, version, whole, definer!!) else whole
+        if (definer == null || !T2.SPLIT || input.code.size < TREE_FIRST && T2.SPLIT_STRESS <= 0) return whole()
+        // A function that may have to be split: as a tree, whose size is found without the frames of the whole method.
+        // Those take a time that grows with the square of its size (a script of 21,000 ints of code: 4.5 s).
+        val run = runNode()
+        emitRun(input, run, typed, inline)
+        val size = T2.baselineSize(name, version, run) { header(it, input, name, version) }
+        var bytes: ByteArray? = null
+        if (!splits(input, name, size, definer) { whole().also { bytes = it } }) return bytes ?: whole()
+        return try {
+            split(input, name, version, run, definer)
+        } catch (e: JitBailout) {
+            if (size == Int.MAX_VALUE) throw e
+            bytes ?: whole()
+        }
     }
 
-    /** The code of [input], to [mv], the class's `run`. */
     private fun emitRun(input: JitInput, mv: MethodVisitor, typed: Boolean, inline: Boolean) {
         mv.visitCode()
         // (CompiledCode.run takes the core's VmFrame: JavaScript's frame from here on)

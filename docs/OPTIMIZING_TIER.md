@@ -511,6 +511,10 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
       the 64 KB a JVM method holds. It ran in the JVM's interpreter before, slower than in this engine's: a function
       with 100 groups of statements in its loop took 150 ns a group and turn, and takes 30 (6-9 from this tier; V8 3.3).
       On ART 330 -> 48 ns, and 360 -> 13 from this tier.
+    - Whether a method is split, and whether its regions fit, is found from the code's size alone. The stack map frames
+      are computed once, for the class that is kept (`JvmCompiler.classBytes`, `Emitted.split`): ASM computes them in a
+      time that grows with the square of a method's size. A script whose top level is 21,000 ints of bytecode took 4.5 s
+      for the frames of a method that was then split; all of it now compiles in 1.5 s in place of 6.
     - HotSpot inlines nothing more into a method once its bytes and those of what it has inlined come to 8,000
       (`ClipInlining`, `DesiredMethodLimit`): in a method close to that, every box, cell and property helper is a call.
       `nbody`'s code was 7,903 bytes and took 2.1 s, 1.0 s with that check off. So a method with a loop is split past
