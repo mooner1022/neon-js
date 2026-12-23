@@ -1474,13 +1474,13 @@ internal class JsCodegen(
             }
             JsIr.PLAIN_ITERABLE, JsIr.ARRAY_REST, JsIr.ARRAY_OF -> {
                 load(i.inputs[0], JT.ANY)
-                if (i.op != JsIr.PLAIN_ITERABLE) iconst(i.a)
+                if (i.op == JsIr.ARRAY_REST || i.op == JsIr.ARRAY_OF) iconst(i.a)
                 if (i.op == JsIr.ARRAY_OF) iconst(i.b)
                 frame()
                 when (i.op) {
                     JsIr.ARRAY_REST -> rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ")
                     JsIr.ARRAY_OF -> rt("arrayOf", "(${OBJ}II$FRAME_D)$OBJ")
-                    else -> rt(if (i.a == 1) "plainEntry" else "plainIterable", "($OBJ$FRAME_D)$OBJ")
+                    else -> rt(when (i.a) { 1 -> "plainEntry"; 2 -> "plainArray"; else -> "plainIterable" }, "($OBJ$FRAME_D)$OBJ")
                 }
                 mv.visitInsn(DUP)
                 val ok = Label()

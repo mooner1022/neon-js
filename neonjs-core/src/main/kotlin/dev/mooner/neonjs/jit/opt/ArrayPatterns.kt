@@ -190,8 +190,10 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         val source = it.inputs[0].let { v -> resolved[v] ?: v }
         val literal = source is Inst && source.op == JsIr.ARRAY_LITERAL && !source.virtual && uses[source]?.all { u -> u === it } == true
         val entry = !literal && entryOnly(source, it, r)
-        val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), if (entry) 1 else 0, 0, 0, it.pc, it.stmt)
+        val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), if (entry) 1 else 2, 0, 0, it.pc, it.stmt)
         check.state = it.state
+        // (what is the realm's by itself: a loop checks that once, before it)
+        if (!literal && !entry) insertBefore(it, Inst(JsIr.PLAIN_ITERATION, NO_VALUES, 0, 0, 0, it.pc, it.stmt).also { p -> p.state = it.state })
         check.hasResult = !literal
         if (entry) {
             (source as Inst).c = 1

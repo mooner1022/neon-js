@@ -1655,6 +1655,11 @@ object JitRt {
     @JvmStatic fun plainIteration(f: Frame): Boolean = Iteration.plainIteration(f.realm)
     /** [v] if it is an array only read by a pattern (Iteration.plainIterable), else null. */
     @JvmStatic fun plainIterable(v: Any?, f: Frame): Any? = Iteration.plainIterable(f.realm, v)
+    /** [plainIterable] where [plainIteration] is known. */
+    @JvmStatic fun plainArray(v: Any?, f: Frame): Any? =
+        if (v is JSArray && v.javaClass === JSArray::class.java && v.props == null && v.proto === f.realm.arrayPrototype) v else plainArrayOf(v, f)
+    private fun plainArrayOf(v: Any?, f: Frame): Any? =
+        if (v is JSArray && v.javaClass === JSArray::class.java && v.proto === f.realm.arrayPrototype && (v.props?.find(JSSymbol.iterator) ?: -1) < 0) v else null
     /** ARRAY_OF: [v] where it is a plain array of [n] elements, [spread] 1: that iterating gives; else null. */
     @JvmStatic fun arrayOf(v: Any?, n: Int, spread: Int, f: Frame): Any? =
         if (v is JSArray && v.javaClass === JSArray::class.java && v.denseLen == n && v.length == n.toLong() &&
