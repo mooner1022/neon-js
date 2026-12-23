@@ -809,8 +809,8 @@ On ART (redroid, API 30) `fib` went from 35 to 19 ns a call, a call with small i
 
 ## Builtins with callbacks
 
-`forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `reduce`, `sort` and `toSorted` of arrays called with a
-function are built at the call as if they were JavaScript (`jit.opt.HostedSite`): the site has a small code block of its
+`forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `findLast`, `findLastIndex`, `reduce`, `reduceRight`,
+`sort` and `toSorted` of arrays called with a function are built at the call as if they were JavaScript (`jit.opt.HostedSite`): the site has a small code block of its
 own with the builtin's loop in bytecode, inlined like any callee, and the callback the site was seen to call is inlined
 in that. Element, index and result stay unboxed, and what the callback captures is the caller's.
 

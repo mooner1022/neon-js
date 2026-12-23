@@ -88,16 +88,19 @@ object MathIntrinsic {
     const val REDUCE = 36
     const val SORT = 37
     const val TO_SORTED = 38
-    fun takesCallback(id: Int) = id in FOR_EACH..TO_SORTED
+    const val FIND_LAST = 39
+    const val FIND_LAST_INDEX = 40
+    const val REDUCE_RIGHT = 41
+    fun takesCallback(id: Int) = id in FOR_EACH..REDUCE_RIGHT
 
     /** Number.prototype.toString, of none or one argument (JsIr.NUMBER_STRING). */
-    const val NUMBER_TO_STRING = 39
+    const val NUMBER_TO_STRING = 42
 
     /** Function.prototype.call and apply: the call they make is made in their place (CallFeedback.inner). */
-    const val FN_CALL = 40
-    const val FN_APPLY = 41
+    const val FN_CALL = 43
+    const val FN_APPLY = 44
     /** (feedback only) A bound function: the call of its target, with what it is bound to, is made in its place too. */
-    const val BOUND = 42
+    const val BOUND = 45
     fun callsThis(id: Int) = id in FN_CALL..BOUND
 
     /** The number of arguments of intrinsic [id] (-1: no call is made in place). */

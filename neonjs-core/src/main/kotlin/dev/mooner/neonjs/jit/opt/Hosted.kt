@@ -41,8 +41,10 @@ internal class HostedSite(@JvmField val id: Int, @JvmField val argc: Int) {
 
     /** What the elements were where the interpreter made the call ([ValueProfile] bits of a few of them). */
     @JvmField var elements = 0
+    /** Whether it is `reduce` or `reduceRight`. */
+    @JvmField val reduces = id == MathIntrinsic.REDUCE || id == MathIntrinsic.REDUCE_RIGHT
     /** Which arguments of the callback are elements: the first of them, and how many. */
-    @JvmField val firstElement = if (id == MathIntrinsic.REDUCE) 1 else 0
+    @JvmField val firstElement = if (reduces) 1 else 0
     @JvmField val elementArgs = if (id == MathIntrinsic.SORT || id == MathIntrinsic.TO_SORTED) 2 else 1
 
     /** The function whose frames run [block], in [realm]. */
@@ -108,7 +110,10 @@ internal class HostedSite(@JvmField val id: Int, @JvmField val argc: Int) {
             "every" -> MathIntrinsic.EVERY
             "find" -> MathIntrinsic.FIND
             "findIndex" -> MathIntrinsic.FIND_INDEX
+            "findLast" -> MathIntrinsic.FIND_LAST
+            "findLastIndex" -> MathIntrinsic.FIND_LAST_INDEX
             "reduce" -> MathIntrinsic.REDUCE
+            "reduceRight" -> MathIntrinsic.REDUCE_RIGHT
             "sort" -> MathIntrinsic.SORT
             "toSorted" -> MathIntrinsic.TO_SORTED
             else -> 0
@@ -122,7 +127,8 @@ internal class HostedSite(@JvmField val id: Int, @JvmField val argc: Int) {
             val s = f.slots
             fun int(r: Int) = (s[r] as Double).toInt()
             val id = (f.code.dialectData as HostedSite).id
-            val n = (s[N] as Double).toLong()
+            // (the loops from the end read the length at their start only)
+            val n = if (fromEnd(id)) 0L else (s[N] as Double).toLong()
             val cb = s[CB] as JSObject
             if (id == MathIntrinsic.SORT || id == MathIntrinsic.TO_SORTED) {
                 val src = s[SRC] as JSArray
@@ -143,9 +149,14 @@ internal class HostedSite(@JvmField val id: Int, @JvmField val argc: Int) {
                 MathIntrinsic.EVERY -> ArrayBuiltins.everyFrom(o, n, cb, arg, k)
                 MathIntrinsic.FIND, MathIntrinsic.FIND_INDEX ->
                     ArrayBuiltins.findFrom(o, n, cb, arg, k, fromEnd = false, wantIndex = id == MathIntrinsic.FIND_INDEX)
-                else -> ArrayBuiltins.reduceFrom(o, n, cb, s[R], k, right = false)
+                MathIntrinsic.FIND_LAST, MathIntrinsic.FIND_LAST_INDEX ->
+                    ArrayBuiltins.findFrom(o, n, cb, arg, k, fromEnd = true, wantIndex = id == MathIntrinsic.FIND_LAST_INDEX)
+                else -> ArrayBuiltins.reduceFrom(o, n, cb, s[R], k, right = id == MathIntrinsic.REDUCE_RIGHT)
             }
         }
+
+        /** Whether builtin [id] goes from the last element to the first. */
+        fun fromEnd(id: Int) = id == MathIntrinsic.FIND_LAST || id == MathIntrinsic.FIND_LAST_INDEX || id == MathIntrinsic.REDUCE_RIGHT
 
         // The registers: the callback, the argument after it, `this`, its length; then those of a loop over the
         // elements: the index, the element, the result; or those of the sort.
@@ -218,6 +229,13 @@ private class HostedCode(private val id: Int, private val argc: Int) {
         store(r)
     }
 
+    /** The length less [by] to the stack. */
+    private fun lengthLess(by: Int) {
+        load(HostedSite.N)
+        op(Op.PUSH_INT, by)
+        op(Op.SUB)
+    }
+
     /** To [no] unless [x] < [y]. */
     private fun unlessLess(x: Int, y: Int, no: Label) {
         load(x, y)
@@ -258,8 +276,9 @@ private class HostedCode(private val id: Int, private val argc: Int) {
     }
 
     private fun loop() = with(HostedSite) {
-        val reduce = id == MathIntrinsic.REDUCE
-        val find = id == MathIntrinsic.FIND || id == MathIntrinsic.FIND_INDEX
+        val reduce = id == MathIntrinsic.REDUCE || id == MathIntrinsic.REDUCE_RIGHT
+        val fromEnd = fromEnd(id)
+        val find = id == MathIntrinsic.FIND || id == MathIntrinsic.FIND_INDEX || fromEnd && !reduce
         val step = Label()
         val end = Label()
         val loop = Label()
@@ -267,16 +286,22 @@ private class HostedCode(private val id: Int, private val argc: Int) {
         when (id) {
             MathIntrinsic.MAP -> { load(N); op(Op.NEW_ARRAY_OF); store(R) }
             MathIntrinsic.FILTER -> { op(Op.NEW_ARRAY); store(R) }
-            MathIntrinsic.REDUCE -> {
-                if (argc == 1) { load(O); op(Op.PUSH_INT, 0); op(Op.GET_ELEM) } else load(ARG)
+            MathIntrinsic.REDUCE, MathIntrinsic.REDUCE_RIGHT -> {
+                if (argc == 1) { load(O); if (fromEnd) lengthLess(1) else op(Op.PUSH_INT, 0); op(Op.GET_ELEM) } else load(ARG)
                 store(R)
             }
         }
-        op(Op.PUSH_INT, if (reduce && argc == 1) 1 else 0)
+        val first = if (reduce && argc == 1) 1 else 0
+        if (fromEnd) lengthLess(first + 1) else op(Op.PUSH_INT, first)
         store(K)
         mark(loop)
         op(Op.HOSTED_REST, 0)
-        unlessLess(K, N, end)
+        if (fromEnd) {
+            load(K)
+            op(Op.PUSH_INT, 0)
+            op(Op.GE)
+            jump(Op.JUMP_IF_FALSE, end)
+        } else unlessLess(K, N, end)
         val absent = if (id == MathIntrinsic.MAP) Label() else step
         // (find reads elements that are not there too, as undefined)
         if (find) elem(O, K) else jump(Op.HOSTED_ELEM, absent, O, K)
@@ -290,14 +315,14 @@ private class HostedCode(private val id: Int, private val argc: Int) {
             MathIntrinsic.FOR_EACH -> op(Op.POP)
             MathIntrinsic.MAP -> { op(Op.ARRAY_PUSH); op(Op.POP) }
             MathIntrinsic.FILTER -> { jump(Op.JUMP_IF_FALSE, step); load(R, V); op(Op.ARRAY_PUSH); op(Op.POP) }
-            MathIntrinsic.REDUCE -> store(R)
+            MathIntrinsic.REDUCE, MathIntrinsic.REDUCE_RIGHT -> store(R)
             MathIntrinsic.SOME -> { jump(Op.JUMP_IF_FALSE, step); op(Op.PUSH_TRUE); op(Op.RETURN) }
             MathIntrinsic.EVERY -> { jump(Op.JUMP_IF_TRUE, step); op(Op.PUSH_FALSE); op(Op.RETURN) }
-            MathIntrinsic.FIND -> { jump(Op.JUMP_IF_FALSE, step); load(V); op(Op.RETURN) }
-            MathIntrinsic.FIND_INDEX -> { jump(Op.JUMP_IF_FALSE, step); load(K); op(Op.RETURN) }
+            MathIntrinsic.FIND, MathIntrinsic.FIND_LAST -> { jump(Op.JUMP_IF_FALSE, step); load(V); op(Op.RETURN) }
+            MathIntrinsic.FIND_INDEX, MathIntrinsic.FIND_LAST_INDEX -> { jump(Op.JUMP_IF_FALSE, step); load(K); op(Op.RETURN) }
         }
         mark(step)
-        step(K)
+        if (fromEnd) { load(K); op(Op.DEC); store(K) } else step(K)
         jump(Op.JUMP, loop)
         if (id == MathIntrinsic.MAP) {
             mark(absent)
@@ -308,10 +333,10 @@ private class HostedCode(private val id: Int, private val argc: Int) {
         }
         mark(end)
         when (id) {
-            MathIntrinsic.MAP, MathIntrinsic.FILTER, MathIntrinsic.REDUCE -> load(R)
+            MathIntrinsic.MAP, MathIntrinsic.FILTER, MathIntrinsic.REDUCE, MathIntrinsic.REDUCE_RIGHT -> load(R)
             MathIntrinsic.SOME -> op(Op.PUSH_FALSE)
             MathIntrinsic.EVERY -> op(Op.PUSH_TRUE)
-            MathIntrinsic.FIND_INDEX -> op(Op.PUSH_INT, -1)
+            MathIntrinsic.FIND_INDEX, MathIntrinsic.FIND_LAST_INDEX -> op(Op.PUSH_INT, -1)
             else -> op(Op.PUSH_UNDEF)
         }
         op(Op.RETURN)

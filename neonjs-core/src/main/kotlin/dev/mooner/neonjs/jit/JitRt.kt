@@ -528,6 +528,7 @@ object JitRt {
             MathIntrinsic.MAP, MathIntrinsic.FILTER -> dev.mooner.neonjs.builtins.ArrayBuiltins.defaultSpecies(realm, t)
             // (the first element is what it starts with)
             MathIntrinsic.REDUCE -> h.argc > 1 || t.denseLen > 0 && t.dense[0] !== Hole
+            MathIntrinsic.REDUCE_RIGHT -> h.argc > 1 || t.denseLen > 0 && t.dense[t.denseLen - 1] !== Hole
             // (what is not there is left out, undefined goes last: neither is compared)
             MathIntrinsic.SORT, MathIntrinsic.TO_SORTED -> {
                 val d = t.dense

@@ -303,7 +303,10 @@ internal object ArrayBuiltins {
                 val n = len(o)
                 val cb = callable(args.arg(0))
                 findFrom(o, n, cb, args.arg(1), if (fromEnd) n - 1 else 0L, fromEnd, wantIndex)
-            }.also { if (name == "find") it.intrinsic = MathIntrinsic.FIND else if (name == "findIndex") it.intrinsic = MathIntrinsic.FIND_INDEX }
+            }.intrinsic = when {
+                fromEnd -> if (wantIndex) MathIntrinsic.FIND_LAST_INDEX else MathIntrinsic.FIND_LAST
+                else -> if (wantIndex) MathIntrinsic.FIND_INDEX else MathIntrinsic.FIND
+            }
         }
         proto.method(realm, "flat", 0) { f, t, args, _ ->
             val o = Ops.toObject(t)
@@ -496,7 +499,7 @@ internal object ArrayBuiltins {
                     if (!found) typeErr("Reduce of empty array with no initial value")
                 }
                 reduceFrom(o, n, cb, acc, k, right)
-            }.also { if (!right) it.intrinsic = MathIntrinsic.REDUCE }
+            }.intrinsic = if (right) MathIntrinsic.REDUCE_RIGHT else MathIntrinsic.REDUCE
         }
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val o = Ops.toObject(t)

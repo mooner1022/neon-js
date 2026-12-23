@@ -1085,7 +1085,7 @@ internal class IrBuilder(
             }
             // a load whose values were only numbers: a number from here on, or an exit after the load
             // (a builtin's elements: checked for its callback, [numberArgs]; but reduce's first, which starts its result)
-            if (speculate && (op == Op.GET_PROP || op == Op.GET_PRIVATE || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).id == MathIntrinsic.REDUCE) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
+            if (speculate && (op == Op.GET_PROP || op == Op.GET_PRIVATE || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).reduces) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
                     op == Op.LOAD_GLOBAL || op == Op.CALL || op == Op.APPLY_ARGS || op == Op.ARGS_ELEM || op == Op.ITER_STEP_U) && !code.t2FailedAt(pc)) {
                 val top = stack.lastOrNull()
                 val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements

@@ -12,10 +12,14 @@ function any(a, v) { return a.some(x => x === v); }
 function all(a, v) { return a.every(x => x < v); }
 function fnd(a, v) { return a.find(x => x === v); }
 function fi(a, v) { return a.findIndex(x => x === v); }
+function rr(a) { return a.reduceRight((s, x) => s + x, 0); }
+function rr1(a) { return a.reduceRight((s, x, i) => s + '' + x + i); }
+function fndl(a, v) { return a.findLast(x => x < v); }
+function fil(a, v) { return a.findLastIndex(x => x === v); }
 function strict(a) { 'use strict'; return a.map(function (x) { return this === undefined ? x : -1; }); }
 function thisArg(a, o) { return a.map(function (x) { return this.k + x; }, o); }
 function nest(a) { return a.map(x => a.filter(y => y < x).reduce((p, q) => p + q, 0)); }
-var all8 = [sum, x => mp(x, 3).join(), x => fl(x).join(), rd, rd1, x => any(x, 30), x => all(x, 1000), x => fnd(x, 7), x => fi(x, 9), x => strict(x).join(), x => thisArg(x, { k: 5 }).join(), x => nest(x).join()];
+var all8 = [sum, x => mp(x, 3).join(), x => fl(x).join(), rd, rd1, x => any(x, 30), x => all(x, 1000), x => fnd(x, 7), x => fi(x, 9), rr, rr1, x => fndl(x, 7), x => fil(x, 9), x => fil(x, -1), x => strict(x).join(), x => thisArg(x, { k: 5 }).join(), x => nest(x).join()];
 for (var f of all8) log(f.toString().slice(0, 30), run(() => f(A), 400));
 // other arrays at the same sites: holes, doubles, strings, objects, sparse, empty, long
 var holes = [1, , 3, , 5]; var dbl = [1.5, 2.5, -0, NaN]; var str = ['a', 'b']; var sparse = [1, 2]; sparse[5000000] = 9; sparse.length = 6; sparse[5] = 4;
@@ -55,11 +59,12 @@ function deep(n) { return [n].map(function f(x) { return x === 0 ? 0 : [x - 1].m
 function so() { var d = 0; function f() { d++; [1].forEach(f); } try { f(); } catch (e) { return e.name + (d > 50); } } log(so()); log(so());
 function over() { var s = 2147483000; A.forEach(function (x) { s += x; }); return s; } log(run(over, 300));
 function acc() { return A.reduce((s, x) => s + x, 2147483000); } log(run(acc, 300));
+var pipe = (...f) => x => f.reduceRight((v, g) => g(v), x), p3 = pipe(x => x + 1, x => x * 2, x => x - 3), p1 = pipe(x => [x]), p0 = pipe(); log(run(p3, 300), run(p1, 300), run(p0, 300), run(i => p3(i % 7 ? i : i + 0.5), 300), run(i => p3(i < 299 ? i : 'a'), 300));
 function fin(a) { var k = 0; try { a.forEach(function (x) { if (x === 40) throw x; k += x; }); } catch (e) { k += e * 1000; } finally { k++; } return k; } log(run(() => fin(A), 300));
 var part = (typeof part === "undefined" ? "" : part + "\n") + out.join("\n");
 out = [];
 function cut(a, f, m) { return a[m](f); }
-for (var m of ['map', 'filter', 'forEach', 'some', 'every', 'find', 'findIndex', 'reduce', 'sort', 'toSorted']) {
+for (var m of ['map', 'filter', 'forEach', 'some', 'every', 'find', 'findIndex', 'reduce', 'sort', 'toSorted', 'findLast', 'findLastIndex', 'reduceRight']) {
   for (var ch of [function (a, i) { a.length = 3; }, function (a, i) { delete a[4]; }, function (a, i) { a.push(1); }, function (a) { a.length = 0; }, function (a) { a[7] = 'x'; }, function (a) { a.reverse(); }]) {
     var F = new Function('a', 'ch', 'var c = 0, seen = ""; var r = a.' + m + '(function (x, y, z) { c++; seen += x + ","; if (c === 2) ch(a); return ' + (m === 'some' || m.startsWith('find') ? 'false' : m === 'every' ? 'true' : m === 'map' ? 'x' : m === 'filter' ? 'c % 3' : m === 'reduce' ? 'x + "" + y' : 'x - y') + '; }); return (Array.isArray(r) ? r.length + ":" + (4 in r) + ":" + r : r) + "|" + c + "|" + seen + "|" + a;');
     for (var i = 0; i < 80; i++) r = F([9, 8, 7, 6, 5, 4, 3, 2, 1, 0], ch); log(m, r);
