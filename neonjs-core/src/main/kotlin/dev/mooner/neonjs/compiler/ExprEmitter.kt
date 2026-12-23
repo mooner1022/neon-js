@@ -1245,7 +1245,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     /** The canonical keys of a literal eligible for NEW_OBJECT_LITERAL, else null. */
     private fun literalKeys(n: ObjectLiteral): Array<Any>? {
         val props = n.properties
-        if (props.isEmpty() || props.size > dev.mooner.neonjs.runtime.ObjectLiteralSite.MAX_KEYS) return null
+        if (props.size > dev.mooner.neonjs.runtime.ObjectLiteralSite.MAX_KEYS) return null
         val keys = ArrayList<Any>(props.size)
         for (p in props) {
             if (p !is Property || p.kind != PropKind.INIT || p.method || p.computed) return null

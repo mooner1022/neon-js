@@ -166,6 +166,13 @@ class Shape private constructor(
          */
         private class Roots(@JvmField val first: Shape, @JvmField val byClass: HashMap<Class<*>, Shape>)
 
+        /** The empty shape of the plain objects whose prototype has [childShapes] (JSObject.childShapes), or null: none was made. */
+        fun plainRoot(childShapes: Any?): Shape? = when (childShapes) {
+            is Shape -> childShapes.takeIf { it.ownerClass === JSObject::class.java }
+            is Roots -> childShapes.first.takeIf { it.ownerClass === JSObject::class.java }
+            else -> null
+        }
+
         private fun rootSlow(p: JSObject, cls: Class<*>): Shape {
             val c = p.childShapes
             if (c == null) {

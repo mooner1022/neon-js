@@ -162,6 +162,8 @@ internal object JsOps : OpTable {
         def(JsIr.CHECK_PLAN, 0, HOIST_LOAD)
         def(JsIr.CHECK_SHAPE, 0)
         def(JsIr.CHECK_CHAIN, 0, HOIST_LOAD)
+        def(JsIr.CHECK_ABSENT, 0, HOIST_LOAD)
+        def(JsIr.OBJECT_PROTO, REMOVABLE, HOIST_LOAD)
         def(JsIr.NEW_INSTANCE, ALLOCATES or MAKES_NEW or REMOVABLE or OBJECT_OPERANDS)
         def(JsIr.DATA, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.HELD_OBJECT, REMOVABLE or OBJECT_OPERANDS)

@@ -196,6 +196,16 @@ class Inst(
 
     val isTerminator: Boolean get() = Ir.isTerminator(op)
 
+    /** This BRANCH made a jump to [keep], [drop] losing its block as a predecessor. */
+    fun jump(keep: Block, drop: Block) {
+        op = Ir.GOTO
+        inputs = arrayOf()
+        targets = listOf(keep)
+        val k = drop.preds.indexOf(block)
+        drop.preds.removeAt(k)
+        for (p in drop.phis) p.inputs.removeAt(k)
+    }
+
     override fun toString() = "v$id"
 }
 

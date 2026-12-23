@@ -890,6 +890,10 @@ object JitRt {
     @JvmStatic fun newObjectLiteral(values: Array<Any?>, site: Any?, f: Frame): Any? =
         (site.cast<ObjectLiteralSite>()).create(f.realm.objectPrototype, values, 0)
 
+    /** `{}`. */
+    @JvmStatic fun literal0(site: Any?, f: Frame): Any? = (site.cast<ObjectLiteralSite>()).create(f.realm.objectPrototype, NO_VALUES, 0)
+    private val NO_VALUES = arrayOfNulls<Any?>(0)
+
     /** The literal of site [site] with the values of its one property; [literal2] to [literal4] of two to four, [literalN] of more. */
     @JvmStatic fun literal1(a: Any?, site: Any?, f: Frame): Any? {
         val at = site.cast<ObjectLiteralSite>()

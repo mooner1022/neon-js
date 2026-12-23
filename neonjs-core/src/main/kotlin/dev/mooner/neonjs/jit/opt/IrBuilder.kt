@@ -86,8 +86,60 @@ internal class IrBuilder(
         return regs
     }
 
+    override fun decided(br: Inst): Block? = KnownValues.goes(br.a, br.inputs[0])?.let { br.targets[if (it) 0 else 1] }
+
     override fun simplify() {
+        checkedAlready()
+        throughPrototypes()
         if (ArrayPatterns(g, dead()) { i, v -> replaced[i] = v }.run()) resolveAll()
+    }
+
+    /** Checks of variables known to be initialized, and of values known to be neither undefined nor null: none. */
+    private fun checkedAlready() {
+        var any = false
+        for (b in g.blocks) b.insts.removeAll { i ->
+            val gone = i.op == JsIr.CHECK_TDZ && KnownValues.initialized(i.inputs[0]) || i.op == Op.REQUIRE_COERCIBLE && KnownValues.notNullish(i.inputs[0])
+            if (gone && i.hasResult) {
+                replaced[i] = i.inputs[0]
+                any = true
+            }
+            gone
+        }
+        if (any) resolveAll()
+    }
+
+    /**
+     * What was built of an object not known then to be one made here (a default's, before the branch on the argument was
+     * decided), as it is built of such a one: what it asks of the prototypes asked of the prototype itself, the same for
+     * every object made with it, so that the object is not needed for it (MadeObjects).
+     */
+    private fun throughPrototypes() {
+        var any = false
+        for (b in g.blocks) {
+            var k = 0
+            while (k < b.insts.size) {
+                val i = b.insts[k++]
+                if (i.op != JsIr.LOAD_SLOT && i.op != JsIr.ADD_SLOT && i.op != JsIr.CHECK_ABSENT || i.c < 0) continue
+                val o = i.inputs[0]
+                if (o !is Inst || o.op != JsIr.NEW_INSTANCE) continue
+                val chain = g.data[i.c] as Array<*>
+                fun inst(op: Int, inputs: Array<Value>, a: Int, bb: Int, c: Int): Inst = Inst(op, inputs, a, bb, c, i.pc, i.stmt).also {
+                    it.block = b
+                    it.state = i.state
+                    it.hasResult = i.hasResult && op == i.op
+                }
+                val instead = if (i.op == JsIr.LOAD_SLOT) listOf(inst(JsIr.CHECK_SHAPE, arrayOf(o), i.a, 0, 0),
+                    inst(JsIr.LOAD_SLOT, arrayOf(o.inputs[0]), g.dataIndex(chain[0]!!), i.b, if (chain.size == 1) -1 else shapesIndex(chain.copyOfRange(1, chain.size))))
+                else listOf(inst(JsIr.CHECK_CHAIN, arrayOf(o.inputs[0]), shapesIndex(chain), 0, 0), inst(i.op, i.inputs, i.a, i.b, -1))
+                b.insts[k - 1] = instead[0]
+                b.insts.add(k++, instead[1])
+                if (i.hasResult) {
+                    replaced[i] = instead[1]
+                    any = true
+                }
+            }
+        }
+        if (any) resolveAll()
     }
 
     override fun refineKinds(kinds: Kinds) {
@@ -817,7 +869,7 @@ internal class IrBuilder(
                 }
                 Op.GET_PROP -> {
                     val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA, stack.last())
-                    if (ic == null && getter(at)) return false
+                    if (ic == null && (getter(at) || absent(at))) return false
                     if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && stringMethod(at, code.constants[a])) return false
                     if (ic == null && ints && speculate && !code.t2FailedAt(pc) && (code.constants[a] as? PropSite)?.key == "length" &&
@@ -852,6 +904,7 @@ internal class IrBuilder(
                         stack.add(load)
                     }
                 }
+                Op.NEW_OBJECT_LITERAL -> if (!literal(at)) generic(at)
                 Op.GET_PRIVATE -> privateGet(at)
                 Op.PUT_PRIVATE -> privatePut(at)
                 Op.LOAD_GLOBAL -> {
@@ -1612,6 +1665,56 @@ internal class IrBuilder(
         /** PUT_PROP (obj v -- v), as [getter]: the setter's result is dropped. */
         private fun setter(at: At): Boolean = accessor(at, PropCache.SETTER)
 
+        /** GET_PROP of a property neither the object nor its prototypes had: undefined where they are still of those shapes. */
+        private fun absent(at: At): Boolean {
+            with(at) {
+                if (!exits || code.t2FailedAt(pc)) return false
+                val obj = stack.lastOrNull() ?: return false
+                val e = monomorphic(code.constants[a], PropCache.ABSENT, obj) ?: return false
+                val chain = e.chain?.takeIf { it.isNotEmpty() }
+                if (obj is Inst && obj.op == JsIr.NEW_INSTANCE && chain != null) {
+                    add(cur, before(Inst(JsIr.CHECK_SHAPE, arrayOf(obj), g.dataIndex(e.shape), 0, 0, pc, stmt)))
+                    add(cur, before(Inst(JsIr.CHECK_CHAIN, arrayOf(obj.inputs[0]), shapesIndex(chain), 0, 0, pc, stmt)))
+                } else add(cur, before(Inst(JsIr.CHECK_ABSENT, arrayOf(obj), g.dataIndex(e.shape), 0, if (chain == null) -1 else shapesIndex(chain), pc, stmt)))
+                pop()
+                stack.add(dead())
+                return true
+            }
+        }
+
+        /**
+         * NEW_OBJECT_LITERAL (v1..vn -- obj) as an object made by `new` is: a plain object, then its properties added, of the
+         * shapes the site's objects had. It is then made where something first takes it, or not at all (MadeObjects).
+         */
+        private fun literal(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc)) return false
+                val site = code.constants[a] as dev.mooner.neonjs.runtime.ObjectLiteralSite
+                val n = site.keys.size
+                val made = site.made ?: return false
+                if (n > MadeObjects.MAX_FIELDS || stack.size < n || !made.shape.cacheable) return false
+                val root = dev.mooner.neonjs.runtime.Shape.plainRoot(made.roots) ?: return false
+                val shapes = arrayListOf(root)
+                for (key in site.keys) {
+                    val s = shapes.last()
+                    if (!s.shared) return false
+                    shapes.add(s.append(key, dev.mooner.neonjs.runtime.Attr.ALL) ?: return false)
+                }
+                if (shapes.last() !== made.shape) return false
+                val proto = add(cur, before(Inst(JsIr.OBJECT_PROTO, NO_VALUES, g.dataIndex(made.roots!!), 0, 0, pc, stmt)))
+                proto.hasResult = true
+                val o = add(cur, Inst(JsIr.NEW_INSTANCE, arrayOf(proto), g.dataIndex(root), 0, 0, pc, stmt))
+                o.hasResult = true
+                val values = Array(n) { stack[stack.size - n + it] }
+                repeat(n) { stack.removeAt(stack.size - 1) }
+                for ((k, v) in values.withIndex())
+                    add(cur, Inst(JsIr.ADD_SLOT, arrayOf(o, v), g.dataIndex(shapes[k]), g.dataIndex(shapes[k + 1]), -1, pc, stmt))
+                madeShapes[o] = shapes.last()
+                stack.add(o)
+                return true
+            }
+        }
+
         private fun accessor(at: At, kind: Int): Boolean {
             with(at) {
                 if (!exits || code.t2FailedAt(pc)) return false
@@ -1641,12 +1744,6 @@ internal class IrBuilder(
                 return before(Inst(JsIr.LOAD_SLOT, arrayOf(obj.inputs[0]), g.dataIndex(chain[0]), e.slot,
                     if (chain.size == 1) -1 else shapesIndex(chain.copyOfRange(1, chain.size)), pc, stmt))
             }
-        }
-
-        /** The index of [shapes] in the code's data, one for all arrays of the same. */
-        private fun shapesIndex(shapes: Array<*>): Int {
-            val k = g.data.indexOfFirst { it is Array<*> && it.isArrayOf<dev.mooner.neonjs.runtime.Shape>() && it.contentEquals(shapes) }
-            return if (k >= 0) k else g.dataIndex(shapes)
         }
 
         /** PUT_PROP (obj v -- v), through what its site's cache saw. */
@@ -1893,6 +1990,12 @@ internal class IrBuilder(
      * checked all the same: a property added on one way only makes this another object's.
      */
     private val madeShapes = HashMap<Value, dev.mooner.neonjs.runtime.Shape>()
+
+    /** The index of [shapes] in the code's data, one for all arrays of the same. */
+    private fun shapesIndex(shapes: Array<*>): Int {
+        val k = g.data.indexOfFirst { it is Array<*> && it.isArrayOf<dev.mooner.neonjs.runtime.Shape>() && it.contentEquals(shapes) }
+        return if (k >= 0) k else g.dataIndex(shapes)
+    }
 
     /**
      * The entry of property site [site] (a PropSite) when it is monomorphic, or that for [obj]'s shape where that is known

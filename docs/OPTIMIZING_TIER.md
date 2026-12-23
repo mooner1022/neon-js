@@ -912,6 +912,23 @@ an entry at a loop runs again; every way to it has to see one state of the objec
 before it holds a virtual object (`HELD_OBJECT`) of the state at that exit, made by `JitRt.heldObject` when the exit is
 taken. The records of the calls such an exit is in (`InlineSite`) are copied with it, the object replaced in them too.
 
+An object literal of static keys is such an object too: `NEW_INSTANCE` of the realm's Object.prototype (`OBJECT_PROTO`,
+which exits where its plain objects start from other shapes than the site's did), then its properties added.
+`{}` is a literal without keys. The interpreter and the baseline make it as before (`ObjectLiteralSite`).
+
+## What is decided by what is known
+
+In a call built in place the arguments are the caller's values, often constants or left out. `KnownValues` says of a
+value which sorts it can be (undefined, null, falsy, truthy, not initialized), a phi's being all those of its inputs:
+
+- A branch that can go one way only is a jump (`GraphBuilder.foldBranches`, before every other pass): the test of a
+  default, `??`, `?.`, `||` of a constant. What only the other way reached goes, and phis with one value left are that
+  value, which may decide the next. No speculation is in this: it holds for the baseline graphs too.
+- A variable known to be initialized needs no TDZ check, a value known to be an object no check for a pattern.
+- A property that neither the object nor its prototypes had (`PropCache.ABSENT`) is `undefined` behind a check of their
+  shapes (`CHECK_ABSENT`), which leaves loops and is not repeated while they are known. The check is no input of
+  anything and is never removed as unused: the branches decided by the `undefined` rely on it.
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

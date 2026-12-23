@@ -10,14 +10,17 @@ class ObjectLiteralSite(@JvmField val keys: Array<Any>) {
      * The shape of the site's objects whose prototype has [roots] as its [JSObject.childShapes]: that of one prototype alone, and
      * with the empty shape of its plain objects in it, which stays.
      */
-    private class Made(@JvmField val roots: Any?, @JvmField val shape: Shape)
+    class Made internal constructor(@JvmField val roots: Any?, @JvmField val shape: Shape)
 
-    private var made: Made? = null
+    @Volatile var made: Made? = null
+        private set
 
     /** The object `{ keys[0]: values[from], ... }` with [proto]. */
     fun create(proto: JSObject, values: Array<Any?>, from: Int): JSObject {
         val o = JSObject(proto)
         val s = shapeUnder(proto)
+        // (`{}`: no map until it has a property)
+        if (keys.isEmpty()) return o
         if (s != null) o.start(s, values, from)
         else for (i in keys.indices) o.createDataProperty(keys[i], values[from + i])
         return o

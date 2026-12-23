@@ -62,17 +62,7 @@ internal object Unswitch {
         val test = br.inputs[0] as Inst
         test.op = Ir.CHECK_CLOSURE
         test.hasResult = false
-        cut(br, br.targets[1], br.targets[0])
-    }
-
-    /** [br] (a BRANCH) made a jump to [keep], [drop] losing it as a predecessor. */
-    private fun cut(br: Inst, keep: Block, drop: Block) {
-        br.op = Ir.GOTO
-        br.inputs = arrayOf()
-        br.targets = listOf(keep)
-        val k = drop.preds.indexOf(br.block)
-        drop.preds.removeAt(k)
-        for (p in drop.phis) p.inputs.removeAt(k)
+        br.jump(br.targets[1], br.targets[0])
     }
 
     /** Copies loop [h] ([body]) on [br]'s test if it qualifies (see the class); returns whether it did. */
@@ -186,8 +176,8 @@ internal object Unswitch {
         d.preds.add(pre)
         h.preds[h.preds.indexOf(pre)] = d
         h2.preds[h2.preds.indexOf(pre)] = d
-        cut(br, start, other)
-        cut(vmap[br] as Inst, bmap[other]!!, bmap[start]!!)
+        br.jump(start, other)
+        (vmap[br] as Inst).jump(bmap[other]!!, bmap[start]!!)
         h.twin = h2
         h.dispatch = d
         h2.twinOf = h

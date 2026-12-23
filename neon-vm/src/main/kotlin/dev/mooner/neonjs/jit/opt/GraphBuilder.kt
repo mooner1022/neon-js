@@ -36,6 +36,9 @@ abstract class GraphBuilder(
     /** The registers of the function compiled at its start, made in [start] (its parameters, their checks). */
     protected abstract fun entry(start: Block): Array<Value>
 
+    /** Where [br] (a BRANCH) always goes, or null: what the language knows of the value it tests. */
+    protected open fun decided(br: Inst): Block? = null
+
     /** Before the passes, the graph as it was built: allocations of the language's own forms that are not to be made. */
     protected open fun simplify() {}
 
@@ -59,6 +62,7 @@ abstract class GraphBuilder(
         order(start)
         removeTrivialPhis()
         removeDeadPhis()
+        foldBranches(start)
         if (!suspends && Unswitch.run(g, made)) {
             // (blocks no longer reached, a version's other side, go)
             g.blocks.clear()
@@ -602,6 +606,28 @@ abstract class GraphBuilder(
             if (!b.loopHeader) b.entryRegs = null
         }
         g.blocks.addAll(post)
+    }
+
+    /**
+     * The branches that always go one way ([decided]) as jumps: what only the other way reached goes, and with it the
+     * values it gave to phis, which may decide others.
+     */
+    private fun foldBranches(start: Block) {
+        while (true) {
+            var folded = false
+            for (b in g.blocks) {
+                val br = b.term
+                if (br.op != Ir.BRANCH || br.targets.size != 2 || br.targets[0] === br.targets[1]) continue
+                val to = decided(br) ?: continue
+                br.jump(to, br.targets[if (br.targets[0] === to) 1 else 0])
+                folded = true
+            }
+            if (!folded) return
+            g.blocks.clear()
+            order(start)
+            removeTrivialPhis()
+            removeDeadPhis()
+        }
     }
 
     /** Phis replaced by the one value they merge. */

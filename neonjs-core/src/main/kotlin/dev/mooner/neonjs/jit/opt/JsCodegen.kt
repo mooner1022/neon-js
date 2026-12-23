@@ -273,7 +273,25 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
-            JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN -> return checkShapes(i)
+            JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN, JsIr.CHECK_ABSENT -> return checkShapes(i)
+            JsIr.OBJECT_PROTO -> {
+                val l = Label()
+                val proto = temp()
+                mv.visitVarInsn(ALOAD, L_FRAME)
+                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getObjectPrototype", "()L$JSOBJECT;", false)
+                mv.visitInsn(DUP)
+                mv.visitVarInsn(ASTORE, proto)
+                mv.visitFieldInsn(GETFIELD, JSOBJECT, "childShapes", OBJ)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitJumpInsn(IF_ACMPNE, l)
+                mv.visitVarInsn(ALOAD, proto)
+                done(i, JT.ANY)
+                exits.add(specExit(l, i))
+                return
+            }
             JsIr.INSTANCE_OF -> return instanceOf(i)
             JsIr.CHECK_CLASS -> {
                 val l = Label()
@@ -1919,12 +1937,19 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
-    /** CHECK_SHAPE and CHECK_CHAIN. */
+    /** CHECK_SHAPE, CHECK_CHAIN and CHECK_ABSENT. */
     private fun checkShapes(i: Inst) {
         val l = Label()
         val o = temp()
-        if (i.op == JsIr.CHECK_SHAPE) receiver(i, o, l)
-        else {
+        if (i.op != JsIr.CHECK_CHAIN) {
+            receiver(i, o, l)
+            if (i.op == JsIr.CHECK_ABSENT && i.c >= 0 && i.known and KnownShapes.CHAIN == 0) {
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitFieldInsn(GETFIELD, JSOBJECT, "proto", "L$JSOBJECT;")
+                mv.visitVarInsn(ASTORE, o)
+                chainCheck(o, i.c, l)
+            }
+        } else {
             load(i.inputs[0], JT.ANY)
             mv.visitTypeInsn(CHECKCAST, JSOBJECT)
             mv.visitVarInsn(ASTORE, o)

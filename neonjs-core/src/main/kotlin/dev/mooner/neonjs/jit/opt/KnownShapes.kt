@@ -57,7 +57,7 @@ internal object KnownShapes {
 
         /** Objects made that [i] gives away: whatever takes them but as the receiver of an access to a slot. */
         private fun escapes(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inLoop: Boolean) {
-            val receiver = i.op == JsIr.LOAD_SLOT || i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT || i.op == JsIr.SLOT_CELL || i.op == JsIr.CHECK_SHAPE
+            val receiver = i.op == JsIr.LOAD_SLOT || i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT || i.op == JsIr.SLOT_CELL || i.op == JsIr.CHECK_SHAPE || i.op == JsIr.CHECK_ABSENT
             for ((k, x) in i.inputs.withIndex()) if (k > 0 || !receiver) {
                 val v = ctx.r(x)
                 if (v !is Inst || v.op != JsIr.NEW_INSTANCE) continue
@@ -168,6 +168,16 @@ internal object KnownShapes {
                     val fact = objs(obj)
                     if (fact != null && fact.shape === shape) ctx.drop(obj) else facts[Obj(obj)] = Fact(shape, false, null)
                 }
+                JsIr.CHECK_ABSENT -> {
+                    val obj = ctx.r(i.inputs[0])
+                    val shape = g.data[i.a]
+                    val chain = chainOf(g, i.c)
+                    val fact = objs(obj)
+                    val same = fact != null && fact.shape === shape
+                    if (same && (chain == null || fact!!.chain == chain)) return ctx.drop(obj)
+                    i.known = if (same) SHAPE else 0
+                    facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, chain)
+                }
                 JsIr.ENV_LOAD -> {
                     val k = Env(if (i.inputs.isEmpty()) null else ctx.r(i.inputs[0]), i.a, i.b, i.c and JsIr.ENV_CONSTANT != 0)
                     val held = facts[k] ?: facts[k.copy(constant = !k.constant)]
@@ -222,7 +232,7 @@ internal object KnownShapes {
             // (an object the loop makes: no value from before it is that one)
             if ((i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT) && i.inputs[0].let { it is Inst && it.op == JsIr.NEW_INSTANCE && inside(it) }) return
             when (i.op) {
-                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD, JsIr.CHECK_SHAPE -> {}
+                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD, JsIr.CHECK_SHAPE, JsIr.CHECK_ABSENT -> {}
                 JsIr.STORE_SLOT -> written(i, ctx.r(i.inputs[0]), facts)
                 JsIr.CELL_STORE -> facts.keys.removeIf { it is Key && it.slot == i.b }
                 // (the object it adds to may be any of its shape, or a prototype of any)
