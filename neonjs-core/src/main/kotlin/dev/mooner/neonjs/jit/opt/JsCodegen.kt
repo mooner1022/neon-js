@@ -1514,8 +1514,15 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
-    /** Pushes the array of variables of the environment [i] names, out of [Inst.a] scopes ([from]; null: the frame's), and which. */
+    /** Pushes the array of variables of the environment [i] names, and which ([scopeOf]). */
     private fun variable(i: Inst, from: Value?) {
+        scopeOf(i, from)
+        mv.visitFieldInsn(GETFIELD, DECL_ENV, "vars", CONSTS_D)
+        iconst(i.b)
+    }
+
+    /** Pushes the environment [i] names, out of [Inst.a] scopes ([from]; null: the frame's). */
+    private fun scopeOf(i: Inst, from: Value?) {
         if (from == null) {
             frame()
             mv.visitFieldInsn(GETFIELD, FRAME, "env", ENV_D)
@@ -1525,8 +1532,6 @@ internal class JsCodegen(
         }
         repeat(i.a) { mv.visitFieldInsn(GETFIELD, ENV, "parent", ENV_D) }
         mv.visitTypeInsn(CHECKCAST, DECL_ENV)
-        mv.visitFieldInsn(GETFIELD, DECL_ENV, "slots", CONSTS_D)
-        iconst(i.b)
     }
 
     /** What makes, leaves, writes or captures an environment that is a value of the code ([Environments]); false: the frame's. */
@@ -1559,7 +1564,17 @@ internal class JsCodegen(
                 mv.visitFieldInsn(GETFIELD, ENV, "parent", ENV_D)
             }
             Op.STORE_ENV -> {
-                variable(i, i.inputs.getOrNull(1))
+                val env = i.inputs.getOrNull(1)
+                // (the first write of a scope's variable, and the next turn's of a loop's: no cell is there to write)
+                val first = i.inputs[0] is Const || env is Inst && (env.op == JsIr.NEW_ENV || env.op == JsIr.COPY_ENV) && env.block === i.block
+                if (JT.isNum(kindOf(i.inputs[0])) && !first) {
+                    scopeOf(i, env)
+                    load(i.inputs[0], JT.NUM)
+                    iconst(i.b)
+                    mv.visitMethodInsn(INVOKESTATIC, DECL_ENV, "putNumber", "(L$DECL_ENV;DI)V", false)
+                    return true
+                }
+                variable(i, env)
                 load(i.inputs[0], JT.ANY)
                 mv.visitInsn(AASTORE)
                 return true
@@ -1626,6 +1641,18 @@ internal class JsCodegen(
     private fun envLoad(i: Inst) {
         variable(i, i.inputs.getOrNull(0))
         mv.visitInsn(AALOAD)
+        // (a variable never written again has no cell; a number check right after takes one as it is: [slotNumber])
+        if (i.c and JsIr.ENV_CONSTANT == 0 && i !in slotsAsNumbers) {
+            val value = Label()
+            mv.visitInsn(DUP)
+            mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
+            mv.visitJumpInsn(IFEQ, value)
+            mv.visitInsn(POP)
+            scopeOf(i, i.inputs.getOrNull(0))
+            iconst(i.b)
+            mv.visitMethodInsn(INVOKESTATIC, DECL_ENV, "numberAt", "(L$DECL_ENV;I)$OBJ", false)
+            mv.visitLabel(value)
+        }
         if (i.c and JsIr.ENV_CHECKED == 0) return done(i, JT.ANY)
         val l = Label()
         val ok = Label()
@@ -3349,15 +3376,19 @@ internal class JsCodegen(
     }
 
     /**
-     * The LOAD_SLOTs whose only use is the CHECK_NUMBER right after them (and its exit): their local holds what the slot
+     * The LOAD_SLOTs and ENV_LOADs whose only use is the CHECK_NUMBER right after them (and its exit), or an ENV_LOAD's
+     * the CHECK_INT32: their local holds what the slot
      * does, a cell or a box, and the check takes either ([slotNumber]). A cell changes with the next write of the slot,
      * so no other instruction may see it.
      */
     private val slotsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
-        readByNextOnly { e, c -> c.op == JsIr.CHECK_NUMBER && c.state != null && e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) }
+        readByNextOnly { e, c ->
+            c.state != null && (c.op == JsIr.CHECK_NUMBER && e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) ||
+                (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && e.op == JsIr.ENV_LOAD && e.c and JsIr.ENV_CONSTANT == 0)
+        }
     }
 
-    /** CHECK_NUMBER [c] of LOAD_SLOT [e], one of [slotsAsNumbers]. */
+    /** CHECK_NUMBER or CHECK_INT32 [c] of LOAD_SLOT or ENV_LOAD [e], one of [slotsAsNumbers]. */
     private fun slotNumber(e: Inst, c: Inst) {
         val l = Label()
         val box = Label()
@@ -3376,7 +3407,23 @@ internal class JsCodegen(
         load(e, JT.ANY)
         unboxNum()
         mv.visitLabel(have)
-        done(c, JT.NUM)
+        if (c.op == JsIr.CHECK_INT32) {
+            val d = tempD()
+            val int = Label()
+            mv.visitVarInsn(DSTORE, d)
+            mv.visitVarInsn(DLOAD, d)
+            rt("isInt32", "(D)Z")
+            mv.visitJumpInsn(IFNE, int)
+            // (the check's exit takes the value, not the cell)
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
+            done(e, JT.ANY)
+            mv.visitJumpInsn(GOTO, l)
+            mv.visitLabel(int)
+            mv.visitVarInsn(DLOAD, d)
+            mv.visitInsn(D2I)
+            done(c, JT.INT)
+        } else done(c, JT.NUM)
         // (where the read may exit, to its state before it: the interpreter reads the slot again, and the two exits
         // share their code)
         exits.add(specExit(l, c, e.state ?: c.state!!))

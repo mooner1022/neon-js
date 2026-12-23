@@ -887,6 +887,18 @@ of the error where it is not initialized.
 
 So a shape is checked once for `this.a`, `this.b` and `this.a` again, and for the constants of a module.
 
+## Captured numbers
+
+A number written to a captured variable again and again (`n += x` in a function that closes over `n`) made a box each time.
+`STORE_ENV` of a number now writes the variable's cell (`DeclEnv.putNumber`), a `PropertyMap.NumberCell` as a property's
+is: a variable gets one when it held a number before. A load that a number check follows reads the cell; any other gives
+the number's box and leaves it in the slot (`DeclEnv.at`), so a value that is only read is boxed once. A cell belongs to
+one variable of one environment: a turn's copy of a loop's scope has cells of its own. Everything outside the tier's code
+reads through `at`.
+
+ns a turn, before -> after: a `forEach` whose callback adds to a variable around it, in a loop of its own: HotSpot
+5.4 -> 3.7, ART 16.9 -> 8.6.
+
 ## Environments as values
 
 A function that enters a scope whose variables a closure captures (`for (let i ...) f(() => i)`) used to write

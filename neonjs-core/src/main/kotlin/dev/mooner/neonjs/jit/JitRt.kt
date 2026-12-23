@@ -243,14 +243,14 @@ object JitRt {
         var e = f.env
         var n = h
         while (n-- > 0) e = e!!.parent
-        return (e.cast<DeclEnv>()).slots[s]
+        return (e.cast<DeclEnv>()).at(s)
     }
 
     @JvmStatic fun storeEnv(v: Any?, f: Frame, h: Int, s: Int) {
         var e = f.env
         var n = h
         while (n-- > 0) e = e!!.parent
-        (e.cast<DeclEnv>()).slots[s] = v
+        (e.cast<DeclEnv>()).vars[s] = v
     }
 
     @JvmStatic fun loadEnvTdz(f: Frame, h: Int, s: Int, k: Int, consts: Array<Any?>): Any? {
@@ -270,8 +270,8 @@ object JitRt {
         var n = h
         while (n-- > 0) e = e!!.parent
         val de = e.cast<DeclEnv>()
-        if (de.slots[s] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
-        de.slots[s] = v
+        if (de.vars[s] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+        de.vars[s] = v
     }
 
     @JvmStatic fun initThisName(v: Any?, f: Frame) = Rt.initThisDynamic(f.env, v)
@@ -875,14 +875,14 @@ object JitRt {
         var e = env as Env?
         var n = h
         while (n-- > 0) e = e!!.parent
-        return (e.cast<DeclEnv>()).slots[s]
+        return (e.cast<DeclEnv>()).at(s)
     }
 
     @JvmStatic fun storeEnvE(v: Any?, env: Any?, h: Int, s: Int) {
         var e = env as Env?
         var n = h
         while (n-- > 0) e = e!!.parent
-        (e.cast<DeclEnv>()).slots[s] = v
+        (e.cast<DeclEnv>()).vars[s] = v
     }
 
     /** A scope entered, its environment a value of the code (JsIr.NEW_ENV), and a loop's for its next iteration (COPY_ENV). */
@@ -890,7 +890,7 @@ object JitRt {
     /** What an exit makes of those that were not (JsIr.HELD_ENV, HELD_CLOSURE); the function a call's record has of the latter. */
     @JvmStatic fun heldEnv(parent: Any?, info: Any?): Any? = DeclEnv(parent as Env?, info.cast<ScopeInfo>())
     @JvmStatic fun heldVariable(env: Any?, k: Int, v: Any?) {
-        (env.cast<DeclEnv>()).slots[k] = v
+        (env.cast<DeclEnv>()).vars[k] = v
     }
     @JvmStatic fun heldClosure(of: Array<Any?>, code: Any?, f: Frame): Any? {
         val cb = code.cast<CodeBlock>()

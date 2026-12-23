@@ -254,7 +254,7 @@ object Evaluator {
     private fun setOrCreateVar(de: DeclEnv, name: String, value: Any?) {
         val i = de.info.lookup(name)
         if (i >= 0) {
-            de.slots[i] = value
+            de.vars[i] = value
             return
         }
         var ext = de.extension

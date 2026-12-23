@@ -161,11 +161,11 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
             val m = imported(ie.request)
             val slot = compiled.scope.lookup(ie.localName)
             if (ie.importName == ImportEntry.NAMESPACE) {
-                e.slots[slot] = Modules.namespaceOf(m)
+                e.vars[slot] = Modules.namespaceOf(m)
             } else if (ie.importName == ImportEntry.DEFERRED_NAMESPACE) {
-                e.slots[slot] = Modules.namespaceOf(m, deferred = true)
+                e.vars[slot] = Modules.namespaceOf(m, deferred = true)
             } else if (ie.importName == ImportEntry.MODULE_SOURCE) {
-                e.slots[slot] = m.getModuleSource()
+                e.vars[slot] = m.getModuleSource()
             } else {
                 val r = m.resolveExport(ie.importName)
                 if (r == null || r === AMBIGUOUS) {
@@ -175,7 +175,7 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
                     )
                 }
                 r as ResolvedBinding
-                e.slots[slot] = Modules.bindingValueOrRef(r)
+                e.vars[slot] = Modules.bindingValueOrRef(r)
             }
         }
         // hoisted function declarations
@@ -263,7 +263,7 @@ class ModuleNamespace(@JvmField val module: ModuleRecord, private val exportList
         if (b is ModuleNamespace) return b
         if (b is ResolvedBinding) {
             val env = b.module.env ?: throw JSException.referenceError("Cannot access '$name' before initialization")
-            val v = env.slots[b.module.slotOf(b.bindingName!!)]
+            val v = env.at(b.module.slotOf(b.bindingName!!))
             if (v === Uninitialized) throw JSException.referenceError("Cannot access '$name' before initialization")
             return Modules.deref(v)
         }
@@ -335,7 +335,7 @@ object Modules {
     @JvmStatic
     fun deref(v: Any?): Any? {
         if (v is ImportRef) {
-            val t = v.env.slots[v.slot]
+            val t = v.env.at(v.slot)
             if (t === Uninitialized) throw JSException.referenceError("Cannot access '${v.name}' before initialization")
             return t
         }

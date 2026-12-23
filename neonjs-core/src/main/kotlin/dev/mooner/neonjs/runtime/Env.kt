@@ -7,16 +7,50 @@ import dev.mooner.neonjs.vm.Modules
 /** Runtime environment record (scope chain link). */
 abstract class Env(@JvmField val parent: Env?)
 
-/** Declarative environment with fixed slots described by [info]; [extension] holds sloppy-eval var bindings. */
-class DeclEnv(parent: Env?, @JvmField val info: ScopeInfo, @JvmField val slots: Array<Any?>) : Env(parent) {
+/**
+ * Declarative environment with fixed slots described by [info]; [extension] holds sloppy-eval var bindings.
+ *
+ * A number that the optimizing tier's code writes again and again is in a cell in [vars], as one of an object's is
+ * ([PropertyMap.NumberCell]: it belongs to one slot of one environment): [at] reads a variable; writing one is a plain write.
+ */
+class DeclEnv(parent: Env?, @JvmField val info: ScopeInfo, @JvmField val vars: Array<Any?>) : Env(parent) {
     @JvmField var extension: LinkedHashMap<String, Any?>? = null
 
     constructor(parent: Env?, info: ScopeInfo) : this(parent, info, info.newSlots())
 
     fun copy(): DeclEnv {
-        val e = DeclEnv(parent, info, slots.copyOf())
+        val vs = vars.copyOf()
+        for (i in vs.indices) vs[i].let { if (it is PropertyMap.NumberCell) vs[i] = PropertyMap.NumberCell(it.value) }
+        val e = DeclEnv(parent, info, vs)
         e.extension = extension
         return e
+    }
+
+    /** Variable [i], [Uninitialized] or an ImportRef where it is that. */
+    fun at(i: Int): Any? {
+        val v = vars[i]
+        return if (v is PropertyMap.NumberCell) number(i, v) else v
+    }
+
+    /** Variable [i] read as a value: its box is in the slot from then on (PropertyMap.at). */
+    private fun number(i: Int, c: PropertyMap.NumberCell): Any = Ops.num(c.value).also { vars[i] = it }
+
+    // (apart, so that ART inlines putNumber into its callers)
+    private fun newNumber(i: Int, d: Double, before: Any?) {
+        vars[i] = if (PropertyMap.CELLS && before is Double) PropertyMap.NumberCell(d) else Ops.num(d)
+    }
+
+    companion object {
+        /** Writes the number [d] to variable [i] of [e]: into its cell, which it gets when it held a number before. */
+        @JvmStatic
+        fun putNumber(e: DeclEnv, d: Double, i: Int) {
+            val v = e.vars[i]
+            if (v is PropertyMap.NumberCell) v.value = d else e.newNumber(i, d, v)
+        }
+
+        /** [at] for compiled code, which saw a cell there. */
+        @JvmStatic
+        fun numberAt(e: DeclEnv, i: Int): Any? = e.at(i)
     }
 }
 
@@ -108,7 +142,7 @@ object Names {
         }
         when (val e = ref.env) {
             is DeclEnv -> {
-                val v = if (ref.slot >= 0) e.slots[ref.slot] else e.extension!![name]
+                val v = if (ref.slot >= 0) e.at(ref.slot) else e.extension!![name]
                 if (v === Uninitialized) throw JSException.referenceError("Cannot access '$name' before initialization")
                 // an import binding of a module holds a live reference to the exporting module's variable (code
                 // compiled in the module reads it with LOAD_IMPORT; a direct eval's code gets here)
@@ -164,13 +198,13 @@ object Names {
             is DeclEnv -> {
                 if (ref.slot >= 0) {
                     val f = e.info.flags[ref.slot]
-                    if (e.slots[ref.slot] === Uninitialized) throw JSException.referenceError("Cannot access '$name' before initialization")
+                    if (e.vars[ref.slot] === Uninitialized) throw JSException.referenceError("Cannot access '$name' before initialization")
                     if (f and ScopeInfo.F_CONST != 0) throw JSException.typeError("Assignment to constant variable.")
                     if (f and ScopeInfo.F_CALLEE != 0) {
                         if (strict) throw JSException.typeError("Assignment to constant variable.")
                         return
                     }
-                    e.slots[ref.slot] = value
+                    e.vars[ref.slot] = value
                 } else {
                     val ext = e.extension!!
                     if (!ext.containsKey(name)) {
@@ -217,7 +251,7 @@ object Names {
             if (e is DeclEnv) {
                 val i = e.info.lookup(name)
                 if (i >= 0) {
-                    e.slots[i] = value
+                    e.vars[i] = value
                     return
                 }
             } else if (e is GlobalEnv) {

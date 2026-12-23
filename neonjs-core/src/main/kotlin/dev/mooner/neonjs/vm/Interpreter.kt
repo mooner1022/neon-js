@@ -528,27 +528,27 @@ object Interpreter {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            s[sp++] = (e as DeclEnv).slots[code[pc++]]
+                            s[sp++] = (e as DeclEnv).at(code[pc++])
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.STORE_ENV -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            (e as DeclEnv).slots[code[pc++]] = s[--sp]
+                            (e as DeclEnv).vars[code[pc++]] = s[--sp]
                             s[sp] = null
                         }
                         Op.LOAD_IMPORT -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            s[sp++] = Modules.deref((e as DeclEnv).slots[code[pc++]])
+                            s[sp++] = Modules.deref((e as DeclEnv).at(code[pc++]))
                         }
                         Op.LOAD_ENV_TDZ -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            val v = (e as DeclEnv).slots[code[pc++]]
+                            val v = (e as DeclEnv).at(code[pc++])
                             val nk = code[pc++]
                             if (v === Uninitialized) throw tdzError(k[nk] as String)
                             s[sp++] = v
@@ -972,7 +972,7 @@ object Interpreter {
                     var e = f.env
                     var h = code[pc++]
                     while (h-- > 0) e = e!!.parent
-                    val v = (e as DeclEnv).slots[code[pc++]]
+                    val v = (e as DeclEnv).at(code[pc++])
                     val nk = code[pc++]
                     if (v === Uninitialized) throw tdzError(k[nk] as String)
                 }
@@ -1028,8 +1028,8 @@ object Interpreter {
                     while (h-- > 0) e = e!!.parent
                     val slot = code[pc++]
                     val de = e as DeclEnv
-                    if (de.slots[slot] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
-                    de.slots[slot] = s[--sp]
+                    if (de.vars[slot] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+                    de.vars[slot] = s[--sp]
                     s[sp] = null
                 }
                 Op.INIT_THIS_NAME -> {

@@ -76,7 +76,7 @@ object Rt {
                 }
                 val i = e.info.lookup(name)
                 if (i >= 0) {
-                    e.slots[i] = value
+                    e.vars[i] = value
                     return
                 }
             }
@@ -98,8 +98,8 @@ object Rt {
             if (e is DeclEnv) {
                 val i = e.info.lookup("this")
                 if (i >= 0) {
-                    if (e.slots[i] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
-                    e.slots[i] = value
+                    if (e.vars[i] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+                    e.vars[i] = value
                     return
                 }
             }
@@ -1065,19 +1065,19 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
     override fun getOwnProperty(key: Any): PropertyDescriptor? {
         val d = ordinaryGetOwnProperty(key) ?: return null
         val s = slotOf(key)
-        if (s >= 0) d.value = env.slots[s]
+        if (s >= 0) d.value = env.at(s)
         return d
     }
 
     override fun getOwnValue(key: Any, receiver: Any?): Any? {
         val s = slotOf(key)
-        if (s >= 0) return env.slots[s]
+        if (s >= 0) return env.at(s)
         return super.getOwnValue(key, receiver)
     }
 
     override fun get(key: Any, receiver: Any?): Any? {
         val s = slotOf(key)
-        if (s >= 0) return env.slots[s]
+        if (s >= 0) return env.at(s)
         return super.get(key, receiver)
     }
 
@@ -1086,7 +1086,7 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
         if (s >= 0 && receiver === this) {
             // OrdinarySet on own data property, then map
             val ok = ordinarySet(key, value, receiver)
-            if (ok) env.slots[s] = value
+            if (ok) env.vars[s] = value
             return ok
         }
         return ordinarySet(key, value, receiver)
@@ -1099,13 +1099,13 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
             newDesc = PropertyDescriptor()
             newDesc.present = desc.present
             newDesc.writable = desc.writable; newDesc.enumerable = desc.enumerable; newDesc.configurable = desc.configurable
-            newDesc.value(env.slots[s])
+            newDesc.value(env.at(s))
         }
         if (!ordinaryDefineOwnProperty(key, newDesc)) return false
         if (s >= 0) {
             if (desc.isAccessor) mapped!!.remove(key as Int)
             else {
-                if (desc.hasValue) env.slots[s] = desc.value
+                if (desc.hasValue) env.vars[s] = desc.value
                 if (desc.hasWritable && !desc.writable) mapped!!.remove(key as Int)
             }
         }
