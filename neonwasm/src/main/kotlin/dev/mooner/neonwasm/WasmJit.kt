@@ -58,6 +58,14 @@ internal class WasmUnit(@JvmField val module: WasmModule, @JvmField val wasm: Co
         if (!fits(wasm)) flags = flags or NO_JIT
     }
 
+    // While the function is compiled ([WasmShapes]): its shape; the values its class has fields for, given to its
+    // instance, by the class's constants; and by position in the code, the field (from 1) of the instruction's constant.
+    @JvmField var shape: WasmShapes.Shape? = null
+    @JvmField var values: LongArray? = null
+    @JvmField var slots: IntArray? = null
+    @JvmField var first: IntArray? = null
+    @JvmField var slotAt: IntArray? = null
+
     /** Where the calls of the function go: its code, once there is some that is called with JVM parameters. */
     @JvmField val link = WasmLink(FunctionStub(this, wasm.index))
 
@@ -129,6 +137,8 @@ internal object WasmIr {
     const val CALL_IMPORT = 2005
     /** (arguments..., element) `call_indirect` with JVM parameters: [Inst.a] the type, [Inst.b] the table times 256 and the result's value type. */
     const val CALL_ELEMENT = 2006
+    /** A constant that differs between the functions of a class ([WasmShapes]): field [Inst.a], of value type [Inst.c]. */
+    const val VARYING = 2007
     // A tail call is the bytecode's instruction (Op.RETURN_CALL, Op.RETURN_CALL_INDIRECT) with the arguments as its
     // inputs (and the element): they are written to the start of the frame, the call depth is left, and the result is
     // the function called, which the code returns (WasmRt.run).
@@ -184,7 +194,7 @@ internal object WasmKinds : KindSystem {
     }
 
     override fun resultKind(i: Inst, kinds: Kinds): Byte = when (val op = i.op) {
-        WasmIr.PARAM, WasmIr.RESULT, Op.GLOBAL_GET, Op.GLOBAL_GET_HI -> of(i.c)
+        WasmIr.PARAM, WasmIr.RESULT, WasmIr.VARYING, Op.GLOBAL_GET, Op.GLOBAL_GET_HI -> of(i.c)
         WasmIr.CALL, WasmIr.CALL_IMPORT, WasmIr.CALL_ELEMENT -> of(i.b and 0xFF)
         Op.SELECT -> join(kinds.of(i.inputs[0]), kinds.of(i.inputs[1]))
         // a word of a vector instruction's result, or its test
@@ -298,6 +308,8 @@ internal object WasmOps : OpTable {
         WasmIr.ENTER -> named(op, "Enter", anything)
         WasmIr.PARAM -> named(op, "Param", read)
         WasmIr.RESULT -> named(op, "Result", read)
+        // (not taken out of loops: a function may have hundreds, each a local that lives through them)
+        WasmIr.VARYING -> named(op, "Varying", read)
         WasmIr.LEAVE -> named(op, "Leave", writes)
         Op.CALL -> named(op, "CallOnStack", anything)
         WasmIr.CALL -> named(op, "Call", anything)
@@ -322,14 +334,14 @@ internal object WasmOps : OpTable {
     }
 
     override fun operandText(i: Inst): String = when (i.op) {
-        WasmIr.PARAM, WasmIr.RESULT, Op.CALL, WasmIr.CALL, WasmIr.CALL_IMPORT, Op.GLOBAL_GET, Op.GLOBAL_SET -> " ${i.a}"
+        WasmIr.PARAM, WasmIr.RESULT, WasmIr.VARYING, Op.CALL, WasmIr.CALL, WasmIr.CALL_IMPORT, Op.GLOBAL_GET, Op.GLOBAL_SET -> " ${i.a}"
         else -> ""
     }
 }
 
 internal object WasmDialect : Dialect {
     override fun build(cb: CodeUnit, stressExits: Boolean, unswitch: Boolean, baseline: Boolean): Graph =
-        WasmBuilder(cb as WasmUnit, speculate = !baseline).build()
+        WasmBuilder(cb as WasmUnit, speculate = !baseline).build().also { g -> cb.values?.let { g.data.add(0, it) } }
 
     override val maxCodeSize: Int get() = WasmUnit.MAX_CODE
 
@@ -392,6 +404,45 @@ internal object WasmDialect : Dialect {
         mv.visitInsn(IRETURN)
         mv.visitMaxs(0, 0)
         mv.visitEnd()
+    }
+
+    /** A field for each value the class's functions differ in ([WasmShapes]), from the array that is the first of the code's data. */
+    override fun members(g: Graph, cw: ClassWriter, init: MethodVisitor, name: String) {
+        val n = (g.data.firstOrNull() as? LongArray ?: return).size
+        init.visitVarInsn(ALOAD, 1)
+        init.visitInsn(ICONST_0)
+        init.visitInsn(AALOAD)
+        init.visitTypeInsn(CHECKCAST, "[J")
+        init.visitVarInsn(ASTORE, 1)
+        for (k in 0 until n) {
+            cw.visitField(ACC_PRIVATE or ACC_FINAL, "v$k", "J", null, null).visitEnd()
+            init.visitVarInsn(ALOAD, 0)
+            init.visitVarInsn(ALOAD, 1)
+            init.visitIntInsn(SIPUSH, k)
+            init.visitInsn(LALOAD)
+            init.visitFieldInsn(PUTFIELD, name, "v$k", "J")
+        }
+    }
+
+    /** The code of a function whose class was made for another before, which differs in constants only, is an instance of it ([WasmShapes]). */
+    override fun compileBaselines(blocks: List<CodeUnit>, definer: dev.mooner.neonjs.jit.CodeDefiner, tierUp: Boolean): List<CompiledCode?> {
+        if (!dev.mooner.neonjs.jit.CodeDefiners.isUsable(definer)) return super.compileBaselines(blocks, definer, tierUp)
+        val out = arrayOfNulls<CompiledCode>(blocks.size)
+        val rest = ArrayList<Int>()
+        for ((i, b) in blocks.withIndex()) {
+            b as WasmUnit
+            out[i] = b.baseline as CompiledCode? ?: WasmShapes.known(b, definer, tierUp)
+            if (out[i] != null) continue
+            WasmShapes.prepare(b, definer)
+            rest.add(i)
+        }
+        if (rest.isEmpty()) return out.asList()
+        val made = super.compileBaselines(rest.map { blocks[it] }, definer, tierUp)
+        for ((n, i) in rest.withIndex()) {
+            out[i] = made[n]
+            WasmShapes.made(blocks[i] as WasmUnit, made[n], definer, tierUp)
+        }
+        return out.asList()
     }
 
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =

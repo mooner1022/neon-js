@@ -156,6 +156,21 @@ Not yet supported:
     its interrupt check, every 4,096 iterations, where the operand stack is empty at the loop's header.
   - **Sharing.** The code reads its instance and context from its environment (`WasmEnv`), so a module's instances share it, and
     functions with the same graph share one class.
+  - **Sharing between functions that differ in constants** (`WasmShapes`). An emulator with a JIT of its own makes a
+    module for each hot block of its guest's code, and makes it again for every process of the guest that runs that
+    code: the same function, with other addresses in it. Each was a class of its own, built, generated and defined, and
+    run by the JVM's interpreter and its first compiler until it had been hot for long enough.
+    - A function's *shape* is a hash of all its code depends on but the values of its constants and its accesses'
+      offsets: its instructions, its locals, its index, and the types of its module.
+    - The first function of a shape is compiled as any other, constants and all. When another module has one of that
+      shape, the constants that differ become fields of its class (one for all that had one value in each function),
+      set when an instance is made. The next that differs in no others is an instance of that class: it has its code as
+      soon as its module is instantiated, code the JVM has compiled already. One that differs in more is compiled with
+      those as fields too, six times at most.
+    - A constant that never differed stays one, so what the JVM makes of it (a shift, a mask, an address) is as before.
+    - Functions of one module never share so: the index is part of the shape.
+    - What is kept of a definer's functions is bounded (half a million constants, and classes of 2 million ints of
+      code, the least lately used going first). `-Dneonwasm.jit.shapes=false` turns it off.
   - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
     compile a method of more than 8,000 bytes, and a method holds 64 KB at most. The core splits a larger one into
     methods under 8,000 bytes (docs/OPTIMIZING_TIER.md, "code the JVM compiles"), so a function of up to 131,072
@@ -229,6 +244,11 @@ tier's code while it runs, traps leaving compiled code, a function past the core
 `br_table` of 64 ways, 33,621 ints), and such a function counting its blocks in one instance and split with the
 counts in the next, most of its ways put apart; and tail calls: a million deep, between two functions through a
 table, with more arguments than the caller has, of the host's function, and at a loop's end.
+
+`WasmShapesTest` covers functions of different modules that differ in constants and offsets (§2): what they give, traps
+at every offset included, is what the interpreter gives, and the classes made are as many as there should be: one more
+where a constant differs for the first time, where two that were equal so far differ, and past the most fields a class
+may have.
 
 `SimdTest` covers what the spec's vector tests do not: that the function compiled code calls for an instruction is
 the one the interpreter's dispatch calls, and a v128 as two slots among other values (parameters, locals, a branch's

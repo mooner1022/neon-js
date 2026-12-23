@@ -28,6 +28,31 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     /** The loop headers the code can be entered at by on-stack replacement, sorted. */
     @JvmField var osrPcs: IntArray = IntArray(0)
 
+    /** What is said of [code] besides its data and its block, and holds for any instance of its class: how it is entered, called and left. */
+    class Traits(code: T2Code) {
+        private val definer = java.lang.ref.WeakReference(code.definer)
+        private val resumer = code.resumer
+        private val whole = code.whole
+        private val osrPcs = code.osrPcs
+        private val params = code.params
+        private val numbers = code.numbers
+        private val numResult = code.numResult
+        private val direct = code.direct
+
+        /** Says it of [code], another instance; false where the definer is gone. */
+        fun give(code: T2Code): Boolean {
+            code.definer = definer.get() ?: return false
+            code.resumer = resumer
+            code.whole = whole
+            code.osrPcs = osrPcs
+            code.params = params
+            code.numbers = numbers
+            code.numResult = numResult
+            code.direct = direct
+            return true
+        }
+    }
+
     /**
      * Whether other compiled code may call the block with its arguments as JVM parameters ([direct0] to [direct4], by
      * their number): [f] is the caller's frame, [fn] the function called, [t] its `this`; the code makes its own frame.

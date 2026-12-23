@@ -66,6 +66,12 @@ interface Dialect {
      */
     fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
 
+    /**
+     * Writes what a class [name] of [g]'s code has besides its methods: fields, to [cw], and to [init], the end of its
+     * constructor (the object in local 0, [Graph.data] in 1), what they are given there.
+     */
+    fun members(g: Graph, cw: org.objectweb.asm.ClassWriter, init: MethodVisitor, name: String) {}
+
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
 

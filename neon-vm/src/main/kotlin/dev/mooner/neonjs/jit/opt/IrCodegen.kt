@@ -1013,7 +1013,8 @@ abstract class IrCodegen(
             renumber(mv, firstLocal(g))
             val source = if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code) else null
             return Emitted(name, version, source, gen.exitMethods, mv, gen.hotCode, "$name ${g.code.name}",
-                if (g.direct >= 0 || g.method != null) { cw -> g.dialect.directEntries(g, cw, name) } else null, g.dialect.codeClass)
+                if (g.direct >= 0 || g.method != null) { cw -> g.dialect.directEntries(g, cw, name) } else null, g.dialect.codeClass,
+                { cw, init -> g.dialect.members(g, cw, init, name) })
         }
 
         /**
@@ -1030,6 +1031,8 @@ abstract class IrCodegen(
             private val entries: ((org.objectweb.asm.ClassWriter) -> Unit)? = null,
             /** The class's superclass ([Dialect.codeClass]). */
             private val superName: String = SUPER,
+            /** Writes its fields and what its constructor gives them ([Dialect.members]). */
+            private val members: (org.objectweb.asm.ClassWriter, MethodVisitor) -> Unit = { _, _ -> },
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -1045,6 +1048,7 @@ abstract class IrCodegen(
                 init.visitVarInsn(ALOAD, 1)
                 init.visitVarInsn(ALOAD, 2)
                 init.visitMethodInsn(INVOKESPECIAL, superName, "<init>", INIT_D, false)
+                members(cw, init)
                 init.visitInsn(RETURN)
                 init.visitMaxs(0, 0)
                 init.visitEnd()

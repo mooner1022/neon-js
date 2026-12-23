@@ -430,6 +430,10 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 mv.visitVarInsn(LLOAD, lParams[i.a]!!)
                 fromLong(i, WasmKinds.of(i.c))
             } else fromSlot(i, i.a, i.c)
+            WasmIr.VARYING -> {
+                field(i.a)
+                fromLong(i, WasmKinds.of(i.c))
+            }
             WasmIr.CALL, WasmIr.CALL_IMPORT, WasmIr.CALL_ELEMENT -> call(i)
             WasmIr.RESULT -> fromSlot(i, i.a, i.c)
             WasmIr.LEAVE -> {
@@ -550,18 +554,18 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                 rt("tableSet", "(${ENV_D}I${OBJECT_D}I)V")
             }
             in Op.I32_LOAD..Op.I64_LOAD32_U -> memoryLoad(i, op)
-            in Op.I32_STORE..Op.I64_STORE32 -> if (i in raw) rawStore(i, op) else if (SITE_ACCESS) siteStore(i, op) else {
+            in Op.I32_STORE..Op.I64_STORE32 -> if (i in raw) rawStore(i, op) else if (SITE_ACCESS && i.b == 0) siteStore(i, op) else {
                 mem()
                 load(a[0], I32)
                 when (op) {
                     Op.I64_STORE, Op.F64_STORE -> {
                         load(a[1], I64)
-                        iconst(i.a)
+                        offset(i)
                         rt(accessor("store64", i), "(${MEM_D}IJI)V")
                     }
                     else -> {
                         load(a[1], I32)
-                        iconst(i.a)
+                        offset(i)
                         rt(accessor(when (op) {
                             Op.I32_STORE8, Op.I64_STORE8 -> "store8"
                             Op.I32_STORE16, Op.I64_STORE16 -> "store16"
@@ -663,15 +667,28 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         }
     }
 
+    /** Pushes the offset of access [i]: a constant, or the class's field of it. */
+    private fun offset(i: Inst) {
+        if (i.b == 0) return iconst(i.a)
+        field(i.b - 1)
+        mv.visitInsn(L2I)
+    }
+
+    /** Pushes field [k] of the code's instance ([WasmShapes]). */
+    private fun field(k: Int) {
+        mv.visitVarInsn(ALOAD, 0)
+        mv.visitFieldInsn(GETFIELD, className, "v$k", "J")
+    }
+
     /** Which of [WasmRt]'s two functions of [name] access [i] is. */
-    private fun accessor(name: String, i: Inst) = if (forLoops && i.a >= 0) name + "InLoop" else name
+    private fun accessor(name: String, i: Inst) = if (forLoops && i.a >= 0 && i.b == 0) name + "InLoop" else name
 
     private fun memoryLoad(i: Inst, op: Int) {
         if (i in raw) return rawLoad(i, op)
-        if (SITE_ACCESS) return siteLoad(i, op)
+        if (SITE_ACCESS && i.b == 0) return siteLoad(i, op)
         mem()
         load(i.inputs[0], I32)
-        iconst(i.a)
+        offset(i)
         val name = when (op) {
             Op.I32_LOAD, Op.F32_LOAD, Op.I64_LOAD32_S, Op.I64_LOAD32_U -> "load32"
             Op.I64_LOAD, Op.F64_LOAD -> "load64"
@@ -838,7 +855,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private fun rawAccesses(): Set<Inst> {
         if (RawMemory.base < 0) return emptySet()
         val all = ArrayList<Pair<Inst, Block>>()
-        for (b in g.blocks) for (i in b.insts) if (i.op in Op.I32_LOAD..Op.I64_STORE32) all.add(i to b)
+        for (b in g.blocks) for (i in b.insts) if (i.op in Op.I32_LOAD..Op.I64_STORE32 && i.b == 0) all.add(i to b)
         val size = 4 * g.code.code.size
         val room = if (size > RAW_CODE) RAW_SPLIT else (RAW_CODE - size) / RAW_BYTES
         if (all.size <= room) return all.mapTo(HashSet()) { it.first }

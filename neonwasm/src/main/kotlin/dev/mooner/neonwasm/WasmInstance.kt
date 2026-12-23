@@ -253,6 +253,7 @@ class WasmInstance internal constructor(@JvmField val module: WasmModule, @JvmFi
             fs.add(ModuleFunction(m.funcType(index), this, m.codes[i]))
         }
         funcs = fs.toTypedArray()
+        if (context.jit) Jit.backend(context.agent).let { b -> if (b is dev.mooner.neonjs.jit.ClassBackend) WasmShapes.install(m, b.definer, b.tierUp) }
         val agent = context.agent
         try {
             for (t in m.tables) ts.add(WasmTable(t, agent))
