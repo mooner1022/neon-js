@@ -12,20 +12,21 @@ import java.util.TreeMap
  * its end for what its edges read. Values whose ranges do not meet may be in one local; the phis take their inputs into
  * their set one by one, those of the innermost loops first.
  *
- * It relies on the code of an instruction: it reads the inputs before it stores the result, and nowhere else but at the
+ * Values are told by their numbers ([Value.id], their places in [values]). It relies on the code of an instruction: it reads the inputs before it stores the result, and nowhere else but at the
  * instruction ([IrCodegen.storesLast]).
  */
-internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
+internal class Coalesce(private val g: Graph, private val used: Set<Value>, private val values: List<Value>) {
+    private val count = values.size
     private val index = HashMap<Block, Int>()
     private val start = IntArray(g.blocks.size + 1)
     /** Values that keep a local of their own: read or stored in more places than their instructions say. */
-    private val pinned = HashSet<Value>()
+    private val pinned = java.util.BitSet(count)
 
     private class Web(first: Value, val ranges: TreeMap<Int, Int>) {
         val values = arrayListOf(first)
     }
 
-    private val webs = HashMap<Value, Web>()
+    private val webs = arrayOfNulls<Web>(count)
 
     /** The sets of two values or more, each to have one local. */
     fun run(): List<List<Value>> {
@@ -36,26 +37,34 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
             at += 2 * b.insts.size + 2
         }
         start[g.blocks.size] = at
+        for ((k, b) in g.blocks.withIndex()) preds[k] = IntArray(b.preds.size) { index[b.preds[it]]!! }
         val phis = ArrayList<Phi>()
         for (b in g.blocks) for (p in b.phis) if (p in used) phis.add(p)
         if (phis.isEmpty()) return emptyList()
         pin()
         // the values that may move together, and where each is read
-        val uses = HashMap<Value, ArrayList<Int>>()
-        for (p in phis) {
-            if (p in pinned) continue
-            uses.getOrPut(p) { ArrayList() }
-            for (v in p.inputs) if (v !is Const && v.kind == p.kind && v !in pinned) uses.getOrPut(v) { ArrayList() }
+        val uses = arrayOfNulls<Positions>(count)
+        val moving = ArrayList<Value>()
+        fun moves(v: Value) {
+            if (!numbered(v) || pinned.get(v.id) || uses[v.id] != null) return
+            uses[v.id] = Positions()
+            moving.add(v)
         }
-        val def = HashMap<Value, Int>()
+        for (p in phis) {
+            if (pinned.get(p.id)) continue
+            moves(p)
+            for (v in p.inputs) if (v !is Const && v.kind == p.kind) moves(v)
+        }
+        val def = IntArray(count) { -1 }
         for ((k, b) in g.blocks.withIndex()) {
             fun read(v: Value, at: Int) {
-                if (v !is Const) expand(v) { uses[it]?.add(at) }
+                if (v is Inst && v.virtual) expand(v) { if (numbered(it)) uses[it.id]?.add(at) }
+                else if (v !is Const && numbered(v)) uses[v.id]?.add(at)
             }
-            for (p in b.phis) if (p in uses) def[p] = start[k]
+            for (p in b.phis) def[p.id] = start[k]
             for ((n, i) in b.insts.withIndex()) {
                 val at0 = start[k] + 1 + 2 * n
-                if (i in uses) def[i] = at0 + 1
+                def[i.id] = at0 + 1
                 for (v in i.inputs) read(v, at0)
                 // (a state is read where the instruction leaves the code, whose code may be past its result's store)
                 i.state?.let { s ->
@@ -63,24 +72,30 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
                     s.site?.let { for (v in it.values()) read(v, at0 + 1) }
                 }
             }
-            for (s in b.succs) {
-                for (p in s.phis) for ((e, q) in s.preds.withIndex()) if (q === b) read(p.inputs[e], end(k))
+            for (s in b.succs) if (s.phis.isNotEmpty()) {
+                for (e in s.preds.indices) if (s.preds[e] === b) for (p in s.phis) read(p.inputs[e], end(k))
             }
             // on-stack replacement stores every register the block starts with: each is there at the same time
             b.entryRegs?.let { regs -> for (v in regs) read(v, start[k]) }
         }
-        for ((v, u) in uses) webs[v] = Web(v, ranges(v, def[v] ?: continue, u))
+        for (v in moving) if (def[v.id] >= 0) webs[v.id] = Web(v, ranges(def[v.id], uses[v.id]!!))
         val depth = depths()
+        var block: Block? = null
+        var order = emptyList<Int>()
         for (p in phis.sortedByDescending { depth[index[it.block]!!] }) {
-            val own = webs[p] ?: continue
-            for (e in p.inputs.indices.sortedByDescending { depth[index[p.block.preds[it]] ?: 0] }) {
+            val own = webs[p.id] ?: continue
+            if (p.block !== block) {
+                block = p.block
+                order = p.inputs.indices.sortedByDescending { depth[index[p.block.preds[it]] ?: 0] }
+            }
+            for (e in order) {
                 val v = p.inputs[e]
-                if (v !is Const && v.kind == p.kind) merge(webs[p] ?: own, webs[v] ?: continue)
+                if (v !is Const && v.kind == p.kind) merge(webs[p.id] ?: own, webs[v.id] ?: continue)
             }
         }
         // (in the order of the phis: the same graph gives the same code in every run, which an earlier run's counts are of)
         val out = java.util.LinkedHashSet<Web>()
-        for (p in phis) webs[p]?.let { if (it.values.size > 1) out.add(it) }
+        for (p in phis) webs[p.id]?.let { if (it.values.size > 1) out.add(it) }
         return out.map { it.values }
     }
 
@@ -96,37 +111,70 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
         for (b in g.blocks) {
             // (made again by an on-stack replacement entry, after the registers are read into their locals)
             for (e in listOf(b.loopEntry, b.dispatch)) if (e != null) {
-                pinned.addAll(e.insts)
-                pinned.addAll(e.phis)
+                pin(e.insts)
+                pin(e.phis)
             }
             // (an exception may leave a block anywhere)
-            if (b.catchEntry || b.resumeEntry) pinned.addAll(b.insts)
+            if (b.catchEntry || b.resumeEntry) pin(b.insts)
             if (b.handler != null) {
-                pinned.addAll(b.insts)
-                pinned.addAll(b.phis)
+                pin(b.insts)
+                pin(b.phis)
             }
-            b.site?.let { s -> for (v in s.values()) expand(v) { pinned.add(it) } }
+            b.site?.let { s -> for (v in s.values()) expand(v) { if (numbered(it)) pinned.set(it.id) } }
         }
-        for (v in used) if (v is Inst && v.virtual) pinned.add(v)
+        for (v in used) if (v is Inst && v.virtual && numbered(v)) pinned.set(v.id)
     }
 
-    /** Where [v], stored at [def], is held for the reads [uses]: from and to, by the position it starts at. */
-    private fun ranges(v: Value, def: Int, uses: List<Int>): TreeMap<Int, Int> {
+    /** Whether [v] is of one of the graph's blocks (one that is not keeps a local of its own). */
+    private fun numbered(v: Value) = v.id in 0 until count && values[v.id] === v
+
+    private fun pin(values: List<Value>) {
+        for (v in values) if (numbered(v)) pinned.set(v.id)
+    }
+
+    /** Positions, in no order. */
+    private class Positions {
+        private var at = IntArray(4)
+        var size = 0
+            private set
+
+        operator fun get(k: Int) = at[k]
+
+        fun add(p: Int) {
+            if (size == at.size) at = at.copyOf(2 * size)
+            at[size++] = p
+        }
+
+        fun removeLast(): Int = at[--size]
+    }
+
+    /** The blocks before each, by their places; and, while [ranges] runs, the blocks to look at and the last read in each. */
+    private val preds = Array(g.blocks.size) { NONE }
+    private val work = Positions()
+    private val last = IntArray(g.blocks.size)
+    private val seen = java.util.BitSet()
+
+    /** Where a value stored at [def] is held for the reads [uses]: from and to, by the position it starts at. */
+    private fun ranges(def: Int, uses: Positions): TreeMap<Int, Int> {
         val out = TreeMap<Int, Int>()
         val home = blockAt(def)
-        val seen = java.util.BitSet()
-        val work = ArrayList<Block>()
-        val last = HashMap<Int, Int>()
+        seen.clear()
         fun reach(k: Int, to: Int) {
-            last.merge(k, to, ::maxOf)
-            if (seen.get(k)) return
+            if (seen.get(k)) {
+                last[k] = maxOf(last[k], to)
+                return
+            }
             seen.set(k)
-            work.addAll(g.blocks[k].preds)
+            last[k] = to
+            for (p in preds[k]) work.add(p)
         }
         var here = def
-        for (u in uses) blockAt(u).let { k -> if (k == home && u >= def) here = maxOf(here, u) else reach(k, u) }
-        while (work.isNotEmpty()) {
-            val k = index[work.removeLast()]!!
+        for (n in 0 until uses.size) uses[n].let { u ->
+            val k = blockAt(u)
+            if (k == home && u >= def) here = maxOf(here, u) else reach(k, u)
+        }
+        while (work.size > 0) {
+            val k = work.removeLast()
             if (k == home) here = end(k) else reach(k, end(k))
         }
         out[def] = here
@@ -139,7 +187,7 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
                 if (from >= 0) out[from] = to
                 from = start[k]
             }
-            to = last[k]!!
+            to = last[k]
             k = seen.nextSetBit(k + 1)
         }
         if (from >= 0) out[from] = to
@@ -160,7 +208,7 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
         }
         into.ranges.putAll(from.ranges)
         into.values.addAll(from.values)
-        for (v in from.values) webs[v] = into
+        for (v in from.values) webs[v.id] = into
     }
 
     /** How many loops each block is in, by the blocks between a header and the last that goes back to it. */
@@ -173,5 +221,9 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>) {
         }
         for (k in 1 until d.size) d[k] += d[k - 1]
         return d
+    }
+
+    private companion object {
+        val NONE = IntArray(0)
     }
 }

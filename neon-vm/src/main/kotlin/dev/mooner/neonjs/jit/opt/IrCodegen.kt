@@ -7,6 +7,7 @@ import org.objectweb.asm.Opcodes.*
 import org.objectweb.asm.tree.IincInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.VarInsnNode
+import java.util.BitSet
 
 
 /**
@@ -310,7 +311,14 @@ abstract class IrCodegen(
      */
     protected open val storesLast: Boolean get() = false
 
+    /** The graph's phis and instructions, each at its number ([Value.id]). */
+    private val values = ArrayList<Value>()
+
     private fun allocate() {
+        for (b in g.blocks) {
+            for (p in b.phis) { p.id = values.size; values.add(p) }
+            for (i in b.insts) { i.id = values.size; values.add(i) }
+        }
         val used = HashSet<Value>()
         for (b in g.blocks) {
             for (p in b.phis) used.addAll(p.inputs)
@@ -326,7 +334,7 @@ abstract class IrCodegen(
         // a value read in its own block only shares its local with others of the block (an instruction on a local past
         // the first 256 takes 4 bytes, and `run` must stay within the size the platform compiles)
         val last = blockLocals(used)
-        if (storesLast) for (web in Coalesce(g, used).run()) {
+        if (storesLast) for (web in Coalesce(g, used, values).run()) {
             val l = slotFor(web[0].kind)
             for (v in web) {
                 local[v] = l
@@ -633,35 +641,74 @@ abstract class IrCodegen(
         returnValue()
     }
 
-    /** The values live when each block starts (its phis included), but constants. */
-    private fun liveIn(): Map<Block, Set<Value>> {
-        val liveIn = HashMap<Block, HashSet<Value>>()
-        for (b in g.blocks) liveIn[b] = HashSet()
-        var changed = true
-        while (changed) {
-            changed = false
-            for (b in g.blocks.asReversed()) {
-                val live = HashSet<Value>()
-                for (s in b.succs) {
-                    for (v in liveIn[s]!!) if (!(v is Phi && v.block === s)) live.add(v)
-                    val k = s.preds.indexOf(b)
-                    for (p in s.phis) p.inputs[k].let { if (it !is Const) live.add(it) }
-                }
-                for (i in b.insts.asReversed()) {
-                    live.remove(i)
-                    for (v in i.inputs) if (v !is Const) live.add(v)
-                    i.state?.let { s ->
-                        for (v in expand(s.values.asList() + (s.site?.values() ?: emptyList()))) live.add(v)
-                    }
-                }
-                live.addAll(b.phis)
-                if (live != liveIn[b]) {
-                    liveIn[b] = live
-                    changed = true
-                }
-            }
+    /** The number of [v], which it gets now where it is of no block of the graph. */
+    private fun numberOf(v: Value): Int {
+        if (v.id !in values.indices || values[v.id] !== v) {
+            v.id = values.size
+            values.add(v)
         }
-        return liveIn
+        return v.id
+    }
+
+    /** The values live when each block with registers of its start begins (its phis included), but constants. */
+    private fun liveIn(): Map<Block, Set<Value>> {
+        // by the values' numbers (allocate gave them): what each block reads before it is assigned there, and assigns
+        val n = values.size
+        val blocks = g.blocks
+        val at = HashMap<Block, Int>(blocks.size * 2)
+        for ((k, b) in blocks.withIndex()) at[b] = k
+        val reads = Array(blocks.size) { BitSet(n) }
+        val assigns = Array(blocks.size) { BitSet(n) }
+        for ((k, b) in blocks.withIndex()) {
+            val r = reads[k]
+            val a = assigns[k]
+            fun read(v: Value) {
+                if (v !is Const) numberOf(v).let { if (!a.get(it)) r.set(it) }
+            }
+            for (i in b.insts) {
+                for (v in i.inputs) read(v)
+                i.state?.let { s ->
+                    for (v in expand(s.values.asList() + (s.site?.values() ?: emptyList()))) read(v)
+                }
+                a.set(i.id)
+            }
+            for (s in b.succs) {
+                val e = s.preds.indexOf(b)
+                for (p in s.phis) read(p.inputs[e])
+            }
+            // (a block's phis are live at its start, and end there for the blocks before it)
+            for (p in b.phis) r.set(p.id)
+        }
+        val live = Array(blocks.size) { reads[it].clone() as BitSet }
+        val work = java.util.ArrayDeque<Int>()
+        val queued = BitSet()
+        for (k in blocks.indices.reversed()) { work.add(k); queued.set(k) }
+        val out = BitSet(n)
+        while (work.isNotEmpty()) {
+            val k = work.poll()
+            queued.clear(k)
+            out.clear()
+            for (s in blocks[k].succs) {
+                val l = live[at[s]!!]
+                if (s.phis.isEmpty()) out.or(l) else out.or((l.clone() as BitSet).also { for (p in s.phis) it.clear(p.id) })
+            }
+            out.andNot(assigns[k])
+            val l = live[k]
+            val had = l.cardinality()
+            l.or(out)
+            if (l.cardinality() != had) for (p in blocks[k].preds) at[p]?.let { if (!queued.get(it)) { queued.set(it); work.add(it) } }
+        }
+        val sets = HashMap<Block, Set<Value>>()
+        for ((k, b) in blocks.withIndex()) if (b.entryRegs != null) {
+            val set = HashSet<Value>()
+            var v = live[k].nextSetBit(0)
+            while (v >= 0) {
+                set.add(values[v])
+                v = live[k].nextSetBit(v + 1)
+            }
+            sets[b] = set
+        }
+        return sets
     }
 
     // ------------------------------------------------------------------ blocks

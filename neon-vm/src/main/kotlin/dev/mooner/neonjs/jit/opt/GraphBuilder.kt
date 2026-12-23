@@ -305,10 +305,12 @@ abstract class GraphBuilder(
 
         private fun scan() {
             val leader = BooleanArray(bc.size + 1)
+            val starts = BooleanArray(bc.size + 1)
             leader[0] = true
             var pc = 0
             while (pc < bc.size) {
                 val len = length(pc)
+                starts[pc] = true
                 if (!supported(pc)) throw JitBailout("unsupported op ${nameAt(pc)}")
                 targets(pc)?.let { t ->
                     for (x in t) leader[x] = true
@@ -323,7 +325,7 @@ abstract class GraphBuilder(
                 leader[h[k + 1]] = true
                 leader[h[k + 2]] = true
             }
-            for (p in 0 until bc.size) if (leader[p] && isInstStart(p)) blockAt[p] = Block(-1, p, site)
+            for (p in 0 until bc.size) if (leader[p] && starts[p]) blockAt[p] = Block(-1, p, site)
             val lt = code.lineTable
             var stmt = -1
             var k = 0
@@ -383,11 +385,6 @@ abstract class GraphBuilder(
             return post
         }
 
-        private fun isInstStart(p: Int): Boolean {
-            var pc = 0
-            while (pc < p) pc += length(pc)
-            return pc == p
-        }
         private fun buildBlock(b: Block) {
             val regs: Array<Value?>
             val stack = ArrayList<Value>()
