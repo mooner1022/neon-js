@@ -1147,6 +1147,9 @@ Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 la
   before its step. Exits hold a virtual record (`HELD_ITERATOR`), which the interpreter goes on with.
 - A literal only a pattern reads is not made: a swap is two moves, `const [q, r] = divmod(a, b)` with `divmod` inlined
   its two values.
+- Nor is a literal made of which only the length and the elements it has are read, by constant index, by a spread argument
+  or by `apply`: a rest parameter of an inlined call (the survey's `restArgs` went from 66 to 1.2 ns on ART), a pair a
+  function returns.
 - The check moves out of a loop that writes no object: a write to a slot may replace the iterator's `next`.
 - `[k, v]` of what a loop over a Map gives, where only the pattern takes it: the step gives the table's cursor
   (`Iteration.stepEntry`) and the items are read from it, with no array made for the entry. An exit makes the array

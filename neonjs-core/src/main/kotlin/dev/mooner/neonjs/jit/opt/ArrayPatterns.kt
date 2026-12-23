@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 
 /**
@@ -12,7 +13,9 @@ import dev.mooner.neonjs.compiler.Op
  *   run code of the program, throw, or change what iterating an array is: then the iterator is not seen by anything, and
  *   the pattern's handler (which closes it) is not reached. What the iteration is is checked once, at the start; an
  *   element that is not there exits, before its step. States hold a virtual iterator record.
- * - A literal only a pattern reads is not made: its elements are the values it is made of.
+ * - A literal only a pattern reads is not made: its elements are the values it is made of. Nor is one whose length and
+ *   elements it has are all that is read of it (an inlined call's rest parameter, a pair returned by one), and passed
+ *   on by a spread argument or `apply`.
  */
 internal class ArrayPatterns(private val g: Graph, private val undefined: Value, private val replace: (Value, Value) -> Unit) {
     /** What reads each value: instructions, and [OTHER] for a phi, an inlined call's record, an on-stack replacement entry. */
@@ -30,6 +33,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         if (news.isEmpty() && iterators.isEmpty()) return false
         findUses()
         for (n in news) literal(n)
+        // (one of others first: what is read of it may be one)
+        for (n in news) (lastOf[n]?.let { resolved[it] } as? Inst)?.let { reads(it) }
         // (the inner patterns first: what they leave runs no code)
         for (i in iterators.asReversed()) pattern(i)
         // the states left on instructions that stay as they were
@@ -68,7 +73,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
             pushes.add(next)
             last = next
         }
-        if (pushes.isEmpty()) return
+        if (pushes.isEmpty() && readings(first, NO_VALUES) == null) return
+        lastOf[first] = last
         val values = Array(pushes.size) { pushes[it].inputs[1] }
         val made = HashMap<Value, Value>()
         fun make(at: Inst, n: Int, virtual: Boolean) {
@@ -83,7 +89,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
             uses[at]?.let { uses[l] = it }
         }
         // (the array with no element yet is a literal of none; those half made only states hold)
-        make(first, 0, true)
+        make(first, 0, pushes.isNotEmpty() || uses[first].isNullOrEmpty())
         // (nor is one nothing takes: the arguments of a call they were spread for)
         for ((k, p) in pushes.withIndex()) make(p, k + 1, k < pushes.size - 1 || uses[p].isNullOrEmpty())
         // (the last one's uses are read through [resolved])
@@ -92,6 +98,67 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
     }
 
     private val resolved = HashMap<Value, Value>()
+
+    /** The last push of each literal that is one ARRAY_LITERAL now. */
+    private val lastOf = HashMap<Inst, Inst>()
+
+    /**
+     * What each instruction that takes the array of [elements] made at [made] reads of it: an element, its length, or null for
+     * one that only leads to such; null: something else takes it, which may write it or keep it.
+     */
+    private fun readings(made: Inst, elements: Array<Value>): Map<Inst, Value?>? {
+        val found = LinkedHashMap<Inst, Value?>()
+        for (u in uses[made].orEmpty()) {
+            if (u !is Inst) return null
+            if (u.virtual || u in gone) continue
+            when (u.op) {
+                JsIr.LENGTH -> found[u] = Const(elements.size.toDouble())
+                JsIr.ELEM_OBJ -> {
+                    if (u.a != ElemForm.ARRAY) return null
+                    found[u] = null
+                    for (d in uses[u].orEmpty()) {
+                        if (d !is Inst || d.op != JsIr.ELEM_DATA) return null
+                        found[d] = null
+                        for (e in uses[d].orEmpty()) {
+                            if (e !is Inst || e.op != JsIr.ELEM_LOAD) return null
+                            val key = (e.inputs[1] as? Const)?.value as? Double ?: return null
+                            val k = key.toInt()
+                            if (k !in elements.indices || k.toDouble() != key) return null
+                            found[e] = elements[k]
+                        }
+                    }
+                }
+                JsIr.ARRAY_OF -> {
+                    if (u.a != elements.size) return null
+                    found[u] = null
+                    for (e in uses[u].orEmpty()) {
+                        if (e !is Inst || e.op != JsIr.ARRAY_ITEM || e.inputs[0] !== u) return null
+                        found[e] = elements[e.a]
+                    }
+                }
+                else -> return null
+            }
+        }
+        return found
+    }
+
+    /** Literal [l] not made, where all that takes it only reads it. */
+    private fun reads(l: Inst) {
+        if (l.op != JsIr.ARRAY_LITERAL || l.virtual) return
+        val found = readings(l, l.inputs) ?: return
+        for ((i, x) in found) {
+            if (i.op == JsIr.ARRAY_OF && i.b == 1) {
+                insertBefore(i, Inst(JsIr.PLAIN_ITERATION, NO_VALUES, 0, 0, 0, i.pc, i.stmt).also { it.state = i.state })
+            }
+            gone.add(i)
+            if (x == null) continue
+            replace(i, x)
+            resolved[i] = x
+            if (x is Inst) uses[i]?.let { u -> uses.getOrPut(x) { ArrayList(2) }.addAll(u) }
+        }
+        l.virtual = true
+        changed = true
+    }
 
     private fun insertAfter(at: Inst, i: Inst) {
         val b = at.block!!
