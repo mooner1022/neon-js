@@ -763,6 +763,13 @@ object JitRt {
         }
         return fnv.construct(args, fnv)
     }
+    @JvmStatic fun icallSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? = icall(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
+    @JvmStatic fun inewSpread(fnv: Any?, arr: Any?, f: Frame, pc: Int): Any? = iconstruct(fnv, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
+    @JvmStatic fun isuperCall(func: Any?, nt: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
+        f.inlinePc = pc
+        return Rt.superCall(func, args, nt)
+    }
+    @JvmStatic fun isuperCallSpread(func: Any?, nt: Any?, arr: Any?, f: Frame, pc: Int): Any? = isuperCall(func, nt, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
     /**
      * An arguments array of [n] (1..4) entries for a call of a JS function: one of a returned call's (Agent.argsPool, with
      * FRAME_POOLING), else a new one.

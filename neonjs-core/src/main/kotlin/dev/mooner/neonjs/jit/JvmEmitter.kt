@@ -343,9 +343,9 @@ internal interface JsEmit : Emit {
                     else -> { packArray(a); frame(); iconst(pc); rt(c, "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
                 }
             }
-            Op.CALL_SPREAD -> { frame(); iconst(pc); rt("callSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.CALL_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "icallSpread" else "callSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.NEW -> { packArray(a); frame(); iconst(pc); rt(if (inInlinedBody) "iconstruct" else "construct", "($OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
-            Op.NEW_SPREAD -> { frame(); iconst(pc); rt("newSpread", "($OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.NEW_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "inewSpread" else "newSpread", "($OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.CALL_EVAL -> {
                 packArray(a); frame(); iconst(b); iconst(pc); rt("callEval", "($OBJ$OBJ$CONSTS_D${FRAME_D}II)$OBJ")
                 if (b and 2 != 0) returnIfTail()
@@ -355,8 +355,8 @@ internal interface JsEmit : Emit {
                 returnIfTail()
             }
             Op.CALL_EVAL_SPREAD -> { frame(); iconst(a); iconst(pc); rt("callEvalSpread", "($OBJ$OBJ$OBJ${FRAME_D}II)$OBJ") }
-            Op.SUPER_CALL -> { packArray(a); frame(); iconst(pc); rt("superCall", "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
-            Op.SUPER_CALL_SPREAD -> { frame(); iconst(pc); rt("superCallSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.SUPER_CALL -> { packArray(a); frame(); iconst(pc); rt(if (inInlinedBody) "isuperCall" else "superCall", "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
+            Op.SUPER_CALL_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "isuperCallSpread" else "superCallSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.GET_PROTO_OF -> rt("getProtoOf", "($OBJ)$OBJ")
             Op.INIT_INSTANCE -> rt("initInstance", "($OBJ$OBJ)$OBJ")
             Op.NEW_OBJECT -> { frame(); rt("newObject", "($FRAME_D)$OBJ") }

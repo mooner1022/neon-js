@@ -66,4 +66,36 @@ class CallsThroughTest {
             assertEquals(want, run(ExecutionMode.ADAPTIVE, threshold, false), "T1 at $threshold")
         }
     }
+
+    /** A call with arguments spread that a body in place makes: its error names the callee, its trace the lines there. */
+    @Test
+    fun positions() {
+        val js = """(function () { function thrower(a) { if (a === 'throw') throw new Error('t'); return a } var target = thrower;
+            class Base { constructor(a) { if (a === 'throw') throw new Error('b'); this.a = a } }
+            class Mid extends Base { constructor(...r) {
+                super(...r); this.m = 1 } }
+            class One extends Base { constructor(a) {
+                super(a); this.m = 1 } }
+            function spreadCall(list) { var pad = 1;
+                return target(...list) }
+            function spreadNew(list) { var pad = 1, more = 2;
+                return new Mid(...list) }
+            function outer(l) { var k = 0;
+                k = spreadCall(l); k += spreadNew(l).a;
+                k += new One(l[0]).a; return k }
+            function made(l) {
+                return spreadNew(l).a + new One(l[0]).a }
+            function lines(f, l) { try { f(l); return 'none' } catch (e) { return e.message + e.stack.split('\n').slice(1, 6).join().replace(/\([^)]*?(:\d+):\d+\)/g, '$1') } }
+            var lists = [[1], [1, 2], [], [1, 2, 3]], out = [];
+            for (var i = 0; i < 400; i++) { outer(lists[VARY]); made(lists[VARY]) }
+            for (var i = 0; i < 3; i++) { out.push(lines(outer, ['throw']), lines(made, ['throw'])); target = {}; out.push(lines(outer, [1])); target = thrower }
+            return out.join(';') })()"""
+        for (vary in arrayOf("i & 3", "0")) {
+            fun run(mode: ExecutionMode, t2: Boolean = true) = Programs.context(mode, 100, t2).use { it.eval(js.replace("VARY", vary)).asString() }
+            val want = run(ExecutionMode.INTERPRETER)
+            assertTrue("target is not a function" in want && "spreadCall :8" in want, want)
+            assertEquals(want, run(ExecutionMode.ADAPTIVE), "T2")
+            assertEquals(want, run(ExecutionMode.ADAPTIVE, false), "T1")
+        }
+    }
 }
