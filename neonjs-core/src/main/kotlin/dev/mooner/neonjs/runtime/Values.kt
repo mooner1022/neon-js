@@ -83,13 +83,52 @@ class JSSymbol(val description: String?, val registryKey: String? = null) : Iden
  * versions share: each is the start of it, as long as it is, and the longest appends in place. A chain of ropes took
  * four times as long on ART, most of it the collector's, which has to follow it.
  */
-class Rope private constructor(left: CharSequence, right: CharSequence?, override val length: Int, @JvmField val depth: Int) : CharSequence {
+class Rope private constructor(left: CharSequence, right: CharSequence?, length: Int, depth: Int) : CharSequence {
     constructor(left: CharSequence, right: CharSequence) : this(left, right, left.length + right.length, maxOf(depthOf(left), depthOf(right)) + 1)
 
     /** The parts, or a [Growing] whose start this is, and no other; null once [flat]. */
     private var left: CharSequence? = left
     private var right: CharSequence? = right
     private var flat: String? = null
+
+    override var length: Int = length
+        private set
+    @JvmField internal var depth: Int = depth
+
+    /**
+     * The activation of compiled code that made this and may append to it in place, by an object of its own: only its loop
+     * has it (jit.opt.Appends). Null once anything else may: from then on this is as immutable as any string.
+     */
+    private var owner: Any? = null
+
+    fun close() {
+        owner = null
+    }
+
+    /** Appends [b] to this very string if [by] owns it, and it has or gets a buffer that takes it; false: nothing done. */
+    fun append(b: String, by: Any): Boolean {
+        if (owner !== by || b.length > SHORT) return false
+        val n = length + b.length
+        var g = left
+        if (g !is Growing) {
+            g = grown(n) ?: return false
+            left = g
+            right = null
+            depth = 1
+        } else if (g.chars.length != length || n > g.most) return false
+        if (b.length == 1) g.chars.append(b[0]) else g.chars.append(b)
+        length = n
+        return true
+    }
+
+    /** A buffer this is all of, for [n] chars and more; null where that is too long a string for one, or this [flat]. */
+    private fun grown(n: Int): Growing? {
+        val most = minOf(MOST_GROWN, Agent.current.get()?.config?.maxStringLength ?: MOST_GROWN)
+        if (n > most || flat != null) return null
+        val chars = StringBuilder(n * 2)
+        appendTo(chars)
+        return Growing(chars, Thread.currentThread(), most)
+    }
 
     /**
      * What strings are appended to: [chars], of which each version is a start; only [thread], which made it, appends (a
@@ -136,21 +175,18 @@ class Rope private constructor(left: CharSequence, right: CharSequence?, overrid
 
     /** This and [b], short, in a buffer: the one this is all of, or, after [GROWS] appended one by one, a new one; null: neither. */
     private fun appended(b: String): Rope? {
-        val g = left
-        if (g is Growing) {
+        val at = left
+        if (at is Growing) {
             val n = length + b.length
-            if (g.chars.length != length || n > g.most || g.thread !== Thread.currentThread()) return null
-            if (b.length == 1) g.chars.append(b[0]) else g.chars.append(b)
-            return Rope(g, null, n, 1)
+            if (at.chars.length != length || n > at.most || at.thread !== Thread.currentThread()) return null
+            if (b.length == 1) at.chars.append(b[0]) else at.chars.append(b)
+            return Rope(at, null, n, 1)
         }
         if (depth < GROWS || flat != null || right.let { it !is String || it.length > SHORT }) return null
         val n = length + b.length
-        val most = minOf(MOST_GROWN, Agent.current.get()?.config?.maxStringLength ?: MOST_GROWN)
-        if (n > most) return null
-        val chars = StringBuilder(n * 2)
-        appendTo(chars)
-        chars.append(b)
-        return Rope(Growing(chars, Thread.currentThread(), most), null, n, 1)
+        val g = grown(n) ?: return null
+        g.chars.append(b)
+        return Rope(g, null, n, 1)
     }
 
     override fun equals(other: Any?): Boolean = other is CharSequence && toString() == other.toString()
@@ -166,6 +202,17 @@ class Rope private constructor(left: CharSequence, right: CharSequence?, overrid
         private const val GROWS = 8
         private const val SHORT = 256
         private const val MOST_GROWN = 1 shl 20
+
+        /** [r], or its text where it is short enough to be appended to a buffer. */
+        fun text(r: Rope): CharSequence = if (r.length <= SHORT) r.toString() else r
+
+        /** [a] and [b] as one string, [owner]'s where a new one is made that can be appended to. */
+        fun owned(a: CharSequence, b: CharSequence, owner: Any): CharSequence {
+            if (a is Rope) a.owner = null
+            val r = concat(a, b)
+            if (r is Rope && r !== a && r !== b) r.owner = owner
+            return r
+        }
 
         @JvmStatic
         fun concat(a: CharSequence, b: CharSequence): CharSequence {

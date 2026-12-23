@@ -7,8 +7,27 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** What is not made in a loop: scopes (T2Code.startedAgain). */
+/** What is made once instead of at every turn of a loop: strings that grow (Appends), and scopes (T2Code.startedAgain). */
 class LoopsTest {
+    @Test
+    fun appendedStrings() = Programs.assertAsTheInterpreter("appended-strings.js", 250, 6, 40)
+
+    @Test
+    fun stringsAreClosedBeforeOthersHaveThem() {
+        val ir = Programs.ir("var a = []; function f(n) { var s = ''; for (var i = 0; i < n; i++) { s += 'x'; if (i & 1) a.push(s) } return s }", "f", "f(9)")
+        val lines = ir.lines()
+        assertTrue(lines.any { "ADD in place" in it }, ir)
+        for (use in listOf("arrayPush", "Return")) assertTrue("CloseString" in lines[lines.indexOfFirst { use in it } - 1], ir)
+    }
+
+    /** The string before the last turn's is still to be read: a new one is made then. */
+    @Test
+    fun aStringReadLaterIsNotAppendedTo() {
+        val ir = Programs.ir("function f(n) { var s = '', p; for (var i = 0; i < n; i++) { p = s; s += 'x' } return p }", "f", "f(9)")
+        val at = ir.lines().indexOfFirst { "ADD in place" in it }
+        assertTrue(at > 0 && "CloseString" in ir.lines()[at - 1], ir)
+    }
+
     /**
      * A function whose loops asked for its code gets one they can be entered at, which makes the scope its closures have;
      * called again, one for the calls, which does not. A loop goes on in the first, whichever is installed.

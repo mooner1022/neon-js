@@ -65,6 +65,7 @@ internal object JsOps : OpTable {
         i.op == JsIr.NEW_ENV -> " ${i.a}"
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
+        i.op == Op.ADD && i.c == JsIr.APPENDS -> " in place"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
         else -> ""
@@ -169,6 +170,7 @@ internal object JsOps : OpTable {
         def(JsIr.CHECK_ARGS, 0, HOIST_ALWAYS)
         def(JsIr.ARRAY_REST, ALLOCATES)
         for (op in intArrayOf(JsIr.HELD_ITERATOR, JsIr.HELD_ENTRY)) def(op, REMOVABLE)
+        def(JsIr.CLOSE_STRING, 0)
         def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)
         def(JsIr.CHECK_CLASS, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.PRIVATE_METHOD, REMOVABLE, HOIST_ALWAYS)

@@ -70,6 +70,14 @@ internal class JsCodegen(
         if (g.direct >= 0) directEntry() else for (i in numberCalls) if (i in local) duals[i] = tempD()
         // (not an instruction's: those are used again by the next, IrCodegen.emitBlock)
         if (g.blocks.any { it.catchEntry }) caught = temp()
+        if (g.blocks.any { b -> b.insts.any { it.op == Op.ADD && it.c == JsIr.APPENDS } }) {
+            // (new for each entry: what an activation that left by an exit owned is nobody's)
+            owner = temp()
+            mv.visitTypeInsn(NEW, "java/lang/Object")
+            mv.visitInsn(DUP)
+            mv.visitMethodInsn(INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
+            mv.visitVarInsn(ASTORE, owner)
+        }
     }
 
     override fun loadConstants() {
@@ -604,7 +612,12 @@ internal class JsCodegen(
                 return
             }
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR, Op.SHR,
-            Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.SEQ, Op.SNE -> if (binary(i)) return
+            Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.SEQ, Op.SNE -> if (append(i) || binary(i)) return
+            JsIr.CLOSE_STRING -> {
+                load(i.inputs[0], JT.ANY)
+                rt("closeString", "($OBJ)V")
+                return
+            }
             Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> {
                 if (i.kind == JT.INT && JsIr.intArith(op)) return intUnary(i)
                 val t = kindOf(i.inputs[0])
@@ -2689,6 +2702,21 @@ internal class JsCodegen(
             done(c, JT.NUM)
         }
         exits.add(specExit(exit, c))
+    }
+
+    /** What the strings this activation appends to in place belong to ([Appends]). */
+    private var owner = -1
+
+    /** An ADD marked by [Appends]. */
+    private fun append(i: Inst): Boolean {
+        if (i.op != Op.ADD || i.c != JsIr.APPENDS) return false
+        storePc(i)
+        load(i.inputs[0], JT.ANY)
+        load(i.inputs[1], JT.ANY)
+        mv.visitVarInsn(ALOAD, owner)
+        rt("append", "($OBJ$OBJ$OBJ)$OBJ")
+        done(i, JT.ANY)
+        return true
     }
 
     /** PUT_ELEM of a number, its result [stored]: an array's dense element that is there written in place, the helper otherwise. */

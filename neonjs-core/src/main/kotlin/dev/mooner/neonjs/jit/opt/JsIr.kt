@@ -232,6 +232,10 @@ object JsIr {
     const val ARRAY_REST = 2058
     const val HELD_ITERATOR = 2059
     const val HELD_ENTRY = 2095
+    /** (string) No longer appended to in place by the activation, which may own it ([Appends]): something else takes it. */
+    const val CLOSE_STRING = 2096
+    /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
+    const val APPENDS = 1
 
     /**
      * Private elements through what their site's cache held: (value) CHECK_IS, an exit to [Inst.state] where the value is
@@ -475,6 +479,7 @@ object JsIr {
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         HELD_ENTRY -> "HeldEntry"
+        CLOSE_STRING -> "CloseString"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

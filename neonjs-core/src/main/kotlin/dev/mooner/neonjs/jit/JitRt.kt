@@ -1037,6 +1037,16 @@ object JitRt {
     // ------------------------------------------------------------------ operators
 
     @JvmStatic fun add(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a + b else Ops.add(a, b)
+    /** [add] in a loop that appends to a string: [a] itself, longer, where it is [owner]'s; what is made is ([Rope.append]). */
+    @JvmStatic fun append(a: Any?, b: Any?, owner: Any): Any? {
+        if (a is CharSequence) {
+            val t = if (b is String) b else if (b is Double) dev.mooner.neonjs.runtime.NumberConv.toString(b) else if (b is Rope) Rope.text(b) else return Ops.add(a, b)
+            return if (a is Rope && t is String && a.append(t, owner)) a else Rope.owned(a, t, owner)
+        }
+        return add(a, b)
+    }
+    /** String [v] goes where others may see it: nobody appends to it in place from here on. */
+    @JvmStatic fun closeString(v: Any?) { if (v is Rope) v.close() }
     @JvmStatic fun sub(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a - b else Ops.sub(a, b)
     @JvmStatic fun mul(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a * b else Ops.mul(a, b)
     @JvmStatic fun div(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a / b else Ops.div(a, b)

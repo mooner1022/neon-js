@@ -1011,6 +1011,25 @@ JVM local.
 
 `-Dneonjs.jit.virtualEnvs=false` makes all of them, to compare.
 
+## Strings that grow in loops
+
+Every `s += x` makes a string, a `Rope` that shares its buffer with the versions before it, and in a loop only the last is
+ever seen. `Appends` finds the ADDs whose result comes to be their left operand again. The Rope one makes there belongs to
+the activation (`Rope.owner`, an object made at each entry), and the next appends to that very Rope: no object a turn, 61 ->
+24 ns on ART for a character.
+
+A string is immutable for whoever may see it, so:
+
+- What such an ADD made goes only to phis and further ADDs. Before any other instruction that takes it (a call, a store, a
+  closure, a handler's home, a return) `CLOSE_STRING` ends the ownership, for good; the next ADD makes a new Rope. Only its
+  length and type may be asked for without.
+- An ADD appends in place only where no other value that may be the same string is read later, by an exit's state either
+  (`p = s; s += x; ... p`): else its operand is closed first.
+- An exit takes the string to the interpreter, and the activation that owned it is over; one that enters the code again has
+  an owner of its own.
+
+It is the last pass: nothing moves or replaces an instruction after it. `-Dneonjs.jit.appends=false` turns it off.
+
 ## Getters, setters and functions' prototypes
 
 A property's inline cache notes whose code the getter or setter it found was (`PropIC.target`, a hint as call feedback is).

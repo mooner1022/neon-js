@@ -46,6 +46,9 @@ abstract class GraphBuilder(
      */
     protected open fun decided(br: Inst, v: Value, last: Inst?, held: Boolean): Block? = null
 
+    /** After every pass, on the graph the code is generated from. */
+    protected open fun last(kinds: Kinds) {}
+
     /** Before the passes, the graph as it was built: allocations of the language's own forms that are not to be made. */
     protected open fun simplify() {}
 
@@ -105,6 +108,7 @@ abstract class GraphBuilder(
             // (a call that leaves no record needs no function)
             for (b in g.blocks) for (i in b.insts) if (i.op == Ir.INLINE_ENTER && i.callee?.quiet == true) i.inputs = NO_VALUES
             removeDeadCode(kinds)
+            last(kinds)
         }
         number()
         return g

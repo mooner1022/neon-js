@@ -263,6 +263,10 @@ internal class IrBuilder(
         }
     }
 
+    override fun last(kinds: Kinds) {
+        if (APPENDS) Appends(g, kinds).run()
+    }
+
     override fun finish(kinds: Kinds) {
         if (speculate) {
             if (MadeObjects(g, kinds, { i, v -> replaced[i] = v }, ::resolveAll).run()) {
@@ -2583,6 +2587,8 @@ internal class IrBuilder(
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
+        /** `-Dneonjs.jit.appends=false`: no string is appended to in place ([Appends]), to compare. */
+        private val APPENDS = System.getProperty("neonjs.jit.appends") != "false"
         /** `-Dneonjs.jit.virtualEnvs=false`: every scope entered and every function is made ([VirtualEnvironments]), to compare. */
         private val VIRTUAL = System.getProperty("neonjs.jit.virtualEnvs") != "false"
 
