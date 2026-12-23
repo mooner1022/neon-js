@@ -58,6 +58,7 @@ internal object GraphIdentity {
                 return
             }
             val c = v.value
+            if (v.dead) out.writeByte('x'.code)
             when {
                 c == null -> out.writeByte('0'.code)
                 // (the language's own singletons: JavaScript's undefined, null, true and false)

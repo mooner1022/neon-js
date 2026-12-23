@@ -259,6 +259,7 @@ internal object WasmKinds : KindSystem {
     // On-stack replacement: a frame's slots hold the locals boxed (WasmRt.osr, or an exit of the code's earlier
     // version); a local's type is the function's, so there is nothing to check.
     override fun osrCode(kind: Byte): Char = '.'
+    override val speculates: Boolean get() = false
 
     override fun osrRead(em: Emit, kind: Byte) {
         when (kind) {

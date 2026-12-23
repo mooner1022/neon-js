@@ -212,7 +212,8 @@ abstract class IrCodegen(
         val em = newEmitter(m, firstFree)
         val made = HashMap<Value, Int>()
         fun value(v: Value) {
-            if (v is Const) constObject(em, v)
+            if (v === KEEP) em.getstatic(VM_DEOPT, "KEEP", OBJ)
+            else if (v is Const) constObject(em, v)
             else if (v is Inst && v.virtual) {
                 // an object not allocated: allocated now from its inputs (an array of them), once for every place the
                 // state holds it
@@ -558,40 +559,55 @@ abstract class IrCodegen(
             }
             val slots = temp()
             /**
-             * The interpreter's registers into the locals of header [b]'s values. A kind may rest on a speculation the
-             * interpreter did not make (a profiled load, say): a register live at the header without a value of it there
-             * means no entry this time (osrKinds, before the frame is read); a register dead at the header (undefined
-             * where an exit left it out) takes any value of the kind.
+             * The interpreter's registers into the locals of header [b]'s values. What the code takes for granted of one may
+             * rest on a speculation the interpreter did not make: a kind (a profiled load's, say), a constant (what a call
+             * compiled inlined returned, a property that was absent), what a test of it gives, two registers holding one
+             * value. Each register live at the header is held against it, used by the code or not (what was decided by it may
+             * be all it was for), before any is read; one that is not so means no entry this time.
              */
             fun registers(b: Block) {
                 frame()
                 mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
                 mv.visitVarInsn(ASTORE, slots)
                 val regs = b.entryRegs!!
-                val kinds = CharArray(regs.size) { r ->
-                    val v = regs[r]
-                    if (v is Const || local[v] == null || v !in live[b]!!) '.' else ks.osrCode(v.kind)
-                }
+                val kinds = CharArray(regs.size) { r -> regs[r].let { v -> if (v is Const) '.' else ks.osrCode(v) } }
                 if (kinds.any { it != '.' }) {
                     mv.visitVarInsn(ALOAD, slots)
                     ks.osrCheck(this, String(kinds).trimEnd('.'))
                     mv.visitJumpInsn(IFEQ, none)
                 }
+                val first = LinkedHashMap<Value, Int>()
                 for ((r, v) in regs.withIndex()) {
-                    if (v is Const || local[v] == null) continue
+                    if (!ks.speculates) {
+                        if (v !is Const) first.putIfAbsent(v, r)
+                        continue
+                    }
+                    val same = if (v is Const) (if (v.dead) continue else -1) else first.putIfAbsent(v, r) ?: continue
                     mv.visitVarInsn(ALOAD, slots)
                     iconst(r)
-                    ks.osrRead(this, v.kind)
+                    if (v is Const) pushConst(v, ks.any) else {
+                        mv.visitVarInsn(ALOAD, slots)
+                        iconst(same)
+                        mv.visitInsn(AALOAD)
+                    }
+                    mv.visitMethodInsn(INVOKESTATIC, VM_RT, "slotIs", "(${CONSTS_D}I$OBJ)Z", false)
+                    mv.visitJumpInsn(IFEQ, none)
+                }
+                for ((v, r) in first) {
+                    if (local[v] == null) continue
+                    mv.visitVarInsn(ALOAD, slots)
+                    iconst(r)
+                    ks.osrRead(this, v)
                     store(v)
                 }
             }
             /**
              * Block [e]'s code again (an entry block, the test before a copied loop), its exits resuming at header [b]
-             * (a register's value without a local, dead there, as undefined).
+             * (a register's value without a local, which nothing of the code reads: what the frame has in it).
              */
             fun again(e: Block, b: Block) {
                 val regs = b.entryRegs!!
-                val state = FrameState(b.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Const || local[v] != null) v else Const(deadValue) } }, b.site)
+                val state = FrameState(b.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Const || local[v] != null) v else KEEP } }, b.site)
                 // (all of them first: an instruction may exit to the state of the one before it)
                 val own = e.insts.map { it.state }
                 for (i in e.insts) if (i.state != null) i.state = state
@@ -808,8 +824,7 @@ abstract class IrCodegen(
         mv.visitMethodInsn(INVOKESTATIC, VM_RT, "canTierUp", "(${VM_FRAME_D}${OBJ}I)Z", false)
         mv.visitJumpInsn(IFEQ, ok)
         val l = Label()
-        // (a phi without a local was removed, nothing reading it: the register is dead at the header, where the
-        // bytecode reads it only for something unused, and any value does, as at an entry)
+        // (a phi without a local was removed: the register is dead at the header, GraphBuilder.removeDeadPhis)
         val regs = edgeRegs(b, s, s.entryRegs!!)
         for (r in regs.indices) regs[r].let { v -> if (v is Phi && local[v] == null) regs[r] = Const(deadValue) }
         exits.add(Exit(l, FrameState(s.pc, regs, null), counted = false, tierUp = true))
@@ -983,6 +998,9 @@ abstract class IrCodegen(
     private var lastLine = -1
 
     companion object {
+        /** In the state of an exit taken as a loop is entered: what the frame has in the register (VmDeopt.KEEP). */
+        private val KEEP = Const(null)
+
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
         /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */
         private fun firstLocal(g: Graph) =

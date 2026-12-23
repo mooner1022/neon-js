@@ -113,7 +113,26 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
         else -> '.'
     }
 
-    /** JitRt.osrKinds: 'N' a number, 'I' an int32, 'B' a boolean. */
+    /**
+     * For JitRt.osrKinds: the kind (1 a number, 2 an int32, 3 a boolean, 0 any) and below it what is assumed of the value
+     * ([KnownValues.assumed]), above 0x1000; '.' where nothing is.
+     */
+    override fun osrCode(v: Value): Char {
+        val kind = when (v.kind) {
+            JT.NUM -> 1
+            JT.INT -> 2
+            JT.BOOL -> 3
+            else -> 0
+        }
+        val assumed = KnownValues.assumed(v)
+        return if (kind == 0 && assumed == KnownValues.ALL) '.' else (0x1000 or (kind shl 8) or assumed).toChar()
+    }
+
+    /** (a string as the java.lang.String the code has it as: the interpreter's may be a rope) */
+    override fun osrRead(em: Emit, v: Value) {
+        if (JsIr.isString(v)) em.rt("slotString", "([Ljava/lang/Object;I)Ljava/lang/Object;") else osrRead(em, v.kind)
+    }
+
     override fun osrCheck(em: Emit, kinds: String) {
         em.mv.visitLdcInsn(kinds)
         em.rt("osrKinds", "([Ljava/lang/Object;Ljava/lang/String;)Z")

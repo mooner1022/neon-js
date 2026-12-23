@@ -18,6 +18,15 @@ object VmRt {
      */
     @JvmField val DEOPTED = Any()
 
+    /**
+     * Whether register [r] of an interpreted frame's [slots] holds [v]: the same object, number (NaN is NaN, -0 is not 0)
+     * or string.
+     */
+    @JvmStatic fun slotIs(slots: Array<Any?>, r: Int, v: Any?): Boolean {
+        val x = slots[r]
+        return x === v || x is Number && x.equals(v) || x is CharSequence && v is CharSequence && x.length == v.length && x.toString() == v.toString()
+    }
+
     /** Result [r] of a call from or in [f] as a direct call that returns a number gives it (VmAgent.notNumber). */
     @JvmStatic fun asNumber(r: Any?, f: VmFrame): Double {
         if (r is Double) return r

@@ -16,8 +16,11 @@ internal object Programs {
         return ctx
     }
 
-    /** Program [name] gives the interpreter's results, at least [lines] of them, in both tiers, wherever an exit is taken. */
-    fun assertAsTheInterpreter(name: String, lines: Int) {
+    /**
+     * Program [name] gives the interpreter's results, at least [lines] of them, in both tiers, wherever an exit is taken,
+     * its functions compiled after so many ([thresholds]) calls and rounds of loops.
+     */
+    fun assertAsTheInterpreter(name: String, lines: Int, vararg thresholds: Int = intArrayOf(6)) {
         val src = javaClass.getResource("/$name")!!.readText()
         fun run(mode: ExecutionMode, threshold: Int, t2: Boolean = true) = context(mode, threshold, t2).use { it.eval(src).asString() }
         val expected = run(ExecutionMode.INTERPRETER, 1)
@@ -27,7 +30,7 @@ internal object Programs {
         try {
             for (stress in intArrayOf(0, 5)) {
                 Jit.DEOPT_STRESS = stress
-                assertEquals(expected, run(ExecutionMode.ADAPTIVE, 6), "deoptStress=$stress")
+                for (t in thresholds) assertEquals(expected, run(ExecutionMode.ADAPTIVE, t), "deoptStress=$stress, threshold $t")
             }
         } finally {
             Jit.DEOPT_STRESS = saved

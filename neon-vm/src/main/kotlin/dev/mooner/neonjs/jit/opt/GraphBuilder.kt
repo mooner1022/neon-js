@@ -252,7 +252,7 @@ abstract class GraphBuilder(
          * [v], register [r]'s value, in the state at [pc]: undefined where the register is dead there (the interpreter
          * writes it before it reads it), so that an exit does not keep the value (nor a phi of it) alive.
          */
-        fun regAt(pc: Int, r: Int, v: Value): Value = if (pc < bc.size && !liveIn[pc][r]) dead() else v
+        fun regAt(pc: Int, r: Int, v: Value): Value = if (pc < bc.size && !liveIn[pc][r]) dead().also { it.dead = true } else v
 
         /** The registers live at some handler's start: those kept in homes. */
         private fun homes(): IntArray {
@@ -753,6 +753,8 @@ abstract class GraphBuilder(
                 s.site?.values()?.forEach { use(it) }
             }
         }
+        // (a move to the tier's code at a header passes its registers: one whose every use was decided is read there)
+        if (g.tierUp) for (b in g.blocks) if (b.site == null) b.entryRegs?.forEach { use(it) }
         while (work.isNotEmpty()) {
             val p = work.removeLast()
             for (v in p.inputs) use(v)

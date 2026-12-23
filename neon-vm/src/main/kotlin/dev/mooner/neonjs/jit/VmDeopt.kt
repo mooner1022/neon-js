@@ -35,6 +35,9 @@ object VmDeopt {
         return if (entered) VmRt.DEOPTED else dialect.interpret(f)
     }
 
+    /** Among the values of an exit taken as an activation enters a loop: the register stays as the frame has it. */
+    @JvmField val KEEP: Any = Any()
+
     /** Gives [f] slots (it keeps them if it has some) holding [values]: its registers, then its operand stack. */
     @JvmStatic
     fun write(f: VmFrame, values: Array<Any?>) {
@@ -48,7 +51,7 @@ object VmDeopt {
             f.interpreted()
             f.slots = s
         }
-        values.copyInto(s)
+        for (k in values.indices) values[k].let { if (it !== KEEP) s[k] = it }
         java.util.Arrays.fill(s, values.size, s.size, null)
         f.sp = values.size
     }

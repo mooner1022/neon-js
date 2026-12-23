@@ -1918,8 +1918,12 @@ internal class IrBuilder(
                 if (stack.size < 2) throw JitBailout("operand stack underflow at $pc")
                 val l = stack[stack.size - 2]
                 val r = stack[stack.size - 1]
-                val t = (l as? Inst)?.takeIf { it.op == Op.TYPEOF && r is Const && r.value is String }
-                    ?: (r as? Inst)?.takeIf { it.op == Op.TYPEOF && l is Const && l.value is String }
+                // (one a call compiled inlined gave a variable is what the variable holds: where the interpreter enters a loop
+                // since, it may hold another)
+                fun typeOfNamed(x: Value, name: Value) = (x as? Inst)?.takeIf { t ->
+                    t.op == Op.TYPEOF && name is Const && name.value is String && (t.block!!.site === site || regs.none { it === t })
+                }
+                val t = typeOfNamed(l, r) ?: typeOfNamed(r, l)
                 val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
                 repeat(2) { stack.removeAt(stack.size - 1) }
                 if (type >= 0) {

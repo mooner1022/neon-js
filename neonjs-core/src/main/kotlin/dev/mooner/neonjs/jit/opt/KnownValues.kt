@@ -23,7 +23,7 @@ internal object KnownValues {
     private const val PRIMITIVE = FALSY or TRUTHY
     /** A value of the program: any but the mark of a variable not initialized. */
     private const val ANY = UNDEFINED or NULL or FALSY or TRUTHY or 32
-    private const val ALL = ANY or UNINITIALIZED
+    const val ALL = ANY or UNINITIALIZED
 
     /**
      * Whether conditional jump [op] on [v] is always taken (true), never (false), or not known (null). What was asked is
@@ -144,6 +144,35 @@ internal object KnownValues {
         else -> ALL
     }
 
+    /**
+     * What the code takes for granted of [v] whatever its kind, for JitRt.osrKinds ([holds]): the sorts it can be, and
+     * [STRING] where it is a string; [ALL]: nothing.
+     */
+    fun assumed(v: Value): Int = when {
+        // (an object of a class: no register is held against that)
+        v is Inst && v.op == JsIr.CHECK_CLASS -> 0
+        JsIr.isString(v) -> PRIMITIVE or STRING
+        else -> sorts(v, ArrayList())
+    }
+
+    /** Whether [v] is as [assumed] says. */
+    fun holds(v: Any?, assumed: Int): Boolean = assumed and sortOf(v) != 0 && (assumed and STRING == 0 || v is CharSequence)
+
+    /** The sort of value [v] of an interpreter's register (0: none was put there). */
+    private fun sortOf(v: Any?): Int = when (v) {
+        null -> 0
+        Undefined -> UNDEFINED
+        Null -> NULL
+        Uninitialized -> UNINITIALIZED
+        is Boolean -> if (v) TRUTHY else FALSY
+        is Double -> if (v == 0.0 || v != v) FALSY else TRUTHY
+        is CharSequence -> if (v.isEmpty()) FALSY else TRUTHY
+        is java.math.BigInteger -> if (v.signum() == 0) FALSY else TRUTHY
+        is JSObject -> if (v.special and JSObject.HTMLDDA == 0) TRUTHY else 32
+        else -> TRUTHY
+    }
+
+    const val STRING = 64
     private const val MAX_VALUES = 64
     private const val MAX_DEPTH = 8
 }

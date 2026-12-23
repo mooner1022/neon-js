@@ -1096,24 +1096,26 @@ object JitRt {
 
     /**
      * Whether the interpreter's registers [slots] can enter the optimizing tier's code at a loop header: each register
-     * whose letter in [kinds] names a kind holds a value of it ('N' a number, 'I' an int32, 'B' a boolean; any other
-     * letter, any value). The registers are then read with [slotNum], [slotInt] and [slotBool].
+     * holds what its letter in [kinds] says of it (JsKinds.osrCode). They are then read with [slotNum], [slotInt],
+     * [slotBool] and [slotString].
      */
     @JvmStatic fun osrKinds(slots: Array<Any?>, kinds: String): Boolean {
         for (r in kinds.indices) {
+            val c = kinds[r].code
+            if (c < 0x1000) continue
             val v = slots[r]
-            val ok = when (kinds[r]) {
-                'N' -> v is Double
-                'I' -> v is Double && isInt32(v)
-                'B' -> v is Boolean
+            val ok = when (c shr 8 and 3) {
+                1 -> v is Double
+                2 -> v is Double && isInt32(v)
+                3 -> v is Boolean
                 else -> true
             }
-            if (!ok) return false
+            if (!ok || !dev.mooner.neonjs.jit.opt.KnownValues.holds(v, c and 0x7F)) return false
         }
         return true
     }
 
-    // a register dead at the header takes any value of the kind, so one of another kind reads as 0 or false there
+    @JvmStatic fun slotString(slots: Array<Any?>, r: Int): Any? = slots[r].toString()
     @JvmStatic fun slotNum(slots: Array<Any?>, r: Int): Double = slots[r] as? Double ?: 0.0
     @JvmStatic fun slotInt(slots: Array<Any?>, r: Int): Int = (slots[r] as? Double)?.toInt() ?: 0
     @JvmStatic fun slotBool(slots: Array<Any?>, r: Int): Boolean = slots[r] == true

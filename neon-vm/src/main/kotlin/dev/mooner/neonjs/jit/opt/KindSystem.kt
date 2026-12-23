@@ -77,6 +77,23 @@ interface KindSystem {
     fun osrRead(em: Emit, kind: Byte)
 
     /**
+     * Whether the code takes anything for granted that a check before a loop established, with an exit where it is not
+     * so: the interpreter may then enter the loop with registers that hold something else, and they are held against what
+     * the code has in them. Without such exits it got there the way the code does.
+     */
+    val speculates: Boolean get() = true
+
+    /**
+     * The letter of [v] itself: also of what else the code takes for granted of it by how it is made (JavaScript: what a
+     * test of it always gives, that it is a string). Where the interpreter enters a loop it may have got there another way:
+     * a check before the loop failed, and what the register holds is not what the code would have put there.
+     */
+    fun osrCode(v: Value): Char = osrCode(v.kind)
+
+    /** Reads the register of [v], whose letter holds. */
+    fun osrRead(em: Emit, v: Value) = osrRead(em, v.kind)
+
+    /**
      * Given the frame's slots on the JVM stack, leaves whether each register whose letter in [kinds] (osrCode) names a
      * kind holds a value of it (the language's helper); called only where some letter is not '.'.
      */

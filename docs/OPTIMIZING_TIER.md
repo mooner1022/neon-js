@@ -255,8 +255,15 @@ These replace, for T2 only, T1's "no speculation" rule:
    `CHECK_STRING`...) goes with the last use of it, unless something took it for granted without being a use
    (`Inst.relied`): a branch decided by it, or an operation left out because it is pure for such operands.
 
-Forcing exits does not test the last rule, nor a guard that is missing: the interpreter gives the same results from
-wherever an exit is taken. It takes functions that meet one sort of value until they are compiled, and others then.
+7. An activation that enters at a loop (on-stack replacement) ran none of the checks before it. Whatever the code took for
+   granted of a register there is asked at the entry: its kind, what `KnownValues` found it to be (not null, a string, true),
+   that it is the constant the code has in its place, that two registers with one value hold the same one; for every
+   register the bytecode still reads there, used by the code or not, since an exit gives it back (`IrCodegen.registers`,
+   `KindSystem.osrCode`). An entry that is not so stays in the interpreter.
+
+Forcing exits does not test the last two, nor a guard that is missing: the interpreter gives the same results from
+wherever an exit is taken. It takes functions that meet one sort of value until they are compiled, and others then; and
+loops entered in the middle.
 
 ## Phases
 

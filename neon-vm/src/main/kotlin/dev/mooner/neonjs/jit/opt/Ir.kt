@@ -155,6 +155,9 @@ fun rely(v: Value) {
  * from them (a string or another object constant), else -1.
  */
 class Const(@JvmField val value: Any?, @JvmField val k: Int = -1, @JvmField val code: CodeUnit? = null) : Value() {
+    /** In a state or [Block.entryRegs]: the register is dead there, whatever the interpreter has in it. */
+    @JvmField var dead = false
+
     override fun toString() = when (value) {
         is CharSequence -> "\"" + value.toString().take(20) + "\""
         null -> "null!"
