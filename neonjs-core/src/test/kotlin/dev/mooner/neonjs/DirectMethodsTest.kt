@@ -20,6 +20,9 @@ class DirectMethodsTest {
     @Test
     fun copiedAtOnce() = Programs.assertAsTheInterpreter("copied-at-once.js", 12, 6, 40)
 
+    @Test
+    fun forInValues() = Programs.assertAsTheInterpreter("for-in-values.js", 1000, 6)
+
     /** `[k, v]` of a Map's entries is taken from its table: no array and no iterator result is made. */
     @Test
     fun entriesAreNotMade() {

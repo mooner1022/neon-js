@@ -1069,7 +1069,7 @@ internal class IrBuilder(
                 Op.GET_ELEM, Op.PUT_ELEM -> {
                     val form = elemForm(pc, pc)
                     if (form == 0) {
-                        if (!keyed(at)) generic(at)
+                        if (!keyed(at) && !forInValue(at)) generic(at)
                     } else {
                         element(at, form)
                         // (a typed array's element is a number as it is)
@@ -1696,6 +1696,17 @@ internal class IrBuilder(
         }
 
         /** An instruction built as it is: its operands from the stack, its result pushed. */
+        /** GET_ELEM (obj key -- value) of the key a for-in loop is at: with the loop's iterator, which knows its slot. */
+        private fun forInValue(at: At): Boolean {
+            with(at) {
+                val key = stack.lastOrNull()
+                if (op != Op.GET_ELEM || key !is Inst || key.op != Op.FOR_IN_NEXT || stack.size < 2) return false
+                pop()
+                inst(op, arrayOf(pop(), key, key.inputs[0]), result = true)
+                return true
+            }
+        }
+
         private fun generic(at: At) {
             with(at) {
                 val n = arity(bc, op, pc)

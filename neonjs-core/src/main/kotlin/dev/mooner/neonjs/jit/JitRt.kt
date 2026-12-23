@@ -1685,9 +1685,14 @@ object JitRt {
     @JvmStatic fun iterClose(rec: Any?) = Iteration.closeNormal(rec.cast<IteratorRecord>())
     /** (no record: that of a pattern that throws nothing, ArrayPatterns, in the handler no exception reaches) */
     @JvmStatic fun iterCloseThrow(rec: Any?) { if (rec is IteratorRecord) Iteration.closeOnThrow(rec) }
-    @JvmStatic fun forInStart(v: Any?, f: Frame): Any? = ForInIterator(Ops.toObject(f.realm, v))
+    @JvmStatic fun forInStart(v: Any?, f: Frame): Any? = ForInIterator.of(v, f.realm)
     /** Next for-in key or null when done. */
     @JvmStatic fun forInNext(it: Any?): Any? = (it.cast<ForInIterator>()).next()
+    /** `o[key]` in for-in loop [it], which gave [key] last. */
+    @JvmStatic fun forInValue(o: Any?, key: Any?, it: Any?, f: Frame): Any? {
+        val v = it.cast<ForInIterator>().valueIn(o, key)
+        return if (v !== NotFound) v else Rt.getElem(f.realm, o, key)
+    }
 
     // ------------------------------------------------------------------ misc
 

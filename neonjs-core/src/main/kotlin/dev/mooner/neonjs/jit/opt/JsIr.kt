@@ -369,8 +369,8 @@ object JsIr {
     const val CALL_TAIL = 1
     const val CALL_THROUGH = 2
 
-    /** Whether [v] is a java.lang.String for sure. */
-    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
+    /** Whether [v] is a java.lang.String for sure (for-in's key: where the loop goes on, the only place that takes it). */
+    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING || v.op == Op.FOR_IN_NEXT ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
 
     /**

@@ -1397,7 +1397,7 @@ object Interpreter {
                     val r = Iteration.asyncCloseCall(rec, mode == 1)
                     if (r === NotFound) pc = t else s[sp++] = r
                 }
-                Op.FOR_IN_START -> s[sp - 1] = ForInIterator(Ops.toObject(realm, s[sp - 1]))
+                Op.FOR_IN_START -> s[sp - 1] = ForInIterator.of(s[sp - 1], realm)
                 Op.RESUME_DISPATCH -> {
                     val t = code[pc++]
                     when (f.resumeMode) {

@@ -668,6 +668,14 @@ internal class JsCodegen(
             }
             Op.GET_ELEM -> {
                 val key = kindOf(i.inputs[1])
+                if (i.inputs.size == 3) {
+                    storePc(i)
+                    for (x in i.inputs) load(x, JT.ANY)
+                    frame()
+                    rt("forInValue", "($OBJ$OBJ$OBJ$FRAME_D)$OBJ")
+                    done(i, JT.ANY)
+                    return
+                }
                 if (key == JT.INT) {
                     // an array's dense element in place (JSArray.getIndexFast), the helper otherwise
                     storePc(i)
@@ -711,6 +719,14 @@ internal class JsCodegen(
                 }
             }
             JsIr.LENGTH -> {
+                if (JsIr.isString(i.inputs[0])) {
+                    load(i.inputs[0], JT.ANY)
+                    mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+                    mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
+                    if (!ints) mv.visitInsn(I2D)
+                    done(i, if (ints) JT.INT else JT.NUM)
+                    return
+                }
                 val l = Label()
                 val not = Label()
                 val big = Label()
@@ -734,7 +750,16 @@ internal class JsCodegen(
                 mv.visitInsn(POP2)
                 mv.visitJumpInsn(GOTO, l)
                 mv.visitLabel(not)
-                // a JS string (a CharSequence): its UTF-16 length
+                // a JS string (a CharSequence): its UTF-16 length (the class first: an interface is searched for on ART)
+                val other = Label()
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitTypeInsn(INSTANCEOF, "java/lang/String")
+                mv.visitJumpInsn(IFEQ, other)
+                mv.visitVarInsn(ALOAD, o)
+                mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+                mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(other)
                 mv.visitVarInsn(ALOAD, o)
                 mv.visitTypeInsn(INSTANCEOF, "java/lang/CharSequence")
                 mv.visitJumpInsn(IFEQ, l)

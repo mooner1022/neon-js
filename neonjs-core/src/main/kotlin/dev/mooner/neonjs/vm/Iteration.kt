@@ -77,27 +77,28 @@ class IteratorRecord {
     internal val direct: Boolean get() = made == null
 }
 
-/** for-in key enumeration (EnumerateObjectProperties). */
-class ForInIterator(start: JSObject) {
+/**
+ * for-in key enumeration (EnumerateObjectProperties). [fast]: the usual case, an ordinary object whose prototypes have no
+ * enumerable property: its enumerable keys as they were at the start (EnumCache), each still visited only while it is an
+ * enumerable own property; [fastShape]: the shape they are of.
+ */
+class ForInIterator private constructor(start: JSObject, private val fast: EnumCache.Entry?, private val fastShape: Shape?) {
     private var obj: JSObject? = start
     private var keys: List<Any>? = null
     private var idx = 0
     private var visited: HashSet<Any>? = null
 
     /**
-     * The usual case, an ordinary object whose prototypes have no enumerable property: its enumerable keys as they were
-     * at the start (EnumCache), each still visited only while it is an enumerable own property.
+     * `o[key]`, [key] the one [next] gave last: where [o] is of the shape whose keys are enumerated (the object itself, in
+     * most loops) the value of its slot; NotFound where the property is to be looked up.
      */
-    private var fast: EnumCache.Entry? = null
-    private var fastShape: Shape? = null
-
-    init {
-        val e = EnumCache.of(start)
-        if (e != null && EnumCache.chainWithoutEnumerables(start.proto)) {
-            fast = e
-            // (an uncacheable shape stays the same object as keys go: no shortcut then)
-            fastShape = start.props?.shape?.takeIf { it.cacheable }
-        }
+    fun valueIn(o: Any?, key: Any?): Any? {
+        val s = fastShape
+        if (s == null || o !is JSObject || o.shape !== s || o.special and JSObject.SPECIAL_ALL != 0) return NotFound
+        val f = fast!!
+        val i = idx - 1
+        if (i < 0 || f.keys[i] !== key || f.hasAccessor) return NotFound
+        return PropertyMap.cellValueAt(o, f.slots[i])
     }
 
     /** Returns the next key as a JS string value, or null when exhausted. */
@@ -135,6 +136,33 @@ class ForInIterator(start: JSObject) {
             }
             obj = o.getPrototypeOf()
             keys = null
+        }
+    }
+
+    companion object {
+        /** The iterator of `for (k in v)`. */
+        @JvmStatic
+        fun of(v: Any?, realm: Realm): ForInIterator {
+            if (v is JSObject && v.special and JSObject.SPECIAL_ALL == 0) {
+                // (as below, all in one place: an object of a shape enumerated before, over prototypes that were too)
+                val s = v.shape
+                val e = s?.enumCache
+                if (e is EnumCache.Entry && s.cacheable) {
+                    var p = v.proto
+                    var depth = 0
+                    while (p != null && p.special and JSObject.SPECIAL_ALL == 0 && ++depth < 8) {
+                        val c = (p.shape ?: break).enumCache
+                        if (c !is EnumCache.Entry || c.keys.size != 0) break
+                        p = p.proto
+                    }
+                    if (p == null) return ForInIterator(v, e, s)
+                }
+            }
+            val o = Ops.toObject(realm, v)
+            val e = EnumCache.of(o)
+            if (e == null || !EnumCache.chainWithoutEnumerables(o.proto)) return ForInIterator(o, null, null)
+            // (an uncacheable shape stays the same object as keys go: no shortcut then)
+            return ForInIterator(o, e, o.shape?.takeIf { it.cacheable })
         }
     }
 }

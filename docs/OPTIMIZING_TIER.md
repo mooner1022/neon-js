@@ -873,6 +873,9 @@ A block that only tests a value its predecessors give it is passed by those the 
 meets after it then keeps its kind: in `objs[i]?.id ?? 1` the number was boxed to be asked whether it is null (8.3 -> 4.2 ns
 on HotSpot, 27.5 -> 6.3 on ART).
 
+`o[k]` in `for (k in o)` is given the loop's iterator (`forInValue`): it knows the slot of the key it gave last, which holds
+for any object of the shape enumerated. Six keys read that way went from 282 to 196 ns on ART.
+
 A value compared by `===` with a constant string, as a `switch` does, is compared by `String.equals` in place: a chain of
 four cases 8 on HotSpot, as before, and 29 -> 9 on ART.
 
