@@ -19,6 +19,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_OBJECT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_SLOT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.IN_PLACE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.LICM_BARRIER
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.MAKES_NEW
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.NUMERIC_PURE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.OBJECT_OPERANDS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.REMOVABLE
@@ -26,6 +27,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.RUNS_CODE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.THROWS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.UNBOXES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_ENV
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_FIRST
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_HEAP
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_SLOT
 
@@ -153,8 +155,16 @@ internal object JsOps : OpTable {
             override fun flagsOf(i: Inst) = if (i.a == 0) flags else flags or ANYTHING
         })
         def(JsIr.CONSTRUCT_RESULT, REMOVABLE or OBJECT_OPERANDS)
+        // (what they read changes where code runs, no property of a known shape being a `prototype`: JsIr.lazySlot)
+        def(JsIr.CTOR_PROTO, REMOVABLE, HOIST_LOAD)
+        def(JsIr.CHECK_PLAN, 0, HOIST_LOAD)
+        def(JsIr.CHECK_SHAPE, 0)
+        def(JsIr.CHECK_CHAIN, 0, HOIST_LOAD)
+        def(JsIr.NEW_INSTANCE, ALLOCATES or MAKES_NEW or REMOVABLE or OBJECT_OPERANDS)
+        def(JsIr.DATA, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.HELD_OBJECT, REMOVABLE or OBJECT_OPERANDS)
         // (the function's own prototype, read for its super(): a field of a closure)
-        def(Op.GET_PROTO_OF, REMOVABLE)
+        def(Op.GET_PROTO_OF, REMOVABLE, HOIST_LOAD)
         // (a method's home object, the function's for good; its prototype, the base of `super.name`)
         def(Op.LOAD_HOME, REMOVABLE, HOIST_ALWAYS)
         def(Op.GET_SUPER_BASE, REMOVABLE, HOIST_LOAD)
@@ -189,15 +199,15 @@ internal object JsOps : OpTable {
                 return (code.constants[code.code[i.pc + 1]] as? PropSite)?.key
             }
         })
-        def(JsIr.STORE_SLOT, object : SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or OBJECT_OPERANDS, HOIST_NEVER) {
+        def(JsIr.STORE_SLOT, object : SlotOp(JsIr.STORE_SLOT, WRITES_SLOT or WRITES_FIRST or OBJECT_OPERANDS, HOIST_NEVER) {
             override fun flagsOf(i: Inst) = if (i.known and KnownShapes.NUMBER != 0) flags or IN_PLACE else flags
         })
         def(JsIr.SLOT_CELL, SlotOp(JsIr.SLOT_CELL, REMOVABLE, HOIST_CONTAINER))
         def(JsIr.CELL_LOAD, SlotOp(JsIr.CELL_LOAD, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.CELL_STORE, SlotOp(JsIr.CELL_STORE, WRITES_SLOT or IN_PLACE, HOIST_NEVER))
         // (the object's shape moves on)
-        def(JsIr.ADD_SLOT, WRITES_HEAP or OBJECT_OPERANDS)
-        def(JsIr.ADD_SLOTS, WRITES_HEAP or OBJECT_OPERANDS)
+        def(JsIr.ADD_SLOT, WRITES_HEAP or WRITES_FIRST or OBJECT_OPERANDS)
+        def(JsIr.ADD_SLOTS, WRITES_HEAP or WRITES_FIRST or OBJECT_OPERANDS)
         def(JsIr.ACCESSOR, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_LEX, object : OpInfo(JsIr.name(JsIr.LOAD_GLOBAL_LEX), REMOVABLE, HOIST_LOAD) {
             // (c == 1: a constant)

@@ -211,18 +211,31 @@ object Interpreter {
     @JvmStatic
     fun constructorPrototype(fn: JSClosure): JSObject {
         val pm = fn.props
-        val at = fn.code.prototypeSlot
+        val at = fn.code.instances
         if (at != null && fn.shape === at.shape) {
             val p = fn.at(at.slot)
-            if (p is JSObject) return p
+            if (p is JSObject) {
+                if (at.root != null && p.childShapes !== at.roots) noteInstances(fn, at.slot, p)
+                return p
+            }
         }
         val p = Ops.getPrototypeFromConstructor(fn) { it.objectPrototype }
         if (pm != null && pm.shape!!.cacheable) {
             val i = pm.find("prototype")
-            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) fn.code.prototypeSlot = ShapeSlot(pm.shape!!, i)
+            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) noteInstances(fn, i, p)
         }
         return p
     }
+
+    /** Notes with the code of [fn] what its constructions make: objects of prototype [p], in slot [slot] of [fn]. */
+    private fun noteInstances(fn: JSClosure, slot: Int, p: JSObject) {
+        val changes = fn.code.instances.let { if (it == null) 0 else it.changes + 1 }
+        val root = if (changes > MAX_INSTANCE_CHANGES || fn.at(slot) !== p) null else Shape.emptyShapeOf(JSObject(p))?.takeIf { it.shared }
+        fn.code.instances = InstanceStart(fn.shape!!, slot, root, if (root == null) null else p.childShapes, changes)
+    }
+
+    /** The prototypes a constructor's code is seen with before nothing more is noted of them ([noteInstances]). */
+    private const val MAX_INSTANCE_CHANGES = 4
 
     /** A construction's frame: for compiled code, one of the agent's pool where frames are reused (as invokeClosure). */
     private fun constructFrame(fn: JSClosure, code: CodeBlock, realm: Realm, thisValue: Any?, args: Array<Any?>, newTarget: JSObject,
@@ -1222,6 +1235,7 @@ object Interpreter {
                     var fl = ctor.fields
                     if (fl == null) { fl = ArrayList(); ctor.fields = fl }
                     fl.add(FieldRecord(key!!, init))
+                    ctor.instancePlan = null
                 }
                 Op.ADD_PRIVATE_METHOD -> {
                     val kind = code[pc++]

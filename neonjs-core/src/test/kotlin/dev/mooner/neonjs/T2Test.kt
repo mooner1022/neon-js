@@ -281,10 +281,8 @@ class T2Test {
                     Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
                 }
                 // (Mixed: a, n and b together, over the sum computed between them)
-                assertEquals(mapOf("make2" to 1, "make4" to 1, "makeMixed" to 1, "makeK" to 1), fused.filterKeys { it in setOf("make2", "make4", "makeMixed", "makeK") }, fused.toString())
-                // (a class with a field starts with it, a derived one with its base's properties: additions to objects
-                // that have some are left as they are)
-                assertEquals(0, fused["makeField"], fused.toString())
+                // (and a class's field with what its constructor adds, a derived class's with its base's: MadeObjects)
+                assertEquals(names.associateWith { 1 }, fused.toMap(), fused.toString())
                 assertEquals(expected, ctx.eval(expr).asString())
             }
     }
@@ -1052,7 +1050,10 @@ class T2Test {
             for (var r = 0; r < 40; r++) { makeP(3); makeF(3); makeFn(r); makeRet(r); makeChk(r); makeTwo({ k: r }); viaWrap(r) }
             """.trimIndent()
         val names = listOf("makeP", "makeF", "makeFn", "makeRet", "makeChk", "makeTwo", "viaWrap")
-        for (n in names) assertTrue(irOf(src, n).contains("NewThis"), n)
+        // (makeChk's one is the error's)
+        for (n in names) irOf(src, n).let { ir -> assertTrue(ir.contains("InlineEnter") && Regex(" NEW ").findAll(ir).count() == (if (n == "makeChk") 1 else 0), "$n: $ir") }
+        // (what is only read is not made: MadeObjects)
+        irOf(src, "makeP").let { ir -> assertTrue(!ir.contains("NewThis") && !ir.contains("NewInstance"), "makeP: $ir") }
         val expr = "[makeP(100), makeF(10), makeFn(2.5), makeRet(3), makeRet(500), makeChk(4), makeChk(-1), makeTwo({ k: 2 }), " +
             "makeTwo({ k: 'z' }), viaWrap(5), viaWrap('w')].join('|')"
         val expected = interpreted(src, expr)
@@ -1067,6 +1068,9 @@ class T2Test {
             }
         }
     }
+
+    /** Whether [ir] makes a derived class's object itself, or needs none (JsIr.NEW_THIS with the class, NEW_INSTANCE, HELD_OBJECT). */
+    private fun madeInPlace(ir: String) = Regex("NewThis v\\d+, v\\d+|NewInstance v\\d+|HeldObject v\\d+").containsMatchIn(ir)
 
     @Test
     fun derivedConstructionsAreInlined() {
@@ -1105,11 +1109,11 @@ class T2Test {
             """.trimIndent()
         val names = listOf("mb", "mc", "mf", "mdf", "mnt", "mcond", "mtw", "mea", "mret", "mdt", "mdo", "mgr", "msw", "mdd", "mfz", "sum", "msb", "B", "C", "NT")
         // the derived body and its parent's at the `new` (no construction left to call), the parent's in the constructor itself
-        for (n in listOf("mb", "mdo", "msb")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL") && !ir.contains(" NEW "), "$n: $ir") }
+        for (n in listOf("mb", "mdo", "msb")) irOf(src, n).let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL") && !ir.contains(" NEW "), "$n: $ir") }
         // (a parent only this class extends: its property and the class's own are one addition)
         irOf(src, "msb").let { ir -> assertTrue(Regex("AddSlots v\\d+, v\\d+, 1.0").containsMatchIn(ir), "one addition of both properties: $ir") }
-        irOf(src, "B").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "B: $ir") }
-        irOf(src, "mdd").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "mdd: $ir") }
+        irOf(src, "B").let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL"), "B: $ir") }
+        irOf(src, "mdd").let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL"), "mdd: $ir") }
         val expr = "[sum(50), show(mb(4)), mb(4) instanceof B, mb(4).get2(), show(mc(4)), mc(4) instanceof C, show(mf(4)), show(mdf()), show(mnt(1)), show(Reflect.construct(NT, [1], B))," +
             " Reflect.construct(NT, [1], B) instanceof B, show(Reflect.construct(B, [2], Other)), show(mcond(3)), show(mcond(-3)), show(mtw(5)), run(() => mtw(77)), show(mea(5)), run(() => mea(77))," +
             " show(mret(77)), run(() => mret(78)), show(mret(1)), show(mdt(1)), run(() => mdt(77)), show(mdo(1)), mdo(1).old, show(mgr(3)), show(mgr(4)), show(mdd(9)), mdd(9) instanceof DefP," +
@@ -1151,7 +1155,7 @@ class T2Test {
             for (var w = 1; w < 60; w++) { md(w, w); me(w); mdn(); mdw(); mdf(w); mdo(w); msw(w); mdt(w); mdr(w); sum(3) }
             """.trimIndent()
         val names = listOf("md", "me", "mdn", "mdw", "mdf", "mdo", "msw", "mdt", "mdr", "sum")
-        for (n in listOf("md", "mdn", "mdw", "mdo", "sum")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains(" NEW "), "$n: $ir") }
+        for (n in listOf("md", "mdn", "mdw", "mdo", "sum")) irOf(src, n).let { ir -> assertTrue(madeInPlace(ir) && !ir.contains(" NEW "), "$n: $ir") }
         for (n in listOf("me", "mdf")) irOf(src, n).let { ir -> assertTrue(ir.contains(" NEW "), "$n: $ir") }
         val expr = "[sum(40), show(md(1, 2)), md(1) instanceof D, md(3).m2(), show(md(4)), show(me(5)), me(5) instanceof E, show(mdn()), mdn().tag(), mdn() instanceof NoBody, show(mdw()), show(mdf(1))," +
             " show(mdo(2)), mdo(2) instanceof Old, show(mdt(1)), run(() => mdt(77)), show(mdr(1)), show(mdr(77)), mdr(77) instanceof DR, show(Reflect.construct(D, [7], Other))," +
@@ -1275,8 +1279,8 @@ class T2Test {
         assertTrue(ir.contains("known=5"), ir)
         // the constructor's second property added without a check, its properties then read as the values added
         val mk = irOf(src, "make", profiled = true)
-        // (the two additions are one instruction: IrBuilder.fuseAdds)
-        assertTrue(mk.contains("AddSlots") && !mk.contains("LoadSlot"), mk)
+        // (and so the object is not made at all: MadeObjects)
+        assertTrue(!mk.contains("AddSlot") && !mk.contains("NewInstance") && !mk.contains("LoadSlot"), mk)
         same(src, listOf("len2", "make", "addBoth", "storeLoad", "viaCall", "shadowed", "guarded"),
             "var o = { x: 5 }; var r1 = addBoth(o, o); var q = { x: 0 }; [len2({ x: 3, y: 4 }), make(10), r1, JSON.stringify(o), " +
                 "storeLoad(q, q), viaCall({ x: 1 }, bump), viaCall({ x: 1 }, keep), addBoth({ x: 1 }, { x: 2 }), " +

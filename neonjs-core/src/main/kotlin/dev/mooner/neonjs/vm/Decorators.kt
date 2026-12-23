@@ -179,6 +179,7 @@ object Decorators {
             ctor.fields = fl
         }
         fl.add(fr)
+        ctor.instancePlan = null
     }
 
     private fun kindName(kind: Int) = when (kind) {

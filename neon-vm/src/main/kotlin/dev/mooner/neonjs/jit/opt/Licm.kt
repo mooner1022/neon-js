@@ -62,6 +62,8 @@ internal object Licm {
             val f = ops.info(i.op).flagsOf(i)
             if (f and OpInfo.CHANGES_ENV != 0) envChanges = true
             when {
+                // (an object made in the loop: no value from outside it is that one)
+                f and OpInfo.WRITES_FIRST != 0 && i.inputs[0].let { v -> v is Inst && v.block in body && ops.info(v.op).flagsOf(v) and OpInfo.MAKES_NEW != 0 } -> {}
                 f and OpInfo.WRITES_SLOT != 0 -> {
                     val at = ops.info(i.op).location(i, g)!!
                     stores.add(at)

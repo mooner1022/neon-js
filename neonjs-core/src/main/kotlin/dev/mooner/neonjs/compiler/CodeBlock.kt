@@ -310,10 +310,16 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     /** Whether a call in JS code was seen to call this block most (else builtins do, with their arguments boxed). */
     @JvmField var calledAtSites = false
     /**
-     * Where the closures of this constructor were last seen to hold their `prototype` (Interpreter.constructorPrototype):
-     * closures of one block share their shape. One object, so that a reader sees a shape with its slot.
+     * Where the closures of this constructor were last seen to hold their `prototype`, and what objects of it start as
+     * (Interpreter.constructorPrototype): closures of one block share their shape. One object, so that a reader sees a
+     * shape with its slot.
      */
-    @JvmField var prototypeSlot: dev.mooner.neonjs.runtime.ShapeSlot? = null
+    @JvmField var instances: dev.mooner.neonjs.runtime.InstanceStart? = null
+    /**
+     * What instances get without running code (a vm.InstancePlan), where that is all their class's elements are and only
+     * one closure of this constructor was seen to construct; else, once one did, [NO_PLAN].
+     */
+    @JvmField var instancePlan: Any? = null
     /** What this block's closures start with (a vm.ClosureSite), as the last of them did. */
     @JvmField var closureSite: Any? = null
     /** Value kinds the interpreter saw, with the optimizing tier on (adaptive mode); created on first use. */
@@ -376,6 +382,9 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     val isConstructor get() = flags and CONSTRUCTOR != 0
 
     companion object {
+        /** [instancePlan] of a constructor whose instances' elements the optimizing tier does not define in place. */
+        @JvmField val NO_PLAN = Any()
+
         const val STRICT = 1
         const val ARROW = 2
         const val GENERATOR = CodeUnit.GENERATOR

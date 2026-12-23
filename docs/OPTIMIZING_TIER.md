@@ -462,7 +462,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     live inside (the closure test of a copied loop, an environment): such a loop ran in the baseline, which looks for
     the tier's code where its iteration budget runs out, nearly always at an inner back edge.
   - a construction (`new F`) reads F's `prototype` through the slot its code block's closures were last seen to hold
-    it at (`CodeBlock.prototypeSlot`, by shape: they share it), not with a lookup (all tiers); boxes of the integers
+    it at (`CodeBlock.instances`, by shape: they share it), not with a lookup (all tiers); boxes of the integers
     -1024..1023 are shared (`Ops.num`: `-i` allocated one). On ART: NeonBench alloc 6.8-6.9K -> 7.2K, `new` of a class
     without properties 17-20 -> 14 ms.
   - classes defined in the function compiled (MAKE_CLASS, the most frequent reason a block was not compiled: the
@@ -878,6 +878,28 @@ A function's `prototype` object is made when something first reads it (`Property
 functions are never constructors. The slot holds a marker until then, found by the same test as a number cell's, so a read
 of any other slot costs nothing. The optimizing tier takes no cell of such a slot and writes none in place
 (`JsIr.lazySlot`). What else the closures of a code block start with is noted with the block (`ClosureSite`).
+
+## Objects made by `new`
+
+A constructor's code block notes what its instances start with (`InstanceStart`: the slot of the class's `prototype`, by
+shape, and the shape an object with that prototype has) and, where a class has fields, the plan that adds them
+(`CodeBlock.instancePlan`). A `new` whose call is built in place then makes the object itself:
+
+- `CTOR_PROTO` reads the prototype behind the class's shape and exits where it is not an object whose children's shape is
+  the one noted; `CHECK_PLAN` that the class still starts its instances with the plan the code was built for;
+  `NEW_INSTANCE` allocates. A parent's constructor sees every subclass's objects: which entry of its sites' caches is this
+  object's follows from the shape the object was given here (`IrBuilder.madeShapes`).
+- What a property added may meet on the prototypes (a setter, one that is read-only) is one check of their shapes
+  (`CHECK_CHAIN` on the prototype), and a method of the object is read from the prototype itself: neither needs the
+  object, so both leave a loop whose class does not change.
+- `KnownShapes` knows the shape and the values of an object nothing else has seen (`Fresh`): no call changes them.
+
+`jit.opt.MadeObjects` then makes each object where something first takes it as an object, with every property it has by
+then in one `AddSlots`, or not at all where it is only read: `new P(i, 1).x` allocates nothing, and all its checks are made
+once before the loop. The place is one that dominates every use, in no loop the object was not made in and not in a block
+an entry at a loop runs again; every way to it has to see one state of the object, or the object is made earlier. An exit
+before it holds a virtual object (`HELD_OBJECT`) of the state at that exit, made by `JitRt.heldObject` when the exit is
+taken. The records of the calls such an exit is in (`InlineSite`) are copied with it, the object replaced in them too.
 
 ## Array literals and patterns
 

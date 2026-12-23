@@ -75,6 +75,12 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         /** It gives the activation another environment (a scope entered or left). */
         const val CHANGES_ENV = 4096
 
+        /** What it writes ([WRITES_HEAP], [WRITES_SLOT]) is its first input's alone. */
+        const val WRITES_FIRST = 8192
+
+        /** Its result is an object it made, which nothing else holds yet. */
+        const val MAKES_NEW = 16384
+
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 

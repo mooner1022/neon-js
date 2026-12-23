@@ -251,6 +251,27 @@ object JsIr {
 
     /** (accessor -- fn) the getter, or (a = 1) the setter, of an accessor property's slot. */
     const val ACCESSOR = 2063
+    /**
+     * `new` of a constructor whose instances' prototype is known not to change (CodeBlock.instances), in place of
+     * NEW_THIS. (fn) CTOR_PROTO: the `prototype` of new.target, in slot [Inst.b] of its shape [Inst.a], whose plain
+     * objects start from the shapes [Inst.c] (JSObject.childShapes); exits to [Inst.state] where any of this is not so.
+     * (fn) CHECK_PLAN: exits unless what the class's instances get is what plan [Inst.a] says (vm.InstancePlan), which
+     * ADD_SLOTs after the object then add. (prototype) NEW_INSTANCE: a plain object with no properties, of the empty
+     * shape [Inst.a]. DATA: the object at [Inst.a] of the code's data. (prototype values) HELD_OBJECT, virtual: such an
+     * object, with the properties of shape [Inst.a], that only exits see (MadeObjects).
+     */
+    const val CTOR_PROTO = 2064
+    /**
+     * (obj) exits to [Inst.state] unless the object is of shape [Inst.a] of the code's data; (prototype) unless it and
+     * its prototypes are of those at [Inst.a], an array: nothing in them, then, is in the way of a property added to an
+     * object of that prototype (PropCache.ADD's chain).
+     */
+    const val CHECK_SHAPE = 2069
+    const val CHECK_CHAIN = 2070
+    const val CHECK_PLAN = 2065
+    const val NEW_INSTANCE = 2066
+    const val DATA = 2067
+    const val HELD_OBJECT = 2068
 
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
@@ -318,6 +339,9 @@ object JsIr {
         }
     }
 
+    /** Whether [v] is an object a construction made. */
+    fun constructed(v: Value?): Boolean = v is Inst && (v.op == NEW_THIS || v.op == NEW_INSTANCE || v.op == CONSTRUCT_RESULT)
+
     /** The name of a JavaScript operation: the bytecode's, the builder's, or the core's. */
     fun name(op: Int): String = when (op) {
         PARAM -> "Param"
@@ -350,6 +374,13 @@ object JsIr {
         ADD_SLOT -> "AddSlot"
         LENGTH -> "Length"
         NEW_THIS -> "NewThis"
+        CTOR_PROTO -> "CtorProto"
+        CHECK_SHAPE -> "CheckShape"
+        CHECK_CHAIN -> "CheckChain"
+        CHECK_PLAN -> "CheckPlan"
+        NEW_INSTANCE -> "NewInstance"
+        DATA -> "Data"
+        HELD_OBJECT -> "HeldObject"
         CONSTRUCT_RESULT -> "ConstructResult"
         PART -> "Part"
         CHAR_CODE -> "CharCode"

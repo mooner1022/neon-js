@@ -32,6 +32,7 @@ private const val ACCESSOR = "dev/mooner/neonjs/runtime/Accessor"
 private const val ENV = "dev/mooner/neonjs/runtime/Env"
 private const val ENV_D = "L$ENV;"
 private const val DECL_ENV = "dev/mooner/neonjs/runtime/DeclEnv"
+private const val JSOBJECT = "dev/mooner/neonjs/runtime/JSObject"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
 private const val SHAPE_D = "L$SHAPE;"
@@ -272,6 +273,8 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
+            JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN -> return checkShapes(i)
+            JsIr.CTOR_PROTO, JsIr.CHECK_PLAN, JsIr.NEW_INSTANCE, JsIr.DATA -> return newInstance(i)
             JsIr.CLOSURE_HOME -> {
                 load(i.inputs[0], JT.ANY)
                 rt("closureHome", "($OBJ)$OBJ")
@@ -1760,6 +1763,101 @@ internal class JsCodegen(
         return true
     }
 
+    /** `new` in place: CTOR_PROTO, CHECK_PLAN and NEW_INSTANCE, and DATA. */
+    private fun newInstance(i: Inst) {
+        fun data(k: Int) {
+            mv.visitVarInsn(ALOAD, dataLocal)
+            iconst(k)
+            mv.visitInsn(AALOAD)
+        }
+        if (i.op == JsIr.DATA) {
+            data(i.a)
+            return done(i, JT.ANY)
+        }
+        if (i.op == JsIr.NEW_INSTANCE) {
+            mv.visitTypeInsn(NEW, JSOBJECT)
+            mv.visitInsn(DUP)
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+            mv.visitMethodInsn(INVOKESPECIAL, JSOBJECT, "<init>", "(L$JSOBJECT;)V", false)
+            return done(i, JT.ANY)
+        }
+        // (the closure is checked already, not where a check moved before a loop without the other)
+        val l = Label()
+        val type = if (i.op == JsIr.CHECK_PLAN) "dev/mooner/neonjs/vm/JSClosure" else JSOBJECT
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, type)
+        mv.visitJumpInsn(IFEQ, l)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, type)
+        if (i.op == JsIr.CHECK_PLAN) {
+            mv.visitFieldInsn(GETFIELD, type, "instancePlan", "Ldev/mooner/neonjs/vm/InstancePlan;")
+            data(i.a)
+            mv.visitJumpInsn(IF_ACMPNE, l)
+            exits.add(specExit(l, i))
+            return
+        }
+        val fn = temp()
+        val proto = temp()
+        mv.visitVarInsn(ASTORE, fn)
+        mv.visitVarInsn(ALOAD, fn)
+        mv.visitFieldInsn(GETFIELD, PMAP, "shape", SHAPE_D)
+        data(i.a)
+        mv.visitJumpInsn(IF_ACMPNE, l)
+        mv.visitVarInsn(ALOAD, fn)
+        getSlot(i.b)
+        mv.visitVarInsn(ASTORE, proto)
+        // (no object: one not made yet, PropertyMap.LAZY)
+        mv.visitVarInsn(ALOAD, proto)
+        mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
+        mv.visitJumpInsn(IFEQ, l)
+        mv.visitVarInsn(ALOAD, proto)
+        mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+        mv.visitFieldInsn(GETFIELD, JSOBJECT, "childShapes", OBJ)
+        data(i.c)
+        mv.visitJumpInsn(IF_ACMPNE, l)
+        mv.visitVarInsn(ALOAD, proto)
+        done(i, JT.ANY)
+        exits.add(specExit(l, i))
+    }
+
+    /** To [exit] unless the object (or null) in local [h] and its prototypes are of the shapes in data [c]; [h] is changed. */
+    private fun chainCheck(h: Int, c: Int, exit: Label) {
+        val chain = g.data[c] as Array<*>
+        val t = temp()
+        for (k in chain.indices) {
+            if (k > 0) {
+                mv.visitVarInsn(ALOAD, h)
+                mv.visitFieldInsn(GETFIELD, JSOBJECT, "proto", "L$JSOBJECT;")
+                mv.visitVarInsn(ASTORE, h)
+            }
+            mv.visitVarInsn(ALOAD, h)
+            mv.visitJumpInsn(IFNULL, exit)
+            mv.visitVarInsn(ALOAD, dataLocal)
+            iconst(c)
+            mv.visitInsn(AALOAD)
+            mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
+            iconst(k)
+            mv.visitInsn(AALOAD)
+            mv.visitVarInsn(ASTORE, t)
+            shapeCheckWith(h, t, exit)
+        }
+    }
+
+    /** CHECK_SHAPE and CHECK_CHAIN. */
+    private fun checkShapes(i: Inst) {
+        val l = Label()
+        val o = temp()
+        if (i.op == JsIr.CHECK_SHAPE) receiver(i, o, l)
+        else {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+            mv.visitVarInsn(ASTORE, o)
+            chainCheck(o, i.a, l)
+        }
+        exits.add(specExit(l, i))
+    }
+
     /** ADD_SLOT, and a run of them as one (ADD_SLOTS). */
     private fun addSlot(i: Inst) {
         val op = i.op
@@ -1777,26 +1875,11 @@ internal class JsCodegen(
                 mv.visitJumpInsn(IFNE, l)
             }
             if (i.c >= 0 && i.known and KnownShapes.CHAIN == 0) {
-                val chain = g.data[i.c] as Array<*>
                 val h = temp()
                 mv.visitVarInsn(ALOAD, o)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
                 mv.visitVarInsn(ASTORE, h)
-                for (k in chain.indices) {
-                    mv.visitVarInsn(ALOAD, h)
-                    mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/JSObject", "proto", "Ldev/mooner/neonjs/runtime/JSObject;")
-                    mv.visitInsn(DUP)
-                    mv.visitVarInsn(ASTORE, h)
-                    mv.visitJumpInsn(IFNULL, l)
-                    mv.visitVarInsn(ALOAD, dataLocal)
-                    iconst(i.c)
-                    mv.visitInsn(AALOAD)
-                    mv.visitTypeInsn(CHECKCAST, "[Ljava/lang/Object;")
-                    iconst(k)
-                    mv.visitInsn(AALOAD)
-                    val t = temp()
-                    mv.visitVarInsn(ASTORE, t)
-                    shapeCheckWith(h, t, l)
-                }
+                chainCheck(h, i.c, l)
             }
             val first = (g.data[i.b] as Shape).size - (i.inputs.size - 1)
             if (op == JsIr.ADD_SLOT && first >= PropertyMap.INLINE) {
@@ -2973,6 +3056,13 @@ internal class JsCodegen(
         if (v.op == JsIr.ARRAY_LITERAL) {
             em.mv.visitVarInsn(ALOAD, L_FRAME)
             return em.rt("arrayLiteral", "($CONSTS_D$FRAME_D)$OBJ")
+        }
+        if (v.op == JsIr.HELD_OBJECT) {
+            em.mv.visitVarInsn(ALOAD, 0)
+            em.mv.visitFieldInsn(GETFIELD, SUPER, "data", CONSTS_D)
+            em.iconst(v.a)
+            em.mv.visitInsn(AALOAD)
+            return em.rt("heldObject", "($CONSTS_D$OBJ)$OBJ")
         }
         if (v.op == JsIr.HELD_ITERATOR) {
             em.iconst(v.a)

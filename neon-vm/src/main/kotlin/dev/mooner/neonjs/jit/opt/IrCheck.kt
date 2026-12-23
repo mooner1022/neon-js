@@ -78,7 +78,9 @@ object IrVerifier {
             }
             val seen = HashSet<Value>()
             for (i in b.insts) {
-                for (v in i.inputs + (i.state?.values ?: emptyArray())) {
+                // (an exit in a call compiled inlined reads the calls' records too, a virtual object what it is made of)
+                val read = i.inputs.toList() + (i.state?.let { it.values.toList() + (it.site?.values() ?: emptyList()) } ?: emptyList())
+                for (v in read) {
                     if (v is Const) continue
                     val d = defined[v] ?: fail("$i uses $v, defined nowhere")
                     if (d === b) {

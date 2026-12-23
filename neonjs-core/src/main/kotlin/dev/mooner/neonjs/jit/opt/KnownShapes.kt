@@ -48,9 +48,28 @@ internal object KnownShapes {
     /** Variable [slot] of the environment [hops] out of [env], an inlined body's, or the activation's (null). */
     private data class Env(val env: Value?, val hops: Int, val slot: Int, val constant: Boolean)
 
+    /** An object made here that no value but [v] is, nor any object or environment holds: no code but this reaches it. */
+    private data class Fresh(val v: Value)
+
     private class Rules(private val g: Graph, private val kinds: Kinds) : FactRules {
+        /** The objects made that a phi may be too. */
+        private val merged = HashSet<Value>().also { m -> for (b in g.blocks) for (p in b.phis) m.addAll(p.inputs) }
+
+        /** Objects made that [i] gives away: whatever takes them but as the receiver of an access to a slot. */
+        private fun escapes(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inLoop: Boolean) {
+            val receiver = i.op == JsIr.LOAD_SLOT || i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT || i.op == JsIr.SLOT_CELL || i.op == JsIr.CHECK_SHAPE
+            for ((k, x) in i.inputs.withIndex()) if (k > 0 || !receiver) {
+                val v = ctx.r(x)
+                if (v !is Inst || v.op != JsIr.NEW_INSTANCE) continue
+                // (`this` of sloppy code is the object itself: [transfer])
+                if (!inLoop && i.op == JsIr.INLINE_THIS && i.a == 0 && k == 1 && i !in merged && Obj(v) in facts) continue
+                facts.remove(Fresh(v))
+            }
+        }
+
         override fun transfer(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx) {
             fun objs(v: Value) = facts[Obj(v)] as Fact?
+            escapes(i, facts, ctx, false)
             when (i.op) {
                 JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING -> {
                     val k = Check(i.op, ctx.r(i.inputs[0]))
@@ -79,9 +98,7 @@ internal object KnownShapes {
                     facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, chain ?: if (same) fact!!.chain else null)
                     if (i.op == JsIr.LOAD_SLOT) facts[key] = i
                     else {
-                        // (another object written there may be this one)
-                        facts.keys.removeIf { k -> k is Key && k.slot == i.b }
-                        if (i.known and NUMBER == 0) facts.keys.removeIf { k -> k is Cell && k.slot == i.b }
+                        written(i, obj, facts)
                         facts[key] = ctx.r(i.inputs[1])
                     }
                 }
@@ -123,12 +140,17 @@ internal object KnownShapes {
                     mark(i, known, SHAPE or EXTENSIBLE or CHAIN)
                     // another object of that shape may be this one, and any other's prototypes may include it: then
                     // the property added hides the one a prototype's slot held for its receivers
-                    facts.entries.removeIf { (k, v) -> k is Obj && k.v !== obj && (v as Fact).shape === shape }
-                    for (e in facts.entries) {
-                        val v = e.value
-                        if (e.key is Obj && (v as Fact).chain != null) e.setValue(v.copy(chain = null))
+                    if (Fresh(obj) in facts) facts.keys.removeIf { k -> k is Key && k.obj === obj && k.chain != null }
+                    else {
+                        facts.keys.removeIf { it is Load && it.op == JsIr.CHECK_CHAIN }
+                        val fresh = facts.keys.mapNotNullTo(HashSet()) { (it as? Fresh)?.v }
+                        facts.entries.removeIf { (k, v) -> k is Obj && k.v !== obj && k.v !in fresh && (v as Fact).shape === shape }
+                        for (e in facts.entries) {
+                            val v = e.value
+                            if (e.key is Obj && (v as Fact).chain != null) e.setValue(v.copy(chain = null))
+                        }
+                        facts.keys.removeIf { k -> k is Key && k.chain != null }
                     }
-                    facts.keys.removeIf { k -> k is Key && k.chain != null }
                     val next = g.data[i.b] as dev.mooner.neonjs.runtime.Shape
                     facts[Obj(obj)] = Fact(next, true, chain)
                     // (appended: the last slot of the shape it moved to)
@@ -136,6 +158,16 @@ internal object KnownShapes {
                 }
                 // a new object: extensible (a class's field initializers run code, which may change that)
                 JsIr.NEW_THIS -> if (i.a == 0) facts[Obj(i)] = Fact(null, true, null) else ended(i, facts)
+                JsIr.NEW_INSTANCE -> {
+                    facts[Obj(i)] = Fact(g.data[i.a], true, null)
+                    if (i !in merged) facts[Fresh(i)] = true
+                }
+                JsIr.CHECK_SHAPE -> {
+                    val obj = ctx.r(i.inputs[0])
+                    val shape = g.data[i.a]
+                    val fact = objs(obj)
+                    if (fact != null && fact.shape === shape) ctx.drop(obj) else facts[Obj(obj)] = Fact(shape, false, null)
+                }
                 JsIr.ENV_LOAD -> {
                     val k = Env(if (i.inputs.isEmpty()) null else ctx.r(i.inputs[0]), i.a, i.b, i.c and JsIr.ENV_CONSTANT != 0)
                     val held = facts[k] ?: facts[k.copy(constant = !k.constant)]
@@ -161,6 +193,18 @@ internal object KnownShapes {
             }
         }
 
+        /** What STORE_SLOT [i] of [obj] ends: what is known of the slot in every object that may be that one. */
+        private fun written(i: Inst, obj: Value, facts: HashMap<Any, Any>) {
+            val fresh = Fresh(obj) in facts
+            fun other(o: Value) = o !== obj && (fresh || Fresh(o) in facts)
+            val ends = facts.keys.filter { k ->
+                // (a prototype's slot is no object's that nothing holds)
+                k is Key && k.slot == i.b && !(if (k.chain != null) fresh && k.obj !== obj else other(k.obj)) ||
+                    k is Cell && k.slot == i.b && i.known and NUMBER == 0 && !other(k.obj)
+            }
+            facts.keys.removeAll(ends.toSet())
+        }
+
         /** What [i] may end: of objects, of what loads read, of environments. */
         private fun ended(i: Inst, facts: HashMap<Any, Any>) {
             if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
@@ -171,16 +215,20 @@ internal object KnownShapes {
             if (g.ops.runsCode(i, kinds)) facts.keys.removeIf { it is Env && !it.constant }
         }
 
-        override fun loop(i: Inst, facts: HashMap<Any, Any>) {
+        override fun loop(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inside: (Value) -> Boolean) {
+            escapes(i, facts, ctx, true)
+            // (an object the loop makes: no value from before it is that one)
+            if ((i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT) && i.inputs[0].let { it is Inst && it.op == JsIr.NEW_INSTANCE && inside(it) }) return
             when (i.op) {
-                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD -> {}
-                JsIr.STORE_SLOT, JsIr.CELL_STORE -> facts.keys.removeIf {
-                    it is Key && it.slot == i.b || it is Cell && it.slot == i.b && i.op == JsIr.STORE_SLOT && i.known and NUMBER == 0
-                }
+                JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD, JsIr.CHECK_SHAPE -> {}
+                JsIr.STORE_SLOT -> written(i, ctx.r(i.inputs[0]), facts)
+                JsIr.CELL_STORE -> facts.keys.removeIf { it is Key && it.slot == i.b }
                 // (the object it adds to may be any of its shape, or a prototype of any)
                 JsIr.ADD_SLOT -> {
+                    facts.keys.removeIf { it is Load && it.op == JsIr.CHECK_CHAIN }
                     val shape = g.data[i.a]
-                    facts.entries.removeIf { (k, v) -> k is Obj && (v as Fact).shape === shape || k is Key && k.chain != null }
+                    val fresh = facts.keys.mapNotNullTo(HashSet()) { (it as? Fresh)?.v }
+                    facts.entries.removeIf { (k, v) -> k is Obj && (k.v === ctx.r(i.inputs[0]) || k.v !in fresh) && (v as Fact).shape === shape || k is Key && k.chain != null }
                     for (e in facts.entries) {
                         val v = e.value
                         if (e.key is Obj && (v as Fact).chain != null) e.setValue(v.copy(chain = null))
@@ -191,9 +239,18 @@ internal object KnownShapes {
         }
     }
 
-    /** Something may change shapes or run code: what is known of objects goes (number checks stay). */
+    /**
+     * Something may change shapes or run code: what is known of objects goes (number checks stay), but for those nothing
+     * else reaches ([Fresh]), whose prototypes only may have changed.
+     */
     private fun forgetObjects(facts: HashMap<Any, Any>) {
-        facts.keys.removeIf { it is Obj || it is Key || it is Cell }
+        val fresh = facts.keys.mapNotNull { (it as? Fresh)?.v }
+        if (fresh.isEmpty()) {
+            facts.keys.removeIf { it is Obj || it is Key || it is Cell }
+            return
+        }
+        facts.keys.removeIf { it is Obj && it.v !in fresh || it is Key && (it.obj !in fresh || it.chain != null) || it is Cell && it.obj !in fresh }
+        for (v in fresh) (facts[Obj(v)] as Fact?)?.let { if (it.chain != null) facts[Obj(v)] = it.copy(chain = null) }
     }
 
     /** [i] needs no check of [known]; with all of [needed] known, it has no exit. */

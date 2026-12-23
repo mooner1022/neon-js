@@ -45,7 +45,7 @@ object Facts {
             b.dispatch?.let { again.add(it) }
         }
         for (b in g.blocks) {
-            val f = if (b in again) HashMap() else entry(b, out, rules)
+            val f = if (b in again) HashMap() else entry(b, out, rules, ctx)
             val it = b.insts.iterator()
             while (it.hasNext()) {
                 val i = it.next()
@@ -62,7 +62,7 @@ object Facts {
         return sub.isNotEmpty()
     }
 
-    private fun entry(b: Block, out: Map<Block, HashMap<Any, Any>>, rules: FactRules): HashMap<Any, Any> {
+    private fun entry(b: Block, out: Map<Block, HashMap<Any, Any>>, rules: FactRules, ctx: Ctx): HashMap<Any, Any> {
         // (what was known before a suspension may have changed while the activation was suspended)
         if (b.catchEntry || b.resumeEntry || b.preds.isEmpty()) return HashMap()
         val (ins, latches) = b.preds.partition { it in out }
@@ -79,10 +79,15 @@ object Facts {
         }
         // (a second way in, or one from a block walked already: not this loop's alone)
         if (!Licm.natural(b, body) || body.any { it !== b && it in out }) return HashMap()
-        for (x in body) for (i in x.insts) {
-            rules.loop(i, f)
-            if (f.isEmpty()) return f
-        }
+        val inside = { v: Value -> v is Inst && v.block in body || v is Phi && v.block in body }
+        // (until nothing more goes: what one instruction ends may be what kept others from another)
+        do {
+            val before = HashMap(f)
+            for (x in body) for (i in x.insts) {
+                rules.loop(i, f, ctx, inside)
+                if (f.isEmpty()) return f
+            }
+        } while (f != before)
         return f
     }
 
@@ -106,7 +111,8 @@ interface FactRules {
 
     /**
      * Ends those of [facts], which hold as a loop is entered, that [i], an instruction of the loop, may end: what is left
-     * holds each time around. Whatever [transfer] may end of any facts, this must; it adds none.
+     * holds each time around. Whatever [transfer] may end of any facts, this must; it adds none. The facts are of
+     * values from before the loop; [inside] says of a value whether the loop makes it.
      */
-    fun loop(i: Inst, facts: HashMap<Any, Any>)
+    fun loop(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inside: (Value) -> Boolean)
 }

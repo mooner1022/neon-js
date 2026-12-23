@@ -358,9 +358,6 @@ object PropCache {
 }
 
 /** A global variable access site (LOAD_GLOBAL / LOAD_GLOBAL_TYPEOF / STORE_GLOBAL operand). */
-/** A property's slot in maps of [shape] (CodeBlock.prototypeSlot). */
-class ShapeSlot(@JvmField val shape: Shape, @JvmField val slot: Int)
-
 class GlobalSite(@JvmField val name: String) {
     @JvmField var cache: GlobalIC? = null
     /** Number of cache fills; past a limit the site stops caching (megamorphic, e.g. globals added in a loop). */
@@ -447,3 +444,13 @@ object GlobalCache {
         site.cache = GlobalIC(null, -1, pm.shape, i, ge.lexicalEpoch)
     }
 }
+
+/**
+ * A constructor's `prototype` (CodeBlock.instances): its [slot] in closures of [shape], and the empty shape [root] of
+ * the plain objects whose prototype it is, which are those a construction makes: while the prototype's
+ * [JSObject.childShapes] are [roots]. Null both where that changed more than a few times ([changes]: a class evaluated
+ * again and again, a prototype each).
+ */
+class InstanceStart(
+    @JvmField val shape: Shape, @JvmField val slot: Int, @JvmField val root: Shape?, @JvmField val roots: Any?, @JvmField val changes: Int,
+)

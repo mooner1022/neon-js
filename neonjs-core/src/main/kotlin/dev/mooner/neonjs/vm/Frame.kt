@@ -266,12 +266,15 @@ open class FieldStep(@JvmField val before: Shape, @JvmField val after: Shape)
  * instances start from one shape, its subclasses' each from another), replaced with one write.
  */
 class InstancePlan(
-    private val keys: Array<Any>, private val attrs: IntArray, @JvmField val values: Array<Any?>,
+    @JvmField val keys: Array<Any>, @JvmField val attrs: IntArray, @JvmField val values: Array<Any?>,
     @JvmField val planned: Int, @JvmField val methods: Int, @JvmField val fields: Int,
 ) {
     private class Step(before: Shape, after: Shape, @JvmField val link: Step?, @JvmField val depth: Int) : FieldStep(before, after)
 
     private var steps: Step? = null
+
+    /** The step taken, where it was always the same one. */
+    fun onlyStep(): FieldStep? = steps?.takeIf { it.link == null }
 
     /** The step for [o] as it is, or null where its elements are to be added one by one. */
     fun stepFrom(o: JSObject): FieldStep? {

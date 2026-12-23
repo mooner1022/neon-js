@@ -159,6 +159,11 @@ internal class IrBuilder(
 
     override fun finish(kinds: Kinds) {
         if (speculate) {
+            if (MadeObjects(g, kinds, { i, v -> replaced[i] = v }, ::resolveAll).run()) {
+                kinds.infer(g)
+                foldChecks(kinds)
+                removeDeadCode(kinds)
+            }
             shareElems(kinds)
             fuseAdds(kinds)
         }
@@ -216,7 +221,7 @@ internal class IrBuilder(
                 val from = g.data[first.a] as? dev.mooner.neonjs.runtime.Shape ?: continue
                 if (!from.shared || from.size != 0) continue
                 val obj = first.inputs[0]
-                val fresh = obj is Inst && obj.op == JsIr.NEW_THIS
+                val fresh = obj is Inst && (obj.op == JsIr.NEW_THIS || obj.op == JsIr.NEW_INSTANCE)
                 val run = arrayListOf(first)
                 var blk = b
                 var at = k
@@ -560,7 +565,8 @@ internal class IrBuilder(
             if (i.op != JsIr.CHECK_NUMBER && i.op != JsIr.CHECK_INT32) continue
             val k = kinds.of(i.inputs[0])
             if (!JT.isNum(k) || (i.op == JsIr.CHECK_INT32 && k != JT.INT)) continue
-            if (k == i.kind) {
+            // (a constant is of the kind it is used as)
+            if (k == i.kind || i.inputs[0] is Const) {
                 replaced[i] = i.inputs[0]
                 folded = true
             } else i.state = null
@@ -647,7 +653,7 @@ internal class IrBuilder(
                 }
                 Op.LOAD_REG_TDZ -> regs[a]!!.let { v ->
                     // (an object a construction made, a derived constructor's `this` after its super(): initialized)
-                    if (v is Inst && (v.op == JsIr.NEW_THIS || v.op == JsIr.CONSTRUCT_RESULT)) stack.add(v)
+                    if (JsIr.constructed(v)) stack.add(v)
                     else stack.add(add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(v), bb, 0, 0, pc, stmt).also { it.hasResult = true }))
                 }
                 Op.CHECK_REG_TDZ -> add(cur, Inst(JsIr.CHECK_TDZ, arrayOf(regs[a]!!), bb, 0, 0, pc, stmt))
@@ -810,7 +816,7 @@ internal class IrBuilder(
                     return true
                 }
                 Op.GET_PROP -> {
-                    val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
+                    val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA, stack.last())
                     if (ic == null && getter(at)) return false
                     if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && stringMethod(at, code.constants[a])) return false
@@ -840,10 +846,7 @@ internal class IrBuilder(
                     else {
                         // the receiver's shape (and its prototypes', for an inherited property) as the cache saw it,
                         // then the slot; anything else leaves before the instruction
-                        val obj = stack.last()
-                        val chain = ic.chain
-                        val load = before(Inst(JsIr.LOAD_SLOT, arrayOf(obj), g.dataIndex(ic.shape), ic.slot,
-                            if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
+                        val load = loadSlot(at, stack.last(), ic)
                         pop()
                         add(cur, load).hasResult = true
                         stack.add(load)
@@ -1291,7 +1294,7 @@ internal class IrBuilder(
                     Op.SUPER_CALL -> return superCall(at)
                     Op.INIT_INSTANCE -> {
                         // (obj fn -- obj)
-                        if (jcode.flags and CodeBlock.PLAIN_INSTANCES == 0) return false
+                        if (jcode.flags and CodeBlock.PLAIN_INSTANCES == 0) return initInstance(at)
                         pop()
                         return true
                     }
@@ -1308,8 +1311,7 @@ internal class IrBuilder(
                         // body without a return and `this` the object its super() made
                         val thisV = pop()
                         val v = pop()
-                        if (v is Const && v.value === dev.mooner.neonjs.runtime.Undefined && thisV is Inst &&
-                            (thisV.op == JsIr.NEW_THIS || thisV.op == JsIr.CONSTRUCT_RESULT)) stack.add(thisV)
+                        if (v is Const && v.value === dev.mooner.neonjs.runtime.Undefined && JsIr.constructed(thisV)) stack.add(thisV)
                         else stack.add(add(cur, Inst(op, arrayOf(v, thisV), 0, 0, 0, pc, stmt).also { it.hasResult = true }))
                     }
                 }
@@ -1334,6 +1336,78 @@ internal class IrBuilder(
                 pop()
                 add(cur, load).hasResult = true
                 stack.add(load)
+            }
+        }
+
+        /**
+         * The object a construction of base constructor [target] (closure [fn], checked) gives its body as `this`, made in
+         * [b] for [newTarget] (null: [fn]), a closure of [maker] where that is known.
+         *
+         * Where [maker]'s closures were seen to have one `prototype` (CodeBlock.instances), and what [target]'s class
+         * gives an instance runs no code (vm.InstancePlan), a plain object of a known shape, with those properties
+         * added: what is relied on is checked before, and leaves to [before], the state before the instruction. Else
+         * JsIr.NEW_THIS.
+         */
+        private fun newInstance(b: Block, fn: Value, newTarget: Value?, maker: CodeBlock?, target: CodeBlock, before: FrameState?, pc: Int, stmt: Int): Value {
+            val from = maker?.instances
+            val root = from?.root
+            val elements = elementsFlag(target)
+            val plan = if (elements == 0) null else target.instancePlan as? dev.mooner.neonjs.vm.InstancePlan
+            val shapes = if (root == null || plan == null) null else shapesOf(plan, root)
+            if (!speculate || before == null || root == null || code.t2FailedAt(pc) || elements != 0 && shapes == null) {
+                val inputs = if (newTarget == null) arrayOf(fn) else arrayOf(fn, newTarget)
+                return add(b, Inst(JsIr.NEW_THIS, inputs, elements, 0, 0, pc, stmt)).also { it.hasResult = true }
+            }
+            val proto = add(b, Inst(JsIr.CTOR_PROTO, arrayOf(newTarget ?: fn), g.dataIndex(from.shape), from.slot, g.dataIndex(from.roots), pc, stmt))
+            proto.hasResult = true
+            proto.state = before
+            if (plan != null) add(b, Inst(JsIr.CHECK_PLAN, arrayOf(fn), g.dataIndex(plan), 0, 0, pc, stmt)).state = before
+            val o = add(b, Inst(JsIr.NEW_INSTANCE, arrayOf(proto), g.dataIndex(root), 0, 0, pc, stmt))
+            o.hasResult = true
+            madeShapes[o] = root
+            if (plan != null) addPlan(b, o, plan, shapes!!, null, pc, stmt)
+            return o
+        }
+
+        /** The shapes an object of shape [from] takes as the properties of [plan] are added to it, [from] first; null: not so. */
+        private fun shapesOf(plan: dev.mooner.neonjs.vm.InstancePlan, from: dev.mooner.neonjs.runtime.Shape): Array<dev.mooner.neonjs.runtime.Shape>? {
+            var s = from
+            val out = arrayListOf(s)
+            for (k in plan.keys.indices) {
+                if (!s.shared || s.layout!!.find(plan.keys[k], s.size) >= 0) return null
+                s = s.append(plan.keys[k], plan.attrs[k]) ?: return null
+                out.add(s)
+            }
+            return out.toTypedArray()
+        }
+
+        /** The properties of [plan] added to [o] in [b], through [shapes]; [first] is what the first addition leaves to where its checks are needed. */
+        private fun addPlan(b: Block, o: Value, plan: dev.mooner.neonjs.vm.InstancePlan, shapes: Array<dev.mooner.neonjs.runtime.Shape>, first: FrameState?, pc: Int, stmt: Int) {
+            for ((k, v) in plan.values.withIndex()) {
+                val value = if (v === Undefined || v === Null || v is Boolean || v is Double && v == v.toInt().toDouble() && !(v == 0.0 && 1.0 / v < 0)) Const(v)
+                else add(b, Inst(JsIr.DATA, NO_VALUES, g.dataIndex(v), 0, 0, pc, stmt)).also { it.hasResult = true }
+                val add = add(b, Inst(JsIr.ADD_SLOT, arrayOf(o, value), g.dataIndex(shapes[k]), g.dataIndex(shapes[k + 1]), -1, pc, stmt))
+                if (k == 0) add.state = first
+            }
+            if (o in madeShapes) madeShapes[o] = shapes.last()
+        }
+
+        /**
+         * INIT_INSTANCE (obj fn -- obj), what a derived class's constructor does once its super() returned, where the
+         * elements run no code and the object always had one shape: those properties added in place. False: as the
+         * instruction.
+         */
+        private fun initInstance(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < 2) return false
+                val plan = jcode.instancePlan as? dev.mooner.neonjs.vm.InstancePlan ?: return false
+                val from = madeShapes[stack[stack.size - 2]] ?: plan.onlyStep()?.before ?: return false
+                val shapes = shapesOf(plan, from) ?: return false
+                val before = state(pc)
+                val fn = pop()
+                add(cur, Inst(JsIr.CHECK_PLAN, arrayOf(fn), g.dataIndex(plan), 0, 0, pc, stmt)).state = before
+                addPlan(cur, stack.last(), plan, shapes, before, pc, stmt)
+                return true
             }
         }
 
@@ -1364,7 +1438,10 @@ internal class IrBuilder(
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
                 guard.state = state(pc)
                 repeat(n) { stack.removeAt(stack.size - 1) }
-                constructBase(at, fn, ops[1], target, Array(a) { ops[2 + it] }, bodiless)
+                // (new.target in a body compiled inlined: the class constructed there)
+                var s = site
+                while (s != null && s.fn !== ops[1]) s = s.parent
+                constructBase(at, fn, ops[1], s?.code as CodeBlock?, target, Array(a) { ops[2 + it] }, bodiless, guard.state!!)
                 return true
             }
         }
@@ -1388,14 +1465,15 @@ internal class IrBuilder(
         }
 
         /**
-         * The construction of base constructor [target] (closure [fn], checked) for [newTarget] with [args], the
-         * instruction's operands off the stack: the object made for new.target (JsIr.NEW_THIS), then [target]'s body in
-         * place as a construction's (none where [bodiless]); its result is pushed.
+         * The construction of base constructor [target] (closure [fn], checked) for [newTarget] ([maker]'s closure, where
+         * that is known) with [args], the instruction's operands off the stack: the object made for new.target
+         * ([newInstance], leaving to [before]), then [target]'s body in place as a construction's (none where
+         * [bodiless]); its result is pushed.
          */
-        private fun constructBase(at: At, fn: Value, newTarget: Value, target: CodeBlock, args: Array<Value>, bodiless: Boolean) {
+        private fun constructBase(at: At, fn: Value, newTarget: Value, maker: CodeBlock?, target: CodeBlock, args: Array<Value>, bodiless: Boolean, before: FrameState) {
             with(at) {
                 val callerState = state(pc)
-                val made = add(cur, Inst(JsIr.NEW_THIS, arrayOf(fn, newTarget), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
+                val made = newInstance(at.cur, fn, newTarget, maker, target, before, pc, stmt)
                 if (bodiless) {
                     stack.add(made)
                     return
@@ -1446,11 +1524,12 @@ internal class IrBuilder(
                 val n = a + 1
                 val ops = ArrayList(stack.subList(stack.size - n, stack.size))
                 val fn = ops[0]
-                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(cls), 0, 0, pc, stmt)).state = state(pc)
+                val before = state(pc)
+                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(cls), 0, 0, pc, stmt)).state = before
                 val proto = add(cur, Inst(Op.GET_PROTO_OF, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
-                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(proto), g.dataIndex(parent), 0, 0, pc, stmt)).state = state(pc)
+                add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(proto), g.dataIndex(parent), 0, 0, pc, stmt)).state = before
                 repeat(n) { stack.removeAt(stack.size - 1) }
-                constructBase(at, proto, fn, parent, Array(a) { ops[1 + it] }, bodiless)
+                constructBase(at, proto, fn, cls, parent, Array(a) { ops[1 + it] }, bodiless, before)
                 return true
             }
         }
@@ -1493,32 +1572,61 @@ internal class IrBuilder(
         private fun accessor(at: At, kind: Int): Boolean {
             with(at) {
                 if (!exits || code.t2FailedAt(pc)) return false
-                val e = monomorphic(code.constants[a], kind) ?: return false
+                if (stack.size < (if (kind == PropCache.GETTER) 1 else 2)) return false
+                val e = monomorphic(code.constants[a], kind, stack[stack.size - (if (kind == PropCache.GETTER) 1 else 2)]) ?: return false
                 val target = e.target ?: return false
                 val n = if (kind == PropCache.GETTER) 1 else 2
                 if (!inlines(target, false) || stack.size < n) return false
-                val chain = e.chain?.takeIf { it.isNotEmpty() }
-                val load = add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(stack[stack.size - n]), g.dataIndex(e.shape), e.slot,
-                    if (chain == null) -1 else g.dataIndex(chain), pc, stmt))).also { it.hasResult = true }
+                val load = add(cur, loadSlot(at, stack[stack.size - n], e)).also { it.hasResult = true }
                 val fn = add(cur, Inst(JsIr.ACCESSOR, arrayOf(load), if (kind == PropCache.GETTER) 0 else 1, 0, 0, pc, stmt)).also { it.hasResult = true }
                 cur = inline(cur, target, pc, n - 1, stmt, regs, stack, accessor = fn)
                 return true
             }
         }
 
+        /**
+         * The LOAD_SLOT of entry [e] of a property cache read of [obj], to be added, its checks leaving before the
+         * instruction. Of an object made here, a prototype's slot is read from the prototype itself, the same for all
+         * the objects made with it: read and checked once.
+         */
+        private fun loadSlot(at: At, obj: Value, e: PropIC): Inst {
+            with(at) {
+                val chain = e.chain?.takeIf { it.isNotEmpty() }
+                if (chain == null || obj !is Inst || obj.op != JsIr.NEW_INSTANCE)
+                    return before(Inst(JsIr.LOAD_SLOT, arrayOf(obj), g.dataIndex(e.shape), e.slot, if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
+                add(cur, before(Inst(JsIr.CHECK_SHAPE, arrayOf(obj), g.dataIndex(e.shape), 0, 0, pc, stmt)))
+                return before(Inst(JsIr.LOAD_SLOT, arrayOf(obj.inputs[0]), g.dataIndex(chain[0]), e.slot,
+                    if (chain.size == 1) -1 else shapesIndex(chain.copyOfRange(1, chain.size)), pc, stmt))
+            }
+        }
+
+        /** The index of [shapes] in the code's data, one for all arrays of the same. */
+        private fun shapesIndex(shapes: Array<*>): Int {
+            val k = g.data.indexOfFirst { it is Array<*> && it.isArrayOf<dev.mooner.neonjs.runtime.Shape>() && it.contentEquals(shapes) }
+            return if (k >= 0) k else g.dataIndex(shapes)
+        }
+
         /** PUT_PROP (obj v -- v), through what its site's cache saw. */
         private fun putProp(at: At) {
             with(at) {
-                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.STORE)
-                val add = if (ic != null || code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.ADD)
+                val to = stack.getOrNull(stack.size - 2)
+                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.STORE, to)
+                val add = if (ic != null || code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.ADD, to)
                 if (add != null) {
                     // (obj v -- v): a new own property, through the transition the cache saw
-                    val chain = add.chain
-                    val store = before(Inst(JsIr.ADD_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
+                    var chain = add.chain
+                    val obj = stack[stack.size - 2]
+                    if (chain != null && obj is Inst && obj.op == JsIr.NEW_INSTANCE) {
+                        // (an object made here: its prototypes checked by themselves, once for all such)
+                        add(cur, before(Inst(JsIr.CHECK_CHAIN, arrayOf(obj.inputs[0]), shapesIndex(chain), 0, 0, pc, stmt)))
+                        chain = null
+                    }
+                    val store = before(Inst(JsIr.ADD_SLOT, arrayOf(obj, stack[stack.size - 1]),
                         g.dataIndex(add.shape), g.dataIndex(add.next), if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
                     val v = pop()
                     pop()
                     add(cur, store)
+                    if (obj in madeShapes) madeShapes[obj] = add.next!!
                     stack.add(v)
                 } else if (ic == null || JsIr.lazySlot(ic.shape, ic.slot)) {
                     if (setter(at)) return
@@ -1652,6 +1760,8 @@ internal class IrBuilder(
             val tentative = !polymorphic && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
             var start = cur
             var other: Block? = null
+            // (the state the guard leaves to, where there is one: what else is checked before the body does too)
+            var guarded: FrameState? = null
             if (polymorphic || tentative) {
                 val test = add(cur, Inst(Ir.IS_CLOSURE, arrayOf(fn), g.dataIndex(target), if (tentative) 1 else 0, 0, pc, stmt).also { it.hasResult = true })
                 if (tentative) test.state = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
@@ -1662,7 +1772,8 @@ internal class IrBuilder(
                 other.preds.add(cur)
             } else if (hosted == null) {
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
-                guard.state = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+                guarded = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
+                guard.state = guarded
             }
             repeat(n) { stack.removeAt(stack.size - 1) }
             // (a setter: the value assigned, whatever it returns)
@@ -1672,9 +1783,7 @@ internal class IrBuilder(
             // a construction's `this`, made before the body is entered (as Interpreter.constructClosure makes it)
             // (a derived class's `this` is its super()'s, in a register of the body: SITE_DERIVED)
             val derivedCtor = construct && target.flags and CodeBlock.DERIVED != 0
-            val made = if (!construct || derivedCtor) null else {
-                add(start, Inst(JsIr.NEW_THIS, arrayOf(fn), elementsFlag(target), 0, 0, pc, stmt).also { it.hasResult = true })
-            }
+            val made = if (!construct || derivedCtor) null else newInstance(start, fn, null, target, target, guarded, pc, stmt)
             val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
             val thisValue = if (made != null) made else if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
@@ -1703,7 +1812,7 @@ internal class IrBuilder(
             add(end, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
             // a derived constructor's result, checked where the construction is, the body left (its errors are the
             // caller's, as Interpreter.constructClosure's): not needed where every return gave the object super() made
-            if (derivedCtor && body.returned.any { !(it is Inst && (it.op == JsIr.NEW_THIS || it.op == JsIr.CONSTRUCT_RESULT)) }) {
+            if (derivedCtor && body.returned.any { !JsIr.constructed(it) }) {
                 result = add(end, Inst(JsIr.DERIVED_RESULT, arrayOf(result), 0, 0, 0, pc, stmt).also { it.hasResult = true })
             }
             if (other == null) {
@@ -1736,13 +1845,26 @@ internal class IrBuilder(
     }
 
     /**
-     * The entry of property site [site] (a PropSite) when it is monomorphic with the one [kind] the optimizing tier
+     * The shape each object made in place (JsIr.NEW_INSTANCE) was last given, as the bodies are built: which of a site's
+     * entries is its (a parent class's constructor, whose site sees each subclass's objects). What the code relies on is
+     * checked all the same: a property added on one way only makes this another object's.
+     */
+    private val madeShapes = HashMap<Value, dev.mooner.neonjs.runtime.Shape>()
+
+    /**
+     * The entry of property site [site] (a PropSite) when it is monomorphic, or that for [obj]'s shape where that is known
+     * ([madeShapes]), with the one [kind] the optimizing tier
      * compiles: an own or inherited data property to read (DATA), a writable own data property to write (STORE), a new
      * own property to add (ADD).
      */
-    private fun monomorphic(site: Any?, kind: Int): PropIC? {
+    private fun monomorphic(site: Any?, kind: Int, obj: Value? = null): PropIC? {
         if (!speculate || site !is PropSite) return null
-        val e = site.entry ?: return null
+        var e = site.entry ?: return null
+        val shape = madeShapes[obj]
+        if (shape != null) {
+            while (e.shape !== shape) e = e.link ?: return null
+            return if (e.kind == kind && shape.cacheable) e else null
+        }
         // (a string's or a number's entry: Realm.stringShape, numberShape, for receivers that are no objects)
         if (e.link != null || e.kind != kind || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
             e.shape.ownerClass === java.lang.Double::class.java) return null

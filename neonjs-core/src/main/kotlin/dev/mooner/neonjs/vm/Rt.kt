@@ -263,6 +263,8 @@ object Rt {
         if (plan == null || plan.methods != (pm?.size ?: 0) || plan.fields != (fields?.size ?: 0)) {
             plan = instancePlan(pm, if (extra != null) null else fields, fields?.size ?: 0)
             ctor.instancePlan = plan
+            val code = ctor.code
+            code.instancePlan = if (code.instancePlan == null && extra == null && plan.planned == plan.fields) plan else CodeBlock.NO_PLAN
         }
         val at = plan.stepFrom(o)
         if (at != null) o.addAll(at.after, plan.values)

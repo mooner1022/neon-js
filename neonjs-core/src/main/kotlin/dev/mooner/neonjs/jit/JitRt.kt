@@ -407,6 +407,14 @@ object JitRt {
     /** JsIr.DERIVED_RESULT: what a derived constructor compiled inlined results in (Interpreter.derivedResult). */
     @JvmStatic fun derivedResult(r: Any?): Any? = Interpreter.derivedResult(r)
 
+    /** An object the optimizing tier's code did not make (JsIr.HELD_OBJECT), at an exit: its prototype, then its values. */
+    @JvmStatic fun heldObject(values: Array<Any?>, shape: Any?): Any? {
+        val o = JSObject(values[0].cast<JSObject>())
+        val s = shape.cast<Shape>()
+        if (s.size > 0) o.start(s, values, 1)
+        return o
+    }
+
     /** A property added to [o] through the transition to [next] (JsIr.ADD_SLOT, its checks made): one call where there were two. */
     @JvmStatic fun addSlot(o: JSObject, next: Shape, v: Any?) = o.addTransition(next, v)
 
@@ -1535,6 +1543,7 @@ object JitRt {
             c.fields = fl
         }
         fl.add(FieldRecord(key!!, init))
+        c.instancePlan = null
     }
     @JvmStatic fun addPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = PrivateElements.declare(ctor.cast<JSClosure>(), pn.cast<PrivateName>(), fn, kind)
     @JvmStatic fun staticPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = PrivateElements.define(ctor.cast<JSObject>(), pn.cast<PrivateName>(), fn, kind)
