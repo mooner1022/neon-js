@@ -2782,6 +2782,8 @@ internal class JsCodegen(
      * or is -0, the int otherwise; an ADD, SUB or `>>>` that wraps (Inst.wraps) has no exit.
      */
     private fun intBinary(i: Inst) {
+        // (`>>>` takes any numbers' low bits; the others' are its operands' only where those are ints: IrBuilder.unwrap)
+        if (i.op != Op.SHR && i.inputs.any { kindOf(it) != JT.INT }) throw JitBailout("int arithmetic of numbers that are not ints")
         val a = intLocal(i.inputs[0])
         val b = intLocal(i.inputs[1])
         val l = Label()
@@ -2859,6 +2861,7 @@ internal class JsCodegen(
 
     /** INC, DEC and NEG of an int (JsIr.intArith): an exit before the instruction where the result leaves the int32 range or is -0. */
     private fun intUnary(i: Inst) {
+        if (kindOf(i.inputs[0]) != JT.INT) throw JitBailout("int arithmetic of numbers that are not ints")
         val a = intLocal(i.inputs[0])
         val l = Label()
         // (without a state: a step that cannot leave the range, IrBuilder.boundedSteps)

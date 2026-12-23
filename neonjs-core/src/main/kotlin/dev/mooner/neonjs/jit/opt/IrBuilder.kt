@@ -147,6 +147,7 @@ internal class IrBuilder(
         if (ints && lowBits(kinds)) kinds.infer(g)
         if (demandInts()) kinds.infer(g)
         if (preferDoubles()) kinds.infer(g)
+        unwrap(kinds)
         intArith(kinds)
         if (speculate) cells(kinds)
         foldChecks(kinds)
@@ -208,12 +209,33 @@ internal class IrBuilder(
         resolveAll()
     }
 
-    override fun afterFacts(kinds: Kinds) = foldChecks(kinds)
+    override fun afterFacts(kinds: Kinds) {
+        unwrap(kinds)
+        foldChecks(kinds)
+    }
+
+    /**
+     * Arithmetic made to wrap around ([Inst.wraps]) for its operands were ints, and one is not any more (its check, or
+     * the value it was read as, is another): on doubles again, as before. Past 2^53 a double's difference is rounded, and
+     * its low bits are not those of the operands' difference.
+     */
+    private fun unwrap(kinds: Kinds) {
+        while (true) {
+            var changed = false
+            for (b in g.blocks) for (i in b.insts) if (i.wraps && JsIr.intArith(i.op) && i.inputs.any { kinds.of(it) != JT.INT }) {
+                i.wraps = false
+                changed = true
+            }
+            if (!changed) return
+            kinds.infer(g)
+        }
+    }
 
     override fun finish(kinds: Kinds) {
         if (speculate) {
             if (MadeObjects(g, kinds, { i, v -> replaced[i] = v }, ::resolveAll).run()) {
                 kinds.infer(g)
+                unwrap(kinds)
                 foldChecks(kinds)
                 removeDeadCode(kinds)
             }
@@ -336,6 +358,11 @@ internal class IrBuilder(
                 }
             }
         }
+        // (what a conversion of a number gives is the number it takes: `k - x-- | 0` uses x's)
+        do {
+            var more = false
+            for (b in g.blocks) for (i in b.insts) if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && i in asInt && asInt.add(i.inputs[0])) more = true
+        } while (more)
         var changed = false
         for (b in g.blocks) for (i in b.insts) if (i.op == JsIr.CHECK_INT32 && i !in asInt) {
             i.op = JsIr.CHECK_NUMBER
