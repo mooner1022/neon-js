@@ -122,8 +122,8 @@ class AccessInPlaceTest {
         var compared = 0
         for ((name, desc) in helpers) for (off in offsets) for (asLong in listOf(false, true)) {
             // (the helper of any offset, with the address a long: what the other two are to do)
-            val call = define(loader, "AccessCall${n}", method(name + "Far", desc, off, asLong))
-            val near = if (off >= 0) define(loader, "AccessNear${n}", method(name, desc, off, asLong)) else null
+            val call = define(loader, "AccessCall${n}", method(name, desc, off, asLong))
+            val near = if (off >= 0) define(loader, "AccessInLoop${n}", method(name + "InLoop", desc, off, asLong)) else null
             val changed = method(name, desc, off, asLong)
             assertEquals(1, AccessInPlace.apply(changed, null), "$name, offset $off")
             assertEquals(0, AccessInPlace.apply(changed, null), "$name, offset $off: changed once")

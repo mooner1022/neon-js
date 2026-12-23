@@ -56,6 +56,11 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private var lRaw = -1
     private var lAddress = -1
     private val raw: Set<Inst> = rawAccesses()
+    /**
+     * Whether the accesses are calls of WasmRt's functions for loops (`load32InLoop`): in a small function, whose loops,
+     * or those of the function it is inlined into, the JVM's compiler takes the checks of the accesses out of.
+     */
+    private val forLoops = LE.USE_VAR_HANDLES && g.code.code.size <= LOOP_CODE
     private var lOutOfBounds: Label? = null
     /** The links of functions called in loops ([linksInLoops]). */
     private val lLinks = HashMap<Int, Int>()
@@ -549,7 +554,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                     Op.I64_STORE, Op.F64_STORE -> {
                         load(a[1], I64)
                         iconst(i.a)
-                        rt(accessor("store64", i.a), "(${MEM_D}IJI)V")
+                        rt(accessor("store64", i), "(${MEM_D}IJI)V")
                     }
                     else -> {
                         load(a[1], I32)
@@ -558,7 +563,7 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
                             Op.I32_STORE8, Op.I64_STORE8 -> "store8"
                             Op.I32_STORE16, Op.I64_STORE16 -> "store16"
                             else -> "store32"
-                        }, i.a), "(${MEM_D}III)V")
+                        }, i), "(${MEM_D}III)V")
                     }
                 }
             }
@@ -655,8 +660,8 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         }
     }
 
-    /** Which of [WasmRt]'s two functions of [name] an access at offset [off] is. */
-    private fun accessor(name: String, off: Int) = if (LE.USE_VAR_HANDLES && off >= 0) name else name + "Far"
+    /** Which of [WasmRt]'s two functions of [name] access [i] is. */
+    private fun accessor(name: String, i: Inst) = if (forLoops && i.a >= 0) name + "InLoop" else name
 
     private fun memoryLoad(i: Inst, op: Int) {
         if (i in raw) return rawLoad(i, op)
@@ -673,10 +678,10 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
             else -> "load16U"
         }
         if (name == "load64") {
-            rt(accessor(name, i.a), "(${MEM_D}II)J")
+            rt(accessor(name, i), "(${MEM_D}II)J")
             return done(i, I64)
         }
-        rt(accessor(name, i.a), "(${MEM_D}II)I")
+        rt(accessor(name, i), "(${MEM_D}II)I")
         widened(i, op)
     }
 
@@ -1352,6 +1357,12 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         private const val I64 = WasmKinds.I64
         private const val F32 = WasmKinds.F32
         private const val F64 = WasmKinds.F64
+        /**
+         * The largest function whose accesses are of the form for loops, in ints of its code. The large program of
+         * docs/NEONWASM.md §4 runs as fast with 1,200 as with 0, and a quarter to a third slower with that form in
+         * every function.
+         */
+        private const val LOOP_CODE = 1200
         /** The bytes a function's code and its accesses in place are kept under ([rawAccesses]), about what one takes, and how many a larger function has. */
         private const val RAW_CODE = 7000
         private const val RAW_BYTES = 40

@@ -496,6 +496,11 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         (`Flow`), and the type of each live local at each block as the JVM's verifier has it, so that a reference
         read back from `refs` is cast to it (ASM's frames run over the blocks, keeping the live locals of each
         only: a `run` of 100 KB has thousands of locals and a few dozen live at a time).
+      - A local of one kind. The code generator gives values that are read in their own block only locals that others
+        of the size have had, so one local may hold a double here and a reference there; two arrays cannot hand
+        such a local on, and the splitter declines it. So a method to be split has each such local made one a kind
+        first (`IrCodegen.separate`). Before that, functions were split worse or stayed whole: the large program of
+        docs/NEONWASM.md §4 took a seventh longer with its emulator's JIT off, and gained nothing from counts.
       - Where it cuts. Only where the operand stack is empty, and not between the ends of a jump that carries
         values on it. A handler in another region than the code it covers is entered with the exception in
         `refs[0]`. A block that ends the method and is only jumped to (an exit to the interpreter) is copied into

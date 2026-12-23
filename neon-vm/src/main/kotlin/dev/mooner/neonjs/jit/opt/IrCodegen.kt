@@ -1086,6 +1086,7 @@ abstract class IrCodegen(
              * ([MethodSplitter]); a JitBailout where the code cannot be split so.
              */
             fun split(target: Int, limit: Int): ByteArray {
+                separate(run, L_REGS)
                 // (with what an earlier run counted, SplitProfile: the blocks that ran seldom put at the end; in a
                 // run that counts, the blocks made to count. Of `run` as it was generated, which is what has the
                 // same blocks in both runs)
@@ -1296,6 +1297,39 @@ abstract class IrCodegen(
                 is VarInsnNode -> to[insn.`var`]?.let { insn.`var` = it }
                 is IincInsnNode -> to[insn.`var`]?.let { insn.`var` = it }
             }
+        }
+
+        /**
+         * Gives the locals of [m] from [first] on that hold values of several kinds (blockLocals: the values of one block
+         * share locals by their size) one local for each kind. A load reads what a store of its kind left, or the JVM's
+         * verifier would not take the method; so the code does what it did. The splitter needs it: a local a region
+         * hands to another has a home of one kind (MethodSplitter).
+         */
+        internal fun separate(m: MethodNode, first: Int) {
+            fun kind(insn: VarInsnNode) = if (insn.opcode >= ISTORE) insn.opcode - ISTORE else insn.opcode - ILOAD
+            val kinds = HashMap<Int, Int>()
+            var next = first
+            for (insn in m.instructions) when (insn) {
+                is VarInsnNode -> {
+                    kinds.merge(insn.`var`, 1 shl kind(insn), Int::or)
+                    next = maxOf(next, insn.`var` + 2)
+                }
+                is IincInsnNode -> {
+                    kinds.merge(insn.`var`, 1, Int::or)
+                    next = maxOf(next, insn.`var` + 2)
+                }
+            }
+            // (a wide value's second half used on its own as well)
+            fun wide(v: Int) = (kinds[v] ?: 0) and 0b1010 != 0
+            val mixed = kinds.filter { (v, k) -> v >= first && (Integer.bitCount(k) > 1 || wide(v) && kinds.containsKey(v + 1) || wide(v - 1)) }.keys
+            if (mixed.isEmpty()) return
+            val to = HashMap<Int, Int>()
+            fun local(v: Int, k: Int) = if (v !in mixed) v else to.getOrPut(v * 8 + k) { next.also { next += if (k == 1 || k == 3) 2 else 1 } }
+            for (insn in m.instructions) when (insn) {
+                is VarInsnNode -> insn.`var` = local(insn.`var`, kind(insn))
+                is IincInsnNode -> insn.`var` = local(insn.`var`, 0)
+            }
+            m.maxLocals = maxOf(m.maxLocals, next)
         }
 
         private val WIDE_VARS = intArrayOf(DLOAD, DSTORE, LLOAD, LSTORE)

@@ -143,9 +143,12 @@ Not yet supported:
     that of functions with references or more than 8 slots of parameters or more than one of results, of functions
     with tail calls, of code split into methods, and of the interpreter itself: either kind calls the other.
     `-Dneonwasm.jit.directCalls=false` makes it every function's.
-  - **Memory.** Where the JVM has view handles, an access is a call of a function (`WasmRt.load32`) small enough to be
-    always inlined, whose index the JVM checks once, in the form its compiler takes out of loops
-    (`Objects.checkIndex`): the failed check is the trap. On 64-bit Android it is an access in the code by
+  - **Memory.** Where the JVM has view handles, an access is a call of a function (`WasmRt.load32`) with the check of
+    the address and a little-endian access of the memory's bytes. A function of up to 1,200 ints calls another form of it
+    (`load32InLoop`), whose index the JVM checks once, in the form its compiler takes out of loops
+    (`Objects.checkIndex`): the failed check is the trap. In larger ones it takes nothing out and costs more code: in
+    every function, the code of HotSpot's first compiler for the large program of §4 with its emulator's JIT on was
+    93 MB for 53, and the run a quarter to a third slower. On 64-bit Android it is an access in the code by
     `sun.misc.Unsafe`, right after the code's own check against the length of the bytes (`RawMemory`, which has the
     reasons and the rules; `-Dneonwasm.rawMemory=false` turns it off, and `true` turns it on elsewhere, for tests:
     `-Pneonwasm.rawMemory=true`). On 32-bit Android a function puts the bytes together.
