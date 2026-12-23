@@ -427,6 +427,8 @@ internal object CollectionBuiltins {
             }
             o
         }
+        ctor.intrinsic = if (isSet) Direct.NEW_SET else Direct.NEW_MAP
+        if (isSet) realm.setPrototype = proto else realm.mapPrototype = proto
         realm.intrinsics["%$name%"] = ctor
         realm.global(name, ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }

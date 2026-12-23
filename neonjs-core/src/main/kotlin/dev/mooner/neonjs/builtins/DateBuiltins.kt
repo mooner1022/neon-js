@@ -63,6 +63,8 @@ internal object DateBuiltins {
                 JSDate(Ops.getPrototypeFromConstructor(nt) { it.intrinsic("%Date.prototype%") }, tv)
             }
         }
+        ctor.intrinsic = Direct.NEW_DATE
+        realm.datePrototype = proto
         realm.intrinsics["%Date%"] = ctor
         realm.global("Date", ctor)
 

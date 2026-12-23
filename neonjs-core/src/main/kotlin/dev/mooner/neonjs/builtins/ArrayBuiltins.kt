@@ -182,6 +182,7 @@ internal object ArrayBuiltins {
                 }
             }
         }
+        ctor.intrinsic = Direct.NEW_ARRAY
         realm.arrayConstructor = ctor
         realm.global("Array", ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }

@@ -25,6 +25,8 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     companion object {
         private val EMPTY = arrayOfNulls<Any?>(0)
         const val MAX_LENGTH = 4294967295L
+        /** The longest array whose elements all get their room at the first one. */
+        private const val FIRST_MOST = 1024L
 
         @JvmStatic
         fun of(proto: JSObject?, values: Array<Any?>): JSArray {
@@ -112,7 +114,8 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 
     private fun appendDense(v: Any?) {
         if (denseLen == dense.size) {
-            val n = if (dense.isEmpty()) 8 else dense.size + (dense.size shr 1) + 1
+            // (the first of an array made with a length, `new Array(n)`: the rest are likely to follow)
+            val n = if (dense.isEmpty()) (if (length in 1..FIRST_MOST) length.toInt() else 8) else dense.size + (dense.size shr 1) + 1
             dense = dense.copyOf(n)
         }
         dense[denseLen++] = v

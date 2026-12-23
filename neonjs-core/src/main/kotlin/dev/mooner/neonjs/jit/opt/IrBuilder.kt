@@ -1078,6 +1078,10 @@ internal class IrBuilder(
                 val target = inlineTarget(pc, construct = true)
                 // (a class's without a constructor of its own is its parent's)
                 if (target == null && newOfDefaultDerived(at, argc)) return
+                if (target == null && op == Op.NEW) {
+                    val id = intrinsicAt(pc, argc, construct = true)
+                    if (id != 0 && direct(at, id, argc, construct = true)) return
+                }
                 if (target != null && stack.size > argc) cur = inline(cur, target, pc, argc, stmt, regs, stack, construct = true, given = given)
                 else asCall(at, Op.NEW, argc, argc + 1)
             }
@@ -1361,23 +1365,28 @@ internal class IrBuilder(
             }
         }
 
-        /** The CALL of [argc] arguments of builtin [id] of [Direct]: its static method, behind checks of what it takes. */
-        private fun direct(at: At, id: Int, argc: Int, builtin: Int = id): Boolean {
+        /** The CALL (or, [construct], the NEW) of [argc] arguments of builtin [id] of [Direct]: its static method, behind checks of what it takes. */
+        private fun direct(at: At, id: Int, argc: Int, builtin: Int = id, construct: Boolean = false): Boolean {
             with(at) {
-                val n = argc + 2
+                val n = if (construct) argc + 1 else argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                val ops = Array(argc + 1) { stack[stack.size - n + 1 + it] }
+                val fn = stack[stack.size - n]
+                val ops = Array(argc + 1) { stack[stack.size - argc - 1 + it] }
                 val kinds = CharArray(argc + 1) {
                     val v = ops[it]
                     if (JsIr.isString(v)) 'S' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const) '?' else 0.toChar()
                 }
                 val e = Direct.entry(id, argc, kinds) ?: return false
                 val before = state(pc)
-                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(stack[stack.size - n]), builtin, 0, 0, pc, stmt)).state = before
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), builtin, 0, 0, pc, stmt)).state = before
                 val inputs = ArrayList<Value>(argc + 1)
                 for (k in ops.indices) {
                     val c = e.params[k]
                     if (c == '-') continue
+                    if (c == 'F') {
+                        inputs.add(fn)
+                        continue
+                    }
                     inputs.add(if (c == '*' || c == 'S' && kinds[k] == 'S') ops[k]
                         else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else if (c == 'N') JsIr.CHECK_NUMBER else JsIr.CHECK_CLASS, arrayOf(ops[k]), if (Direct.isClass(c)) c.code else 0, 0, 0, pc, stmt))
                             .also { it.hasResult = true; it.state = before })
@@ -2248,12 +2257,13 @@ internal class IrBuilder(
             return true
         }
 
-        /** The Math builtin (MathIntrinsic) the CALL at [pc] with [argc] arguments always called, or 0. */
-        private fun intrinsicAt(pc: Int, argc: Int): Int {
+        /** The builtin (MathIntrinsic, Direct) the CALL (or, [construct], the NEW) at [pc] with [argc] arguments always called, or 0. */
+        private fun intrinsicAt(pc: Int, argc: Int, construct: Boolean = false): Int {
             if (!speculate || code.t2FailedAt(pc)) return 0
             val id = feedback(pc)?.intrinsic ?: return 0
             return when {
                 id <= 0 || MathIntrinsic.callsThis(id) -> 0
+                !(if (construct) Direct.constructs(id) else Direct.calls(id)) -> 0
                 id >= Direct.FIRST || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0 -> id
                 // (Math.max of three or four is of two, twice or three times)
                 (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) && argc in 2..4 -> id

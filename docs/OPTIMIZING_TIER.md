@@ -847,6 +847,11 @@ a number...), about 45 builtins of String, Number, Math, Date and the global obj
 - `push`, `pop` and `shift` write an array and nothing else (`OpInfo.WRITES_ARRAY`): lengths and element stores are read
   again after them, while shapes stay known, so that a loop that pushes finds the method once, before it.
 
+- `new` of Array (of nothing or of a length; `Array(n)` too), Map, Set (empty) and Date (now, or of a number): the
+  interpreter notes the builtin at a `NEW` as at a call, and the method gets the function (`F`), whose realm's prototype
+  the object has: a builtin's `prototype` cannot be changed. The first element written to an array made with a length of
+  up to 1,024 makes room for all of them.
+
 On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
 `startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,
 `Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`

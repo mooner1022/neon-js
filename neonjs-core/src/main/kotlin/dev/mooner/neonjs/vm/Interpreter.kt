@@ -432,6 +432,12 @@ object Interpreter {
         else if (target is NativeFunction) inner.recordIntrinsic(target.intrinsic)
     }
 
+    /** Notes what the NEW at [pc] in [cb] constructed: a closure, or a builtin the optimizing tier makes the object of. */
+    private fun recordNew(cb: CodeBlock, pc: Int, fn: JSObject) {
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
+        else if (fn is NativeFunction && fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, Undefined, EMPTY_ARGS, 1)
+    }
+
     /** Notes what the CALL_SPREAD at [pc] in [cb] called, as a CALL does. */
     private fun recordSpreadCall(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>) {
         if (!profiled(cb)) return
@@ -795,7 +801,7 @@ object Interpreter {
                             val fnv = s[sp - 1]
                             f.pc = opStart
                             if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) throw JSException.typeError("${Rt.calleeText(cb, opStart, fnv)} is not a constructor")
-                            if (recordCalls && fnv is JSClosure) recordCall(cb, opStart, fnv.code)
+                            if (recordCalls) recordNew(cb, opStart, fnv)
                             s[sp - 1] = fnv.construct(args, fnv)
                         }
                         Op.NEW_OBJECT -> s[sp++] = JSObject(realm.objectPrototype)

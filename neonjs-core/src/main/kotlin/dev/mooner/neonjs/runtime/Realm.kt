@@ -7,6 +7,9 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var objectPrototype: JSObject
     lateinit var functionPrototype: JSObject
     lateinit var arrayPrototype: JSObject
+    lateinit var mapPrototype: JSObject
+    lateinit var setPrototype: JSObject
+    lateinit var datePrototype: JSObject
     lateinit var stringPrototype: JSObject
     /**
      * The receiver shape of string primitives in property caches (PropCache.getString): no own named property, this

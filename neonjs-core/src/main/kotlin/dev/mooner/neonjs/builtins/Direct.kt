@@ -2,6 +2,7 @@ package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.Agent
 import dev.mooner.neonjs.runtime.JSArray
+import dev.mooner.neonjs.runtime.NativeFunction
 import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.runtime.Ops
 import dev.mooner.neonjs.runtime.Rope
@@ -23,7 +24,7 @@ object Direct {
     /**
      * [method] of builtin [id] for calls whose `this` and arguments are of the kinds [params]: `S` a string, `N` a
      * number, `*` any value, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
-     * has none). [result]: `S` a string (null: leave), `O` any value (null: leave), `D` a number ([LEAVE], where
+     * has none), `F` in its place the function called itself, for its realm. [result]: `S` a string (null: leave), `O` any value (null: leave), `D` a number ([LEAVE], where
      * [leaves]), `I` an int (negative: leave, where [leaves]), `Z` a boolean (of one that [leaves] an int: negative),
      * `U` undefined (false: leave). [writes]: it changes what no other instruction reads in place; [array]: its array.
      */
@@ -44,9 +45,9 @@ object Direct {
     }
 
     /** The classes of objects a method takes, by the letter in [Entry.params]. */
-    private const val CLASSES = "MWAVT"
+    private const val CLASSES = "MWAVTF"
     private val CLASS_NAMES = arrayOf("dev/mooner/neonjs/builtins/JSMapObject", "dev/mooner/neonjs/builtins/JSWeakCollection", "dev/mooner/neonjs/runtime/JSArray",
-        "dev/mooner/neonjs/builtins/JSDataView", "dev/mooner/neonjs/builtins/JSDate")
+        "dev/mooner/neonjs/builtins/JSDataView", "dev/mooner/neonjs/builtins/JSDate", "dev/mooner/neonjs/runtime/NativeFunction")
     fun isClass(c: Char): Boolean = c in CLASSES
     fun className(c: Char): String = CLASS_NAMES[CLASSES.indexOf(c)]
 
@@ -120,7 +121,19 @@ object Direct {
     const val DATE_GET = 139
     const val DATE_GET_UTC = 147
     const val ARRAY_PUSH = 155
-    private const val LAST = 155
+    /** Constructors: what `new` of them makes ([constructs]). */
+    const val NEW_ARRAY = 156
+    const val NEW_MAP = 157
+    const val NEW_SET = 158
+    const val NEW_DATE = 159
+    private const val LAST = 159
+
+    /**
+     * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
+     * A call of Array makes what `new` of it does.
+     */
+    fun constructs(id: Int): Boolean = id >= NEW_ARRAY
+    fun calls(id: Int): Boolean = id <= NEW_ARRAY
 
     @JvmField val VIEW_TYPES = arrayOf("Int8", "Uint8", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64")
     @JvmField val DATE_FIELDS = arrayOf("Date", "Day", "FullYear", "Hours", "Milliseconds", "Minutes", "Month", "Seconds")
@@ -198,6 +211,10 @@ object Direct {
         def(ARRAY_POP, "arrayPop", "A:O?!")
         def(ARRAY_SHIFT, "arrayShift", "A:O?!")
         def(GET_TIME, "getTime", "T:D")
+        def(NEW_ARRAY, "newArray", "F:O", "FN:O?")
+        def(NEW_MAP, "newMap", "F:O")
+        def(NEW_SET, "newSet", "F:O")
+        def(NEW_DATE, "newDate", "F:O", "FN:O")
         for ((k, t) in VIEW_TYPES.withIndex()) {
             def(VIEW_GET + k, "get$t", "VN:D?", "VN*:D?")
             def(VIEW_SET + k, "set$t", "VNN:U?=", "VNN*:U?=")
@@ -216,7 +233,7 @@ object Direct {
     fun entry(id: Int, argc: Int, kinds: CharArray): Entry? {
         for (e in byId.getOrNull(id - FIRST) ?: return null) {
             if (e.params.length != argc + 1) continue
-            if (e.params.indices.all { e.params[it] == '-' || e.params[it] == '*' || kinds[it] == 0.toChar() || kinds[it] == e.params[it] }) return e
+            if (e.params.indices.all { e.params[it] == '-' || e.params[it] == 'F' || e.params[it] == '*' || kinds[it] == 0.toChar() || kinds[it] == e.params[it] }) return e
         }
         return null
     }
@@ -447,6 +464,20 @@ object Direct {
     @JvmStatic fun hypot(a: Double, b: Double): Double = MathBuiltins.hypot(doubleArrayOf(a, b))
 
     // ------------------------------------------------------------------ Map, Set, WeakMap, WeakSet
+
+    // (a builtin constructor's `prototype` is for good: the one its realm has)
+    @JvmStatic fun newArray(f: NativeFunction): Any? = JSArray(f.realm.arrayPrototype)
+    @JvmStatic fun newArray(f: NativeFunction, length: Double): Any? {
+        val n = length.toLong()
+        if (n.toDouble() != length || n < 0 || n > JSArray.MAX_LENGTH) return null
+        val a = JSArray(f.realm.arrayPrototype)
+        a.length = n
+        return a
+    }
+    @JvmStatic fun newMap(f: NativeFunction): Any? = JSMapObject(f.realm.mapPrototype, false)
+    @JvmStatic fun newSet(f: NativeFunction): Any? = JSMapObject(f.realm.setPrototype, true)
+    @JvmStatic fun newDate(f: NativeFunction): Any? = JSDate(f.realm.datePrototype, DateTime.now())
+    @JvmStatic fun newDate(f: NativeFunction, time: Double): Any? = JSDate(f.realm.datePrototype, DateTime.timeClip(time))
 
     @JvmStatic fun mapGet(m: JSMapObject, k: Double): Any? = if (m.isSet) null else m.table.get(k)
     @JvmStatic fun mapGet(m: JSMapObject, k: String): Any? = if (m.isSet) null else m.table.get(k)

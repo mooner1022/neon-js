@@ -257,6 +257,7 @@ internal object JsOps : OpTable {
             override fun flagsOf(i: Inst): Int {
                 val e = Direct.entries[i.a]
                 val f = if ('*' in e.params) OBJECT_OPERANDS else 0
+                if (Direct.constructs(e.id)) return REMOVABLE or ALLOCATES
                 return if (e.array) THROWS or OpInfo.WRITES_ARRAY or f else if (e.writes || e.id == Direct.RANDOM) f else flags or f
             }
         })
