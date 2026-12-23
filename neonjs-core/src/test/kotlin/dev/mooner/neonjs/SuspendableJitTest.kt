@@ -71,6 +71,24 @@ class SuspendableJitTest {
     }
 
     @Test
+    fun functionsThatDifferInTheirConstantsHaveTheirOwnCode() {
+        // the class of a baseline is shared by the identity of its graph (GraphIdentity), which named a constant by its
+        // number only: the code has numbers written into it, and each of these got the first one's results
+        val src = """
+            function* g1(x) { yield x * 1.25; } function* g2(x) { yield x * 2.5; }
+            function* g3() { yield 1.5 ^ "x"; } function* g4() { yield "7" ^ 1.5; } function* g5() { yield 7.5 ^ "x"; }
+            async function s1(x) { await null; return x * 1.25; } async function s2(x) { await null; return x - 2.5; } async function s3(x) { await null; return x - 0.5; }
+            (async () => { let last;
+              for (let i = 0; i < 300; i++) last = [g1, g2, g3, g4, g5].map(g => g(3).next().value).concat(await s1(3), await s2(3), await s3(3));
+              return last.join(); })()
+        """
+        for (mode in listOf(ExecutionMode.INTERPRETER, ExecutionMode.ADAPTIVE, ExecutionMode.COMPILED)) {
+            val engine = NeonEngine.builder().executionMode(mode).build()
+            assertEquals("3.75,7.5,1,6,7,3.75,0.5,2.5", engine.newContext().use { it.eval(src).await(5_000).asString() }, "$mode")
+        }
+    }
+
+    @Test
     fun interpretedAndCompiledAgree() {
         assertEquals(expected, runIn(ExecutionMode.INTERPRETER))
         val before = T2.baselines.get()

@@ -16,7 +16,7 @@ import java.io.DataOutputStream
  */
 internal object GraphIdentity {
     /** Changes when what is hashed, or the code generated from it, changes. */
-    private const val FORMAT = 3
+    private const val FORMAT = 4
 
     fun of(g: Graph, classFileVersion: Int): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
@@ -63,7 +63,15 @@ internal object GraphIdentity {
                 c == null -> out.writeByte('0'.code)
                 // (the language's own singletons: JavaScript's undefined, null, true and false)
                 g.dialect.constIdentity(c, out) -> {}
-                v.k >= 0 -> { out.writeByte('k'.code); out.writeInt(v.k); codeRef(v.code) }
+                v.k >= 0 -> {
+                    out.writeByte('k'.code)
+                    out.writeInt(v.k)
+                    codeRef(v.code)
+                    // (read from the code block's constants, but by what it is: the code of a string's use is not a
+                    // number's, and a number used unboxed is written into the code)
+                    out.writeUTF(c.javaClass.name)
+                    if (c is Double) out.writeLong(java.lang.Double.doubleToRawLongBits(c))
+                }
                 c is Double -> { out.writeByte('d'.code); out.writeLong(java.lang.Double.doubleToRawLongBits(c)) }
                 // (a value of another type, as its class and text: never shared where the text is an identity)
                 else -> { out.writeByte('o'.code); out.writeUTF(c.javaClass.name); out.writeUTF(c.toString().take(200)) }
