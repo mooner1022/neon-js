@@ -190,7 +190,9 @@ Not yet supported:
     HotSpot has compiled the code a handle's call costs many times a plain call, and code that runs a short
     while was slower with it everywhere. It is the form of the accesses of a function's hot blocks where those
     are made one method by an earlier run's counts (`AccessInPlace`, the core's `IrCodegen.hotCode`; §4, and
-    docs/OPTIMIZING_TIER.md, "the blocks that run most"). On ART, where the views are slow, the helpers stay.
+    docs/OPTIMIZING_TIER.md, "the blocks that run most"). On ART, where the views are slow, every access of a
+    function past that size is in the code, by `RawMemory` (above): ART inlines no helper, and the large program's
+    shell loop is 2.2 times faster for it (§4, "On ART").
     `-Dneonwasm.jit.siteAccess` makes it the form of every access (testing).
   - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
     at loop back edges.
@@ -324,6 +326,32 @@ medians of 8 runs in one JVM):
   | off, before all of them | 85.7 s | 85.2 s | 33.5 s |
   | on, before all of them | 48.8 s | 47.9 s | 36.0 s |
 
+  - **Since** (2026-12-23): functions that differ in constants share a class, a loop's values share locals, and the
+    passes take a third less time (§2; docs/OPTIMIZING_TIER.md). Smaller runs (`seq 30000`, a loop of 10,000), before
+    and after:
+
+    | | the sort | the sort again | the loop |
+    |---|---|---|---|
+    | the emulator's JIT on | 20.2 → 18.6 s | 13.2 → 11.6 s | 11.1 → 9.6 s |
+    | the emulator's JIT off | 10.7 → 10.5 s | 10.2 → 10.0 s | 5.0 → 5.0 s |
+
+    - Once warm, with it on, a loop of 3,000 is 2.0–2.6 s where it was 4.1–4.4. The sort eight times in one boot:
+      23.0, 15.3, 11.8, 9.9, 8.8, 7.5, 7.3 and 7.1 s with it on, 12.5 falling to 10.0 s with it off: on is the faster
+      from the fifth.
+    - What is left is HotSpot's, as far as could be found. 47% of the samples of the main loop's hottest method are
+      its compiler's moves of registers to the stack and back; going from region to region is about 28% of the time
+      with the emulator's JIT on. Methods compiled whole (`-XX:-DontCompileHugeMethods`) are 3 to 4 times slower,
+      regions of 12,000 and 16,000 bytes no faster, nor eight compiler threads or lower thresholds. A run that counts
+      its blocks and is then split again by the counts would pay for itself after about 40 s; a recorded file gives
+      the same at once.
+  - **On ART** (redroid API 30, x86-64, two processors, a heap of 256 MB, 64 MB for the guest; a loop of 3,000):
+    - With the emulator's JIT off, 5.3 s before and 2.4 s now (HotSpot: 1.5 s, by the loop of 10,000 above); a sort of 3,000 lines 3.5 and 1.8 s.
+      90% of the time is in the compiled code of the guest's emulator.
+    - With it on the loop is 3.5–5 s after three minutes: the emulator goes on emitting modules, and translating them
+      to dex is 72% of the JIT's threads' time. **Off is the faster there.** A loop took up to 72 s, and two runs of
+      four ended for want of memory, before a batch of the JIT's was bounded by its code (`JitQueue`).
+    - Regions of 4,000 to 16,000 bytes make no difference to the speed. They are of 6,250 at most (3,846 with more
+      than 256 locals and stack slots) for dx's sake: docs/DEX_BACKEND.md.
   - **What the changes were**, all in how the core splits a large method (docs/OPTIMIZING_TIER.md) but the second:
     a region writes only the locals assigned on the way to the block it leaves from; functions of up to 131,072
     ints are compiled (two of the kernel's are past the core's 32,768, one of them hot: a tenth of the time was the
@@ -572,9 +600,8 @@ in every loop: the counter was kept in memory, and the memory's bytes and their 
 
 1. **Translation** (done: §2, "Compiled code"). What is left:
    - **Large functions** are split by the core (§2, "Size"). What stays interpreted: a function of more than
-     131,072 ints (none of the large program's 15,328), and one whose code has a stretch of more than 8,000 bytes
-     with no place to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into.
-     A spec test's `br_table` of 16,000 ways is another). A split
+     131,072 ints (none of the large program's 15,328), and one whose code has more than 8,000 bytes with no place to
+     cut it (a spec test's `br_table` of 16,000 ways; a stretch without a jump is cut now). A split
      function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
    - **A large function laid out by what runs.** Done with the counts of an earlier run (§4): the large
      program three tenths faster with its emulator's JIT off, the blocks that ran seldom at the end and
@@ -601,7 +628,9 @@ in every loop: the counter was kept in memory, and the memory's bytes and their 
      It would use the processors a run leaves idle, for work the guest does in several tasks at once (unkernel's
      README gives about 3 times on four under Node); one task is no faster, and with the emulator's JIT
      on HotSpot's compilers have those processors already.
-   - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.
+   - **Android.** Measured on ART (§4) on x86-64 only: not on an ARM64 device, nor on 32-bit Android, whose accesses
+     are put together from bytes. With an emulator's JIT in the guest, the time goes to dx: a direct dex backend
+     (docs/DEX_BACKEND.md) is what would change that.
 2. **The JS `WebAssembly` API** in NeonJS, tested by WPT `wasm/jsapi`.
 3. **3.0's features as code needs them:** exception handling (C++); tail calls are in (§2). The spec tests then move
    to `wg-3.0`. Relaxed SIMD, if code compiled for it turns up.

@@ -223,7 +223,8 @@ JVM bytecode again, one class per T2 compile, defined by the same `CodeDefiner` 
   nothing (`Coalesce`, for a language whose instructions read their inputs before they store their result,
   `IrCodegen.storesLast`: wasm). In the functions an emulator emits for its guest's code, loops that go round from
   many places with a register file of values, the copies were 308,000 of the instructions and are 24,000, and the
-  code is a quarter smaller (5.0 to 3.8 MB in classes of 40 to 280 KB).
+  code is a quarter smaller (5.0 to 3.8 MB in classes of 40 to 280 KB). On ART wasm's small functions are left out:
+  their loops were a fifth slower with shared locals (Mandelbrot 0.21 ms for 0.17, an interpreter's loop 5.5 for 4.5).
 - Exits are emitted after the body, outside every exception range. To keep the main method small, the code that
   boxes a FrameState's values and calls `Deopt.resume` lives in a static method of the class per exit (or per shared
   FrameState), called with the raw values: the main method only passes them. HotSpot does not compile methods over
@@ -484,7 +485,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     - Code still past 8,000 bytes is generated again without loop copies, and past that the code definer decides
       (`CodeDefiner.compilesMethod`): HotSpot compiles larger methods only with `-XX:-DontCompileHugeMethods`; on
       Android the dex the class becomes must stay within ART's 10,000 code units (dx optimizes large methods, so JVM
-      code of 12-16 KB often fits). `-Dneonjs.jit.t2MaxCode` sets a fixed limit instead.
+      code of 12-16 KB often fits). To tell takes the method's translation, so a language whose code is as fast split
+      has it split at once (`Dialect.wholeIfCompiled`: wasm). `-Dneonjs.jit.t2MaxCode` sets a fixed limit instead.
     - A `run` still past the limit is split (`MethodSplitter`): the block no longer keeps its baseline for its size.
       - What it makes. The method's basic blocks, in their order, are cut into regions, each a private method of
         the class, `int r$k(long[] nums, Object[] refs, int entry)`, under the limit. `run` becomes a loop that
@@ -613,7 +615,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
         line numbers of its own, for a sampling profiler to tell it from the method's (MethodSplitter.LINES).
         `-Dneonjs.jit.splitColdStress=N` (testing) moves blocks of every method that is split to its end, all but
         one in N by their numbers, with no counts.
-    - dx optimizes classes with a method that unoptimized dx could make 9,000 code units or more (neonjs-android).
+    - dx optimizes classes with a method that it makes more than 10,000 code units of unoptimized (neonjs-android).
 
     `nbody`: 7,016 bytes, 1.3 s on HotSpot (31 s before, adaptive mode 4.5 s) and 3.4 s on ART (155 s before,
     adaptive mode 18 s); docs/PERFORMANCE.md.
