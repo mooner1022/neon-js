@@ -41,7 +41,7 @@ class ElementAccessTest {
     fun aCallInTheLoopKeepsTheBufferReadInIt() {
         // (the call may detach the buffer)
         val ir = graph("function f(a, g) { var t = 0; for (var i = 0; i < 9; i++) { g(); t += a[i] } return t }", "f",
-            "f(new Int32Array(9), Math.random)")
+            "f(new Int32Array(9), Date)")
         assertTrue("ElemData" in loop(ir) && "ElemObj" !in loop(ir), ir)
     }
 

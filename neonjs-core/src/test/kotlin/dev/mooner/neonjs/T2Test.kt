@@ -760,7 +760,7 @@ class T2Test {
         val src = """
             function pass(o) { return o.x }
             function store(o, p) { p.y = o.x; return p.y }
-            function arg(o) { return String(o.x) }
+            function arg(o) { return encodeURI(o.x) }
             function used(o) { return o.x * 2 }
             function both(o) { var v = o.x; return [v, v + 1] }
             """.trimIndent()
