@@ -91,6 +91,37 @@ internal object ArrayBuiltins {
         if (n >= 4096) Agent.current.get()?.work(n.toLong())
     }
 
+    /** The last element of [o], taken from it, where that is a plain array whose last element is there (undefined of an empty one; else null, nothing done). */
+    fun popDense(o: JSArray): Any? {
+        val a = plainDense(o) ?: return null
+        val i = a.denseLen - 1
+        if (!a.lengthWritable) return null
+        if (i < 0) return Undefined
+        if (a.dense[i] === Hole) return null
+        val e = a.dense[i]
+        a.dense[i] = null
+        a.denseLen = i
+        a.length = i.toLong()
+        return e
+    }
+
+    /** As [popDense], the first element, the others moved. */
+    fun shiftDense(o: JSArray): Any? {
+        val a = plainDense(o) ?: return null
+        val m = a.denseLen - 1
+        if (!a.lengthWritable) return null
+        if (m < 0) return Undefined
+        if (a.dense[0] === Hole || !a.movable()) return null
+        moved(m + 1)
+        val d = a.dense
+        val first = d[0]
+        System.arraycopy(d, 1, d, 0, m)
+        d[m] = null
+        a.denseLen = m
+        a.length = m.toLong()
+        return first
+    }
+
     /** ArraySpeciesCreate */
     fun speciesCreate(realm: Realm, original: JSObject, length: Long): JSObject {
         if (original is JSArray && defaultSpecies(realm, original)) return arrayCreate(realm, length)
@@ -386,6 +417,7 @@ internal object ArrayBuiltins {
             mapFrom(o, n, cb, args.arg(1), 0, speciesCreate(f.realm, o, n))
         }.intrinsic = MathIntrinsic.MAP
         proto.method(realm, "pop", 0) { _, t, _, _ ->
+            if (t is JSArray) popDense(t)?.let { return@method it }
             val o = Ops.toObject(t)
             val n = len(o)
             if (isForeign(o)) {
@@ -394,21 +426,13 @@ internal object ArrayBuiltins {
                 setLen(o, 0)
                 Undefined
             } else {
-                val a = plainDense(o)
-                if (a != null && a.lengthWritable && n == a.denseLen.toLong() && a.dense[a.denseLen - 1] !== Hole) {
-                    val i = --a.denseLen
-                    val e = a.dense[i]
-                    a.dense[i] = null
-                    a.length = i.toLong()
-                    return@method e
-                }
                 val pk = key(n - 1)
                 val e = o.get(pk, o)
                 o.deleteOrThrow(pk)
                 setLen(o, n - 1)
                 e
             }
-        }
+        }.intrinsic = Direct.ARRAY_POP
         proto.method(realm, "push", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             var n = len(o)
@@ -487,6 +511,7 @@ internal object ArrayBuiltins {
             o
         }
         proto.method(realm, "shift", 0) { _, t, _, _ ->
+            if (t is JSArray) shiftDense(t)?.let { return@method it }
             val o = Ops.toObject(t)
             val n = len(o)
             if (isForeign(o)) {
@@ -495,18 +520,6 @@ internal object ArrayBuiltins {
                 setLen(o, 0)
                 Undefined
             } else {
-                val a = plainDense(o)
-                if (a != null && a.lengthWritable && n == a.denseLen.toLong() && a.dense[0] !== Hole && a.movable()) {
-                    moved(a.denseLen)
-                    val d = a.dense
-                    val first = d[0]
-                    val m = a.denseLen - 1
-                    System.arraycopy(d, 1, d, 0, m)
-                    d[m] = null
-                    a.denseLen = m
-                    a.length = m.toLong()
-                    return@method first
-                }
                 val first = o.get(0, o)
                 var k = 1L
                 while (k < n) {
@@ -519,7 +532,7 @@ internal object ArrayBuiltins {
                 setLen(o, n - 1)
                 first
             }
-        }
+        }.intrinsic = Direct.ARRAY_SHIFT
         proto.method(realm, "slice", 2) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)

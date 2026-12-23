@@ -190,7 +190,7 @@ internal class IrBuilder(
                         replaced[i] = held
                         shared = true
                     }
-                } else if (!g.ops.clean(i, kinds)) known.keys.removeIf { it[0] == JsIr.ELEM_DATA || it[0] == JsIr.TYPED_LENGTH }
+                } else if (g.ops.writesArray(i, kinds)) known.keys.removeIf { it[0] == JsIr.ELEM_DATA || it[0] == JsIr.TYPED_LENGTH }
             }
             out[b] = known
         }
@@ -968,6 +968,17 @@ internal class IrBuilder(
                 val id = intrinsicAt(pc, argc)
                 if (id == 0) return false
                 if (id >= Direct.FIRST) return direct(at, id, argc)
+                // (Map and Set by a key known to be a number or a string: as it is)
+                val keyed = when (id) {
+                    MathIntrinsic.MAP_GET -> Direct.MAP_GET
+                    MathIntrinsic.MAP_HAS -> Direct.MAP_HAS
+                    MathIntrinsic.MAP_SET -> Direct.MAP_SET
+                    MathIntrinsic.SET_HAS -> Direct.SET_HAS
+                    MathIntrinsic.SET_ADD -> Direct.SET_ADD
+                    else -> 0
+                }
+                if (id == MathIntrinsic.ARRAY_PUSH && direct(at, Direct.ARRAY_PUSH, argc, id)) return true
+                if (keyed != 0 && stack.size > argc && stack[stack.size - argc].let { JsIr.isString(it) || JsIr.likelyNumber(it) } && direct(at, keyed, argc, id)) return true
                 val n = argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val fn = stack[stack.size - n]
@@ -1015,7 +1026,7 @@ internal class IrBuilder(
         }
 
         /** The CALL of [argc] arguments of builtin [id] of [Direct]: its static method, behind checks of what it takes. */
-        private fun direct(at: At, id: Int, argc: Int): Boolean {
+        private fun direct(at: At, id: Int, argc: Int, builtin: Int = id): Boolean {
             with(at) {
                 val n = argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -1026,16 +1037,20 @@ internal class IrBuilder(
                 }
                 val e = Direct.entry(id, argc, kinds) ?: return false
                 val before = state(pc)
-                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(stack[stack.size - n]), id, 0, 0, pc, stmt)).state = before
+                add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(stack[stack.size - n]), builtin, 0, 0, pc, stmt)).state = before
                 val inputs = ArrayList<Value>(argc + 1)
                 for (k in ops.indices) {
                     val c = e.params[k]
                     if (c == '-') continue
-                    inputs.add(if (c == 'S' && kinds[k] == 'S') ops[k]
-                        else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else JsIr.CHECK_NUMBER, arrayOf(ops[k]), 0, 0, 0, pc, stmt)).also { it.hasResult = true; it.state = before })
+                    inputs.add(if (c == '*' || c == 'S' && kinds[k] == 'S') ops[k]
+                        else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else if (c == 'N') JsIr.CHECK_NUMBER else JsIr.CHECK_CLASS, arrayOf(ops[k]), if (Direct.isClass(c)) c.code else 0, 0, 0, pc, stmt))
+                            .also { it.hasResult = true; it.state = before })
                 }
                 repeat(n) { stack.removeAt(stack.size - 1) }
-                stack.add(add(cur, Inst(JsIr.DIRECT, inputs.toTypedArray(), e.index, 0, 0, pc, stmt)).also { it.hasResult = true; if (e.leaves) it.state = before })
+                val r = add(cur, Inst(JsIr.DIRECT, inputs.toTypedArray(), e.index, 0, 0, pc, stmt))
+                r.hasResult = e.result != 'U'
+                if (e.leaves) r.state = before
+                stack.add(if (r.hasResult) r else dead())
                 return true
             }
         }

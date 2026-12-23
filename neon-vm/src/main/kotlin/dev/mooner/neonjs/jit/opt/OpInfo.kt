@@ -81,6 +81,9 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         /** Its result is an object it made, which nothing else holds yet. */
         const val MAKES_NEW = 16384
 
+        /** It writes an array: its elements, how many there are, what holds them; no shape or slot of any object. */
+        const val WRITES_ARRAY = 32768
+
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 
@@ -101,6 +104,8 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_CONTAINER = 7
         /** A load of objects no location names: out of a loop that writes no object at all. */
         const val HOIST_OBJECT_LOAD = 8
+        /** A load of an array's length or of what holds its elements: as [HOIST_LOAD], and out of a loop that writes no array. */
+        const val HOIST_ARRAY_LOAD = 10
     }
 }
 
@@ -133,6 +138,9 @@ interface OpTable {
     /** Whether [i] neither runs code nor writes an object (its shape or its slots). */
     fun keepsObjects(i: Inst, kinds: Kinds): Boolean =
         flags(i, kinds) and (OpInfo.RUNS_CODE or OpInfo.WRITES_HEAP or OpInfo.WRITES_SLOT) == 0
+
+    /** Whether [i] may write what a [OpInfo.HOIST_ARRAY_LOAD] reads. */
+    fun writesArray(i: Inst, kinds: Kinds): Boolean = !clean(i, kinds) || flags(i, kinds) and OpInfo.WRITES_ARRAY != 0
 
     /** Whether [i] may run code of the program. */
     fun runsCode(i: Inst, kinds: Kinds): Boolean = flags(i, kinds) and OpInfo.RUNS_CODE != 0

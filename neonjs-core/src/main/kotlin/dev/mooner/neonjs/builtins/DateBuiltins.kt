@@ -4,6 +4,20 @@ import dev.mooner.neonjs.runtime.*
 
 /** Date instance: an ordinary object with a `[[DateValue]]` internal slot holding a time value (or NaN). */
 class JSDate(proto: JSObject?, @JvmField var timeValue: Double) : JSObject(proto) {
+    /** The local time of time value [localOf], as last asked: the fields of a date are read one after another. */
+    private var localOf = Double.NaN
+    private var local = Double.NaN
+
+    /** LocalTime of the time value (NaN: none). */
+    fun localTime(): Double {
+        val t = timeValue
+        if (t != localOf) {
+            local = DateTime.localTime(t)
+            localOf = t
+        }
+        return local
+    }
+
     override val className: String get() = "Date"
 }
 
@@ -78,10 +92,11 @@ internal object DateBuiltins {
 
     private fun installGetters(realm: Realm, proto: JSObject) {
         fun getter(name: String, local: Boolean, field: (Double) -> Double) {
+            val at = Direct.DATE_FIELDS.indexOf(name.removePrefix("get").removePrefix("UTC"))
             proto.method(realm, name, 0) { _, t, _, _ ->
                 val tv = thisTime(t, name)
-                if (tv.isNaN()) Double.NaN else field(if (local) DateTime.localTime(tv) else tv)
-            }
+                if (tv.isNaN()) Double.NaN else field(if (!local) tv else if (t is JSDate) t.localTime() else DateTime.localTime(tv))
+            }.intrinsic = if (name == "getTime") Direct.GET_TIME else if (at < 0) 0 else (if (local) Direct.DATE_GET else Direct.DATE_GET_UTC) + at
         }
         for (local in listOf(true, false)) {
             val utc = if (local) "" else "UTC"

@@ -41,21 +41,33 @@ internal object BigInts {
         if (nanos >= CHARGE_NANOS) a.chargeWork(nanos.toLong())
     }
 
+    /**
+     * Whether BigIntegers are numbers in native memory, as older Androids' are: making one of a long costs more there than
+     * the operation it would save. (Theirs keeps one object for each of 0 to 10, OpenJDK's for each of -16 to 16.)
+     */
+    private val NATIVE: Boolean = System.getProperty("java.vm.name") == "Dalvik" && BigInteger.valueOf(16) !== BigInteger.valueOf(16)
+
+    /** Whether [b] is a long, for products, quotients and remainders computed as those of longs (other operations take as long either way). */
+    private fun small(b: BigInteger): Boolean = !NATIVE && b.bitLength() < 63
+
     private fun tooBig(): Nothing = throw JSException.rangeError("Maximum BigInt size exceeded")
 
     fun multiply(a: BigInteger, b: BigInteger): BigInteger {
         val bits = a.bitLength().toLong() + b.bitLength()
+        if (bits < 63 && !NATIVE) return BigInteger.valueOf(a.toLong() * b.toLong())
         if (bits > Ops.MAX_BIGINT_BITS) tooBig()
         charge(bits, mulNanos(ints(a), ints(b)))
         return a.multiply(b)
     }
 
     fun divide(a: BigInteger, b: BigInteger): BigInteger {
+        if (small(a) && small(b)) return BigInteger.valueOf(a.toLong() / b.toLong())
         charge(0, divNanos(ints(a), ints(b)))
         return a.divide(b)
     }
 
     fun rem(a: BigInteger, b: BigInteger): BigInteger {
+        if (small(a) && small(b)) return BigInteger.valueOf(a.toLong() % b.toLong())
         charge(0, divNanos(ints(a), ints(b)))
         return a.rem(b)
     }

@@ -44,7 +44,7 @@ internal object KnownShapes {
 
     /** An instruction by what it computes: from its inputs alone, or from the heap too, as it is until something writes it. */
     private data class Pure(val op: Int, val a: Int, val b: Int, val c: Int, val inputs: List<Value>)
-    private data class Load(val op: Int, val a: Int, val b: Int, val c: Int, val inputs: List<Value>)
+    private data class Load(val op: Int, val a: Int, val b: Int, val c: Int, val inputs: List<Value>, val ofArray: Boolean = false)
     /** Variable [slot] of the environment [hops] out of [env], an inlined body's, or the activation's (null). */
     private data class Env(val env: Value?, val hops: Int, val slot: Int, val constant: Boolean)
 
@@ -185,6 +185,7 @@ internal object KnownShapes {
                     val k: Any = when (if (i.op == Ir.IS_CLOSURE || i.isTerminator) OpInfo.HOIST_NEVER else g.ops.info(i.op).hoistOf(i)) {
                         OpInfo.HOIST_ALWAYS -> Pure(i.op, i.a, i.b, i.c, i.inputs.map { ctx.r(it) })
                         OpInfo.HOIST_LOAD -> Load(i.op, i.a, i.b, i.c, i.inputs.map { ctx.r(it) })
+                        OpInfo.HOIST_ARRAY_LOAD -> Load(i.op, i.a, i.b, i.c, i.inputs.map { ctx.r(it) }, true)
                         else -> return
                     }
                     val held = facts[k]
@@ -209,6 +210,7 @@ internal object KnownShapes {
         private fun ended(i: Inst, facts: HashMap<Any, Any>) {
             if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
             if (!g.ops.clean(i, kinds)) facts.keys.removeIf { it is Load }
+            else if (g.ops.writesArray(i, kinds)) facts.keys.removeIf { it is Load && it.ofArray }
             val f = g.ops.info(i.op).flagsOf(i)
             if (f and OpInfo.WRITES_ENV != 0) facts.keys.removeIf { it is Env && it.slot == i.b }
             if (f and OpInfo.CHANGES_ENV != 0) facts.keys.removeIf { it is Env && it.env == null }

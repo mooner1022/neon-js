@@ -275,6 +275,16 @@ internal class JsCodegen(
             }
             JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN -> return checkShapes(i)
             JsIr.INSTANCE_OF -> return instanceOf(i)
+            JsIr.CHECK_CLASS -> {
+                val l = Label()
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(INSTANCEOF, Direct.className(i.a.toChar()))
+                mv.visitJumpInsn(IFEQ, l)
+                load(i.inputs[0], JT.ANY)
+                done(i, JT.ANY)
+                exits.add(specExit(l, i))
+                return
+            }
             JsIr.CTOR_PROTO, JsIr.CHECK_PLAN, JsIr.NEW_INSTANCE, JsIr.DATA -> return newInstance(i)
             JsIr.CLOSURE_HOME -> {
                 load(i.inputs[0], JT.ANY)
@@ -1456,14 +1466,36 @@ internal class JsCodegen(
                 mv.visitTypeInsn(CHECKCAST, "java/lang/String")
             }
             'N' -> load(i.inputs[n++], JT.NUM)
+            '*' -> load(i.inputs[n++], JT.ANY)
+            '-' -> {}
+            else -> {
+                load(i.inputs[n++], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, Direct.className(c))
+            }
         }
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
         val exit = Label()
+        if (e.result == 'U') {
+            if (e.leaves) {
+                mv.visitJumpInsn(IFEQ, exit)
+                exits.add(specExit(exit, i))
+            } else mv.visitInsn(POP)
+            return
+        }
         if (e.leaves) {
             val ok = Label()
-            mv.visitInsn(DUP)
-            mv.visitJumpInsn(if (e.result == 'S') IFNONNULL else IFGE, ok)
-            mv.visitInsn(POP)
+            if (e.result == 'D') {
+                mv.visitInsn(DUP2)
+                mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
+                mv.visitLdcInsn(Direct.LEAVE_BITS)
+                mv.visitInsn(LCMP)
+                mv.visitJumpInsn(IFNE, ok)
+                mv.visitInsn(POP2)
+            } else {
+                mv.visitInsn(DUP)
+                mv.visitJumpInsn(if (e.result == 'S' || e.result == 'O') IFNONNULL else IFGE, ok)
+                mv.visitInsn(POP)
+            }
             mv.visitJumpInsn(GOTO, exit)
             mv.visitLabel(ok)
         }

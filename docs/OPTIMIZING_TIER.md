@@ -823,6 +823,11 @@ a number...), about 45 builtins of String, Number, Math, Date and the global obj
   is not used (`Math.random` is not). What it does not do for them, an error to throw or a string past what is made at
   once, it answers with null or a negative int: the code leaves before the call, and the interpreter calls the builtin.
 - `Math.min` and `max` of up to four arguments are made of `Math.min` and `max` of two.
+- Of objects, `CHECK_CLASS` asks for the class the builtin is for: `get`, `has`, `set` and `add` of Map and Set (with a
+  key known to be a number or a string, looked up as it is; other keys through `BUILTIN`), WeakMap and WeakSet, `get` and
+  `set` of DataView, the getters of Date, and `push` of one element, `pop` and `shift` of arrays that are plain.
+- `push`, `pop` and `shift` write an array and nothing else (`OpInfo.WRITES_ARRAY`): lengths and element stores are read
+  again after them, while shapes stay known, so that a loop that pushes finds the method once, before it.
 
 On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
 `startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,

@@ -44,10 +44,7 @@ class DirectTest {
     /** Every entry names a public static method of its descriptor: the code generated links to it by name. */
     @Test
     fun entriesAreMethods() {
-        val methods = Direct::class.java.methods.filter { Modifier.isStatic(it.modifiers) }.map { m ->
-            m.name + m.parameterTypes.joinToString("", "(", ")") { if (it == String::class.java) "Ljava/lang/String;" else if (it == Double::class.java) "D" else it.name } +
-                when (m.returnType) { String::class.java -> "Ljava/lang/String;"; Double::class.java -> "D"; Int::class.java -> "I"; Boolean::class.java -> "Z"; else -> m.returnType.name }
-        }.toSet()
+        val methods = Direct::class.java.methods.filter { Modifier.isStatic(it.modifiers) }.map { it.name + org.objectweb.asm.Type.getMethodDescriptor(it) }.toSet()
         for (e in Direct.entries) assertTrue(e.method + e.descriptor in methods, "$e ${e.descriptor}")
         assertEquals(Direct.entries.indices.toList(), Direct.entries.map { it.index })
     }

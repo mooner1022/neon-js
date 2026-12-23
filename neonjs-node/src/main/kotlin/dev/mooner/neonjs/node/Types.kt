@@ -108,7 +108,7 @@ internal object Types {
                     JSArray.of(f.realm.arrayPrototype, arrayOf(JSArray.of(f.realm.arrayPrototype, out.toTypedArray()), o.kind == 2))
                 }
                 is JSWeakCollection -> {
-                    for ((k, v) in o.map.entries.toList()) {
+                    o.table.forEach { k, v ->
                         out.add(k)
                         if (!o.isSet) out.add(v)
                     }

@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.Agent
+import dev.mooner.neonjs.runtime.JSArray
 import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.runtime.Ops
 import dev.mooner.neonjs.runtime.Rope
@@ -21,17 +22,36 @@ import kotlin.math.abs
 object Direct {
     /**
      * [method] of builtin [id] for calls whose `this` and arguments are of the kinds [params]: `S` a string, `N` a
-     * number, `-` not looked at (`this` of a function that has none). [result]: `S` a string (null: leave), `D` a
-     * number, `I` an int (negative: leave, where [leaves]), `Z` a boolean.
+     * number, `*` any value, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
+     * has none). [result]: `S` a string (null: leave), `O` any value (null: leave), `D` a number ([LEAVE], where
+     * [leaves]), `I` an int (negative: leave, where [leaves]), `Z` a boolean (of one that [leaves] an int: negative),
+     * `U` undefined (false: leave). [writes]: it changes what no other instruction reads in place; [array]: its array.
      */
-    class Entry(@JvmField val index: Int, @JvmField val id: Int, @JvmField val method: String, @JvmField val params: String, @JvmField val result: Char, @JvmField val leaves: Boolean) {
+    class Entry(@JvmField val index: Int, @JvmField val id: Int, @JvmField val method: String, @JvmField val params: String, @JvmField val result: Char, @JvmField val leaves: Boolean,
+        @JvmField val writes: Boolean, @JvmField val array: Boolean) {
         @JvmField val descriptor: String = buildString {
             append('(')
-            for (c in params) if (c == 'S') append("Ljava/lang/String;") else if (c == 'N') append('D')
-            append(')').append(if (result == 'S') "Ljava/lang/String;" else result.toString())
+            for (c in params) when (c) {
+                'S' -> append("Ljava/lang/String;")
+                'N' -> append('D')
+                '*' -> append("Ljava/lang/Object;")
+                '-' -> {}
+                else -> append('L').append(className(c)).append(';')
+            }
+            append(')').append(when (result) { 'S' -> "Ljava/lang/String;"; 'O' -> "Ljava/lang/Object;"; 'U' -> "Z"; 'Z' -> if (leaves) "I" else "Z"; else -> result.toString() })
         }
         override fun toString() = "$method($params)$result"
     }
+
+    /** The classes of objects a method takes, by the letter in [Entry.params]. */
+    private const val CLASSES = "MWAVT"
+    private val CLASS_NAMES = arrayOf("dev/mooner/neonjs/builtins/JSMapObject", "dev/mooner/neonjs/builtins/JSWeakCollection", "dev/mooner/neonjs/runtime/JSArray",
+        "dev/mooner/neonjs/builtins/JSDataView", "dev/mooner/neonjs/builtins/JSDate")
+    fun isClass(c: Char): Boolean = c in CLASSES
+    fun className(c: Char): String = CLASS_NAMES[CLASSES.indexOf(c)]
+
+    /** The bits of [LEAVE], a NaN no arithmetic gives. */
+    const val LEAVE_BITS = 0x7FF8DEAD00000001L
 
     const val FIRST = 64
     const val SLICE = 64
@@ -81,7 +101,29 @@ object Direct {
     const val FROUND = 108
     const val CLZ32 = 109
     const val HYPOT = 110
-    private const val LAST = 110
+    const val MAP_GET = 111
+    const val MAP_HAS = 112
+    const val MAP_SET = 113
+    const val SET_HAS = 114
+    const val SET_ADD = 115
+    const val WEAK_GET = 116
+    const val WEAK_HAS = 117
+    const val WEAK_SET = 118
+    const val WEAK_ADD = 119
+    const val ARRAY_POP = 120
+    const val ARRAY_SHIFT = 121
+    const val GET_TIME = 122
+    /** DataView.prototype.get and set of the types of [VIEW_TYPES], in their order. */
+    const val VIEW_GET = 123
+    const val VIEW_SET = 131
+    /** Date.prototype.get and getUTC of the fields of [DATE_FIELDS], in their order. */
+    const val DATE_GET = 139
+    const val DATE_GET_UTC = 147
+    const val ARRAY_PUSH = 155
+    private const val LAST = 155
+
+    @JvmField val VIEW_TYPES = arrayOf("Int8", "Uint8", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64")
+    @JvmField val DATE_FIELDS = arrayOf("Date", "Day", "FullYear", "Hours", "Milliseconds", "Minutes", "Month", "Seconds")
 
     /** Every entry, by [Entry.index] (JsIr.DIRECT's a). */
     @JvmField val entries: Array<Entry>
@@ -93,7 +135,7 @@ object Direct {
             byId[id - FIRST] = Array(forms.size) {
                 val f = forms[it]
                 val colon = f.indexOf(':')
-                Entry(all.size, id, method, f.substring(0, colon), f[colon + 1], f.endsWith('?')).also { e -> all.add(e) }
+                Entry(all.size, id, method, f.substring(0, colon), f[colon + 1], '?' in f, '=' in f, '!' in f).also { e -> all.add(e) }
             }
         }
         def(SLICE, "slice", "SN:S", "SNN:S")
@@ -143,6 +185,27 @@ object Direct {
         def(FROUND, "fround", "-N:D")
         def(CLZ32, "clz32", "-N:I")
         def(HYPOT, "hypot", "-NN:D")
+        def(MAP_GET, "mapGet", "MN:O?", "MS:O?")
+        def(MAP_HAS, "mapHas", "MN:Z?", "MS:Z?")
+        def(MAP_SET, "mapSet", "MN*:O?=", "MS*:O?=")
+        def(SET_HAS, "setHas", "MN:Z?", "MS:Z?")
+        def(SET_ADD, "setAdd", "MN:O?=", "MS:O?=")
+        def(WEAK_GET, "weakGet", "W*:O?")
+        def(WEAK_HAS, "weakHas", "W*:Z?")
+        def(WEAK_SET, "weakSet", "W**:O?=")
+        def(WEAK_ADD, "weakAdd", "W*:O?=")
+        def(ARRAY_PUSH, "arrayPush", "A*:D?!")
+        def(ARRAY_POP, "arrayPop", "A:O?!")
+        def(ARRAY_SHIFT, "arrayShift", "A:O?!")
+        def(GET_TIME, "getTime", "T:D")
+        for ((k, t) in VIEW_TYPES.withIndex()) {
+            def(VIEW_GET + k, "get$t", "VN:D?", "VN*:D?")
+            def(VIEW_SET + k, "set$t", "VNN:U?=", "VNN*:U?=")
+        }
+        for ((k, f) in DATE_FIELDS.withIndex()) {
+            def(DATE_GET + k, "get$f", "T:D")
+            def(DATE_GET_UTC + k, "getUTC$f", "T:D")
+        }
         entries = all.toTypedArray()
     }
 
@@ -153,7 +216,7 @@ object Direct {
     fun entry(id: Int, argc: Int, kinds: CharArray): Entry? {
         for (e in byId.getOrNull(id - FIRST) ?: return null) {
             if (e.params.length != argc + 1) continue
-            if (e.params.indices.all { e.params[it] == '-' || kinds[it] == 0.toChar() || kinds[it] == e.params[it] }) return e
+            if (e.params.indices.all { e.params[it] == '-' || e.params[it] == '*' || kinds[it] == 0.toChar() || kinds[it] == e.params[it] }) return e
         }
         return null
     }
@@ -382,4 +445,208 @@ object Direct {
     @JvmStatic fun fround(v: Double): Double = v.toFloat().toDouble()
     @JvmStatic fun clz32(v: Double): Int = Integer.numberOfLeadingZeros(Ops.toInt32(v))
     @JvmStatic fun hypot(a: Double, b: Double): Double = MathBuiltins.hypot(doubleArrayOf(a, b))
+
+    // ------------------------------------------------------------------ Map, Set, WeakMap, WeakSet
+
+    @JvmStatic fun mapGet(m: JSMapObject, k: Double): Any? = if (m.isSet) null else m.table.get(k)
+    @JvmStatic fun mapGet(m: JSMapObject, k: String): Any? = if (m.isSet) null else m.table.get(k)
+    @JvmStatic fun mapHas(m: JSMapObject, k: Double): Int = if (m.isSet) -1 else if (m.table.has(k)) 1 else 0
+    @JvmStatic fun mapHas(m: JSMapObject, k: String): Int = if (m.isSet) -1 else if (m.table.has(k)) 1 else 0
+    @JvmStatic fun mapSet(m: JSMapObject, k: Double, v: Any?): Any? = if (m.isSet) null else { m.table.set(k, v); m }
+    @JvmStatic fun mapSet(m: JSMapObject, k: String, v: Any?): Any? = if (m.isSet) null else { m.table.set(k, v); m }
+    @JvmStatic fun setHas(m: JSMapObject, k: Double): Int = if (!m.isSet) -1 else if (m.table.has(k)) 1 else 0
+    @JvmStatic fun setHas(m: JSMapObject, k: String): Int = if (!m.isSet) -1 else if (m.table.has(k)) 1 else 0
+    @JvmStatic fun setAdd(m: JSMapObject, k: Double): Any? = if (!m.isSet) null else { m.table.set(k, null); m }
+    @JvmStatic fun setAdd(m: JSMapObject, k: String): Any? = if (!m.isSet) null else { m.table.set(k, null); m }
+
+    @JvmStatic fun weakGet(w: JSWeakCollection, k: Any?): Any? = if (w.isSet) null else if (CollectionBuiltins.canBeHeldWeakly(k)) w.table.get(k!!) else Undefined
+    @JvmStatic fun weakHas(w: JSWeakCollection, k: Any?): Int = if (w.isSet) -1 else if (CollectionBuiltins.canBeHeldWeakly(k) && w.table.has(k!!)) 1 else 0
+    @JvmStatic fun weakSet(w: JSWeakCollection, k: Any?, v: Any?): Any? {
+        if (w.isSet || !CollectionBuiltins.canBeHeldWeakly(k)) return null
+        w.table.set(k!!, v)
+        return w
+    }
+    @JvmStatic fun weakAdd(w: JSWeakCollection, k: Any?): Any? {
+        if (!w.isSet || !CollectionBuiltins.canBeHeldWeakly(k)) return null
+        w.table.set(k!!, true)
+        return w
+    }
+
+    // ------------------------------------------------------------------ arrays
+
+    /** Array.prototype.push of one element (MathIntrinsic.ARRAY_PUSH): the array's new length. */
+    @JvmStatic fun arrayPush(a: JSArray, v: Any?): Double {
+        if (!a.lengthWritable || a.sparse || !a.extensible || a.length != a.denseLen.toLong() || !a.protoChainClean()) return LEAVE
+        a.pushInit(v)
+        return a.denseLen.toDouble()
+    }
+    @JvmStatic fun arrayPop(a: JSArray): Any? = ArrayBuiltins.popDense(a)
+    @JvmStatic fun arrayShift(a: JSArray): Any? = ArrayBuiltins.shiftDense(a)
+
+    // ------------------------------------------------------------------ DataView
+
+    /** Where the [size] bytes at [index] of [v] are in its buffer; -1: an error, or an index to be converted. */
+    private fun place(v: JSDataView, index: Double, size: Int): Int {
+        val i = index.toInt()
+        if (i < 0 || i.toDouble() != index) return -1
+        val n = v.byteLengthOrOOB()
+        return if (n < size || i > n - size) -1 else i + v.byteOffset
+    }
+    /** A number read from bytes: a NaN of any bits as the one NaN (another's bits are [LEAVE]). */
+    private fun canonical(v: Double): Double = if (v == v) v else Double.NaN
+    /** The answer of a method giving numbers that leaves. */
+    @JvmField val LEAVE: Double = java.lang.Double.longBitsToDouble(LEAVE_BITS)
+    private fun order(le: Any?): Boolean = if (le is Boolean) le else Ops.toBoolean(le)
+    @JvmStatic fun getInt8(v: JSDataView, index: Double): Double = getInt8(v, index, null)
+    @JvmStatic fun getInt8(v: JSDataView, index: Double, little: Any?): Double {
+        val p = place(v, index, 1)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return a[p].toDouble()
+    }
+    @JvmStatic fun setInt8(v: JSDataView, index: Double, x: Double): Boolean = setInt8(v, index, x, null)
+    @JvmStatic fun setInt8(v: JSDataView, index: Double, x: Double, little: Any?): Boolean {
+        val p = place(v, index, 1)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        a[p] = Ops.toInt32(x).toByte()
+        return true
+    }
+    @JvmStatic fun getUint8(v: JSDataView, index: Double): Double = getUint8(v, index, null)
+    @JvmStatic fun getUint8(v: JSDataView, index: Double, little: Any?): Double {
+        val p = place(v, index, 1)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return (a[p].toInt() and 0xFF).toDouble()
+    }
+    @JvmStatic fun setUint8(v: JSDataView, index: Double, x: Double): Boolean = setUint8(v, index, x, null)
+    @JvmStatic fun setUint8(v: JSDataView, index: Double, x: Double, little: Any?): Boolean {
+        val p = place(v, index, 1)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        a[p] = Ops.toInt32(x).toByte()
+        return true
+    }
+    @JvmStatic fun getInt16(v: JSDataView, index: Double): Double = readInt16(v, index, false)
+    @JvmStatic fun getInt16(v: JSDataView, index: Double, little: Any?): Double = readInt16(v, index, order(little))
+    private fun readInt16(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 2)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return BufferOps.getI16(a, p, le).toDouble()
+    }
+    @JvmStatic fun setInt16(v: JSDataView, index: Double, x: Double): Boolean = writeInt16(v, index, x, false)
+    @JvmStatic fun setInt16(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeInt16(v, index, x, order(little))
+    private fun writeInt16(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 2)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI16(a, p, Ops.toInt32(x).toShort(), le)
+        return true
+    }
+    @JvmStatic fun getUint16(v: JSDataView, index: Double): Double = readUint16(v, index, false)
+    @JvmStatic fun getUint16(v: JSDataView, index: Double, little: Any?): Double = readUint16(v, index, order(little))
+    private fun readUint16(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 2)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return (BufferOps.getI16(a, p, le).toInt() and 0xFFFF).toDouble()
+    }
+    @JvmStatic fun setUint16(v: JSDataView, index: Double, x: Double): Boolean = writeUint16(v, index, x, false)
+    @JvmStatic fun setUint16(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeUint16(v, index, x, order(little))
+    private fun writeUint16(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 2)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI16(a, p, Ops.toInt32(x).toShort(), le)
+        return true
+    }
+    @JvmStatic fun getInt32(v: JSDataView, index: Double): Double = readInt32(v, index, false)
+    @JvmStatic fun getInt32(v: JSDataView, index: Double, little: Any?): Double = readInt32(v, index, order(little))
+    private fun readInt32(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 4)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return BufferOps.getI32(a, p, le).toDouble()
+    }
+    @JvmStatic fun setInt32(v: JSDataView, index: Double, x: Double): Boolean = writeInt32(v, index, x, false)
+    @JvmStatic fun setInt32(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeInt32(v, index, x, order(little))
+    private fun writeInt32(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 4)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI32(a, p, Ops.toInt32(x), le)
+        return true
+    }
+    @JvmStatic fun getUint32(v: JSDataView, index: Double): Double = readUint32(v, index, false)
+    @JvmStatic fun getUint32(v: JSDataView, index: Double, little: Any?): Double = readUint32(v, index, order(little))
+    private fun readUint32(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 4)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return (BufferOps.getI32(a, p, le).toLong() and 0xFFFFFFFFL).toDouble()
+    }
+    @JvmStatic fun setUint32(v: JSDataView, index: Double, x: Double): Boolean = writeUint32(v, index, x, false)
+    @JvmStatic fun setUint32(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeUint32(v, index, x, order(little))
+    private fun writeUint32(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 4)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI32(a, p, Ops.toInt32(x), le)
+        return true
+    }
+    @JvmStatic fun getFloat32(v: JSDataView, index: Double): Double = readFloat32(v, index, false)
+    @JvmStatic fun getFloat32(v: JSDataView, index: Double, little: Any?): Double = readFloat32(v, index, order(little))
+    private fun readFloat32(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 4)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return canonical(java.lang.Float.intBitsToFloat(BufferOps.getI32(a, p, le)).toDouble())
+    }
+    @JvmStatic fun setFloat32(v: JSDataView, index: Double, x: Double): Boolean = writeFloat32(v, index, x, false)
+    @JvmStatic fun setFloat32(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeFloat32(v, index, x, order(little))
+    private fun writeFloat32(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 4)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI32(a, p, java.lang.Float.floatToRawIntBits(x.toFloat()), le)
+        return true
+    }
+    @JvmStatic fun getFloat64(v: JSDataView, index: Double): Double = readFloat64(v, index, false)
+    @JvmStatic fun getFloat64(v: JSDataView, index: Double, little: Any?): Double = readFloat64(v, index, order(little))
+    private fun readFloat64(v: JSDataView, index: Double, le: Boolean): Double {
+        val p = place(v, index, 8)
+        if (p < 0) return LEAVE
+        val a = v.buffer.data
+        return canonical(java.lang.Double.longBitsToDouble(BufferOps.getI64(a, p, le)))
+    }
+    @JvmStatic fun setFloat64(v: JSDataView, index: Double, x: Double): Boolean = writeFloat64(v, index, x, false)
+    @JvmStatic fun setFloat64(v: JSDataView, index: Double, x: Double, little: Any?): Boolean = writeFloat64(v, index, x, order(little))
+    private fun writeFloat64(v: JSDataView, index: Double, x: Double, le: Boolean): Boolean {
+        val p = place(v, index, 8)
+        if (p < 0 || v.buffer.immutable) return false
+        val a = v.buffer.data
+        BufferOps.setI64(a, p, java.lang.Double.doubleToRawLongBits(x), le)
+        return true
+    }
+
+    // ------------------------------------------------------------------ Date
+
+    @JvmStatic fun getTime(d: JSDate): Double = d.timeValue
+    @JvmStatic fun getDate(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.dateFromTime(it) else it }
+    @JvmStatic fun getUTCDate(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.dateFromTime(it) else it }
+    @JvmStatic fun getDay(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.weekDay(it) else it }
+    @JvmStatic fun getUTCDay(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.weekDay(it) else it }
+    @JvmStatic fun getFullYear(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.yearFromTime(it) else it }
+    @JvmStatic fun getUTCFullYear(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.yearFromTime(it) else it }
+    @JvmStatic fun getHours(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.hourFromTime(it) else it }
+    @JvmStatic fun getUTCHours(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.hourFromTime(it) else it }
+    @JvmStatic fun getMilliseconds(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.msFromTime(it) else it }
+    @JvmStatic fun getUTCMilliseconds(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.msFromTime(it) else it }
+    @JvmStatic fun getMinutes(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.minFromTime(it) else it }
+    @JvmStatic fun getUTCMinutes(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.minFromTime(it) else it }
+    @JvmStatic fun getMonth(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.monthFromTime(it) else it }
+    @JvmStatic fun getUTCMonth(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.monthFromTime(it) else it }
+    @JvmStatic fun getSeconds(d: JSDate): Double = d.localTime().let { if (it == it) DateTime.secFromTime(it) else it }
+    @JvmStatic fun getUTCSeconds(d: JSDate): Double = d.timeValue.let { if (it == it) DateTime.secFromTime(it) else it }
 }

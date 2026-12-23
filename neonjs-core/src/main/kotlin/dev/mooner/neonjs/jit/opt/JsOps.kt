@@ -11,6 +11,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_CONTAINER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.CHANGES_ENV
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_CONSTANT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ARRAY_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC
@@ -149,6 +150,7 @@ internal object JsOps : OpTable {
         def(JsIr.ARRAY_REST, ALLOCATES)
         def(JsIr.HELD_ITERATOR, REMOVABLE)
         def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)
+        def(JsIr.CHECK_CLASS, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.PRIVATE_METHOD, REMOVABLE, HOIST_ALWAYS)
         // `this` of a construction compiled inlined: a class constructor's fields are defined by code
         def(JsIr.NEW_THIS, object : OpInfo(JsIr.name(JsIr.NEW_THIS), ALLOCATES or OBJECT_OPERANDS) {
@@ -216,7 +218,7 @@ internal object JsOps : OpTable {
             override fun hoistOf(i: Inst) = if (i.c == 1) HOIST_ALWAYS else hoist
         })
         def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
-        def(JsIr.LENGTH, REMOVABLE, HOIST_LOAD)
+        def(JsIr.LENGTH, REMOVABLE, HOIST_ARRAY_LOAD)
         // (a string never changes)
         def(JsIr.CHECK_STRING, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
@@ -224,15 +226,19 @@ internal object JsOps : OpTable {
         def(JsIr.NUMBER_STRING, REMOVABLE)
         // (a random number not used is one of the sequence all the same)
         def(JsIr.DIRECT, object : OpInfo(JsIr.name(JsIr.DIRECT), REMOVABLE) {
-            override fun flagsOf(i: Inst) = if (Direct.entries[i.a].id == Direct.RANDOM) 0 else flags
+            override fun flagsOf(i: Inst): Int {
+                val e = Direct.entries[i.a]
+                val f = if ('*' in e.params) OBJECT_OPERANDS else 0
+                return if (e.array) THROWS or OpInfo.WRITES_ARRAY or f else if (e.writes || e.id == Direct.RANDOM) f else flags or f
+            }
         })
         def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
         for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
         // elements in place: the array and its view are for good, what holds the elements changes where code runs; a
         // store writes elements only, which no instruction moved reads
         for (op in intArrayOf(JsIr.ELEM_OBJ, JsIr.ELEM_LEN, JsIr.ELEM_OFF)) def(op, REMOVABLE, HOIST_ALWAYS)
-        def(JsIr.ELEM_DATA, REMOVABLE, HOIST_LOAD)
-        def(JsIr.TYPED_LENGTH, REMOVABLE, HOIST_LOAD)
+        def(JsIr.ELEM_DATA, REMOVABLE, HOIST_ARRAY_LOAD)
+        def(JsIr.TYPED_LENGTH, REMOVABLE, HOIST_ARRAY_LOAD)
         for (op in intArrayOf(JsIr.ELEM_LOAD, JsIr.ELEM_KEY)) def(op, REMOVABLE)
         def(JsIr.ELEM_STORE, 0)
         // (a host object's bound method: made once per object, nothing else)

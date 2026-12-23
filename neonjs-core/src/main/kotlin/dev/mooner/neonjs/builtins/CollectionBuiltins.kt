@@ -42,15 +42,16 @@ class OrderedTable(private val hasValues: Boolean) {
 
     private fun hash(k: Any?): Int {
         if (seeded) return seededHash(k)
-        val h = when (k) {
+        return mixed(when (k) {
             is String -> k.hashCode()
             // (small integers by their value: the bits of their doubles differ in the high ones only)
             is Double -> { val i = k.toInt(); if (i.toDouble() == k) i else k.hashCode() }
             null -> 0
             else -> k.hashCode()
-        } * -0x61c88647
-        return h xor (h ushr 15)
+        })
     }
+
+    private fun mixed(hash: Int): Int = (hash * -0x61c88647).let { it xor (it ushr 15) }
 
     /** The entry of key [k] ([canon]), whose hash is [h], or -1. */
     private fun find(k: Any?, h: Int): Int {
@@ -76,6 +77,44 @@ class OrderedTable(private val hasValues: Boolean) {
     private fun valueAt(i: Int): Any? = if (hasValues) values[i] else keys[i]
 
     fun has(k: Any?): Boolean = find(k) >= 0
+
+    // Of keys known to be numbers or strings, as they are.
+
+    private fun find(k: Double): Int {
+        if (seeded) return find(k as Any?)
+        val i = k.toInt()
+        val h = mixed(if (i.toDouble() == k) i else k.hashCode())
+        val links = links
+        var e = buckets[h and (buckets.size - 1)] - 1
+        while (e >= 0) {
+            if (links[2 * e] == h) {
+                val key = keys[e]
+                if (key is Double) {
+                    val d: Double = key
+                    if (d == k || d != d && k != k) return e
+                }
+            }
+            e = links[2 * e + 1] - 1
+        }
+        return -1
+    }
+
+    private fun find(k: String): Int = find(k, if (seeded) seededHash(k) else mixed(k.hashCode()))
+
+    fun get(k: Double): Any? = find(k).let { if (it < 0) Undefined else valueAt(it) }
+    fun get(k: String): Any? = find(k).let { if (it < 0) Undefined else valueAt(it) }
+    fun has(k: Double): Boolean = find(k) >= 0
+    fun has(k: String): Boolean = find(k) >= 0
+
+    /** As [set]; the number is boxed where it is added. */
+    fun set(k: Double, v: Any?) {
+        val i = find(k)
+        if (i < 0) set(k as Any?, v) else if (hasValues) values[i] = v
+    }
+    fun set(k: String, v: Any?) {
+        val i = find(k)
+        if (i < 0) set(k as Any?, v) else if (hasValues) values[i] = v
+    }
 
     /** Sets the value of [k] (a Set's: adds [k], whatever [v] is). */
     fun set(k: Any?, v: Any?) {
@@ -319,7 +358,7 @@ class CollectionIterator(proto: JSObject?, @JvmField var cursor: TableCursor?, @
 class ForeignMapIterator(proto: JSObject?, @JvmField var next: (() -> Array<Any?>?)?, @JvmField val kind: Int) : JSObject(proto)
 
 class JSWeakCollection(proto: JSObject?, @JvmField val isSet: Boolean) : JSObject(proto) {
-    @JvmField val map = java.util.WeakHashMap<Any, Any?>()
+    @JvmField val table = WeakTable()
 }
 
 class JSWeakRef(proto: JSObject?, target: Any) : JSObject(proto) {
@@ -555,62 +594,55 @@ internal object CollectionBuiltins {
         proto.method(realm, "delete", 1) { _, t, args, _ ->
             val w = thisW(t, "delete")
             val k = args.arg(0)
-            canBeHeldWeakly(k) && removeKey(w, k)
+            canBeHeldWeakly(k) && w.table.remove(k!!)
         }
         proto.method(realm, "has", 1) { _, t, args, _ ->
             val w = thisW(t, "has")
             val k = args.arg(0)
-            canBeHeldWeakly(k) && w.map.containsKey(k)
-        }
+            canBeHeldWeakly(k) && w.table.has(k!!)
+        }.also { if (!isSet) it.intrinsic = Direct.WEAK_HAS }
         if (isSet) {
             proto.method(realm, "add", 1) { _, t, args, _ ->
                 val w = thisW(t, "add")
                 val k = args.arg(0)
                 if (!canBeHeldWeakly(k)) typeErr("Invalid value used in weak set")
-                w.map[k!!] = true
+                w.table.set(k!!, true)
                 w
-            }
+            }.intrinsic = Direct.WEAK_ADD
         } else {
             proto.method(realm, "get", 1) { _, t, args, _ ->
                 val w = thisW(t, "get")
                 val k = args.arg(0)
-                if (!canBeHeldWeakly(k) || !w.map.containsKey(k)) Undefined else w.map[k]
-            }
+                if (canBeHeldWeakly(k)) w.table.get(k!!) else Undefined
+            }.intrinsic = Direct.WEAK_GET
             proto.method(realm, "set", 2) { _, t, args, _ ->
                 val w = thisW(t, "set")
                 val k = args.arg(0)
                 if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
-                w.map[k!!] = args.arg(1)
+                w.table.set(k!!, args.arg(1))
                 w
-            }
+            }.intrinsic = Direct.WEAK_SET
             proto.method(realm, "getOrInsert", 2) { _, t, args, _ ->
                 val w = thisW(t, "getOrInsert")
                 val k = args.arg(0)
                 if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
-                if (!w.map.containsKey(k)) w.map[k!!] = args.arg(1)
-                w.map[k]
+                if (!w.table.has(k!!)) w.table.set(k, args.arg(1))
+                w.table.get(k)
             }
             proto.method(realm, "getOrInsertComputed", 2) { _, t, args, _ ->
                 val w = thisW(t, "getOrInsertComputed")
                 val k = args.arg(0)
                 if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
                 val cb = callable(args.arg(1))
-                if (w.map.containsKey(k)) w.map[k]
+                if (w.table.has(k!!)) w.table.get(k)
                 else {
                     val v = cb.call(Undefined, arrayOf(k))
-                    w.map[k!!] = v
+                    w.table.set(k, v)
                     v
                 }
             }
         }
         proto.value(JSSymbol.toStringTag, name, Attr.CONFIGURABLE)
-    }
-
-    private fun removeKey(w: JSWeakCollection, k: Any?): Boolean {
-        if (k == null) return false
-        if (!w.map.containsKey(k)) return false
-        w.map.remove(k)
-        return true
     }
 
     private fun installWeakRef(realm: Realm) {

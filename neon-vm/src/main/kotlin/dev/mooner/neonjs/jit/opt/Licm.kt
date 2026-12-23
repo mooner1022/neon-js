@@ -51,6 +51,7 @@ internal object Licm {
         }
         if (!natural(h, body)) return
         var opaque = false
+        var arrays = false
         var envStores = false
         // whether the loop changes the activation's environment, and the variables (their numbers in any) it stores
         var envChanges = false
@@ -61,6 +62,7 @@ internal object Licm {
         for (b in body) for (i in b.insts) {
             val f = ops.info(i.op).flagsOf(i)
             if (f and OpInfo.CHANGES_ENV != 0) envChanges = true
+            if (f and OpInfo.WRITES_ARRAY != 0) arrays = true
             when {
                 // (an object made in the loop: no value from outside it is that one)
                 f and OpInfo.WRITES_FIRST != 0 && i.inputs[0].let { v -> v is Inst && v.block in body && ops.info(v.op).flagsOf(v) and OpInfo.MAKES_NEW != 0 } -> {}
@@ -94,6 +96,7 @@ internal object Licm {
             // overflow) is a guard like any other
             OpInfo.HOIST_NUMERIC_ARITH -> ops.numeric(i, kinds)
             OpInfo.HOIST_LOAD -> !opaque
+            OpInfo.HOIST_ARRAY_LOAD -> !opaque && !arrays
             OpInfo.HOIST_OBJECT_LOAD -> !opaque && stores.isEmpty()
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
             OpInfo.HOIST_CONTAINER -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> replaced.none { it.first === token && it.second == slot } }

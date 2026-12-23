@@ -278,6 +278,8 @@ object JsIr {
      * here). Exits to [Inst.state] at a proxy, and where the prototype is no object.
      */
     const val INSTANCE_OF = 2071
+    /** (value) the value, an exit to [Inst.state] where it is no object of the class [Inst.a], a letter of [Direct]'s. */
+    const val CHECK_CLASS = 2072
 
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
@@ -388,6 +390,7 @@ object JsIr {
         DATA -> "Data"
         HELD_OBJECT -> "HeldObject"
         INSTANCE_OF -> "InstanceOf"
+        CHECK_CLASS -> "CheckClass"
         CONSTRUCT_RESULT -> "ConstructResult"
         PART -> "Part"
         CHAR_CODE -> "CharCode"

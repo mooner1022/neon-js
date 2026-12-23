@@ -54,8 +54,8 @@ internal object DataViewBuiltins {
         realm.intrinsics["%DataView%"] = ctor
         realm.global("DataView", ctor)
 
-        fun thisView(t: Any?, name: String): JSDataView =
-            t as? JSDataView ?: typeErr("Method DataView.prototype.$name called on incompatible receiver ${Ops.describe(t)}")
+        fun badView(t: Any?, name: String): Nothing = typeErr("Method DataView.prototype.$name called on incompatible receiver ${Ops.describe(t)}")
+        fun thisView(t: Any?, name: String): JSDataView = t as? JSDataView ?: badView(t, name)
 
         proto.getter(realm, "buffer") { _, t, _, _ -> thisView(t, "buffer").buffer }
         proto.getter(realm, "byteLength") { _, t, _, _ ->
@@ -72,15 +72,16 @@ internal object DataViewBuiltins {
         for (type in ElementType.entries) {
             if (type == ElementType.UINT8C) continue
             val name = type.jsName
+            val direct = Direct.VIEW_TYPES.indexOf(name)
             proto.method(realm, "get$name", 1) { _, t, args, _ ->
-                val view = thisView(t, "get$name")
+                val view = t as? JSDataView ?: badView(t, "get$name")
                 val index = Ops.toIndex(args.arg(0))
                 val le = Ops.toBoolean(args.arg(1))
                 val at = checkAccess(view, index, type)
                 BufferOps.load(view.buffer.data, at, type, le)
-            }
+            }.also { if (direct >= 0) it.intrinsic = Direct.VIEW_GET + direct }
             proto.method(realm, "set$name", 2) { _, t, args, _ ->
-                val view = thisView(t, "set$name")
+                val view = t as? JSDataView ?: badView(t, "set$name")
                 if (view.buffer.immutable) typeErr("DataView.prototype.set$name: the DataView is backed by an immutable ArrayBuffer")
                 val index = Ops.toIndex(args.arg(0))
                 val value = type.coerce(args.arg(1))
@@ -88,7 +89,7 @@ internal object DataViewBuiltins {
                 val at = checkAccess(view, index, type)
                 BufferOps.store(view.buffer.data, at, type, value, le)
                 Undefined
-            }
+            }.also { if (direct >= 0) it.intrinsic = Direct.VIEW_SET + direct }
         }
         proto.value(JSSymbol.toStringTag, "DataView", Attr.CONFIGURABLE)
     }
