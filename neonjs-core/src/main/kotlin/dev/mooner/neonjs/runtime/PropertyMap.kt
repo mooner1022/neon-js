@@ -87,8 +87,10 @@ abstract class PropertyMap {
 
     /** Writes the value of entry [i]. */
     fun put(i: Int, v: Any?) {
-        if (i >= INLINE) more!![i - INLINE] = v
-        else if (i < 2) { if (i == 0) s0 = v else s1 = v }
+        if (i >= INLINE) {
+            if (i == INLINE && more === LAZY_MORE) more = arrayOfNulls(1)
+            more!![i - INLINE] = v
+        } else if (i < 2) { if (i == 0) s0 = v else s1 = v }
         else if (i == 2) s2 = v else s3 = v
     }
 
@@ -178,7 +180,7 @@ abstract class PropertyMap {
             // (a cell belongs to one slot)
             for (i in 0 until s.size) {
                 val v = slot(i)
-                if (v is NumberCell) put(i, Ops.num(v.value))
+                if (v is NumberCell) put(i, if (v === LAZY) from.at(i) else Ops.num(v.value))
             }
         }
         shape = s
@@ -255,6 +257,8 @@ abstract class PropertyMap {
 
     private fun compact(l: Layout) {
         val before = l.used
+        // (a value made when read is made for its key's place: lazyValue)
+        if (cells) for (i in 0 until before) if (slot(i) === LAZY) at(i)
         l.compact { i, j -> put(j, slot(i)) }
         for (i in l.used until before) put(i, null)
     }
@@ -282,8 +286,15 @@ abstract class PropertyMap {
      */
     class NumberCell(@JvmField var value: Double)
 
+    /**
+     * The value of entry [i], whose slot holds [LAZY], made now: the slot holds it from then on. For an object of a class
+     * that starts with such a slot (a closure's `prototype`).
+     */
+    protected open fun lazyValue(i: Int): Any = throw IllegalStateException()
+
     /** Entry [i], whose slot holds cell [c], read as a value. */
     private fun number(i: Int, c: NumberCell): Any {
+        if (c === LAZY) return lazyValue(i)
         val v = Ops.num(c.value)
         put(i, v)
         return v
@@ -292,7 +303,7 @@ abstract class PropertyMap {
     /** Writes the number [d] to entry [i]: into its slot's cell, which it gets when it held a number before. */
     fun putNumber(i: Int, d: Double) {
         val v = slot(i)
-        if (v is NumberCell) v.value = d else newNumber(i, d, v)
+        if (v is NumberCell && v !== LAZY) v.value = d else newNumber(i, d, v)
     }
 
     // (apart, so that ART inlines putNumber and at into their callers)
@@ -310,13 +321,27 @@ abstract class PropertyMap {
         /** `-Dneonjs.jit.numberCells=false`: every number written is a box. */
         @JvmField val CELLS = System.getProperty("neonjs.jit.numberCells") != "false"
 
-        /** [number] for compiled code: entry [i]'s slot of [o] holds a cell. */
+        /**
+         * In a slot, for a value nothing has read yet, which the object then makes ([lazyValue]): what tells a slot's
+         * value from what it holds ([at], and the optimizing tier's reads) is the test for a cell, so this costs no
+         * other. No number cell of any slot: never written. The optimizing tier takes no cell of the only property
+         * that starts so (`prototype`: IrBuilder.lazySlot).
+         */
+        @JvmField val LAZY = NumberCell(Double.NaN)
+
+        /** [more] of an object whose entry [INLINE] is [LAZY] and its last: one for all, never written ([put]). */
+        @JvmField val LAZY_MORE = arrayOf<Any?>(LAZY)
+
+        /**
+         * [at] for compiled code, which saw a cell in entry [i]'s slot of [o] (or in an array of its slots it read before:
+         * [LAZY_MORE], where the value may have been made since).
+         */
         @JvmStatic
-        fun cellAt(o: PropertyMap, i: Int): Any = o.number(i, o.slot(i) as NumberCell)
+        fun cellAt(o: PropertyMap, i: Int): Any? = o.slot(i).let { if (it is NumberCell) o.number(i, it) else it }
 
         /** The number in entry [i]'s cell, which stays there: for code that holds the cell. */
         @JvmStatic
-        fun cellValueAt(o: PropertyMap, i: Int): Any = Ops.num((o.slot(i) as NumberCell).value)
+        fun cellValueAt(o: PropertyMap, i: Int): Any? = o.slot(i).let { if (it !is NumberCell) it else if (it === LAZY) o.lazyValue(i) else Ops.num(it.value) }
 
         /** A cell for entry [i] of [o] in place of the box it holds, or null where it holds no number. */
         @JvmStatic
@@ -333,25 +358,25 @@ abstract class PropertyMap {
         @JvmStatic
         fun putNumber0(o: PropertyMap, d: Double) {
             val v = o.s0
-            if (v is NumberCell) v.value = d else o.newNumber(0, d, v)
+            if (v is NumberCell && v !== LAZY) v.value = d else o.newNumber(0, d, v)
         }
 
         @JvmStatic
         fun putNumber1(o: PropertyMap, d: Double) {
             val v = o.s1
-            if (v is NumberCell) v.value = d else o.newNumber(1, d, v)
+            if (v is NumberCell && v !== LAZY) v.value = d else o.newNumber(1, d, v)
         }
 
         @JvmStatic
         fun putNumber2(o: PropertyMap, d: Double) {
             val v = o.s2
-            if (v is NumberCell) v.value = d else o.newNumber(2, d, v)
+            if (v is NumberCell && v !== LAZY) v.value = d else o.newNumber(2, d, v)
         }
 
         @JvmStatic
         fun putNumber3(o: PropertyMap, d: Double) {
             val v = o.s3
-            if (v is NumberCell) v.value = d else o.newNumber(3, d, v)
+            if (v is NumberCell && v !== LAZY) v.value = d else o.newNumber(3, d, v)
         }
     }
 }

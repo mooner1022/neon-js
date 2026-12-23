@@ -56,7 +56,7 @@ internal object JsOps : OpTable {
 
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR || i.op == JsIr.ACCESSOR -> " ${i.a}"
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
@@ -198,6 +198,7 @@ internal object JsOps : OpTable {
         // (the object's shape moves on)
         def(JsIr.ADD_SLOT, WRITES_HEAP or OBJECT_OPERANDS)
         def(JsIr.ADD_SLOTS, WRITES_HEAP or OBJECT_OPERANDS)
+        def(JsIr.ACCESSOR, REMOVABLE, HOIST_LOAD)
         def(JsIr.LOAD_GLOBAL_LEX, object : OpInfo(JsIr.name(JsIr.LOAD_GLOBAL_LEX), REMOVABLE, HOIST_LOAD) {
             // (c == 1: a constant)
             override fun hoistOf(i: Inst) = if (i.c == 1) HOIST_ALWAYS else hoist

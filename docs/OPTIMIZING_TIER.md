@@ -864,6 +864,21 @@ of the error where it is not initialized.
 
 So a shape is checked once for `this.a`, `this.b` and `this.a` again, and for the constants of a module.
 
+## Getters, setters and functions' prototypes
+
+A property's inline cache notes whose code the getter or setter it found was (`PropIC.target`, a hint as call feedback is).
+Where the cache saw one, the access is a call of it like any other, built in place: the accessor's slot behind the checks
+of the shapes, the function in it (`Accessor`), the guard of its code. An exit inside it goes on after the access: a
+getter's result is pushed, a setter's dropped, the value assigned being on the stack already (`Deopt.finishCall`).
+
+`this` of strict code compiled in place is the receiver itself, so what is known of its shape holds in the body; sloppy
+code's is where the receiver is known to be an object.
+
+A function's `prototype` object is made when something first reads it (`PropertyMap.LAZY`, `Rt.closurePrototype`): most
+functions are never constructors. The slot holds a marker until then, found by the same test as a number cell's, so a read
+of any other slot costs nothing. The optimizing tier takes no cell of such a slot and writes none in place
+(`JsIr.lazySlot`). What else the closures of a code block start with is noted with the block (`ClosureSite`).
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

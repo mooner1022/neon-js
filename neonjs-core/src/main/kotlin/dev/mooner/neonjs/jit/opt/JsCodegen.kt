@@ -28,6 +28,7 @@ private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
 private const val NOT_FOUND = "dev/mooner/neonjs/runtime/NotFound"
 private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
+private const val ACCESSOR = "dev/mooner/neonjs/runtime/Accessor"
 private const val ENV = "dev/mooner/neonjs/runtime/Env"
 private const val ENV_D = "L$ENV;"
 private const val DECL_ENV = "dev/mooner/neonjs/runtime/DeclEnv"
@@ -294,6 +295,12 @@ internal class JsCodegen(
                 return
             }
             JsIr.ENV_LOAD -> return envLoad(i)
+            JsIr.ACCESSOR -> {
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, ACCESSOR)
+                mv.visitFieldInsn(GETFIELD, ACCESSOR, if (i.a == 0) "getter" else "setter", OBJ)
+                return done(i, JT.ANY)
+            }
             JsIr.CHECK_UNINIT -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
@@ -2907,7 +2914,7 @@ internal class JsCodegen(
      * so no other instruction may see it.
      */
     private val slotsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
-        readByNextOnly { e, c -> c.op == JsIr.CHECK_NUMBER && c.state != null && e.op == JsIr.LOAD_SLOT }
+        readByNextOnly { e, c -> c.op == JsIr.CHECK_NUMBER && c.state != null && e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) }
     }
 
     /** CHECK_NUMBER [c] of LOAD_SLOT [e], one of [slotsAsNumbers]. */

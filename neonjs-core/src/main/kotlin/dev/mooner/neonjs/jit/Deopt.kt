@@ -70,7 +70,8 @@ object Deopt {
     }
 
     /**
-     * Completes the call [f] waits for ([Frame.deoptCall]) at its CALL at [Frame.pc]: the callee runs in the
+     * Completes the call [f] waits for ([Frame.deoptCall]) at its CALL (or the access a getter or a setter is called for)
+     * at [Frame.pc]: the callee runs in the
      * interpreter as a frame of its own, then its result is pushed and [f] is after the CALL, or the exception it threw
      * is [f]'s pending throw at the CALL. [f] is the agent's top frame.
      */
@@ -83,7 +84,8 @@ object Deopt {
             // a construction's new.target: the constructor at a NEW, the frame's own at its super()
             val op = f.code.code[callPc]
             val r = call(c, if (op == Op.NEW) c.fn else if (op == Op.SUPER_CALL) f.newTarget else null)
-            f.slots[f.sp++] = r
+            // (a setter's result is nothing: the value assigned is on the stack already)
+            if (op != Op.PUT_PROP) f.slots[f.sp++] = r
         } catch (t: Throwable) {
             f.pendingThrow = t
             f.throwPc = callPc

@@ -401,115 +401,106 @@ object Rt {
     @JvmStatic
     fun makeClosure(realm: Realm, code: CodeBlock, env: Env?, home: JSObject?): JSClosure {
         val proto = when {
+            code.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0 -> realm.functionPrototype
             code.isGenerator && code.isAsync -> realm.asyncGeneratorFunctionPrototype
             code.isGenerator -> realm.generatorFunctionPrototype
-            code.isAsync -> realm.asyncFunctionPrototype
-            else -> realm.functionPrototype
+            else -> realm.asyncFunctionPrototype
         }
         val fn = JSClosure(realm, code, env, proto)
         fn.homeObject = home
-        if (makeClosureProps(realm, fn, code)) return fn
-        fn.defineOwn("length", code.length.toDouble(), Attr.CONFIGURABLE)
-        if (code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK) {
-            val nm = when (code.kind) {
-                FunctionKind.GETTER -> "get " + code.name
-                FunctionKind.SETTER -> "set " + code.name
-                else -> code.name
+        var site = code.closureSite as ClosureSite?
+        if (site == null || site.roots !== proto.childShapes) site = closureSite(realm, fn, code)
+        if (site != null) {
+            fn.shape = site.shape
+            fn.s0 = site.length
+            fn.s1 = site.name
+            when (site.prototype) {
+                2 -> fn.s2 = PropertyMap.LAZY
+                PropertyMap.INLINE -> {
+                    fn.s2 = Undefined
+                    fn.s3 = Undefined
+                    fn.more = PropertyMap.LAZY_MORE
+                }
+                else -> return fn
             }
-            fn.defineOwn("name", nm, Attr.CONFIGURABLE)
+            fn.special = fn.special or JSObject.CELLS
+            return fn
         }
-        if (code.kind == FunctionKind.NORMAL && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0) {
-            // Own "arguments"/"caller" of sloppy functions as in other engines, so reading them does not hit the
-            // %ThrowTypeError% accessors. Always undefined: callers and their arguments are never exposed.
+        fn.defineOwn("length", code.length.toDouble(), Attr.CONFIGURABLE)
+        closureName(code)?.let { fn.defineOwn("name", it, Attr.CONFIGURABLE) }
+        if (isSloppy(code)) {
             fn.defineOwn("arguments", Undefined, Attr.NONE)
             fn.defineOwn("caller", Undefined, Attr.NONE)
         }
-        if (code.isGenerator) {
-            val p = JSObject(if (code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
-            fn.defineOwn("prototype", p, Attr.WRITABLE)
-        } else if (code.flags and CodeBlock.CONSTRUCTOR != 0 && code.flags and CodeBlock.CLASS_CTOR == 0) {
-            val p = JSObject(realm.objectPrototype)
-            p.defineOwn("constructor", fn, Attr.WC)
-            fn.defineOwn("prototype", p, Attr.WRITABLE)
-        }
+        if (hasPrototype(code)) fn.defineOwn("prototype", closurePrototype(fn), Attr.WRITABLE)
         return fn
+    }
+
+    /** The `name` a closure of [code] starts with; null: none. */
+    private fun closureName(code: CodeBlock): String? = when (code.kind) {
+        FunctionKind.CLASS_FIELD_INIT, FunctionKind.STATIC_BLOCK -> null
+        FunctionKind.GETTER -> "get " + code.name
+        FunctionKind.SETTER -> "set " + code.name
+        else -> code.name
+    }
+
+    /**
+     * Whether closures of [code] have own `arguments` and `caller`, as a sloppy function has in other engines, so that
+     * reading them does not hit the %ThrowTypeError% accessors. Always undefined: callers and their arguments are never
+     * exposed.
+     */
+    private fun isSloppy(code: CodeBlock) =
+        code.kind == FunctionKind.NORMAL && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0
+
+    /** Whether closures of [code] start with a `prototype` (a class's is defined with the class). */
+    private fun hasPrototype(code: CodeBlock) =
+        code.isGenerator || code.flags and CodeBlock.CONSTRUCTOR != 0 && code.flags and CodeBlock.CLASS_CTOR == 0
+
+    /** The object a new closure's `prototype` is: a generator's to be the prototype of its generators, a constructor's to be its instances'. */
+    fun closurePrototype(fn: JSClosure): JSObject {
+        val realm = fn.realm
+        if (fn.code.isGenerator) return JSObject(if (fn.code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
+        val p = JSObject(realm.objectPrototype)
+        val root = Shape.emptyShapeOf(p)
+        var ps = realm.prototypeShape
+        if (ps == null || !ps.isUnder(root)) {
+            ps = root?.append("constructor", Attr.WC)
+            realm.prototypeShape = ps
+        }
+        if (ps != null) {
+            p.s0 = fn
+            p.shape = ps
+        } else p.defineOwn("constructor", fn, Attr.WC)
+        return p
     }
 
     private val CLOSURE_KEYS = arrayOf<Any>("length", "name", "arguments", "caller", "prototype")
     private val CLOSURE_ATTRS = intArrayOf(Attr.CONFIGURABLE, Attr.CONFIGURABLE, Attr.NONE, Attr.NONE, Attr.WRITABLE)
 
     /**
-     * The own properties of a new closure ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
-     * `caller`, a constructor's or generator's `prototype`) made at once in a shape the realm keeps per kind,
-     * as an object literal's are: defined one by one, each was a lookup, a shape transition and a copy, and a function
-     * expression took 200 ns to evaluate. False where there is no shared shape (the caller defines them).
+     * What the closures of [code] start with ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
+     * `caller`, a constructor's or generator's `prototype`), of a shape the realm keeps per kind; [fn] is one, still
+     * without properties. Null where there is no shared shape (the caller defines them).
      */
-    private fun makeClosureProps(realm: Realm, fn: JSClosure, code: CodeBlock): Boolean {
-        val flags = code.flags
-        val named = code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK
-        val sloppy = code.kind == FunctionKind.NORMAL && flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0
-        val generator = code.isGenerator
-        val withProto = generator || (flags and CodeBlock.CONSTRUCTOR != 0 && flags and CodeBlock.CLASS_CTOR == 0)
-        val pi = (if (generator) 1 else 0) or (if (code.isAsync) 2 else 0)
-        val variant = (if (named) 1 else 0) or (if (sloppy) 2 else 0) or (if (withProto) 4 else 0)
-        // the root shape of closures of this prototype: looked up by class (Function.prototype's objects are of several
-        // classes) only when the prototype's roots changed
-        val proto = fn.proto ?: return false
-        val cs = proto.childShapes
-        val root: Shape?
-        if (cs != null && realm.closureRoots[2 * pi] === cs) root = realm.closureRoots[2 * pi + 1] as Shape?
-        else {
-            root = Shape.emptyShapeOf(fn)
-            realm.closureRoots[2 * pi] = proto.childShapes
-            realm.closureRoots[2 * pi + 1] = root
-        }
-        if (root == null) return false
+    private fun closureSite(realm: Realm, fn: JSClosure, code: CodeBlock): ClosureSite? {
+        val name = closureName(code)
+        val sloppy = isSloppy(code)
+        val withProto = hasPrototype(code)
+        val pi = (if (code.isGenerator) 1 else 0) or (if (code.isAsync) 2 else 0)
+        val variant = (if (name != null) 1 else 0) or (if (sloppy) 2 else 0) or (if (withProto) 4 else 0)
+        val root = Shape.emptyShapeOf(fn) ?: return null
         val idx = pi * 8 + variant
         var s = realm.closureShapes[idx]
         if (s == null || !s.isUnder(root)) {
-            val n = 1 + (if (named) 1 else 0) + (if (sloppy) 2 else 0) + (if (withProto) 1 else 0)
-            val keys = arrayOfNulls<Any>(n)
-            val attrs = IntArray(n)
-            var k = 0
-            for (i in 0 until 5) {
-                val on = when (i) { 0 -> true; 1 -> named; 2, 3 -> sloppy; else -> withProto }
-                if (on) { keys[k] = CLOSURE_KEYS[i]; attrs[k] = CLOSURE_ATTRS[i]; k++ }
-            }
-            @Suppress("UNCHECKED_CAST")
-            s = root.appendAll(keys as Array<Any>, attrs) ?: return false
+            val on = booleanArrayOf(true, name != null, sloppy, sloppy, withProto)
+            val at = (0 until 5).filter { on[it] }
+            s = root.appendAll(Array(at.size) { CLOSURE_KEYS[at[it]] }, IntArray(at.size) { CLOSURE_ATTRS[at[it]] }) ?: return null
             realm.closureShapes[idx] = s
         }
-        fn.startUnset(s)
-        fn.s0 = Ops.num(code.length)
-        if (named) fn.s1 = when (code.kind) {
-            FunctionKind.GETTER -> "get " + code.name
-            FunctionKind.SETTER -> "set " + code.name
-            else -> code.name
-        }
-        var k = if (named) 2 else 1
-        if (sloppy) {
-            fn.put(k++, Undefined)
-            fn.put(k++, Undefined)
-        }
-        if (withProto) {
-            val p: JSObject
-            if (generator) p = JSObject(if (code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
-            else {
-                p = JSObject(realm.objectPrototype)
-                val proot = Shape.emptyShapeOf(p)
-                var ps = realm.prototypeShape
-                if (ps == null || !ps.isUnder(proot)) {
-                    ps = proot?.append("constructor", Attr.WC)
-                    realm.prototypeShape = ps
-                }
-                if (ps != null) {
-                    p.s0 = fn
-                    p.shape = ps
-                } else p.defineOwn("constructor", fn, Attr.WC)
-            }
-            fn.put(k, p)
-        }
-        return true
+        val lazy = if (withProto) s.size - 1 else 0
+        // (a prototype after two names or after four: put as makeClosure puts it)
+        if (withProto && lazy != 2 && lazy != PropertyMap.INLINE || sloppy && !withProto || name == null && s.size > 1) return null
+        return ClosureSite(fn.proto!!.childShapes, s, Ops.num(code.length), name, lazy).also { code.closureSite = it }
     }
 
     @JvmStatic

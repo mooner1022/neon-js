@@ -115,7 +115,7 @@ internal class IrBuilder(
             for ((k, i) in b.insts.withIndex()) when {
                 i.op == JsIr.LOAD_SLOT -> {
                     val c = b.insts.getOrNull(k + 1)
-                    if (i.c < 0 && i.state != null && c != null && (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) &&
+                    if (i.c < 0 && i.state != null && c != null && !JsIr.lazySlot(g, i) && (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) &&
                         c.inputs[0] === i && c.state != null) loads.putIfAbsent(i.inputs[0] to i.b, i)
                 }
                 i.op == JsIr.STORE_SLOT ->
@@ -811,6 +811,7 @@ internal class IrBuilder(
                 }
                 Op.GET_PROP -> {
                     val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
+                    if (ic == null && getter(at)) return false
                     if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && stringMethod(at, code.constants[a])) return false
                     if (ic == null && ints && speculate && !code.t2FailedAt(pc) && (code.constants[a] as? PropSite)?.key == "length" &&
@@ -1480,6 +1481,31 @@ internal class IrBuilder(
          */
         private fun patternAt(pc: Int) = speculate && exits && !code.t2FailedAt(pc)
 
+        /**
+         * GET_PROP (obj -- value) where the cache saw one getter of the program's: the function's body in place, behind the
+         * checks of the shapes and of the function in the accessor. False: not so, or not to be inlined.
+         */
+        private fun getter(at: At): Boolean = accessor(at, PropCache.GETTER)
+
+        /** PUT_PROP (obj v -- v), as [getter]: the setter's result is dropped. */
+        private fun setter(at: At): Boolean = accessor(at, PropCache.SETTER)
+
+        private fun accessor(at: At, kind: Int): Boolean {
+            with(at) {
+                if (!exits || code.t2FailedAt(pc)) return false
+                val e = monomorphic(code.constants[a], kind) ?: return false
+                val target = e.target ?: return false
+                val n = if (kind == PropCache.GETTER) 1 else 2
+                if (!inlines(target, false) || stack.size < n) return false
+                val chain = e.chain?.takeIf { it.isNotEmpty() }
+                val load = add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(stack[stack.size - n]), g.dataIndex(e.shape), e.slot,
+                    if (chain == null) -1 else g.dataIndex(chain), pc, stmt))).also { it.hasResult = true }
+                val fn = add(cur, Inst(JsIr.ACCESSOR, arrayOf(load), if (kind == PropCache.GETTER) 0 else 1, 0, 0, pc, stmt)).also { it.hasResult = true }
+                cur = inline(cur, target, pc, n - 1, stmt, regs, stack, accessor = fn)
+                return true
+            }
+        }
+
         /** PUT_PROP (obj v -- v), through what its site's cache saw. */
         private fun putProp(at: At) {
             with(at) {
@@ -1494,7 +1520,8 @@ internal class IrBuilder(
                     pop()
                     add(cur, store)
                     stack.add(v)
-                } else if (ic == null) {
+                } else if (ic == null || JsIr.lazySlot(ic.shape, ic.slot)) {
+                    if (setter(at)) return
                     val v = pop()
                     inst(op, arrayOf(pop(), v), result = true)
                 } else {
@@ -1557,29 +1584,34 @@ internal class IrBuilder(
 
         /** The code block to compile the CALL at [pc] (or, [construct], the NEW) inlined with, or null. */
         private fun inlineTarget(pc: Int, construct: Boolean = false): CodeBlock? {
-            // (a builtin's bytecode around a callback is no call that counts)
-            val depth = generateSequence(site) { it.parent }.count { !it.hosted }
             // (where a call made there was another function before, CodeBlock.t2Failed, the call is made as a call when
             // it is another again: inline)
-            if (depth >= maxInlineDepth) return null
             val fb = jcode.callFeedback
             val target = (if (fb == null) (if (construct) null else jcode.callHint(pc))
             else fb.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target) ?: return null
+            return if (inlines(target, construct)) target else null
+        }
+
+        /** Whether a call (or, [construct], a construction) of [target] here may be compiled inlined. */
+        private fun inlines(target: CodeBlock, construct: Boolean): Boolean {
+            // (a builtin's bytecode around a callback is no call that counts)
+            val depth = generateSequence(site) { it.parent }.count { !it.hosted }
+            if (depth >= maxInlineDepth) return false
             // (helpers read the strictness of the innermost call the frame records, JitRt.strict: a body that runs one is
             // not quiet, QuietInlines, and records its call)
             if (if (construct) !(Inlining.constructible(target, MAX_CALLEE_CODE) || Inlining.constructibleDerived(target, MAX_CALLEE_CODE))
-                else !Inlining.eligibleInTier(target, MAX_CALLEE_CODE)) return null
+                else !Inlining.eligibleInTier(target, MAX_CALLEE_CODE)) return false
             // recursion is inlined once, at the function compiled (as the baseline does): further copies only grow it
             if (depth > 0) {
-                if (target === cb) return null
+                if (target === cb) return false
                 var s = site
                 while (s != null) {
-                    if (s.code === target) return null
+                    if (s.code === target) return false
                     s = s.parent
                 }
             }
-            if (inlined + target.code.size > INLINE_BUDGET) return null
-            return target
+            if (inlined + target.code.size > INLINE_BUDGET) return false
+            return true
         }
 
         /** The Math builtin (MathIntrinsic) the CALL at [pc] with [argc] arguments always called, or 0. */
@@ -1599,22 +1631,24 @@ internal class IrBuilder(
          * The CALL at [pc] of [argc] arguments (or, [construct], the NEW) with [target]'s body built in place, from block
          * [cur], with the caller's [regs] and [stack] (the call's operands on top, its result there after). Returns the
          * block where the body's returns meet, where the caller goes on. With [hosted], [target] is a builtin's
-         * bytecode, and [hosted] its function, checked already: the function called is the builtin ([hostedCall]).
+         * bytecode, and [hosted] its function, checked already: the function called is the builtin ([hostedCall]). With
+         * [accessor], the instruction is a property's read or write and [accessor] the getter or setter ([accessor]).
          */
         private fun inline(cur: Block, target: CodeBlock, pc: Int, argc: Int, stmt: Int, regs: Array<Value?>, stack: ArrayList<Value>,
-                           construct: Boolean = false, hosted: Value? = null): Block {
-            // (fn, this, args) or (fn, args)
-            val n = if (construct) argc + 1 else argc + 2
+                           construct: Boolean = false, hosted: Value? = null, accessor: Value? = null): Block {
+            // (fn, this, args) or (fn, args), or an accessor's (this, args)
+            val n = if (construct || accessor != null) argc + 1 else argc + 2
             if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
             inlined += target.code.size
             T2.inlinedCalls.incrementAndGet()
             val ops = ArrayList(stack.subList(stack.size - n, stack.size))
+            if (accessor != null) ops.add(0, accessor)
             val fn = hosted ?: ops[0]
             // where the guard failed before (CodeBlock.t2Failed: a callback site that gets several functions), another
             // function is called as a call, on a branch of its own; elsewhere the guard leaves before the call, which the
             // interpreter then makes. A parameter never assigned is the same all through a loop: its site is built so
             // tentatively, the guard's state kept (Unswitch copies the loop on the test, or makes it a guard)
-            val polymorphic = hosted == null && (code.t2FailedAt(pc) || !exits)
+            val polymorphic = hosted == null && accessor == null && (code.t2FailedAt(pc) || !exits)
             val tentative = !polymorphic && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
             var start = cur
             var other: Block? = null
@@ -1631,6 +1665,8 @@ internal class IrBuilder(
                 guard.state = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
             }
             repeat(n) { stack.removeAt(stack.size - 1) }
+            // (a setter: the value assigned, whatever it returns)
+            if (accessor != null && argc == 1) stack.add(ops[2])
             // (where the caller goes on after the call: what is live at the call is)
             val callerState = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
             // a construction's `this`, made before the body is entered (as Interpreter.constructClosure makes it)
@@ -1642,10 +1678,11 @@ internal class IrBuilder(
             val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
             val thisValue = if (made != null) made else if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
-                val bound = if (target.flags and (CodeBlock.STRICT or CodeBlock.ARROW) != 0) 1 else 0
-                add(start, Inst(JsIr.INLINE_THIS, arrayOf(fn, ops[1]), bound, 0, 0, pc, stmt).also { it.hasResult = true })
+                // (strict code's is what it is called with)
+                if (target.flags and (CodeBlock.STRICT or CodeBlock.ARROW) == CodeBlock.STRICT) ops[1]
+                else add(start, Inst(JsIr.INLINE_THIS, arrayOf(fn, ops[1]), if (target.flags and CodeBlock.ARROW != 0) 1 else 0, 0, 0, pc, stmt).also { it.hasResult = true })
             } else dead()
-            val args = Array(argc) { ops[n - argc + it] }
+            val args = Array(argc) { ops[ops.size - argc + it] }
             val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, thisValue, args, env),
                 if (!construct) 0 else if (derivedCtor) SITE_CONSTRUCT or SITE_DERIVED else SITE_CONSTRUCT)
             enter.callee = calleeSite
@@ -1670,7 +1707,7 @@ internal class IrBuilder(
                 result = add(end, Inst(JsIr.DERIVED_RESULT, arrayOf(result), 0, 0, 0, pc, stmt).also { it.hasResult = true })
             }
             if (other == null) {
-                stack.add(result)
+                if (accessor == null || argc == 0) stack.add(result)
                 return end
             }
             val called = add(other, Inst(if (construct) Op.NEW else Op.CALL, ops.toTypedArray(), argc, 0, 0, pc, stmt).also { it.hasResult = true })

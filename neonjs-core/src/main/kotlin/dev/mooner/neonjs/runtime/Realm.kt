@@ -42,12 +42,8 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var objectConstructor: JSObject
     lateinit var functionConstructor: JSObject
     lateinit var arrayConstructor: JSObject
-    /**
-     * The shapes closures are made with (Rt.makeClosure), by prototype (4) and own properties (8), each with
-     * the prototype's roots it was built from ([closureRoots]: its `childShapes` then, and the root shape of closures).
-     */
+    /** The shapes closures are made with (Rt.closureSite), by prototype (4) and own properties (8). */
     @JvmField val closureShapes = arrayOfNulls<Shape>(32)
-    @JvmField val closureRoots = arrayOfNulls<Any?>(8)
     /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
     @JvmField val argumentsShapes = arrayOfNulls<Shape>(12)
     /** The shape of a constructor's `prototype` object: `constructor` alone. */

@@ -217,8 +217,18 @@ class JSClosure(realm: Realm, @JvmField val code: CodeBlock, @JvmField val env: 
 
     override fun construct(args: Array<Any?>, newTarget: JSObject): Any? = Interpreter.constructClosure(this, args, newTarget)
 
+    /** The `prototype` object of a function never read (Rt.makeClosure): made for the first that reads it. */
+    override fun lazyValue(i: Int): Any = Rt.closurePrototype(this).also { put(i, it) }
+
     override fun sourceText(): String = code.sourceText() ?: "function ${debugName()}() { [native code] }"
 }
+
+/**
+ * What the closures of a code block start with (CodeBlock.closureSite): immutable, for closures whose prototype has the
+ * shape roots [roots] (its JSObject.childShapes, which are one prototype's, hence one realm's). [prototype]: the entry of
+ * their `prototype`, made when first read; 0: none.
+ */
+class ClosureSite(@JvmField val roots: Any?, @JvmField val shape: Shape, @JvmField val length: Any?, @JvmField val name: String?, @JvmField val prototype: Int)
 
 /** Class field definition record. [key] is a property key or a PrivateName. */
 class FieldRecord(@JvmField val key: Any, @JvmField val initializer: Any?) {

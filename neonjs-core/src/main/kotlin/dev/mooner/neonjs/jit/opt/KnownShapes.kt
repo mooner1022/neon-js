@@ -141,6 +141,8 @@ internal object KnownShapes {
                     val held = facts[k] ?: facts[k.copy(constant = !k.constant)]
                     if (held != null) ctx.drop(held as Value) else facts[k] = i
                 }
+                // (an object is `this` as it is: sloppy code boxes what is none)
+                JsIr.INLINE_THIS -> if (i.a == 0 && objs(ctx.r(i.inputs[1])) != null) ctx.drop(ctx.r(i.inputs[1])) else ended(i, facts)
                 Op.STORE_ENV -> {
                     ended(i, facts)
                     val v = ctx.r(i.inputs[0])

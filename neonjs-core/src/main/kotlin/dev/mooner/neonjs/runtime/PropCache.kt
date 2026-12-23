@@ -39,8 +39,10 @@ class PropIC(
     @JvmField val kind: Int,
     @JvmField val next: Shape?,
     @JvmField val link: PropIC?,
+    /** For [PropCache.GETTER] and [PropCache.SETTER]: the code of the function there then, a closure's (a hint); else null. */
+    @JvmField val target: dev.mooner.neonjs.compiler.CodeBlock? = null,
 ) {
-    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l)
+    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l, target)
 }
 
 object PropCache {
@@ -232,8 +234,8 @@ object PropCache {
             val pm = h.props
             val i = pm?.find(key) ?: -1
             if (i >= 0) {
-                val kind = if (pm!!.flags[i] and Attr.ACCESSOR != 0) GETTER else DATA
-                return PropIC(sh, chain?.toTypedArray(), i, kind, null, null)
+                if (pm!!.flags[i] and Attr.ACCESSOR == 0) return PropIC(sh, chain?.toTypedArray(), i, DATA, null, null)
+                return PropIC(sh, chain?.toTypedArray(), i, GETTER, null, null, codeOf((pm.at(i) as Accessor).getter))
             }
             val p = h.proto ?: return PropIC(sh, chain?.toTypedArray() ?: EMPTY_CHAIN, -1, ABSENT, null, null)
             if (chain == null) chain = ArrayList(4)
@@ -248,6 +250,8 @@ object PropCache {
             h = p
         }
     }
+
+    private fun codeOf(fn: Any?) = (fn as? dev.mooner.neonjs.vm.JSClosure)?.code
 
     /** Puts [e] first, keeping up to MAX_POLY - 1 previous entries for other receiver shapes. */
     private fun install(site: PropSite, e: PropIC) {
@@ -316,6 +320,10 @@ object PropCache {
         val i = pm?.find(key) ?: -1
         if (i >= 0) {
             val f = pm!!.flags[i]
+            if (f and Attr.ACCESSOR != 0) {
+                val setter = pm.at(i).cast<Accessor>().setter
+                return if (setter is JSObject) PropIC(sh, EMPTY_CHAIN, i, SETTER, null, null, codeOf(setter)) else null
+            }
             if (f and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return null
             return PropIC(sh, null, i, STORE, null, null)
         }
@@ -335,7 +343,7 @@ object PropCache {
                 if (f and Attr.ACCESSOR != 0) {
                     val setter = pp.at(j).cast<Accessor>().setter
                     if (setter !is JSObject) return null
-                    return PropIC(sh, chain.toTypedArray(), j, SETTER, null, null)
+                    return PropIC(sh, chain.toTypedArray(), j, SETTER, null, null, codeOf(setter))
                 }
                 if (f and Attr.WRITABLE == 0) return null
                 break // writable data on a prototype: the receiver gets a new own property

@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.Op
 
@@ -241,6 +242,16 @@ object JsIr {
     const val ENV_CONSTANT = 1
     const val ENV_CHECKED = 2
 
+    /**
+     * Whether the slot LOAD_SLOT [i] reads may hold no value yet (PropertyMap.LAZY: a function's `prototype`): it is read
+     * as a value only, and not written in place.
+     */
+    fun lazySlot(g: Graph, i: Inst) = lazySlot(if (i.c < 0) g.data[i.a] as Shape else (g.data[i.c] as Array<*>).let { if (it.isEmpty()) g.data[i.a] else it.last() } as Shape, i.b)
+    fun lazySlot(shape: Shape, slot: Int) = slot >= 2 && shape.layout!!.keys[slot] == "prototype"
+
+    /** (accessor -- fn) the getter, or (a = 1) the setter, of an accessor property's slot. */
+    const val ACCESSOR = 2063
+
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
@@ -328,6 +339,7 @@ object JsIr {
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
+        ACCESSOR -> "Accessor"
         PRIVATE_METHOD -> "PrivateMethod"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"

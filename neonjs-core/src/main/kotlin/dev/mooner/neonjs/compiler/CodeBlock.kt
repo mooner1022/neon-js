@@ -314,6 +314,8 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
      * closures of one block share their shape. One object, so that a reader sees a shape with its slot.
      */
     @JvmField var prototypeSlot: dev.mooner.neonjs.runtime.ShapeSlot? = null
+    /** What this block's closures start with (a vm.ClosureSite), as the last of them did. */
+    @JvmField var closureSite: Any? = null
     /** Value kinds the interpreter saw, with the optimizing tier on (adaptive mode); created on first use. */
     @JvmField var profile: ValueProfile? = null
     /**

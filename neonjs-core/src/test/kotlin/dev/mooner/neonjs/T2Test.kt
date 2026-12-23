@@ -901,7 +901,8 @@ class T2Test {
                             assertFalse(moved["writes"]!!.contains("LoadSlot"), "$moved")
                             assertFalse(moved["calls"]!!.contains("LoadGlobalLex"), "$moved")
                             assertFalse(moved["sometimes"]!!.contains("LoadSlot"), "$moved")
-                            assertTrue(moved["viaMethod"]!!.containsAll(listOf("InlineThis", "LoadSlot")), "$moved")
+                            // (strict code's `this` is the receiver itself)
+                            assertTrue(moved["viaMethod"]!!.containsAll(listOf("CheckClosure", "LoadSlot")) && "InlineThis" !in moved["viaMethod"]!!, "$moved")
                             assertFalse(moved["wrappers"]!!.contains("InlineThis"), "$moved")
                         }
                         assertEquals(expected, ctx.eval(expr).asString())
