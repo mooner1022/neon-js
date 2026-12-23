@@ -36,7 +36,12 @@ object NotFound {
     override fun toString() = "<not found>"
 }
 
-class JSSymbol(val description: String?, val registryKey: String? = null) {
+/** A property key that is only itself (a symbol, a private name), with its hash (the runtime's costs a native call on ART). */
+abstract class IdentityKey {
+    @JvmField val hash: Int = System.identityHashCode(this)
+}
+
+class JSSymbol(val description: String?, val registryKey: String? = null) : IdentityKey() {
     override fun toString(): String = "Symbol(${description ?: ""})"
 
     /** "[description]" name used for function names keyed by symbols. */

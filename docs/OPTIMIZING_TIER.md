@@ -829,6 +829,21 @@ On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `index
 `Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`
 takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id.
 
+## Private elements
+
+A private field, method or accessor stands in a slot of the object, keyed by its `PrivateName`, as a property does
+(`vm.PrivateElements`; it was an identity map per object: 88 ns a read on ART). The shape says where it is, `GET_PRIVATE`
+and `PUT_PRIVATE` have an inline cache per site (`PrivateSite`), and this tier compiles them as `LOAD_SLOT` and
+`STORE_SLOT` behind `CHECK_IS`, a comparison of the private name with the one the site saw: another evaluation of the
+class has another name. A private method is the function of its element (`PRIVATE_METHOD`), whose call is inlined as any
+other. Accessors stay calls.
+
+Nothing that lists an object's keys gives them: it takes the strings and symbols. What copies a map as a whole
+(`PropertyMap.startAs`) is only used for objects without private elements (`EnumCache.Entry.plain`).
+
+A new instance gets its private methods and the fields whose initializers are constants at once (`InstancePlan`), up to
+the first initializer that runs code, from whatever shape its class's instances start.
+
 ## Array literals and patterns
 
 `[a, b] = [b, a]` makes an array, an iterator and its record, steps it twice and closes it: 227 ns on ART.

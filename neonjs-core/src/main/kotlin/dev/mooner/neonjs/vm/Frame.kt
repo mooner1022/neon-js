@@ -204,8 +204,8 @@ class JSClosure(realm: Realm, @JvmField val code: CodeBlock, @JvmField val env: 
     @JvmField var privateMethods: ArrayList<PrivateElement>? = null
     /** Initializers added by decorators of instance methods / accessors: run before fields are initialized. */
     @JvmField var extraInitializers: ArrayList<JSObject>? = null
-    /** The constant public fields the class's instance fields start with, made at the first construction (Rt.initializeInstanceElements). */
-    @JvmField var fieldPlan: FieldPlan? = null
+    /** What instances get without running code, made at the first construction (Rt.initializeInstanceElements). */
+    @JvmField var instancePlan: InstancePlan? = null
 
     init {
         special = special or CALLABLE
@@ -246,30 +246,42 @@ class FieldRecord(@JvmField val key: Any, @JvmField val initializer: Any?) {
     }
 }
 
-/** A field's definition as a transition between two shared shapes ([FieldRecord.step]): an immutable pair. */
-class FieldStep(@JvmField val before: dev.mooner.neonjs.runtime.Shape, @JvmField val after: dev.mooner.neonjs.runtime.Shape)
+/** A field's definition as a transition between two shared shapes ([FieldRecord.step]), several fields' ([InstancePlan]): immutable. */
+open class FieldStep(@JvmField val before: Shape, @JvmField val after: Shape)
 
 /**
- * The public fields of distinct keys and constant values that a class's instance fields start with
- * ([JSClosure.fieldPlan]; [count] of them, possibly none): a new object without properties gets them at once, as an
- * object literal's ([shape]: the last one it was made in, replaced with one write). [total] is
- * the number of field records it was made from.
+ * What instances of a class get without running code ([JSClosure.instancePlan]): its [methods] private methods and the
+ * constant fields of distinct keys its [fields] fields start with ([planned] of them), added at once to an ordinary
+ * object of a shared shape that has none of the keys. [steps]: from which shape to which, the last ones used (a class's
+ * instances start from one shape, its subclasses' each from another), replaced with one write.
  */
-class FieldPlan(@JvmField val keys: Array<Any>, @JvmField val values: Array<Any?>, @JvmField val total: Int) {
-    @JvmField val count = keys.size
-    @JvmField var shape: dev.mooner.neonjs.runtime.Shape? = null
-}
+class InstancePlan(
+    private val keys: Array<Any>, private val attrs: IntArray, @JvmField val values: Array<Any?>,
+    @JvmField val planned: Int, @JvmField val methods: Int, @JvmField val fields: Int,
+) {
+    private class Step(before: Shape, after: Shape, @JvmField val link: Step?, @JvmField val depth: Int) : FieldStep(before, after)
 
-/** Private name (unique per class evaluation). */
-class PrivateName(@JvmField val description: String) {
-    override fun toString() = description
-}
+    private var steps: Step? = null
 
-/** Private method or accessor element. */
-class PrivateElement(@JvmField val key: PrivateName, @JvmField val kind: Int, @JvmField var value: Any?, @JvmField var getter: Any?, @JvmField var setter: Any?) {
+    /** The step for [o] as it is, or null where its elements are to be added one by one. */
+    fun stepFrom(o: JSObject): FieldStep? {
+        if (keys.isEmpty() || o.special and (JSObject.SPECIAL_ALL or JSObject.NOT_EXTENSIBLE) != 0) return null
+        val s = o.shape ?: Shape.emptyShapeOf(o) ?: return null
+        var e = steps
+        while (e != null) {
+            if (e.before === s) return e
+            e = e.link
+        }
+        if (!s.shared) return null
+        val l = s.layout!!
+        for (k in keys) if (l.find(k, s.size) >= 0) return null
+        val next = s.appendAll(keys, attrs) ?: return null
+        val old = steps?.takeIf { it.depth < MAX_STEPS }
+        return Step(s, next, old, (old?.depth ?: 0) + 1).also { steps = it }
+    }
+
     companion object {
-        const val FIELD = 0
-        const val METHOD = 1
-        const val ACCESSOR = 2
+        /** Steps kept; one more starts over. */
+        const val MAX_STEPS = 6
     }
 }

@@ -15,32 +15,8 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         get() = special and NOT_EXTENSIBLE == 0
         set(b) { special = if (b) special and NOT_EXTENSIBLE.inv() else special or NOT_EXTENSIBLE }
 
-    /** What few objects have: [childShapes] itself, or a [Rare] with that and [privateElements]. */
-    @JvmField var rare: Any? = null
-
-    private class Rare(@JvmField var childShapes: Any?, @JvmField var privateElements: java.util.IdentityHashMap<Any, Any?>?)
-
     /** Roots of the shape trees of objects that have this object as prototype (see [Shape.emptyShapeOf]). */
-    var childShapes: Any?
-        get() {
-            val e = rare
-            return if (e is Rare) e.childShapes else e
-        }
-        set(v) {
-            val e = rare
-            if (e is Rare) e.childShapes = v else rare = v
-        }
-
-    /** Private elements: PrivateName -> value (fields) or PrivateElement (methods/accessors). */
-    var privateElements: java.util.IdentityHashMap<Any, Any?>?
-        get() {
-            val e = rare
-            return if (e is Rare) e.privateElements else null
-        }
-        set(m) {
-            val e = rare
-            if (e is Rare) e.privateElements = m else rare = Rare(e, m)
-        }
+    @JvmField var childShapes: Any? = null
 
     companion object {
         const val EXOTIC_OWN = 1

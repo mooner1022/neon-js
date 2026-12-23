@@ -121,6 +121,8 @@ internal object JsOps : OpTable {
         def(JsIr.ARRAY_ITEM, 0)
         def(JsIr.ARRAY_REST, ALLOCATES)
         def(JsIr.HELD_ITERATOR, REMOVABLE)
+        def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)
+        def(JsIr.PRIVATE_METHOD, REMOVABLE, HOIST_ALWAYS)
         // `this` of a construction compiled inlined: a class constructor's fields are defined by code
         def(JsIr.NEW_THIS, object : OpInfo(JsIr.name(JsIr.NEW_THIS), ALLOCATES or OBJECT_OPERANDS) {
             override fun flagsOf(i: Inst) = if (i.a == 0) flags else flags or ANYTHING

@@ -274,6 +274,22 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
+            JsIr.CHECK_IS -> {
+                val l = Label()
+                load(i.inputs[0], JT.ANY)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitJumpInsn(IF_ACMPNE, l)
+                exits.add(specExit(l, i))
+                return
+            }
+            JsIr.PRIVATE_METHOD -> {
+                load(i.inputs[0], JT.ANY)
+                rt("privateMethod", "($OBJ)$OBJ")
+                done(i, JT.ANY)
+                return
+            }
             JsIr.CHECK_UNINIT -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)

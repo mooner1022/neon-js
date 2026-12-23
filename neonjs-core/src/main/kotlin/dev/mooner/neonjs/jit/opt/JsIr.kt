@@ -224,6 +224,14 @@ object JsIr {
     const val ARRAY_REST = 2058
     const val HELD_ITERATOR = 2059
 
+    /**
+     * Private elements through what their site's cache held: (value) CHECK_IS, an exit to [Inst.state] where the value is
+     * not the object the graph's data holds at [Inst.a] (the private name: another evaluation of the class has another).
+     * (element) PRIVATE_METHOD: the function of a private method, read from its slot (LOAD_SLOT).
+     */
+    const val CHECK_IS = 2060
+    const val PRIVATE_METHOD = 2061
+
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
@@ -309,6 +317,8 @@ object JsIr {
         ARRAY_ITEM -> "ArrayItem"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
+        CHECK_IS -> "CheckIs"
+        PRIVATE_METHOD -> "PrivateMethod"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"

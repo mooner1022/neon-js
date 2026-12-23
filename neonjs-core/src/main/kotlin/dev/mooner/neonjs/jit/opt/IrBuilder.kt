@@ -15,6 +15,8 @@ import dev.mooner.neonjs.runtime.PropIC
 import dev.mooner.neonjs.runtime.GlobalSite
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.PropSite
+import dev.mooner.neonjs.vm.PrivateIC
+import dev.mooner.neonjs.vm.PrivateSite
 import dev.mooner.neonjs.runtime.MathIntrinsic
 import dev.mooner.neonjs.runtime.Undefined
 
@@ -842,6 +844,8 @@ internal class IrBuilder(
                         stack.add(load)
                     }
                 }
+                Op.GET_PRIVATE -> privateGet(at)
+                Op.PUT_PRIVATE -> privatePut(at)
                 Op.LOAD_GLOBAL -> {
                     val ic = if (speculate && !code.t2FailedAt(pc)) (code.constants[a] as? GlobalSite)?.cache else null
                     if (ic == null) inst(op, NO_VALUES, result = true)
@@ -856,31 +860,7 @@ internal class IrBuilder(
                         stack.add(load)
                     }
                 }
-                Op.PUT_PROP -> {
-                    val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.STORE)
-                    val add = if (ic != null || code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.ADD)
-                    if (add != null) {
-                        // (obj v -- v): a new own property, through the transition the cache saw
-                        val chain = add.chain
-                        val store = before(Inst(JsIr.ADD_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
-                            g.dataIndex(add.shape), g.dataIndex(add.next), if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
-                        val v = pop()
-                        pop()
-                        add(cur, store)
-                        stack.add(v)
-                    } else if (ic == null) {
-                        val v = pop()
-                        inst(op, arrayOf(pop(), v), result = true)
-                    } else {
-                        // (obj v -- v): a writable own data property of the shape the cache saw
-                        val store = before(Inst(JsIr.STORE_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
-                            g.dataIndex(ic.shape), ic.slot, -1, pc, stmt))
-                        val v = pop()
-                        pop()
-                        add(cur, store)
-                        stack.add(v)
-                    }
-                }
+                Op.PUT_PROP -> putProp(at)
                 Op.INIT_THIS_REG -> {
                     // a derived constructor's `this`, from super(): its register and the frame's (JitRt.initThisReg);
                     // compiled inlined, the register only (the frame is the caller's), after the check that it was not
@@ -954,7 +934,7 @@ internal class IrBuilder(
             }
             // a load whose values were only numbers: a number from here on, or an exit after the load
             // (a builtin's elements: checked for its callback, [numberArgs]; but reduce's first, which starts its result)
-            if (speculate && (op == Op.GET_PROP || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).id == MathIntrinsic.REDUCE) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
+            if (speculate && (op == Op.GET_PROP || op == Op.GET_PRIVATE || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).id == MathIntrinsic.REDUCE) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
                     op == Op.LOAD_GLOBAL || op == Op.CALL) && !code.t2FailedAt(pc)) {
                 val top = stack.lastOrNull()
                 val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements
@@ -1222,6 +1202,43 @@ internal class IrBuilder(
             }
         }
 
+        /** The entry of private element site [k] where the optimizing tier compiles it: one shape and name, and, [store], a field. */
+        private fun monomorphicPrivate(at: At, k: Int, store: Boolean): PrivateIC? {
+            if (!speculate || !exits || code.t2FailedAt(at.pc)) return null
+            val e = (code.constants[k] as? PrivateSite)?.entry ?: return null
+            // (an accessor's element is no value: what it is stands in the slot, as the site's shape has it)
+            return if (e.link != null || !e.shape.cacheable || store && !e.field || !e.field && !e.method) null else e
+        }
+
+        /** GET_PRIVATE (obj name -- value): the slot, behind the checks of the name and the shape the site saw. */
+        private fun privateGet(at: At) {
+            with(at) {
+                val e = monomorphicPrivate(at, a, false)
+                if (e == null || stack.size < 2) return generic(at)
+                add(cur, before(Inst(JsIr.CHECK_IS, arrayOf(stack.last()), g.dataIndex(e.name), 0, 0, pc, stmt)))
+                val load = before(Inst(JsIr.LOAD_SLOT, arrayOf(stack[stack.size - 2]), g.dataIndex(e.shape), e.slot, -1, pc, stmt))
+                add(cur, load).hasResult = true
+                pop()
+                pop()
+                stack.add(if (e.field) load else add(cur, Inst(JsIr.PRIVATE_METHOD, arrayOf(load), 0, 0, 0, pc, stmt).also { it.hasResult = true }))
+            }
+        }
+
+        /** PUT_PRIVATE (obj name v -- v), as [privateGet]. */
+        private fun privatePut(at: At) {
+            with(at) {
+                val e = monomorphicPrivate(at, a, true)
+                if (e == null || stack.size < 3) return generic(at)
+                add(cur, before(Inst(JsIr.CHECK_IS, arrayOf(stack[stack.size - 2]), g.dataIndex(e.name), 0, 0, pc, stmt)))
+                val store = before(Inst(JsIr.STORE_SLOT, arrayOf(stack[stack.size - 3], stack.last()), g.dataIndex(e.shape), e.slot, -1, pc, stmt))
+                add(cur, store)
+                val v = pop()
+                pop()
+                pop()
+                stack.add(v)
+            }
+        }
+
         /** GET_PROP of property site [site] where it reads `length` of typed arrays through its getter (false: not so). */
         private fun typedLength(at: At, site: Any?): Boolean {
             with(at) {
@@ -1458,6 +1475,35 @@ internal class IrBuilder(
          * it back where it leaves the instruction): not where the pattern left there before.
          */
         private fun patternAt(pc: Int) = speculate && exits && !code.t2FailedAt(pc)
+
+        /** PUT_PROP (obj v -- v), through what its site's cache saw. */
+        private fun putProp(at: At) {
+            with(at) {
+                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.STORE)
+                val add = if (ic != null || code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.ADD)
+                if (add != null) {
+                    // (obj v -- v): a new own property, through the transition the cache saw
+                    val chain = add.chain
+                    val store = before(Inst(JsIr.ADD_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
+                        g.dataIndex(add.shape), g.dataIndex(add.next), if (chain == null) -1 else g.dataIndex(chain), pc, stmt))
+                    val v = pop()
+                    pop()
+                    add(cur, store)
+                    stack.add(v)
+                } else if (ic == null) {
+                    val v = pop()
+                    inst(op, arrayOf(pop(), v), result = true)
+                } else {
+                    // (obj v -- v): a writable own data property of the shape the cache saw
+                    val store = before(Inst(JsIr.STORE_SLOT, arrayOf(stack[stack.size - 2], stack[stack.size - 1]),
+                        g.dataIndex(ic.shape), ic.slot, -1, pc, stmt))
+                    val v = pop()
+                    pop()
+                    add(cur, store)
+                    stack.add(v)
+                }
+            }
+        }
 
         /** SEQ, SNE, EQ, NE. */
         private fun equality(at: At) {

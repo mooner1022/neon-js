@@ -247,164 +247,51 @@ object Rt {
         if (!b.set(key, v, thisV) && strict) throw JSException.typeError("Cannot assign to read only property '${Ops.describeKey(key)}' of object")
     }
 
-    // ------------------------------------------------------------------ private names
-
-    @JvmStatic
-    fun privateGet(o: Any?, pn: PrivateName): Any? {
-        if (o !is JSObject) throw JSException.typeError("Cannot read private member ${pn.description} from an object whose class did not declare it")
-        val m = o.privateElements
-        if (m == null || !m.containsKey(pn)) throw JSException.typeError("Cannot read private member ${pn.description} from an object whose class did not declare it")
-        val v = m[pn]
-        if (v is PrivateElement) {
-            if (v.kind == PrivateElement.METHOD) return v.value
-            val g = v.getter
-            if (g !is JSObject) throw JSException.typeError("'${pn.description}' was defined without a getter")
-            return g.call(o, EMPTY_ARGS)
-        }
-        return v
-    }
-
-    @JvmStatic
-    fun privateSet(o: Any?, pn: PrivateName, value: Any?) {
-        if (o !is JSObject) throw JSException.typeError("Cannot write private member ${pn.description} to an object whose class did not declare it")
-        val m = o.privateElements
-        if (m == null || !m.containsKey(pn)) throw JSException.typeError("Cannot write private member ${pn.description} to an object whose class did not declare it")
-        val v = m[pn]
-        if (v is PrivateElement) {
-            if (v.kind == PrivateElement.METHOD) throw JSException.typeError("Private method ${pn.description} is not writable")
-            val s = v.setter
-            if (s !is JSObject) throw JSException.typeError("'${pn.description}' was defined without a setter")
-            s.call(o, arrayOf(value))
-            return
-        }
-        m[pn] = value
-    }
-
-    @JvmStatic
-    fun privateIn(pn: PrivateName, o: Any?): Boolean {
-        if (o !is JSObject) throw JSException.typeError("Cannot use 'in' operator to search for '${pn.description}' in ${Ops.toDisplayString(o)}")
-        val m = o.privateElements ?: return false
-        return m.containsKey(pn)
-    }
-
-    @JvmStatic
-    fun privateFieldAdd(o: JSObject, pn: PrivateName, value: Any?) {
-        var m = o.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            o.privateElements = m
-        }
-        if (m.containsKey(pn)) throw JSException.typeError("Cannot initialize ${pn.description} twice on the same object")
-        if (!o.isExtensible()) throw JSException.typeError("Cannot define private field ${pn.description} on a non-extensible object")
-        m[pn] = value
-    }
-
-    @JvmStatic
-    fun privateMethodAdd(o: JSObject, el: PrivateElement) {
-        var m = o.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            o.privateElements = m
-        }
-        if (m.containsKey(el.key)) throw JSException.typeError("Cannot initialize private methods of class twice on the same object")
-        if (!o.isExtensible()) throw JSException.typeError("Cannot add private methods to a non-extensible object")
-        m[el.key] = el
-    }
-
-    @JvmStatic
-    fun addPrivateMethod(ctor: JSClosure, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        var list = ctor.privateMethods
-        if (list == null) {
-            list = ArrayList()
-            ctor.privateMethods = list
-        }
-        mergePrivate(list, pn, fn, kind, rename)
-    }
-
-    private fun mergePrivate(list: MutableList<PrivateElement>, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        if (rename && fn is JSFunction) {
-            val nm = when (kind) { 1 -> "get ${pn.description}"; 2 -> "set ${pn.description}"; else -> pn.description }
-            fn.defineOwn("name", nm, Attr.CONFIGURABLE)
-        }
-        for (e in list) {
-            if (e.key === pn) {
-                if (kind == 1) e.getter = fn else if (kind == 2) e.setter = fn
-                return
-            }
-        }
-        list.add(
-            when (kind) {
-                0 -> PrivateElement(pn, PrivateElement.METHOD, fn, null, null)
-                1 -> PrivateElement(pn, PrivateElement.ACCESSOR, null, fn, null)
-                else -> PrivateElement(pn, PrivateElement.ACCESSOR, null, null, fn)
-            }
-        )
-    }
-
-    @JvmStatic
-    fun staticPrivateMethod(obj: JSObject, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        var m = obj.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            obj.privateElements = m
-        }
-        val existing = m[pn]
-        if (existing is PrivateElement) {
-            val tmp = arrayListOf(existing)
-            mergePrivate(tmp, pn, fn, kind, rename)
-            return
-        }
-        val list = ArrayList<PrivateElement>()
-        mergePrivate(list, pn, fn, kind, rename)
-        m[pn] = list[0]
-    }
-
     // ------------------------------------------------------------------ class instances
 
+    /**
+     * InitializeInstanceElements of [o] for class [ctor]: its private methods, what its decorators added, its fields. What
+     * needs no code to run, up to the first that does, is added at once ([InstancePlan]).
+     */
     @JvmStatic
     fun initializeInstanceElements(o: JSObject, ctor: JSClosure) {
         val pm = ctor.privateMethods
-        if (pm != null) for (e in pm) privateMethodAdd(o, e)
         val extra = ctor.extraInitializers
+        val fields = ctor.fields
+        if (pm == null && extra == null && fields == null) return
+        var plan = ctor.instancePlan
+        if (plan == null || plan.methods != (pm?.size ?: 0) || plan.fields != (fields?.size ?: 0)) {
+            plan = instancePlan(pm, if (extra != null) null else fields, fields?.size ?: 0)
+            ctor.instancePlan = plan
+        }
+        val at = plan.stepFrom(o)
+        if (at != null) o.addAll(at.after, plan.values)
+        else if (pm != null) for (e in pm) PrivateElements.addMethod(o, e)
         if (extra != null) for (init in extra) init.call(o, EMPTY_ARGS)
-        val fields = ctor.fields ?: return
-        // the constant public fields the class starts with, on a new object without properties: all at once (FieldPlan)
-        var plan = ctor.fieldPlan
-        if (plan == null || plan.total != fields.size) {
-            plan = fieldPlan(fields)
-            ctor.fieldPlan = plan
-        }
-        var from = 0
-        if (plan.count > 0 && o.props == null && o.special and JSObject.SPECIAL_ALL == 0 && o.extensible) {
-            val root = Shape.emptyShapeOf(o)
-            var s = plan.shape
-            if (s == null || !s.isUnder(root)) {
-                s = root?.appendAll(plan.keys)
-                if (s != null) plan.shape = s
-            }
-            if (s != null) {
-                o.start(s, plan.values)
-                from = plan.count
-            }
-        }
-        for (i in from until fields.size) defineField(o, fields[i])
+        if (fields != null) for (i in (if (at != null) plan.planned else 0) until fields.size) defineField(o, fields[i])
     }
 
-    /**
-     * The [FieldPlan] of [fields]: the public fields of distinct keys and constant values they start with (up to the
-     * first private or decorated field, or initializer to call), at most [ObjectLiteralSite.MAX_KEYS].
-     */
-    private fun fieldPlan(fields: ArrayList<FieldRecord>): FieldPlan {
+    /** The [InstancePlan] of private methods [pm] and of the constant fields of distinct keys [fields] starts with, [total] in all. */
+    private fun instancePlan(pm: List<PrivateElement>?, fields: List<FieldRecord>?, total: Int): InstancePlan {
         val keys = ArrayList<Any>()
         val values = ArrayList<Any?>()
-        for (fr in fields) {
+        val attrs = ArrayList<Int>()
+        if (pm != null) for (e in pm) {
+            keys.add(e.key)
+            values.add(e)
+            attrs.add(PrivateElements.ELEMENT)
+        }
+        var n = 0
+        if (fields != null) for (fr in fields) {
             val key = fr.key
-            if (keys.size == ObjectLiteralSite.MAX_KEYS || key is PrivateName || fr.decoratorInitializers != null || fr.extraInitializers != null) break
+            if (n == ObjectLiteralSite.MAX_KEYS || fr.decoratorInitializers != null || fr.extraInitializers != null) break
             if (fieldMode(fr) != FieldRecord.CONST || keys.contains(key)) break
+            n++
             keys.add(key)
             values.add(fr.constant)
+            attrs.add(if (key is PrivateName) PrivateElements.FIELD else Attr.ALL)
         }
-        return FieldPlan(keys.toTypedArray(), values.toTypedArray(), fields.size)
+        return InstancePlan(keys.toTypedArray(), attrs.toIntArray(), values.toTypedArray(), n, pm?.size ?: 0, total)
     }
 
     /**
@@ -461,13 +348,12 @@ object Rt {
             else -> (fr.initializer as JSObject).call(o, arrayOf(if (key is PrivateName) key.description else PK.toValue(key)))
         }
         fr.decoratorInitializers?.let { inits -> for (i in inits) v = i.call(o, arrayOf(v)) }
-        if (key is PrivateName) privateFieldAdd(o, key, v)
-        else defineFieldValue(o, fr, key, v)
+        defineFieldValue(o, fr, key, v)
         fr.extraInitializers?.let { inits -> for (i in inits) i.call(o, EMPTY_ARGS) }
     }
 
     /**
-     * CreateDataPropertyOrThrow of a field: where the object has the shape the field's last definition started from
+     * CreateDataPropertyOrThrow of a field (of a private one, PrivateFieldAdd): where the object has the shape the field's last definition started from
      * ([FieldRecord.step]), the property is added through that transition (no lookup of the key, none of the
      * transition); else as any definition, the transition noted where it added the key to a shared shape.
      */
@@ -483,14 +369,15 @@ object Rt {
                 }
                 if (pm == null || pm.find(key) < 0) {
                     val m = o.ensureProps()
-                    m.add(key, v, Attr.ALL)
+                    m.add(key, v, if (key is PrivateName) PrivateElements.FIELD else Attr.ALL)
                     val next = m.shape!!
                     if (next.shared) fr.step = FieldStep(cur, next)
                     return
                 }
             }
         }
-        o.createDataPropertyOrThrow(key, v)
+        if (key is PrivateName) PrivateElements.addField(o, key, v)
+        else o.createDataPropertyOrThrow(key, v)
     }
 
     @JvmStatic

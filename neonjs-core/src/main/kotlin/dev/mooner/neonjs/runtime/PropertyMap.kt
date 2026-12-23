@@ -14,7 +14,8 @@ object Attr {
 
 /**
  * Insertion-ordered property storage. Keys are property keys as produced by [PK]: Int (array index), String or
- * JSSymbol. What the entries are, but for their values, is the shape's ([Shape.layout]).
+ * JSSymbol, or a private name of a class ([dev.mooner.neonjs.vm.PrivateName]: a private element, which is no property and
+ * which whatever lists the keys leaves out). What the entries are, but for their values, is the shape's ([Shape.layout]).
  *
  * Every object is its own map ([JSObject] extends this), and holds the values of its first [INLINE] properties itself,
  * so that an object of a few properties is one allocation; one without properties has no map yet ([shape] null,
@@ -134,6 +135,19 @@ abstract class PropertyMap {
         if (n > 1) s1 = values[from + 1]
         if (n > 0) s0 = values[from]
         shape = s
+    }
+
+    /** Moves on to shared shape [next], reached from this one's by appending the keys of [values] in order. */
+    fun addAll(next: Shape, values: Array<Any?>) {
+        val from = next.size - values.size
+        if (from == 0) return start(next, values)
+        if (next.size > INLINE) {
+            val m = more
+            val n = next.size - INLINE
+            if (m == null || m.size < n) more = grown(m, n - 1, next.layout!!)
+        }
+        for (i in values.indices) put(from + i, values[i])
+        shape = next
     }
 
     /**

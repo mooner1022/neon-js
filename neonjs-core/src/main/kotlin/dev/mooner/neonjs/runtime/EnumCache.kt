@@ -53,6 +53,11 @@ object EnumCache {
                     complete = false
                     continue
                 }
+                if (k is dev.mooner.neonjs.vm.PrivateName) {
+                    // (no property: copying the object leaves it out, a copy of its map would not)
+                    plain = false
+                    continue
+                }
                 return null
             }
             if (k.length == 10 && PK.arrayIndex(k) >= 0) return null

@@ -96,8 +96,8 @@ object Decorators {
         val name = if (e.key is PrivateName) e.key.description else PK.toStringKey(e.key)
         val storage = PrivateName("$name accessor storage")
         e.storage = storage
-        val g = NativeFunction(realm, "", 0, { _, t, _, _ -> Rt.privateGet(t, storage) })
-        val s = NativeFunction(realm, "", 1, { _, t, a, _ -> Rt.privateSet(t, storage, a.arg(0)); Undefined })
+        val g = NativeFunction(realm, "", 0, { _, t, _, _ -> PrivateElements.get(t, storage) })
+        val s = NativeFunction(realm, "", 1, { _, t, a, _ -> PrivateElements.set(t, storage, a.arg(0)); Undefined })
         nameFunction(g, e.key, "get")
         nameFunction(s, e.key, "set")
         e.getter = g
@@ -130,10 +130,10 @@ object Decorators {
             val key = e.key
             if (!e.isStatic || key !is PrivateName) continue
             when (e.kind) {
-                ClassDef.METHOD, ClassDef.GETTER, ClassDef.SETTER -> Rt.staticPrivateMethod(ctor, key, e.fn, e.kind, rename = false)
+                ClassDef.METHOD, ClassDef.GETTER, ClassDef.SETTER -> PrivateElements.define(ctor, key, e.fn, e.kind, rename = false)
                 ClassDef.ACCESSOR -> {
-                    Rt.staticPrivateMethod(ctor, key, e.getter, ClassDef.GETTER, rename = false)
-                    Rt.staticPrivateMethod(ctor, key, e.setter, ClassDef.SETTER, rename = false)
+                    PrivateElements.define(ctor, key, e.getter, ClassDef.GETTER, rename = false)
+                    PrivateElements.define(ctor, key, e.setter, ClassDef.SETTER, rename = false)
                 }
             }
         }
@@ -149,7 +149,7 @@ object Decorators {
             ClassDef.METHOD, ClassDef.GETTER, ClassDef.SETTER -> {
                 if (key is PrivateName) {
                     // static private methods are added after all elements (InitializePrivateMethods)
-                    if (!e.isStatic) Rt.addPrivateMethod(ctor, key, e.fn, e.kind, rename = false)
+                    if (!e.isStatic) PrivateElements.declare(ctor, key, e.fn, e.kind, rename = false)
                 } else {
                     val desc = when (e.kind) {
                         ClassDef.GETTER -> PropertyDescriptor().getter(e.fn).enumerable(false).configurable(true)
@@ -162,8 +162,8 @@ object Decorators {
             ClassDef.ACCESSOR -> {
                 if (key is PrivateName) {
                     if (!e.isStatic) {
-                        Rt.addPrivateMethod(ctor, key, e.getter, ClassDef.GETTER, rename = false)
-                        Rt.addPrivateMethod(ctor, key, e.setter, ClassDef.SETTER, rename = false)
+                        PrivateElements.declare(ctor, key, e.getter, ClassDef.GETTER, rename = false)
+                        PrivateElements.declare(ctor, key, e.setter, ClassDef.SETTER, rename = false)
                     }
                 } else {
                     target.definePropertyOrThrow(key, PropertyDescriptor().getter(e.getter).setter(e.setter).enumerable(false).configurable(true))
@@ -256,15 +256,15 @@ object Decorators {
         val canSet = e.kind == ClassDef.SETTER || e.kind == ClassDef.FIELD || e.kind == ClassDef.ACCESSOR
         access.createDataProperty("has", NativeFunction(realm, "has", 1, { _, _, a, _ ->
             val o = a.arg(0) as? JSObject ?: throw JSException.typeError("access.has requires an object")
-            if (key is PrivateName) Rt.privateIn(key, o) else o.hasProperty(key)
+            if (key is PrivateName) PrivateElements.has(key, o) else o.hasProperty(key)
         }))
         if (canGet) access.createDataProperty("get", NativeFunction(realm, "get", 1, { _, _, a, _ ->
             val o = a.arg(0)
-            if (key is PrivateName) Rt.privateGet(o, key) else Ops.getV(o, key)
+            if (key is PrivateName) PrivateElements.get(o, key) else Ops.getV(o, key)
         }))
         if (canSet) access.createDataProperty("set", NativeFunction(realm, "set", 2, { f, _, a, _ ->
             val o = a.arg(0)
-            if (key is PrivateName) Rt.privateSet(o, key, a.arg(1))
+            if (key is PrivateName) PrivateElements.set(o, key, a.arg(1))
             else if (!Ops.putV(f.realm, o, key, a.arg(1))) throw JSException.typeError("Cannot assign to '${PK.toStringKey(key)}'")
             Undefined
         }))

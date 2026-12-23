@@ -150,11 +150,11 @@ class Layout private constructor(
         }
     }
 
-    /** Hash of a property key without a megamorphic virtual call (keys are String, Int or JSSymbol). */
+    /** Hash of a property key without a megamorphic virtual call (keys are String, Int or an [IdentityKey]). */
     private fun keyHash(key: Any): Int = when (key) {
         is String -> key.hashCode()
         is Int -> key
-        else -> System.identityHashCode(key)
+        else -> (key as IdentityKey).hash
     }
 
     private fun spread(h: Int): Int = h xor (h ushr 16) xor (h ushr 7)
@@ -168,7 +168,7 @@ class Layout private constructor(
         when (key) {
             is String -> for (i in 0 until key.length) h = (h xor key[i].code) * -0x61c88647 + (h ushr 15)
             is Int -> h = (h xor key) * -0x61c88647
-            else -> h = h xor System.identityHashCode(key)
+            else -> h = h xor (key as IdentityKey).hash
         }
         h = (h xor (h ushr 16)) * -0x7a143595
         h = (h xor (h ushr 13)) * -0x3d4d51cb

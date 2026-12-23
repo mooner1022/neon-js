@@ -38,7 +38,7 @@ internal object Inlining {
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL, Op.LOAD_THIS,
             // (a parameter with a default value or a pattern: the call's argument)
             Op.LOAD_ARG, Op.REQUIRE_COERCIBLE,
-            Op.GET_PROP, Op.PUT_PROP, Op.GET_ELEM, Op.PUT_ELEM,
+            Op.GET_PROP, Op.PUT_PROP, Op.GET_ELEM, Op.PUT_ELEM, Op.GET_PRIVATE, Op.PUT_PRIVATE, Op.HAS_PRIVATE,
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
             Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN,
             Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC, Op.INC, Op.DEC, Op.TO_PART, Op.CONCAT,

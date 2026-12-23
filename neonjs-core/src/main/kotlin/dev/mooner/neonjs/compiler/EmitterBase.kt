@@ -126,6 +126,10 @@ internal abstract class EmitterBase(
                 constants.add(dev.mooner.neonjs.runtime.PropSite(constants[a]!!))
                 constants.size - 1
             }
+            Op.GET_PRIVATE, Op.PUT_PRIVATE -> {
+                constants.add(dev.mooner.neonjs.vm.PrivateSite())
+                constants.size - 1
+            }
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL -> {
                 constants.add(dev.mooner.neonjs.runtime.GlobalSite(constants[a] as String))
                 constants.size - 1

@@ -524,6 +524,19 @@ object Interpreter {
                             } else Rt.putPrimitive(realm, o, site.key, v, strict || cb.strictAt(opStart))
                             s[sp - 1] = v
                         }
+                        Op.GET_PRIVATE -> {
+                            val pn = s[--sp] as PrivateName
+                            s[sp] = null
+                            s[sp - 1] = PrivateElements.get(s[sp - 1], pn, k[code[pc++]] as PrivateSite)
+                            prof?.record(opStart, s[sp - 1])
+                        }
+                        Op.PUT_PRIVATE -> {
+                            val v = s[--sp]
+                            val pn = s[--sp] as PrivateName
+                            s[sp] = null; s[sp + 1] = null
+                            PrivateElements.set(s[sp - 1], pn, v, k[code[pc++]] as PrivateSite)
+                            s[sp - 1] = v
+                        }
                         Op.GET_ELEM -> {
                             val key = s[--sp]
                             s[sp] = null
@@ -1009,22 +1022,10 @@ object Interpreter {
                     val thisV = s[sp - 1]
                     s[sp - 1] = Rt.getSuperProp(realm, thisV, baseObj, k[code[pc++]] as PropSite)
                 }
-                Op.GET_PRIVATE -> {
-                    val pn = s[--sp]
-                    s[sp] = null
-                    s[sp - 1] = Rt.privateGet(s[sp - 1], pn as PrivateName)
-                }
-                Op.PUT_PRIVATE -> {
-                    val v = s[--sp]
-                    val pn = s[--sp]
-                    s[sp] = null; s[sp + 1] = null
-                    Rt.privateSet(s[sp - 1], pn as PrivateName, v)
-                    s[sp - 1] = v
-                }
                 Op.HAS_PRIVATE -> {
                     val o = s[--sp]
                     s[sp] = null
-                    s[sp - 1] = Rt.privateIn(s[sp - 1] as PrivateName, o)
+                    s[sp - 1] = PrivateElements.has(s[sp - 1] as PrivateName, o)
                 }
                 Op.MOD -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.mod(s[sp - 1], b) }
                 Op.EXP -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.exp(s[sp - 1], b) }
@@ -1228,7 +1229,7 @@ object Interpreter {
                     val pn = s[--sp] as PrivateName
                     val ctor = s[--sp] as JSClosure
                     s[sp] = null; s[sp + 1] = null; s[sp + 2] = null
-                    Rt.addPrivateMethod(ctor, pn, fnv, kind)
+                    PrivateElements.declare(ctor, pn, fnv, kind)
                 }
                 Op.STATIC_PRIVATE_METHOD -> {
                     val kind = code[pc++]
@@ -1236,7 +1237,7 @@ object Interpreter {
                     val pn = s[--sp] as PrivateName
                     val ctor = s[--sp] as JSObject
                     s[sp] = null; s[sp + 1] = null; s[sp + 2] = null
-                    Rt.staticPrivateMethod(ctor, pn, fnv, kind)
+                    PrivateElements.define(ctor, pn, fnv, kind)
                 }
                 Op.RUN_FIELD -> {
                     val fnv = s[--sp]

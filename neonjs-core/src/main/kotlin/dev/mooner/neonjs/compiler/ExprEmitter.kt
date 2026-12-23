@@ -454,7 +454,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                         privateNameLoad(t.property)
                         expr(n.value)
                         mark(t)
-                        emit(Op.PUT_PRIVATE)
+                        emit(Op.PUT_PRIVATE, 0)
                     } else if (t.computed) {
                         expr(t.property)
                         expr(n.value)
@@ -521,10 +521,10 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)     // o pn
                     emit(Op.DUP2)                   // o pn o pn
-                    emit(Op.GET_PRIVATE)            // o pn v
+                    emit(Op.GET_PRIVATE, 0)            // o pn v
                     expr(n.value)
                     emit(binop)
-                    emit(Op.PUT_PRIVATE)
+                    emit(Op.PUT_PRIVATE, 0)
                 } else if (t.computed) {
                     expr(t.property)
                     emit(Op.TO_KEY_FOR_BASE)      // o k  (converted after base check)
@@ -622,12 +622,12 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)
                     emit(Op.DUP2)
-                    emit(Op.GET_PRIVATE)       // o pn v
+                    emit(Op.GET_PRIVATE, 0)       // o pn v
                     emit(Op.DUP)
                     emitJump(jumpOp, skip)
                     emit(Op.POP)
                     exprNamed(n.value, null)
-                    emit(Op.PUT_PRIVATE)       // v
+                    emit(Op.PUT_PRIVATE, 0)       // v
                 } else if (t.computed) {
                     expr(t.property)
                     emit(Op.TO_KEY_FOR_BASE)
@@ -728,18 +728,18 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)   // o pn
                     emit(Op.DUP2)
-                    emit(Op.GET_PRIVATE)          // o pn v
+                    emit(Op.GET_PRIVATE, 0)          // o pn v
                     emit(Op.TO_NUMERIC)
                     if (n.prefix) {
                         emit(op)
-                        emit(Op.PUT_PRIVATE)      // v'
+                        emit(Op.PUT_PRIVATE, 0)      // v'
                         if (!keep) emit(Op.POP)
                     } else {
                         val tmp = allocReg()
                         emit(Op.DUP)
                         emit(Op.STORE_REG, tmp)
                         emit(op)
-                        emit(Op.PUT_PRIVATE)
+                        emit(Op.PUT_PRIVATE, 0)
                         emit(Op.POP)
                         if (keep) emit(Op.LOAD_REG, tmp)
                         freeReg(tmp)
@@ -837,7 +837,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         if (p is PrivateIdentifier) {
             privateNameLoad(p)
             mark(n)
-            emit(Op.GET_PRIVATE)
+            emit(Op.GET_PRIVATE, 0)
         } else if (n.computed) {
             expr(p)
             mark(n)
@@ -1633,7 +1633,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         if (t.property is PrivateIdentifier) {
             privateNameLoad(t.property)
             emit(Op.LOAD_REG, tmp)
-            emit(Op.PUT_PRIVATE)
+            emit(Op.PUT_PRIVATE, 0)
         } else if (t.computed) {
             expr(t.property)
             emit(Op.LOAD_REG, tmp)
@@ -1667,7 +1667,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             expr(t.obj)
             if (t.property is PrivateIdentifier) {
                 privateNameLoad(t.property)
-                return { emit(Op.PUT_PRIVATE); emit(Op.POP) }
+                return { emit(Op.PUT_PRIVATE, 0); emit(Op.POP) }
             } else if (t.computed) {
                 expr(t.property)
                 return { emit(Op.PUT_ELEM); emit(Op.POP) }

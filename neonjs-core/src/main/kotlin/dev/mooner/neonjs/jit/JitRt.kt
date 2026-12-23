@@ -969,12 +969,14 @@ object JitRt {
     }
     @JvmStatic fun superBase(home: Any?): Any? = Rt.superBase(home)
     @JvmStatic fun getSuperProp(thisV: Any?, base: Any?, site: Any?, f: Frame): Any? = Rt.getSuperProp(f.realm, thisV, base, site as PropSite)
-    @JvmStatic fun getPrivate(o: Any?, pn: Any?): Any? = Rt.privateGet(o, pn.cast<PrivateName>())
-    @JvmStatic fun putPrivate(o: Any?, pn: Any?, v: Any?): Any? {
-        Rt.privateSet(o, pn.cast<PrivateName>(), v)
+    @JvmStatic fun getPrivate(o: Any?, pn: Any?, site: Any?): Any? = PrivateElements.get(o, pn.cast<PrivateName>(), site.cast<PrivateSite>())
+    /** JsIr.PRIVATE_METHOD: the function of private method element [e]. */
+    @JvmStatic fun privateMethod(e: Any?): Any? = e.cast<PrivateElement>().value
+    @JvmStatic fun putPrivate(o: Any?, pn: Any?, v: Any?, site: Any?): Any? {
+        PrivateElements.set(o, pn.cast<PrivateName>(), v, site.cast<PrivateSite>())
         return v
     }
-    @JvmStatic fun hasPrivate(pn: Any?, o: Any?): Any? = Rt.privateIn(pn.cast<PrivateName>(), o)
+    @JvmStatic fun hasPrivate(pn: Any?, o: Any?): Any? = PrivateElements.has(pn.cast<PrivateName>(), o)
 
     // ------------------------------------------------------------------ operators
 
@@ -1534,8 +1536,8 @@ object JitRt {
         }
         fl.add(FieldRecord(key!!, init))
     }
-    @JvmStatic fun addPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = Rt.addPrivateMethod(ctor.cast<JSClosure>(), pn.cast<PrivateName>(), fn, kind)
-    @JvmStatic fun staticPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = Rt.staticPrivateMethod(ctor.cast<JSObject>(), pn.cast<PrivateName>(), fn, kind)
+    @JvmStatic fun addPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = PrivateElements.declare(ctor.cast<JSClosure>(), pn.cast<PrivateName>(), fn, kind)
+    @JvmStatic fun staticPrivateMethod(ctor: Any?, pn: Any?, fn: Any?, kind: Int) = PrivateElements.define(ctor.cast<JSObject>(), pn.cast<PrivateName>(), fn, kind)
     @JvmStatic fun runField(obj: Any?, key: Any?, fn: Any?, f: Frame, pc: Int) {
         f.pc = pc
         Rt.defineField(obj.cast<JSObject>(), FieldRecord(key!!, fn))

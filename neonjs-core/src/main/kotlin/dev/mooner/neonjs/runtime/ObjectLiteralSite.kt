@@ -7,7 +7,7 @@ package dev.mooner.neonjs.runtime
  */
 class ObjectLiteralSite(@JvmField val keys: Array<Any>) {
     /**
-     * The shape of the site's objects whose prototype has [roots] as its [JSObject.rare]: that of one prototype alone, and
+     * The shape of the site's objects whose prototype has [roots] as its [JSObject.childShapes]: that of one prototype alone, and
      * with the empty shape of its plain objects in it, which stays.
      */
     private class Made(@JvmField val roots: Any?, @JvmField val shape: Shape)
@@ -26,12 +26,12 @@ class ObjectLiteralSite(@JvmField val keys: Array<Any>) {
     /** The shape of the site's objects with prototype [proto]; null where they are to be made property by property. */
     fun shapeUnder(proto: JSObject): Shape? {
         val m = made
-        return if (m != null && m.roots === proto.rare) m.shape else build(proto)
+        return if (m != null && m.roots === proto.childShapes) m.shape else build(proto)
     }
 
     private fun build(proto: JSObject): Shape? {
         val s = Shape.emptyShapeOf(JSObject(proto))?.appendAll(keys) ?: return null
-        made = Made(proto.rare, s)
+        made = Made(proto.childShapes, s)
         return s
     }
 
