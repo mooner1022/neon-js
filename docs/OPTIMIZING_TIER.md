@@ -1045,6 +1045,26 @@ functions are never constructors. The slot holds a marker until then, found by t
 of any other slot costs nothing. The optimizing tier takes no cell of such a slot and writes none in place
 (`JsIr.lazySlot`). What else the closures of a code block start with is noted with the block (`ClosureSite`).
 
+## Iterators of the program
+
+for-of over an object whose `next` is a function of the program calls that at every turn, and the interpreter notes which
+(`CodeBlock.callFeedback` of the `ITER_STEP`). The tier builds it in place like any call (`IrBuilder.iterNext`), behind the
+guard of its code; the record keeps the `next` and the iterator it read when the loop began, so both are read once.
+
+The result object is what such a loop would spend its time on. Each `return` of the function therefore goes on by itself:
+
+- One that returns an object literal just made (by a function `next` calls, too) has `done` and `value` in hand. The object
+  is not made, a `done` that is a constant is no test, and `value` is not read of a step that ends the loop.
+- Of anything else `ITER_RESULT_STEP` reads them in the specification's order: an object that is kept and filled again,
+  getters, a `done` that the literal has not and its prototype may have, a result that is no object.
+
+An exit inside the function returns to the interpreter in the middle of a step: when the function's frame is done, its
+result ends the step as `ITER_STEP` would have (`Deopt.finishCall`). What throws in `next` or in reading its result leaves
+the loop without closing the iterator, as before: `ITER_STEP` is outside the loop's handler.
+
+Measured (ns a turn, HotSpot | ART; Node.js 4.4): `next` a closure over a counter 54 → 12 | 209 → 34; a method counting in
+`this` 50 → 5.4 | 185 → 15.
+
 ## Objects made by `new`
 
 A constructor's code block notes what its instances start with (`InstanceStart`: the slot of the class's `prototype`, by

@@ -208,7 +208,7 @@ internal object JsOps : OpTable {
         def(Ir.SET_HOME, 0)
         def(Ir.STRESS_EXIT, 0)
         for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or SPECULATES or UNBOXES, HOIST_ALWAYS)
-        def(JsIr.CLOSURE_ENV, REMOVABLE, HOIST_ALWAYS)
+        for (op in intArrayOf(JsIr.CLOSURE_ENV, JsIr.ITER_FUNCTION, JsIr.ITER_OBJECT)) def(op, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.CLOSURE_HOME, REMOVABLE, HOIST_ALWAYS)
         for (op in intArrayOf(Ir.CHECK_CLOSURE, Ir.IS_CLOSURE, JsIr.CHECK_INTRINSIC)) def(op, 0, HOIST_ALWAYS)
         // (`this` bound without allocating, a == 1, moves with its call's guard)

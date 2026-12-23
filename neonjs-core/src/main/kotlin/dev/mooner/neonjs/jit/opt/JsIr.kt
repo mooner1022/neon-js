@@ -234,6 +234,13 @@ object JsIr {
     const val HELD_ENTRY = 2095
     /** (string) No longer appended to in place by the activation, which may own it ([Appends]): something else takes it. */
     const val CLOSE_STRING = 2096
+    /**
+     * (iterator record) ITER_FUNCTION: its next method, ITER_OBJECT: the iterator that is called on (null for an array
+     * iterated directly, whose next method is a builtin): what an ITER_STEP calls, for a call of it built in place
+     * (IrBuilder.iterNext). Neither ever changes for a next method that is a function of the program.
+     */
+    const val ITER_FUNCTION = 2097
+    const val ITER_OBJECT = 2098
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -480,6 +487,8 @@ object JsIr {
         HELD_ITERATOR -> "HeldIterator"
         HELD_ENTRY -> "HeldEntry"
         CLOSE_STRING -> "CloseString"
+        ITER_FUNCTION -> "IterFunction"
+        ITER_OBJECT -> "IterObject"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

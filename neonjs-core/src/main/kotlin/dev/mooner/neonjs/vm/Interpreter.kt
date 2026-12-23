@@ -476,6 +476,12 @@ object Interpreter {
         (fb[pc] ?: CallFeedback().also { fb[pc] = it }).record(callee)
     }
 
+    /** As [recordCall] for the ITER_STEP at [pc], which called the next method of [rec]. */
+    private fun recordNext(cb: CodeBlock, pc: Int, rec: IteratorRecord) {
+        val fn = rec.nextMethod
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
+    }
+
     @JvmStatic
     fun run(f: Frame): Any? {
         val cb = f.code
@@ -859,6 +865,7 @@ object Interpreter {
                             } else {
                                 s[sp++] = v
                                 prof?.record(opStart, v)
+                                if (recordCalls) recordNext(cb, opStart, rec)
                             }
                         }
                         Op.HOSTED_ELEM -> {

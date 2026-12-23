@@ -238,6 +238,8 @@ abstract class GraphBuilder(
         val returned = ArrayList<Value>()
         /** The state on the edge to [Pair.first] where it differs from [stateOut] (ITER_STEP's: without the value). */
         val edgeOut = HashMap<Block, Pair<Block, Array<Value>>>()
+        /** The block the edge to [Pair.first] leaves from, where that is not the last the instruction was built as (IrBuilder.iterNext). */
+        val edgeFrom = HashMap<Block, Pair<Block, Block>>()
         /** The exception entry of each handler, by its pc; the registers each may read (kept in homes where its range is). */
         val catchEntries = HashMap<Int, Block>()
         val homeRegs = HashMap<Block, IntArray>()
@@ -271,7 +273,7 @@ abstract class GraphBuilder(
             }
             for (b in order) fillPhis(b)
             // the edges out of a bytecode block leave from its last block
-            for (b in order) for (k in b.preds.indices) b.preds[k] = tail[b.preds[k]] ?: b.preds[k]
+            for (b in order) for (k in b.preds.indices) b.preds[k].let { p -> b.preds[k] = edgeFrom[p]?.takeIf { it.first === b }?.second ?: tail[p] ?: p }
         }
 
         /** The exception entry of the innermost handler whose range covers [pc] (handlers list inner ones first). */

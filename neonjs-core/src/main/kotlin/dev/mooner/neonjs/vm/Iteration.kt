@@ -44,6 +44,9 @@ class IteratorRecord {
 
     val iterator: JSObject get() = made ?: make()
 
+    /** [iterator] where there is one: null in the direct case, whose [nextMethod] is no function of the program. */
+    internal val existing: JSObject? get() = made
+
     private fun make(): JSObject {
         // (without an array: at its end)
         val it = ArrayIteratorObject((nextMethod as NativeFunction).realm.arrayIteratorPrototype, array, 1)

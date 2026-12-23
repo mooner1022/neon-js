@@ -3,6 +3,7 @@ package dev.mooner.neonjs.jit
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.Env
 import dev.mooner.neonjs.runtime.JSObject
+import dev.mooner.neonjs.runtime.NotFound
 import dev.mooner.neonjs.runtime.Undefined
 import dev.mooner.neonjs.vm.Frame
 import dev.mooner.neonjs.vm.Interpreter
@@ -87,8 +88,17 @@ object Deopt {
             val op = f.code.code[callPc]
             if (c.tail) f.pc = callPc + Op.length(f.code.code, callPc)
             val r = call(c, if (op == Op.NEW || op == Op.NEW_SPREAD) c.fn else if (op == Op.SUPER_CALL || op == Op.SUPER_CALL_SPREAD) f.newTarget else null)
+            if (op == Op.ITER_STEP) {
+                // (an iterator's next: the step goes on with the result, as Iteration.stepInLoop does)
+                val v = JitRt.iterResultStep(f.slots[f.code.code[callPc + 1]], r)
+                if (v === NotFound) {
+                    f.pc = f.code.code[callPc + 2]
+                    return
+                }
+                f.slots[f.sp++] = v
+            }
             // (a setter's result is nothing: the value assigned is on the stack already)
-            if (op != Op.PUT_PROP) f.slots[f.sp++] = r
+            else if (op != Op.PUT_PROP) f.slots[f.sp++] = r
         } catch (t: Throwable) {
             f.pendingThrow = t
             f.throwPc = callPc

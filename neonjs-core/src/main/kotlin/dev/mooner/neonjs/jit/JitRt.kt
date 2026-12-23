@@ -1691,6 +1691,8 @@ object JitRt {
                 it.array = null
             }
         }
+    @JvmStatic fun iterFunction(rec: Any?): Any? = rec.cast<IteratorRecord>().nextMethod
+    @JvmStatic fun iterObject(rec: Any?): Any? = rec.cast<IteratorRecord>().existing
     @JvmStatic fun iterStepU(rec: Any?): Any? {
         val r = rec.cast<IteratorRecord>()
         if (r.done) return Undefined

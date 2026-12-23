@@ -440,6 +440,11 @@ internal class JsCodegen(
             }
             Ir.INLINE_ENTER -> return inlineIn(i)
             Ir.INLINE_EXIT -> return inlineOut(i)
+            JsIr.ITER_FUNCTION, JsIr.ITER_OBJECT -> {
+                load(i.inputs[0], JT.ANY)
+                rt(if (i.op == JsIr.ITER_FUNCTION) "iterFunction" else "iterObject", "($OBJ)$OBJ")
+                return done(i, JT.ANY)
+            }
             JsIr.CLOSURE_ENV -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, CLOSURE)

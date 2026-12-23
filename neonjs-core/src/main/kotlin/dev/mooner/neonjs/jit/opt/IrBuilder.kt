@@ -867,6 +867,7 @@ internal class IrBuilder(
                     return true
                 }
                 Op.ITER_STEP, Op.FOR_IN_NEXT -> {
+                    if (op == Op.ITER_STEP && iterNext(at)) return true
                     // the next value (ITER_STEP: NotFound when done; FOR_IN_NEXT: null), pushed where it goes on
                     val v = add(cur, Inst(op, arrayOf(regs[a]!!), a, bb, 0, pc, stmt).also { it.hasResult = true })
                     val done = blockAt[bb]!!
@@ -2065,9 +2066,136 @@ internal class IrBuilder(
                 for ((k, v) in values.withIndex())
                     add(cur, Inst(JsIr.ADD_SLOT, arrayOf(o, v), g.dataIndex(shapes[k]), g.dataIndex(shapes[k + 1]), -1, pc, stmt))
                 madeShapes[o] = shapes.last()
+                literalKeys[o] = site.keys
                 stack.add(o)
                 return true
             }
+        }
+
+        /**
+         * ITER_STEP (-- value; to its target where the iterator is done) of an iterator whose `next` is a function of the
+         * program, with that built in place. Each of its returns goes on by itself: where it gives an object literal, `done`
+         * and `value` are what that was made of, and it need not be made (MadeObjects); else ITER_RESULT_STEP reads them.
+         * Of an exit in the function the interpreter goes on with the step (Deopt.finishCall).
+         */
+        private fun iterNext(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc)) return false
+                val target = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
+                if (!inlines(target, false)) return false
+                val rec = regs[a]!!
+                val before = state(pc)
+                fun of(op: Int) = add(cur, Inst(op, arrayOf(rec), 0, 0, 0, pc, stmt)).also { it.hasResult = true }
+                val fn = of(JsIr.ITER_FUNCTION)
+                stack.add(of(JsIr.ITER_OBJECT))
+                val end = inline(cur, target, pc, 0, stmt, regs, stack, accessor = fn, given = before)
+                val result = stack.removeAt(stack.size - 1)
+                val calleeSite = end.insts[0].callee
+                fun block() = newBlock(pc, site).also { it.handler = end.handler }
+                // where the function returned, each with its result, before the blocks that only merge them
+                class Return(val from: Block, val to: Block, val value: Value)
+                val found = ArrayList<Return>()
+                val merging = arrayListOf(end)
+                fun find(to: Block, r: Value) {
+                    for ((k, from) in to.preds.withIndex()) {
+                        val x = if (r is Phi && r.block === to) r.inputs[k] else r
+                        if (x is Phi && x.block === from && from.insts.size == 1 && from.term.op == Ir.GOTO && merging.size < MAX_RETURNS) {
+                            merging.add(from)
+                            find(from, x)
+                        } else found.add(Return(from, to, x))
+                    }
+                }
+                find(end, result)
+                val returns = if (found.size !in 1..MAX_RETURNS || found.any { r -> r.from.term.targets.count { it === r.to } != 1 }) listOf(end to result) else {
+                    for (m in merging) {
+                        m.preds.clear()
+                        m.phis.clear()
+                    }
+                    found.map { r ->
+                        val b = block()
+                        r.from.term.let { t -> t.targets = t.targets.map { if (it === r.to) b else it } }
+                        b.preds.add(r.from)
+                        add(b, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
+                        b to r.value
+                    }
+                }
+                // the steps that gave a value, and those that ended the loop
+                val more = block()
+                val ended = block()
+                val value = Phi(more)
+                more.phis.add(value)
+                fun branch(b: Block, on: Value, op: Int, v: Value) {
+                    val (yes, no) = block() to block()
+                    add(b, Inst(Ir.BRANCH, arrayOf(on), op, 0, 0, pc, stmt)).targets = listOf(yes, no)
+                    yes.preds.add(b)
+                    no.preds.add(b)
+                    goto(yes, ended)
+                    ended.preds.add(yes)
+                    goto(no, more)
+                    more.preds.add(no)
+                    value.inputs.add(v)
+                }
+                for ((b, r) in returns) {
+                    val made = b.preds.singleOrNull()?.let { iterResult(it, r) }
+                    val done = made?.first
+                    if (made == null) {
+                        val v = add(b, Inst(Op.ITER_RESULT_STEP, arrayOf(rec, r), a, bb, 0, pc, stmt)).also { it.hasResult = true }
+                        branch(b, v, Op.ITER_STEP, v)
+                    } else if (done !is Const) branch(b, done!!, Op.JUMP_IF_TRUE, made.second)
+                    else {
+                        val to = if (dev.mooner.neonjs.runtime.Ops.toBoolean(done.value)) ended else more
+                        goto(b, to)
+                        to.preds.add(b)
+                        if (to === more) value.inputs.add(made.second)
+                    }
+                }
+                val last = blockAt[bb]!!
+                val next = blockAt[pc + len]!!
+                edgeOut[b] = last to Array(nregs + stack.size) { if (it < nregs) regs[it]!! else stack[it - nregs] }
+                stack.add(if (more.preds.isEmpty()) dead() else value)
+                if (more.preds.isEmpty() || ended.preds.isEmpty()) {
+                    // (it never ends, or never goes on: a branch whose way is known, which foldBranches takes out)
+                    cur = if (more.preds.isEmpty()) ended else more
+                    if (cur === ended) more.phis.clear()
+                    end()
+                    add(cur, Inst(Ir.BRANCH, arrayOf(Const(cur === ended)), Op.JUMP_IF_TRUE, 0, 0, pc, stmt)).targets = listOf(last, next)
+                } else {
+                    cur = more
+                    end()
+                    goto(more, next)
+                    goto(ended, last)
+                    edgeFrom[b] = last to ended
+                }
+                return true
+            }
+        }
+
+        /**
+         * `done` and `value` of [r] where that is an object literal made last before block [from] ends, with nothing after
+         * it but returns (of a function `next` calls to make it, too); else null.
+         */
+        private fun iterResult(from: Block, r: Value): Pair<Value, Value>? {
+            if (r !is Inst || r.op != JsIr.NEW_INSTANCE) return null
+            val keys = literalKeys[r] ?: return null
+            val slots = ArrayList<Value>()
+            var b = from
+            while (true) {
+                for (i in b.insts.asReversed()) when {
+                    i === r -> break
+                    i.op == Ir.GOTO || i.op == Ir.INLINE_EXIT || i.op == Ir.STRESS_EXIT -> {}
+                    i.op == JsIr.ADD_SLOT && i.inputs[0] === r -> slots.add(0, i.inputs[1])
+                    else -> return null
+                }
+                if (b === r.block) break
+                b = b.preds.singleOrNull() ?: return null
+            }
+            val done = keys.indexOf("done")
+            val value = keys.indexOf("value")
+            if (done !in slots.indices) return null
+            val d = slots[done]
+            // (of a step that ends the loop `value` is not read)
+            if (value < 0) return if (d is Const && dev.mooner.neonjs.runtime.Ops.toBoolean(d.value)) d to dead() else null
+            return if (value in slots.indices) d to slots[value] else null
         }
 
         private fun accessor(at: At, kind: Int): Boolean {
@@ -2533,6 +2661,9 @@ internal class IrBuilder(
      */
     private val madeShapes = HashMap<Value, dev.mooner.neonjs.runtime.Shape>()
 
+    /** The keys of the object literals among them, in order: what each was given last where it is made. */
+    private val literalKeys = HashMap<Value, Array<Any>>()
+
     /** The index of [shapes] in the code's data, one for all arrays of the same. */
     private fun shapesIndex(shapes: Array<*>): Int {
         val k = g.data.indexOfFirst { it is Array<*> && it.isArrayOf<dev.mooner.neonjs.runtime.Shape>() && it.contentEquals(shapes) }
@@ -2584,6 +2715,8 @@ internal class IrBuilder(
     companion object {
         /** The most arguments of a call made through a host method's invoker in place (HOST_CALL). */
         const val HOST_CALL_ARGS = 4
+        /** The most returns of an iterator's `next` that go on each by itself. */
+        const val MAX_RETURNS = 6
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
