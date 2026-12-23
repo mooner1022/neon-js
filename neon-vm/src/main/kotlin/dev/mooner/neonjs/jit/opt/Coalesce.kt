@@ -102,7 +102,14 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>, priv
     /** [v], or the values a virtual allocation is made from, without constants. */
     private fun expand(v: Value, f: (Value) -> Unit) {
         if (v is Const) return
-        if (v is Inst && v.virtual) for (x in v.inputs) expand(x, f) else f(v)
+        if (v !is Inst || !v.virtual) return f(v)
+        // (they may hold each other)
+        val seen = hashSetOf<Value>(v)
+        val work = arrayListOf<Value>(v)
+        while (work.isNotEmpty()) for (x in (work.removeAt(work.size - 1) as Inst).inputs) {
+            if (x is Const) continue
+            if (x !is Inst || !x.virtual) f(x) else if (seen.add(x)) work.add(x)
+        }
     }
 
     private fun end(k: Int) = start[k + 1] - 1

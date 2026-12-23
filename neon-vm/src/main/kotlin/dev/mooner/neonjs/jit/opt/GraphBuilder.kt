@@ -80,6 +80,7 @@ abstract class GraphBuilder(
         refineKinds(kinds)
         removeDeadCode(kinds)
         if (speculate && !suspends) Licm.run(g, kinds)
+        if (speculate) forgetEntries()
         val facts = if (speculate) g.dialect.facts(g, kinds) else null
         if (facts != null && Facts.run(g, facts) { i, v -> replaced[i] = v }) {
             // loads that were the values written or read before: their uses have those values' kinds
@@ -90,8 +91,27 @@ abstract class GraphBuilder(
         }
         finish(kinds)
         QuietInlines.run(g, kinds)
+        if (speculate) {
+            // (a call that leaves no record needs no function)
+            for (b in g.blocks) for (i in b.insts) if (i.op == Ir.INLINE_ENTER && i.callee?.quiet == true) i.inputs = NO_VALUES
+            removeDeadCode(kinds)
+        }
         number()
         return g
+    }
+
+    /**
+     * What the headers of loops hold for the exits moved before them ([Licm]) and for activations entering there, where one
+     * cannot: with an allocation not made among the registers there is no object for the interpreter's to be.
+     */
+    private fun forgetEntries() {
+        for (b in g.blocks) {
+            b.entrySite = null
+            if (b.entryRegs?.any { it is Inst && it.virtual } == true) {
+                b.entryRegs = null
+                if (b.site == null) g.closed = true
+            }
+        }
     }
 
     /**
@@ -115,7 +135,7 @@ abstract class GraphBuilder(
             for (b in g.blocks) {
                 for (p in b.phis) used.addAll(p.inputs)
                 for (i in b.insts) {
-                    used.addAll(i.inputs)
+                    if (!i.virtual) used.addAll(i.inputs)
                     i.state?.let { s ->
                         used.addAll(s.values)
                         site(s.site)
@@ -123,11 +143,15 @@ abstract class GraphBuilder(
                 }
                 b.entryRegs?.let { used.addAll(it) }
                 site(b.site)
+                site(b.entrySite)
             }
+            // (an allocation not made uses what it holds where something holds it)
+            val work = ArrayDeque(used.filter { it is Inst && it.virtual })
+            while (work.isNotEmpty()) for (v in (work.removeLast() as Inst).inputs) if (used.add(v) && v is Inst && v.virtual) work.add(v)
             var removed = false
             for (b in g.blocks) if (b.insts.removeAll { i ->
-                    val gone = i.hasResult && !i.virtual && !i.relied && i !in used && g.ops.removable(i, kinds)
-                    if (gone && !g.ops.speculates(i)) for (v in i.inputs) relyOnChecks(v)
+                    val gone = i.hasResult && !i.relied && i !in used && (i.virtual || g.ops.removable(i, kinds))
+                    if (gone && !i.virtual && !g.ops.speculates(i)) for (v in i.inputs) relyOnChecks(v)
                     gone
                 }) removed = true
         } while (removed)
@@ -665,7 +689,7 @@ abstract class GraphBuilder(
      * The branches that always go one way ([decided]) as jumps: what only the other way reached goes, and with it the
      * values it gave to phis, which may decide others.
      */
-    private fun foldBranches(start: Block) {
+    protected fun foldBranches(start: Block) {
         while (true) {
             var folded = false
             for (b in g.blocks) {
@@ -691,7 +715,7 @@ abstract class GraphBuilder(
         while (true) x = replaced[x] ?: return x
     }
 
-    private fun removeTrivialPhis() {
+    protected fun removeTrivialPhis() {
         var changed = true
         while (changed) {
             changed = false
@@ -768,16 +792,21 @@ abstract class GraphBuilder(
             b.entryRegs?.let { e -> for (k in e.indices) e[k] = resolve(e[k]) }
             // an inlined body reads its site's values (its environment) even where no exit is
             resolveSite(b.site)
+            resolveSite(b.entrySite)
         }
     }
 
     private fun removeDeadPhis() {
         val live = HashSet<Phi>()
         val work = ArrayDeque<Phi>()
+        val virtual = HashSet<Inst>()
         fun use(v: Value) {
             if (v is Phi && live.add(v)) work.add(v)
+            if (v is Inst && v.virtual && virtual.add(v)) v.inputs.forEach { use(it) }
         }
-        for (b in g.blocks) for (i in b.insts) {
+        for (b in g.blocks) b.entrySite?.values()?.forEach { use(it) }
+        for (b in g.blocks) b.entryRegs?.forEach { if (it is Inst) use(it) }
+        for (b in g.blocks) for (i in b.insts) if (!i.virtual) {
             i.inputs.forEach { use(it) }
             i.state?.let { s ->
                 s.values.forEach { use(it) }

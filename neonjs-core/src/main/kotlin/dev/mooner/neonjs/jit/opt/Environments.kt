@@ -31,6 +31,19 @@ internal object Environments {
         return scopes
     }
 
+    /** Whether an activation of [code] keeps the environment it starts with: it enters no scope. */
+    fun keepsFrames(code: CodeBlock): Boolean {
+        val bc = code.code
+        var pc = 0
+        while (pc < bc.size) {
+            when (bc[pc]) {
+                Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.SET_ENV, Op.PUSH_WITH, Op.DECLARE_EVAL -> return false
+            }
+            pc += Op.length(bc, pc)
+        }
+        return true
+    }
+
     /** Whether instruction [op] takes the environment ([explicit] bodies). */
     fun reads(op: Int): Boolean = when (op) {
         Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.GET_ENV, Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.STORE_ENV, Op.LOAD_IMPORT,

@@ -336,6 +336,16 @@ object JsIr {
     const val ENV_PARENT = 2086
 
     /**
+     * Scopes and functions not made (VirtualEnvironments): () STAND_IN, a function of a code block, for the records of the
+     * calls compiled inlined ([StandIn] at [Inst.a] of the graph's data). Virtual, made by exits: (parent, variables)
+     * HELD_ENV, an environment ([Inst.a]: its ScopeInfo in the data); (env[, this]) HELD_CLOSURE, a function ([Inst.a]: its
+     * code). One of the variables may be a function of that environment.
+     */
+    const val HELD_ENV = 2087
+    const val HELD_CLOSURE = 2088
+    const val STAND_IN = 2089
+
+    /**
      * The cases of a LOAD_SLOTS or STORE_SLOTS: the receiver's shape and the prototypes' (or -1: an own property), as indices of the
      * graph's data, and the slot; and the constant of the instruction's PropSite.
      */
@@ -443,6 +453,9 @@ object JsIr {
         NEW_ENV -> "NewEnv"
         COPY_ENV -> "CopyEnv"
         ENV_PARENT -> "EnvParent"
+        HELD_ENV -> "HeldEnv"
+        HELD_CLOSURE -> "HeldClosure"
+        STAND_IN -> "StandIn"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
         CHECK_IS -> "CheckIs"

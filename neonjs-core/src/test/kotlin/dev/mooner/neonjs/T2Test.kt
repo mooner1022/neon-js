@@ -542,7 +542,8 @@ class T2Test {
             dev.mooner.neonjs.parser.Parser.parse(src, dev.mooner.neonjs.parser.ParseOptions(sourceName = "t.js")),
             dev.mooner.neonjs.compiler.Source("t.js", src)).constants.filterIsInstance<CodeBlock>().first { it.name == "lit" },
             ints = true, elems = true).build()
-        assertTrue(dev.mooner.neonjs.jit.opt.IrPrinter.print(g).contains("virtual"), dev.mooner.neonjs.jit.opt.IrPrinter.print(g))
+        val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(g)
+        assertFalse(ir.lines().any { "NewInstance" in it || "AddSlots" in it || "NEW_OBJECT" in it || "LoadSlot" in it }, ir)
         val before = JvmCompiler.DEOPT_STRESS
         try {
             for (stress in intArrayOf(0, 2)) {

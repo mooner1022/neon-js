@@ -40,6 +40,9 @@ object VmRt {
      */
     @JvmStatic fun canTierUp(f: VmFrame, code: Any?, pc: Int): Boolean {
         val c = f.unit.compiled
-        return c !== code && c is dev.mooner.neonjs.jit.opt.T2Code && c.hasEntry(pc)
+        if (c === code || c !is dev.mooner.neonjs.jit.opt.T2Code) return false
+        if (c.hasEntry(pc)) return true
+        if (c.closed) c.missed(f)
+        return false
     }
 }

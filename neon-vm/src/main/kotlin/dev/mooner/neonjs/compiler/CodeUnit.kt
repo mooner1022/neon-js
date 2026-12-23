@@ -67,6 +67,13 @@ open class CodeUnit(@JvmField val name: String) {
     @JvmField @Volatile var jitFailed = false
     /** The pending dev.mooner.neonjs.jit.JitTask while the unit is queued or being compiled. */
     @JvmField @Volatile var jitTask: Any? = null
+    /** How much of [invocationCount] is loops', not calls'. */
+    @JvmField var loopCount = 0
+    /**
+     * Whether the optimizing tier's code has to be enterable at its loops: the unit is called so seldom that the activation
+     * running is what counts (Jit.loop), or one has been in a loop without an entry for long (T2Code.missed).
+     */
+    @JvmField @Volatile var enteredAtLoops = false
     /** Whether the functions this unit defines were queued for compilation (compiled mode). */
     @JvmField var childrenQueued = false
 

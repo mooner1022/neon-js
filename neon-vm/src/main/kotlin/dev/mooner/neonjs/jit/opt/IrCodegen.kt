@@ -186,9 +186,12 @@ abstract class IrCodegen(
     /** [values] without constants, a virtual allocation standing for its inputs (recursively), each once. */
     private fun expand(values: List<Value>): List<Value> {
         val out = LinkedHashSet<Value>()
+        val seen = HashSet<Value>()
         fun add(v: Value) {
             if (v is Const) return
-            if (v is Inst && v.virtual) v.inputs.forEach { add(it) } else out.add(v)
+            if (v is Inst && v.virtual) {
+                if (seen.add(v)) v.inputs.forEach { add(it) }
+            } else out.add(v)
         }
         values.forEach { add(it) }
         return out.toList()
@@ -218,6 +221,32 @@ abstract class IrCodegen(
                 // an object not allocated: allocated now from its inputs (an array of them), once for every place the
                 // state holds it
                 made[v]?.let { m.visitVarInsn(ALOAD, it); return }
+                fun keep() {
+                    m.visitInsn(DUP)
+                    val l = em.temp()
+                    m.visitVarInsn(ASTORE, l)
+                    made[v] = l
+                }
+                // (one of its inputs may hold it, and have made it by now)
+                fun madeByNow(): Boolean {
+                    val l = made[v] ?: return false
+                    m.visitInsn(POP)
+                    m.visitVarInsn(ALOAD, l)
+                    return true
+                }
+                if (holdsItself(v)) {
+                    value(v.inputs[0])
+                    if (madeByNow()) return
+                    allocateEmpty(em, v)
+                    keep()
+                    for (j in 1 until v.inputs.size) {
+                        m.visitInsn(DUP)
+                        em.iconst(j - 1)
+                        value(v.inputs[j])
+                        fillVirtual(em, v)
+                    }
+                    return
+                }
                 em.iconst(v.inputs.size)
                 m.visitTypeInsn(ANEWARRAY, "java/lang/Object")
                 for ((j, x) in v.inputs.withIndex()) {
@@ -226,11 +255,9 @@ abstract class IrCodegen(
                     value(x)
                     m.visitInsn(AASTORE)
                 }
+                if (madeByNow()) return
                 allocateVirtual(em, v)
-                m.visitInsn(DUP)
-                val l = em.temp()
-                m.visitVarInsn(ASTORE, l)
-                made[v] = l
+                keep()
             } else {
                 m.visitVarInsn(ks.rep(v.kind).load, slot[v]!!)
                 ks.convert(em, v.kind, ks.any)
@@ -990,6 +1017,14 @@ abstract class IrCodegen(
 
     /** In an exit method: allocates virtual [v] (ScalarReplacement) from the array of its inputs' values on the stack. */
     protected abstract fun allocateVirtual(em: Emit, v: Inst)
+
+    /**
+     * Whether what [v]'s inputs after the first hold may be [v] itself: it is then made of the first alone ([allocateEmpty]:
+     * on the stack, the object left there) and given the others one by one ([fillVirtual]: the object, k and the value taken).
+     */
+    protected open fun holdsItself(v: Inst): Boolean = false
+    protected open fun allocateEmpty(em: Emit, v: Inst): Unit = throw IllegalStateException()
+    protected open fun fillVirtual(em: Emit, v: Inst): Unit = throw IllegalStateException()
 
     /**
      * In an exit method: the record of call [site] compiled inlined, at [state] in its body, the record of the call

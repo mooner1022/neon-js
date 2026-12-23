@@ -84,7 +84,8 @@ object IrVerifier {
                     if (v is Const) continue
                     val d = defined[v] ?: fail("$i uses $v, defined nowhere")
                     if (d === b) {
-                        if (v is Inst && v !in seen) fail("$i uses $v before its definition")
+                        // (allocations not made may hold each other)
+                        if (v is Inst && v !in seen && !(i.virtual && v.virtual)) fail("$i uses $v before its definition")
                     } else if (!dominates(d, b)) fail("$i uses $v (in $d), which does not dominate $b")
                 }
                 seen.add(i)

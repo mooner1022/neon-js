@@ -94,6 +94,10 @@ internal class IrBuilder(
         checkedAlready()
         throughPrototypes()
         if (ArrayPatterns(g, dead()) { i, v -> replaced[i] = v }.run()) resolveAll()
+        if (VIRTUAL && VirtualEnvironments(g, cb.enteredAtLoops, { br, v -> KnownValues.goes(br.a, v)?.let { br.targets[if (it) 0 else 1] } }, ::dead) { i, v -> replaced[i] = v }.run()) {
+            removeTrivialPhis()
+            foldBranches(g.entry)
+        }
     }
 
     /**
@@ -492,6 +496,7 @@ internal class IrBuilder(
             for (b in g.blocks) {
                 b.entryRegs?.let { fixed.addAll(it) }
                 site(b.site)
+                site(b.entrySite)
                 for (i in b.insts) i.state?.let {
                     states.add(it)
                     site(it.site)
@@ -2459,6 +2464,8 @@ internal class IrBuilder(
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
+        /** `-Dneonjs.jit.virtualEnvs=false`: every scope entered and every function is made ([VirtualEnvironments]), to compare. */
+        private val VIRTUAL = System.getProperty("neonjs.jit.virtualEnvs") != "false"
 
         /** Whether an instruction of [code] that reads the call's arguments left where they were not all that is asked for. */
         fun argumentsFailed(code: CodeBlock): Boolean {

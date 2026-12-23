@@ -396,6 +396,7 @@ object Interpreter {
         if (left > 0) return left
         // (a function without a loop of its own is compiled at its next call; one with a loop, at its next turn)
         cb.invocationCount += 64
+        cb.loopCount += 64
         return 1
     }
 

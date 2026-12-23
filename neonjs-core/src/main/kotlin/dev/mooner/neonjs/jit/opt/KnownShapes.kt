@@ -76,6 +76,7 @@ internal object KnownShapes {
 
         /** Objects made that [i] gives away: whatever takes them but as the receiver of an access to a slot. */
         private fun escapes(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inLoop: Boolean) {
+            if (i.virtual) return
             val receiver = i.op == JsIr.LOAD_SLOT || i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT || i.op == JsIr.SLOT_CELL || i.op == JsIr.CHECK_SHAPE || i.op == JsIr.CHECK_ABSENT
             for ((k, x) in i.inputs.withIndex()) if (k > 0 || !receiver) {
                 val v = ctx.r(x)

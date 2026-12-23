@@ -887,6 +887,18 @@ object JitRt {
 
     /** A scope entered, its environment a value of the code (JsIr.NEW_ENV), and a loop's for its next iteration (COPY_ENV). */
     @JvmStatic fun newEnv(parent: Any?, consts: Array<Any?>, k: Int): Any? = DeclEnv(parent as Env?, consts[k].cast<ScopeInfo>())
+    /** What an exit makes of those that were not (JsIr.HELD_ENV, HELD_CLOSURE); the function a call's record has of the latter. */
+    @JvmStatic fun heldEnv(parent: Any?, info: Any?): Any? = DeclEnv(parent as Env?, info.cast<ScopeInfo>())
+    @JvmStatic fun heldVariable(env: Any?, k: Int, v: Any?) {
+        (env.cast<DeclEnv>()).slots[k] = v
+    }
+    @JvmStatic fun heldClosure(of: Array<Any?>, code: Any?, f: Frame): Any? {
+        val cb = code.cast<CodeBlock>()
+        val c = Rt.makeClosure(f.realm, cb, of[0] as Env?, null)
+        if (cb.flags and CodeBlock.ARROW != 0) c.lexicalThis = if (of.size > 1) of[1] else f.thisValue
+        return c
+    }
+    @JvmStatic fun standIn(of: Any?, f: Frame): JSClosure = (of.cast<dev.mooner.neonjs.jit.opt.StandIn>()).closureIn(f.realm)
     @JvmStatic fun copyEnv(env: Any?): Any? = (env.cast<DeclEnv>()).copy()
 
     @JvmStatic fun loadEnvTdzE(env: Any?, h: Int, s: Int, k: Int, consts: Array<Any?>): Any? {

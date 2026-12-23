@@ -35,6 +35,8 @@ class Graph(
      * an entry at each.
      */
     @JvmField var osrDeclined = 0
+    /** Whether loops have no entry because an allocation that is not made is live there (GraphBuilder.forgetEntries). */
+    @JvmField var closed = false
     /** How many registers of the language's own the function's body has (GraphBuilder.Body.hidden), after the bytecode's. */
     @JvmField var hidden = 0
     /** Objects the code needs at run time (T2Code.data), each once. */
@@ -103,6 +105,11 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
      */
     @JvmField var entryRegs: Array<Value>? = null
     @JvmField var entryDepth = 0
+    /**
+     * For a loop header of a call compiled inlined: the call's records as they are there ([site]'s, with what allocations not
+     * made hold there), for the exits moved before the loop. Null: [site].
+     */
+    @JvmField var entrySite: InlineSite? = null
     /** For a loop header: the block before it holding what LICM moved out of the loop (null: none). */
     @JvmField var loopEntry: Block? = null
     /**

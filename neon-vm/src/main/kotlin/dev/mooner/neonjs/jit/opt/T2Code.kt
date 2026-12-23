@@ -28,12 +28,20 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     /** The loop headers the code can be entered at by on-stack replacement, sorted. */
     @JvmField var osrPcs: IntArray = IntArray(0)
 
+    /**
+     * Whether the code has loops it cannot be entered at because what is live there is not made (GraphBuilder.forgetEntries);
+     * how often a loop looked for an entry in vain, since.
+     */
+    @JvmField var closed = false
+    private var misses = 0
+
     /** What is said of [code] besides its data and its block, and holds for any instance of its class: how it is entered, called and left. */
     class Traits(code: T2Code) {
         private val definer = java.lang.ref.WeakReference(code.definer)
         private val resumer = code.resumer
         private val whole = code.whole
         private val osrPcs = code.osrPcs
+        private val closed = code.closed
         private val params = code.params
         private val numbers = code.numbers
         private val numResult = code.numResult
@@ -45,6 +53,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
             code.resumer = resumer
             code.whole = whole
             code.osrPcs = osrPcs
+            code.closed = closed
             code.params = params
             code.numbers = numbers
             code.numResult = numResult
@@ -113,7 +122,19 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
         osrPcs = osrPcs.filter { it != pc }.toIntArray()
     }
 
+    /**
+     * A loop of [f], in the baseline, found no entry in the code, which is [closed]. One that goes on ([MISSES] looks, a few
+     * thousand iterations each) is worth more than what the calls save: the block is compiled again, to be entered there.
+     */
+    fun missed(f: VmFrame) {
+        if (block.enteredAtLoops || ++misses < MISSES) return
+        block.enteredAtLoops = true
+        definer?.let { T2.submit(block, it, f.agent.config.backgroundJit) }
+    }
+
     companion object {
+        private const val MISSES = 4
+
         /**
          * Deoptimizations after which a version of a block's code gives way to its baseline (and the block is compiled
          * again without the speculations that failed, [RECOMPILES] times at most, then not at all).

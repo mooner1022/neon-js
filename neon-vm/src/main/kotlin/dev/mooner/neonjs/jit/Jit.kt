@@ -69,6 +69,9 @@ object Jit {
      */
     const val LOOP_WORK = 1 shl 16
 
+    /** A unit whose loops asked for its code before this many calls: the activation running is what the code is for. */
+    private const val FEW_CALLS = 8
+
     /**
      * An interpreted loop of [cb] made [LOOP_CHECK] more iterations, or [LOOP_WORK] more of work. Credits them toward
      * compiling the block (adaptive mode: 64 per period, so a function whose time goes into its loops is compiled after
@@ -84,10 +87,12 @@ object Jit {
         val config = agent.config
         if (cb.compiled != null) return config.executionMode != MODE_INTERPRETER
         cb.invocationCount += 64
+        cb.loopCount += 64
         if (config.executionMode != MODE_ADAPTIVE || cb.jitFailed || cb.jitTask != null) return false
         if (cb.invocationCount < config.jitThreshold && !OSR_STRESS) return false
         if (!dev.mooner.neonjs.jit.opt.Dialects.of(cb).compilesAtLoops(cb)) return false
         if (!compilable(cb)) return false
+        if (cb.invocationCount - cb.loopCount < FEW_CALLS) cb.enteredAtLoops = true
         if (config.backgroundJit && !OSR_STRESS && JitQueue.submit(cb, backend(agent), agent)) return false
         return compileNow(cb, agent) != null
     }

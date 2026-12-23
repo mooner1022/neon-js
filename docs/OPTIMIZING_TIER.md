@@ -907,6 +907,35 @@ register of the builder's own, after the bytecode's (`GraphBuilder.Body.hidden`)
 - As scopes entered are values, entering one changes nothing: what `KnownShapes` and `Licm` know of the variables around
   it holds (`CHANGES_ENV` stays for the bodies that keep `Frame.env`).
 
+## Scopes and functions that are not made
+
+`let s = 0; a.forEach(x => { s += x })` has a scope, for `s` is captured, and a closure, and once the callback is built in
+place nobody sees either. `VirtualEnvironments` leaves them out: the variables are values like any other, with phis where
+ways meet, and `Inst`s that made or read them go. It runs before kinds are inferred, so a captured number is a double in a
+JVM local.
+
+- An environment stays unmade while it is only read, written, copied, left, closed over by functions that are not made
+  either, and the parent of such environments; a closure while it is called in place (its guard is then decided), held by
+  such variables or passed to a builtin that is built in place. Any other use, on any way through the code, makes it, and
+  all it holds; so does a read of a variable that may not be initialized yet.
+- The environments of a `for (let ...)` are one for the pass: the phi of the loop's header, whose variables have phis of
+  their own. What comes in is nobody's from there on; where something still holds it, all are made.
+- The values are found by walking the blocks in order with what each environment holds. A loop is first taken to change
+  nothing; what turns out otherwise (a phi needed, something made) is noted, and the walk made again until nothing new
+  turns up. What is noted only grows, so that ends.
+- An exit holds `HeldEnv` and `HeldClosure`, virtual as an object literal that is not made (P4): what the environment holds
+  at that point, made once an exit however many registers and closures have it. A closure may be a variable of the scope it
+  was made in (`const f = n => n ? f(n - 1) : 0`), so an environment is made first and filled then
+  (`IrCodegen.holdsItself`). Exits moved before a loop (`Licm`) hold what comes into it, not what the loop's turns hold.
+- The records of calls compiled inlined name the function called, for stack traces and strictness: they get a `StandIn`,
+  one closure of its code for a realm, not one a call.
+- A loop cannot be entered from the interpreter or the baseline where something unmade is live: there is an object there,
+  which something else may have. An activation that comes to such a loop goes on in the baseline. If it is still there some
+  ten thousand turns later (`T2Code.missed`), or if the function was hardly called before its loop asked for the code
+  (`Jit.loop`), the code is made to be entered (`CodeUnit.enteredAtLoops`), and what is live at its loops is made.
+
+`-Dneonjs.jit.virtualEnvs=false` makes all of them, to compare.
+
 ## Getters, setters and functions' prototypes
 
 A property's inline cache notes whose code the getter or setter it found was (`PropIC.target`, a hint as call feedback is).

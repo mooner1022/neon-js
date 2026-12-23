@@ -10,6 +10,7 @@ import dev.mooner.neonjs.runtime.Null
 import dev.mooner.neonjs.runtime.PropertyMap
 import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.runtime.Undefined
+import dev.mooner.neonjs.runtime.Uninitialized
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
@@ -108,6 +109,7 @@ internal class JsCodegen(
         when {
             v === Undefined -> em.pushUndefined()
             v === Null -> em.getstatic("dev/mooner/neonjs/runtime/Null", "INSTANCE", "Ldev/mooner/neonjs/runtime/Null;")
+            v === Uninitialized -> em.getstatic("dev/mooner/neonjs/runtime/Uninitialized", "INSTANCE", "Ldev/mooner/neonjs/runtime/Uninitialized;")
             v == true -> em.getstatic("java/lang/Boolean", "TRUE", "Ljava/lang/Boolean;")
             v == false -> em.getstatic("java/lang/Boolean", "FALSE", "Ljava/lang/Boolean;")
             c.k >= 0 -> {
@@ -340,7 +342,7 @@ internal class JsCodegen(
                 return
             }
             JsIr.ENV_LOAD -> return envLoad(i)
-            JsIr.FRAME_ENV, JsIr.NEW_ENV, JsIr.COPY_ENV, JsIr.ENV_PARENT, Op.STORE_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT,
+            JsIr.FRAME_ENV, JsIr.STAND_IN, JsIr.NEW_ENV, JsIr.COPY_ENV, JsIr.ENV_PARENT, Op.STORE_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT,
             Op.MAKE_CLOSURE, Op.MAKE_METHOD, Op.MAKE_CLASS -> if (environment(i)) return
             JsIr.ACCESSOR -> {
                 load(i.inputs[0], JT.ANY)
@@ -1543,6 +1545,13 @@ internal class JsCodegen(
             JsIr.COPY_ENV -> {
                 load(i.inputs[0], JT.ANY)
                 rt("copyEnv", "($OBJ)$OBJ")
+            }
+            JsIr.STAND_IN -> {
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                frame()
+                rt("standIn", "($OBJ$FRAME_D)$CLOSURE_D")
             }
             JsIr.ENV_PARENT -> {
                 load(i.inputs[0], JT.ANY)
@@ -3394,6 +3403,24 @@ internal class JsCodegen(
         return true
     }
 
+    private fun dataOf(em: JsEmit, k: Int) {
+        em.mv.visitVarInsn(ALOAD, 0)
+        em.mv.visitFieldInsn(GETFIELD, SUPER, "data", CONSTS_D)
+        em.iconst(k)
+        em.mv.visitInsn(AALOAD)
+    }
+
+    /** An environment, made with its parent, then given its variables: one may be a function over it. */
+    override fun holdsItself(v: Inst) = v.op == JsIr.HELD_ENV
+
+    override fun allocateEmpty(em: Emit, v: Inst) {
+        em as JsEmit
+        dataOf(em, v.a)
+        em.rt("heldEnv", "($OBJ$OBJ)$OBJ")
+    }
+
+    override fun fillVirtual(em: Emit, v: Inst) = (em as JsEmit).rt("heldVariable", "(${OBJ}I$OBJ)V")
+
     override fun allocateVirtual(em: Emit, v: Inst) {
         em as JsEmit
         if (v.op == JsIr.HELD_CHAR) return em.rt("heldChar", "($CONSTS_D)$OBJ")
@@ -3411,6 +3438,11 @@ internal class JsCodegen(
             em.iconst(v.a)
             em.mv.visitInsn(AALOAD)
             return em.rt("heldObject", "($CONSTS_D$OBJ)$OBJ")
+        }
+        if (v.op == JsIr.HELD_CLOSURE) {
+            dataOf(em, v.a)
+            em.mv.visitVarInsn(ALOAD, L_FRAME)
+            return em.rt("heldClosure", "($CONSTS_D$OBJ$FRAME_D)$OBJ")
         }
         if (v.op == JsIr.HELD_ITERATOR) {
             em.iconst(v.a)

@@ -125,6 +125,8 @@ internal object JsOps : OpTable {
         def(JsIr.FRAME_ENV, REMOVABLE)
         def(JsIr.ENV_PARENT, REMOVABLE, HOIST_ALWAYS)
         for (op in intArrayOf(JsIr.NEW_ENV, JsIr.COPY_ENV)) def(op, REMOVABLE or ALLOCATES)
+        for (op in intArrayOf(JsIr.HELD_ENV, JsIr.HELD_CLOSURE)) def(op, REMOVABLE or OBJECT_OPERANDS)
+        def(JsIr.STAND_IN, REMOVABLE, HOIST_ALWAYS)
         // a function made: a new object, over the environment
         def(Op.MAKE_CLOSURE, REMOVABLE or ALLOCATES or OBJECT_OPERANDS)
         def(Op.CREATE_REST, ALLOCATES or THROWS or LICM_BARRIER)

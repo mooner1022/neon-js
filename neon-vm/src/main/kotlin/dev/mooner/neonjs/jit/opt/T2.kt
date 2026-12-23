@@ -482,6 +482,7 @@ object T2 {
     private fun instantiate(cls: Class<*>, g: Graph, cb: CodeUnit, definer: CodeDefiner): T2Code {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
+        code.closed = g.closed
         code.params = g.direct
         code.numbers = g.numbers
         code.numResult = g.numResult

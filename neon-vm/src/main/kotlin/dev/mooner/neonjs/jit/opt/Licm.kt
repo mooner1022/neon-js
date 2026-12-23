@@ -107,7 +107,24 @@ internal object Licm {
         }
         val e = Block(-1, h.pc, h.site)
         val k = h.preds.indexOf(pre)
-        val state = FrameState(h.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Phi && v.block === h) v.inputs[k] else v } }, h.site)
+        // (what allocations not made hold on the way in: a version of their own, for it is not what they hold in the loop)
+        val entering = LinkedHashMap<Inst, Inst>()
+        fun enter(v: Value): Value = when {
+            v is Phi && v.block === h -> v.inputs[k]
+            v is Inst && v.virtual && v.block in body -> entering[v] ?: Inst(v.op, v.inputs, v.a, v.b, v.c, v.pc, v.stmt).also { c ->
+                c.hasResult = true
+                c.virtual = true
+                c.kind = v.kind
+                c.origin = v.origin
+                c.block = e
+                entering[v] = c
+                c.inputs = Array(v.inputs.size) { enter(v.inputs[it]) }
+            }
+            else -> v
+        }
+        val state by lazy(LazyThreadSafetyMode.NONE) {
+            FrameState(h.pc, Array(regs.size) { enter(regs[it]) }, h.site?.let { StateCopies().site(h.entrySite ?: it, ::enter) })
+        }
         fun inside(v: Value) = (v is Inst && v.block in body) || (v is Phi && v.block in body)
         for (b in body.filter { b -> latches.all { dominates(b, it) } }.sortedBy { index[it] }) {
             val it = b.insts.iterator()
@@ -122,6 +139,7 @@ internal object Licm {
             }
         }
         if (e.insts.isEmpty()) return
+        e.insts.addAll(0, entering.values)
         val goto = Inst(Ir.GOTO, arrayOf<Value>(), 0, 0, 0, h.pc, -1)
         goto.targets = listOf(h)
         goto.block = e

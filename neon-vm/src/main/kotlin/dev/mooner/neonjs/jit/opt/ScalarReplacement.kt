@@ -29,7 +29,8 @@ object ScalarReplacement {
             // a register on-stack replacement loads
             if (b.site == null) b.entryRegs?.let { regs -> for (v in regs) if (v is Inst && v in candidates) escaped.add(v) }
             for (i in b.insts) for ((k, v) in i.inputs.withIndex()) {
-                if (v !is Inst || v !in candidates) continue
+                // (held by another not made: as by an exit)
+                if (v !is Inst || v !in candidates || i.virtual) continue
                 val key = if (k == 0) readKey(g, i) else null
                 if (key != null && candidates[v]!!.any { it == key }) reads[i] = v else escaped.add(v)
             }
