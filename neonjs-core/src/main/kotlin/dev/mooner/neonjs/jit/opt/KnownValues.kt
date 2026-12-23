@@ -43,6 +43,20 @@ internal object KnownValues {
         return isOf(taken, sorts(v, guards))?.also { relyOn(guards) }
     }
 
+    /** Whether conditional jump [op] is taken for a value that [before] was [taken] for, or not; null: not known. */
+    fun goesAfter(op: Int, before: Int, taken: Boolean): Boolean? = if (op == before) taken else if (op == opposite(before)) !taken else null
+
+    /** The conditional jump taken for just the values [op] is not taken for. */
+    private fun opposite(op: Int): Int = when (op) {
+        Op.JUMP_IF_TRUE -> Op.JUMP_IF_FALSE
+        Op.JUMP_IF_FALSE -> Op.JUMP_IF_TRUE
+        Op.JUMP_IF_NULLISH -> Op.JUMP_IF_NOT_NULLISH
+        Op.JUMP_IF_NOT_NULLISH -> Op.JUMP_IF_NULLISH
+        Op.JUMP_IF_UNDEFINED -> Op.JUMP_IF_NOT_UNDEFINED
+        Op.JUMP_IF_NOT_UNDEFINED -> Op.JUMP_IF_UNDEFINED
+        else -> -1
+    }
+
     private fun relyOn(guards: List<Inst>) {
         for (i in guards) i.relied = true
     }

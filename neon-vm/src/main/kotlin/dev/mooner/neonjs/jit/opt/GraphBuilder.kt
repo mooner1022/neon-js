@@ -39,6 +39,13 @@ abstract class GraphBuilder(
     /** Where [br] (a BRANCH) always goes, or null: what the language knows of the value it tests. */
     protected open fun decided(br: Inst): Block? = null
 
+    /**
+     * Where branch [br] goes when it tests [v], the value a predecessor of its block gives it; null: either way. [last]: the
+     * branch that predecessor ends with, which tests the same [v] and goes to [br]'s block where it holds ([held]) or
+     * does not; null where it ends with another.
+     */
+    protected open fun decided(br: Inst, v: Value, last: Inst?, held: Boolean): Block? = null
+
     /** Before the passes, the graph as it was built: allocations of the language's own forms that are not to be made. */
     protected open fun simplify() {}
 
@@ -65,6 +72,7 @@ abstract class GraphBuilder(
         removeTrivialPhis()
         removeDeadPhis()
         foldBranches(start)
+        threadBranches(start)
         if (!suspends && Unswitch.run(g, made)) {
             // (blocks no longer reached, a version's other side, go)
             g.blocks.clear()
@@ -706,6 +714,80 @@ abstract class GraphBuilder(
             removeTrivialPhis()
             removeDeadPhis()
         }
+    }
+
+    /**
+     * A block that only tests a value its predecessors give it (`a?.b ?? c`, `(a || b) && c`): those that give one the test
+     * is known for go where it goes, past the block, so that what they give keeps its kind.
+     */
+    protected fun threadBranches(start: Block) {
+        val kept = usedElsewhere()
+        var any = false
+        for (b in g.blocks) {
+            val br = b.term
+            if (b.insts.size != 1 || br.op != Ir.BRANCH || br.targets.size != 2 || br.targets[0] === br.targets[1]) continue
+            // (a loop keeps its header, entered at one place)
+            if (b.loopHeader || b.catchEntry || b.resumeEntry || b.preds.size < 2 || b.phis.any { it in kept } || br.targets.any { it.loopHeader || it === b }) continue
+            var k = 0
+            while (k < b.preds.size) {
+                val from = b.preds[k]
+                val last = from.term
+                val v = br.inputs[0].let { if (it is Phi && it.block === b) it.inputs[k] else it }
+                val same = last.op == Ir.BRANCH && last.targets.size == 2 && last.inputs[0] === v
+                val to = if (last.targets.count { it === b } != 1) null else decided(br, v, if (same) last else null, last.targets[0] === b)
+                if (to == null || last.targets.any { it === to }) {
+                    k++
+                    continue
+                }
+                val edge = to.preds.indexOf(b)
+                for (p in to.phis) {
+                    val x = p.inputs[edge].let { if (it is Phi && it.block === b) it.inputs[k] else it }
+                    p.inputs.add(x)
+                    if (x is Phi && x.block !== from) kept.add(x)
+                }
+                to.preds.add(from)
+                last.targets = last.targets.map { if (it === b) to else it }
+                b.preds.removeAt(k)
+                for (p in b.phis) p.inputs.removeAt(k)
+                any = true
+            }
+        }
+        if (!any) return
+        g.blocks.clear()
+        order(start)
+        removeTrivialPhis()
+        removeDeadPhis()
+        foldBranches(start)
+    }
+
+    /** The phis used by more than the end of their block: its branch, and the phis of the blocks after it. */
+    private fun usedElsewhere(): HashSet<Phi> {
+        val kept = HashSet<Phi>()
+        val sites = HashSet<InlineSite>()
+        fun use(v: Value) {
+            if (v is Phi) kept.add(v) else if (v is Inst && v.virtual) v.inputs.forEach { use(it) }
+        }
+        fun site(s0: InlineSite?) {
+            var s = s0
+            while (s != null && sites.add(s)) {
+                s.values().forEach { use(it) }
+                s = s.parent
+            }
+        }
+        for (b in g.blocks) {
+            for (p in b.phis) for ((k, v) in p.inputs.withIndex()) if (v is Phi && v.block !== b.preds[k]) kept.add(v)
+            for (i in b.insts) {
+                for (v in i.inputs) if (v is Phi && (v.block !== b || i !== b.term)) kept.add(v)
+                i.state?.let { s ->
+                    s.values.forEach { use(it) }
+                    site(s.site)
+                }
+            }
+            b.entryRegs?.forEach { use(it) }
+            site(b.site)
+            site(b.entrySite)
+        }
+        return kept
     }
 
     /** Phis replaced by the one value they merge. */

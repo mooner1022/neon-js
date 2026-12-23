@@ -91,6 +91,9 @@ internal class IrBuilder(
 
     override fun decided(br: Inst): Block? = KnownValues.goes(br.a, br.inputs[0])?.let { br.targets[if (it) 0 else 1] }
 
+    override fun decided(br: Inst, v: Value, last: Inst?, held: Boolean): Block? =
+        (last?.let { KnownValues.goesAfter(br.a, it.a, held) } ?: KnownValues.goes(br.a, v))?.let { br.targets[if (it) 0 else 1] }
+
     override fun simplify() {
         frameHasIt()
         checkedAlready()
