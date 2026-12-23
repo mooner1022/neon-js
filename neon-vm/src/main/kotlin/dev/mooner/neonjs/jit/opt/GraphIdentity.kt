@@ -16,7 +16,7 @@ import java.io.DataOutputStream
  */
 internal object GraphIdentity {
     /** Changes when what is hashed, or the code generated from it, changes. */
-    private const val FORMAT = 2
+    private const val FORMAT = 3
 
     fun of(g: Graph, classFileVersion: Int): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
@@ -89,7 +89,11 @@ internal object GraphIdentity {
             block(b.dispatch)
             block(b.twinOf)
             val regs = b.entryRegs
-            if (regs == null) out.writeInt(-1) else values(regs)
+            if (regs == null) out.writeInt(-1) else {
+                values(regs)
+                // (what an entry asks of a register may depend on the constants its value can be, by what they are)
+                for (v in regs) out.writeChar(if (v is Const) 0 else g.kindSystem.osrCode(v).code)
+            }
             out.writeInt(b.entryDepth)
             out.writeInt(b.preds.size)
             for (p in b.preds) block(p)
