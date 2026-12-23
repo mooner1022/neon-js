@@ -1018,7 +1018,17 @@ object JitRt {
     @JvmStatic fun gt(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a > b else Ops.gt(a, b)
     @JvmStatic fun le(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a <= b else Ops.le(a, b)
     @JvmStatic fun ge(a: Any?, b: Any?): Any? = if (a is Double && b is Double) a >= b else Ops.ge(a, b)
-    @JvmStatic fun instanceOf(a: Any?, b: Any?): Any? = Ops.instanceOf(a, b)
+    @JvmStatic fun instanceOf(a: Any?, b: Any?, site: Any?): Any? = Ops.instanceOf(a, b, site as dev.mooner.neonjs.runtime.InstanceOfSite)
+
+    /** JsIr.INSTANCE_OF past the first prototype: 1 where [p] is among the prototypes of [x], 0 where not, -1 at a proxy (its trap runs code). */
+    @JvmStatic fun inPrototypes(x: JSObject, p: Any?): Int {
+        var h = x
+        while (true) {
+            if (h is dev.mooner.neonjs.runtime.ProxyObject) return -1
+            h = h.proto ?: return 0
+            if (h === p) return 1
+        }
+    }
     @JvmStatic fun inOp(a: Any?, b: Any?): Any? = Ops.hasPropertyOp(a, b)
     @JvmStatic fun neg(a: Any?): Any? = Ops.neg(a)
     @JvmStatic fun toNumber(a: Any?): Any? = if (a is Double) a else Ops.toNumber(a)

@@ -272,6 +272,12 @@ object JsIr {
     const val NEW_INSTANCE = 2066
     const val DATA = 2067
     const val HELD_OBJECT = 2068
+    /**
+     * `instanceof` a function whose instances are told by its `prototype` alone (IrBuilder.instanceOf): (value, prototype)
+     * whether that is among the value's prototypes; [Inst.a] 1: or the value itself (the prototype of an object made
+     * here). Exits to [Inst.state] at a proxy, and where the prototype is no object.
+     */
+    const val INSTANCE_OF = 2071
 
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING ||
@@ -381,6 +387,7 @@ object JsIr {
         NEW_INSTANCE -> "NewInstance"
         DATA -> "Data"
         HELD_OBJECT -> "HeldObject"
+        INSTANCE_OF -> "InstanceOf"
         CONSTRUCT_RESULT -> "ConstructResult"
         PART -> "Part"
         CHAR_CODE -> "CharCode"

@@ -884,6 +884,7 @@ internal class IrBuilder(
                 }
                 Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.DERIVED_RETURN, Op.SUPER_CALL, Op.INIT_INSTANCE -> if (!classOp(at)) generic(at)
                 Op.GET_SUPER_PROP -> superProp(at)
+                Op.INSTANCEOF -> if (!instanceOf(at)) generic(at)
                 // a method's home object: compiled inlined, the callee closure's
                 Op.LOAD_HOME -> site.let { s -> if (s == null) generic(at) else stack.add(add(cur, Inst(JsIr.CLOSURE_HOME, arrayOf(s.fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })) }
                 Op.MAKE_CLASS -> {
@@ -1216,6 +1217,33 @@ internal class IrBuilder(
             val e = (code.constants[k] as? PrivateSite)?.entry ?: return null
             // (an accessor's element is no value: what it is stands in the slot, as the site's shape has it)
             return if (e.link != null || !e.shape.cacheable || store && !e.field || !e.field && !e.method) null else e
+        }
+
+        /** INSTANCEOF (v target -- b) of a function without a `Symbol.hasInstance` of its own (false: not so). */
+        private fun instanceOf(at: At): Boolean {
+            with(at) {
+                val site = code.constants[a] as dev.mooner.neonjs.runtime.InstanceOfSite
+                if (!exits || code.t2FailedAt(pc) || stack.size < 2) return false
+                val ordinary = site.ordinary ?: return false
+                val h = monomorphic(site.handler, PropCache.DATA) ?: return false
+                val p = monomorphic(site.prototype, PropCache.DATA) ?: return false
+                // (the shape is that of functions alone, by their class; the handler is read, not the shape's for good: one
+                // function's may be another realm's)
+                if (h.shape !== p.shape) return false
+                val target = stack.last()
+                val handler = add(cur, loadSlot(at, target, h)).also { it.hasResult = true }
+                add(cur, before(Inst(JsIr.CHECK_IS, arrayOf(handler), g.dataIndex(ordinary), 0, 0, pc, stmt)))
+                val proto = add(cur, loadSlot(at, target, p)).also { it.hasResult = true }
+                val v = stack[stack.size - 2]
+                // (an object made here: its prototype is known without it)
+                val made = v is Inst && v.op == JsIr.NEW_INSTANCE
+                val r = add(cur, before(Inst(JsIr.INSTANCE_OF, arrayOf(if (made) (v as Inst).inputs[0] else v, proto), if (made) 1 else 0, 0, 0, pc, stmt)))
+                r.hasResult = true
+                pop()
+                pop()
+                stack.add(r)
+                return true
+            }
         }
 
         /** GET_PRIVATE (obj name -- value): the slot, behind the checks of the name and the shape the site saw. */

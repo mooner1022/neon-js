@@ -380,13 +380,14 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         expr(n.left)
         expr(n.right)
         mark(n)
+        if (n.op == "instanceof") return emit(Op.INSTANCEOF, const(dev.mooner.neonjs.runtime.InstanceOfSite()))
         emit(
             when (n.op) {
                 "-" -> Op.SUB; "*" -> Op.MUL; "/" -> Op.DIV; "%" -> Op.MOD; "**" -> Op.EXP
                 "<<" -> Op.SHL; ">>" -> Op.SAR; ">>>" -> Op.SHR; "&" -> Op.BAND; "|" -> Op.BOR; "^" -> Op.BXOR
                 "==" -> Op.EQ; "!=" -> Op.NE; "===" -> Op.SEQ; "!==" -> Op.SNE
                 "<" -> Op.LT; ">" -> Op.GT; "<=" -> Op.LE; ">=" -> Op.GE
-                "instanceof" -> Op.INSTANCEOF; "in" -> Op.IN
+                "in" -> Op.IN
                 else -> throw CompileError("binary ${n.op}")
             }
         )

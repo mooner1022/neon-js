@@ -748,6 +748,41 @@ object Ops {
         return ordinaryHasInstance(target, v)
     }
 
+    /** As [instanceOf], a function's properties found through [site]'s caches. */
+    @JvmStatic
+    fun instanceOf(v: Any?, target: Any?, site: InstanceOfSite): Boolean {
+        if (target !is JSFunction) return instanceOf(v, target)
+        val handler = PropCache.get(target, site.handler)
+        if (handler === Undefined || handler === Null) return ordinaryHasInstance(target, v)
+        if (handler !is NativeFunction || handler.impl !== InstanceOfSite.ORDINARY) {
+            if (!isCallable(handler)) throw JSException.typeError("${describeKey(JSSymbol.hasInstance)} is not a function")
+            return toBoolean(handler.cast<JSObject>().call(target, arrayOf(v)))
+        }
+        if (site.ordinary !== handler) site.ordinary = handler
+        if (v !is JSObject) return false
+        val p = PropCache.get(target, site.prototype)
+        if (p is JSObject) return inPrototypes(v, p)
+        // (an error of the builtin's realm)
+        val ag = handler.realm.agent
+        val prev = ag.currentRealm
+        ag.currentRealm = handler.realm
+        try {
+            throw JSException.typeError("Function has non-object prototype in instanceof check")
+        } finally {
+            ag.currentRealm = prev
+        }
+    }
+
+    /** Whether [p] is among the prototypes of [o]. */
+    @JvmStatic
+    fun inPrototypes(o: JSObject, p: JSObject): Boolean {
+        var x = o
+        while (true) {
+            x = (if (x is ProxyObject) x.getPrototypeOf() else x.proto) ?: return false
+            if (x === p) return true
+        }
+    }
+
     @JvmStatic
     fun ordinaryHasInstance(c: Any?, o: Any?): Boolean {
         if (!isCallable(c)) return false

@@ -315,7 +315,7 @@ internal interface JsEmit : Emit {
             Op.GT -> rt("gt", "($OBJ$OBJ)$OBJ")
             Op.LE -> rt("le", "($OBJ$OBJ)$OBJ")
             Op.GE -> rt("ge", "($OBJ$OBJ)$OBJ")
-            Op.INSTANCEOF -> rt("instanceOf", "($OBJ$OBJ)$OBJ")
+            Op.INSTANCEOF -> { constant(a); rt("instanceOf", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.IN -> rt("inOp", "($OBJ$OBJ)$OBJ")
             Op.NEG -> rt("neg", "($OBJ)$OBJ")
             Op.TO_NUMBER -> rt("toNumber", "($OBJ)$OBJ")

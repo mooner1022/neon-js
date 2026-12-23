@@ -579,7 +579,7 @@ internal object FunctionBuiltins {
                 else -> typeErr("Function.prototype.toString requires that 'this' be a Function")
             }
         }
-        proto.method(realm, JSSymbol.hasInstance, 1, Attr.NONE) { _, t, args, _ -> Ops.ordinaryHasInstance(t, args.arg(0)) }
+        proto.method(realm, JSSymbol.hasInstance, 1, Attr.NONE, InstanceOfSite.ORDINARY)
         proto.defineAccessor("caller", realm.throwTypeError, realm.throwTypeError, Attr.CONFIGURABLE)
         proto.defineAccessor("arguments", realm.throwTypeError, realm.throwTypeError, Attr.CONFIGURABLE)
     }

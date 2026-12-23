@@ -894,6 +894,12 @@ shape, and the shape an object with that prototype has) and, where a class has f
   object, so both leave a loop whose class does not change.
 - `KnownShapes` knows the shape and the values of an object nothing else has seen (`Fresh`): no call changes them.
 
+`instanceof` has a site with the caches of the two properties it asks its right operand for (`InstanceOfSite`:
+`Symbol.hasInstance` and `prototype`), used in every tier. Where the first was Function.prototype's own, the optimizing tier
+reads both behind the function's shape, compares the handler (`CHECK_IS`) and looks for the prototype among the value's
+(`INSTANCE_OF`; a proxy among them exits, its trap runs code). Of an object made in place only the prototype is asked, so
+the question does not make the object.
+
 `jit.opt.MadeObjects` then makes each object where something first takes it as an object, with every property it has by
 then in one `AddSlots`, or not at all where it is only read: `new P(i, 1).x` allocates nothing, and all its checks are made
 once before the loop. The place is one that dominates every use, in no loop the object was not made in and not in a block

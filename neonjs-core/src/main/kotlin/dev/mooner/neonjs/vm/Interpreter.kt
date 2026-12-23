@@ -1044,7 +1044,7 @@ object Interpreter {
                 Op.EXP -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.exp(s[sp - 1], b) }
                 Op.EQ -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.looseEquals(s[sp - 1], b) }
                 Op.NE -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = !Ops.looseEquals(s[sp - 1], b) }
-                Op.INSTANCEOF -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.instanceOf(s[sp - 1], b) }
+                Op.INSTANCEOF -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.instanceOf(s[sp - 1], b, k[code[pc++]] as InstanceOfSite) }
                 Op.IN -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.hasPropertyOp(s[sp - 1], b) }
                 Op.NEG -> s[sp - 1] = Ops.neg(s[sp - 1])
                 Op.TO_NUMBER -> { val v = s[sp - 1]; if (v !is Double) s[sp - 1] = Ops.toNumber(v) }

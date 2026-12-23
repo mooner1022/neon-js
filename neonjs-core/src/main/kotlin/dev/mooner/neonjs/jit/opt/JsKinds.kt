@@ -70,7 +70,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 'Z' -> JT.BOOL
                 else -> JT.ANY
             }
-            JsIr.PREDICATE, JsIr.TYPEOF_IS -> JT.BOOL
+            JsIr.PREDICATE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF -> JT.BOOL
             JsIr.LENGTH -> intKind
             JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF -> JT.INT
             JsIr.TYPED_LENGTH -> intKind

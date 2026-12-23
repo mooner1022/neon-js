@@ -274,6 +274,7 @@ internal class JsCodegen(
                 return
             }
             JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN -> return checkShapes(i)
+            JsIr.INSTANCE_OF -> return instanceOf(i)
             JsIr.CTOR_PROTO, JsIr.CHECK_PLAN, JsIr.NEW_INSTANCE, JsIr.DATA -> return newInstance(i)
             JsIr.CLOSURE_HOME -> {
                 load(i.inputs[0], JT.ANY)
@@ -1842,6 +1843,48 @@ internal class JsCodegen(
             mv.visitVarInsn(ASTORE, t)
             shapeCheckWith(h, t, exit)
         }
+    }
+
+    /** INSTANCE_OF: the value's own prototype compared here, those after it by a call. */
+    private fun instanceOf(i: Inst) {
+        val l = Label()
+        val end = Label()
+        val no = Label()
+        val yes = Label()
+        val p = temp()
+        load(i.inputs[1], JT.ANY)
+        mv.visitVarInsn(ASTORE, p)
+        mv.visitVarInsn(ALOAD, p)
+        mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
+        mv.visitJumpInsn(IFEQ, l)
+        val x = temp()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
+        mv.visitJumpInsn(IFEQ, no)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+        mv.visitVarInsn(ASTORE, x)
+        mv.visitVarInsn(ALOAD, x)
+        if (i.a == 0) mv.visitFieldInsn(GETFIELD, JSOBJECT, "proto", "L$JSOBJECT;")
+        mv.visitVarInsn(ALOAD, p)
+        mv.visitJumpInsn(IF_ACMPEQ, yes)
+        mv.visitVarInsn(ALOAD, x)
+        mv.visitVarInsn(ALOAD, p)
+        rt("inPrototypes", "(L$JSOBJECT;$OBJ)I")
+        val r = temp()
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ISTORE, r)
+        mv.visitJumpInsn(IFLT, l)
+        mv.visitVarInsn(ILOAD, r)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(yes)
+        mv.visitInsn(ICONST_1)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(no)
+        mv.visitInsn(ICONST_0)
+        mv.visitLabel(end)
+        done(i, JT.BOOL)
+        exits.add(specExit(l, i))
     }
 
     /** CHECK_SHAPE and CHECK_CHAIN. */

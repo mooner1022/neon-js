@@ -163,6 +163,8 @@ internal object JsOps : OpTable {
         def(JsIr.NEW_INSTANCE, ALLOCATES or MAKES_NEW or REMOVABLE or OBJECT_OPERANDS)
         def(JsIr.DATA, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.HELD_OBJECT, REMOVABLE or OBJECT_OPERANDS)
+        // (an object's prototype changes only where code runs)
+        def(JsIr.INSTANCE_OF, REMOVABLE, HOIST_LOAD)
         // (the function's own prototype, read for its super(): a field of a closure)
         def(Op.GET_PROTO_OF, REMOVABLE, HOIST_LOAD)
         // (a method's home object, the function's for good; its prototype, the base of `super.name`)
