@@ -161,6 +161,7 @@ internal abstract class EmitterBase(
         return when (op) {
             Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
             Op.NEW -> -a
+            Op.CONCAT -> 1 - a
             Op.NEW_OBJECT_LITERAL -> 1 - b
             Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
             Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b

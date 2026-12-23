@@ -496,6 +496,12 @@ internal class JsCodegen(
             }
             JsIr.LOAD_SLOT, JsIr.STORE_SLOT -> return slot(i)
             JsIr.SLOT_CELL -> return slotCell(i)
+            JsIr.NUMBER_STRING -> {
+                load(i.inputs[0], JT.NUM)
+                iconst(i.a)
+                mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/NumberConv", "toStringRadix", "(DI)Ljava/lang/String;", false)
+                return done(i, JT.ANY)
+            }
             JsIr.CELL_LOAD, JsIr.CELL_STORE -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, NUMBER_CELL)
@@ -690,6 +696,19 @@ internal class JsCodegen(
                     done(i, JT.NUM)
                 }
                 return
+            }
+            Op.TO_PART -> if (JT.isNum(kindOf(i.inputs[0]))) {
+                load(i.inputs[0], i.kind)
+                return done(i, i.kind)
+            }
+            Op.CONCAT -> {
+                // (one part that is a number goes unboxed: Concat)
+                val n = i.inputs.size
+                val num = if (n > 4) -1 else i.inputs.indexOfFirst { JT.isNum(kindOf(it)) }
+                storePc(i)
+                for (k in 0 until n) load(i.inputs[k], if (k == num) JT.NUM else JT.ANY)
+                concat(n, num)
+                return done(i, JT.ANY)
             }
             Op.NOT -> {
                 val t = kindOf(i.inputs[0])
@@ -1280,7 +1299,7 @@ internal class JsCodegen(
                 val proto = temp()
                 frame()
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getStringPrototype", "()Ldev/mooner/neonjs/runtime/JSObject;", false)
+                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", if (i.c == 1) "getNumberPrototype" else "getStringPrototype", "()Ldev/mooner/neonjs/runtime/JSObject;", false)
                 mv.visitVarInsn(ASTORE, proto)
                 shapeCheck(proto, i.a, exit)
                 mv.visitVarInsn(ALOAD, proto)

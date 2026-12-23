@@ -106,13 +106,20 @@ object PropCache {
      */
     @JvmStatic
     fun getString(realm: Realm, v: CharSequence, site: PropSite): Any? {
-        val key = site.key
-        if (key == "length") return Ops.num(v.length)
-        val sh = realm.stringShape
+        if (site.key == "length") return Ops.num(v.length)
+        return getFrom(realm, v, site, realm.stringShape, realm.stringPrototype)
+    }
+
+    /** As [getString] for number [v]. */
+    @JvmStatic
+    fun getNumber(realm: Realm, v: Double, site: PropSite): Any? = getFrom(realm, v, site, realm.numberShape, realm.numberPrototype)
+
+    /** [[Get]] of [site]'s key on primitive [v] without such an own property, whose entries have shape [sh], from its prototype [proto] on. */
+    private fun getFrom(realm: Realm, v: Any, site: PropSite, sh: Shape, proto: JSObject): Any? {
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
-                val h = walkFrom(realm.stringPrototype, e.chain!!)
+                val h = walkFrom(proto, e.chain!!)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
                     val x = h.at(e.slot)
@@ -121,9 +128,10 @@ object PropCache {
             }
             e = e.link
         }
+        val key = site.key
         if (key is String && site.fills < MAX_FILLS) {
             site.fills++
-            buildGetFrom(realm.stringPrototype, key, sh)?.let { install(site, it) }
+            buildGetFrom(proto, key, sh)?.let { install(site, it) }
         }
         return Ops.getV(realm, v, key)
     }

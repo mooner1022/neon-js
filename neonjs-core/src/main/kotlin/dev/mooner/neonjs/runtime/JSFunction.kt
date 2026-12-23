@@ -90,6 +90,9 @@ object MathIntrinsic {
     const val TO_SORTED = 38
     fun takesCallback(id: Int) = id in FOR_EACH..TO_SORTED
 
+    /** Number.prototype.toString, of none or one argument (JsIr.NUMBER_STRING). */
+    const val NUMBER_TO_STRING = 39
+
     /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
     fun arity(id: Int) = if (id == TYPED_LENGTH || takesCallback(id)) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
 

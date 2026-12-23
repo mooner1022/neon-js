@@ -76,15 +76,16 @@ internal object JT {
         Op.NEW_OBJECT, Op.NEW_ARRAY, Op.MAKE_CLOSURE, Op.TEMPLATE_OBJECT, Op.NEW_REGEXP, Op.IMPORT_META, Op.THROW_ERROR,
         Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ -> 0
         Op.STORE_ENV, Op.STORE_GLOBAL, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.INIT_GLOBAL_LEX, Op.SET_ENV,
-        Op.PUSH_WITH, Op.GET_PROP, Op.TO_STRING, Op.TYPEOF, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.TO_PROPERTY_KEY,
+        Op.PUSH_WITH, Op.GET_PROP, Op.TO_PART, Op.TYPEOF, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.TO_PROPERTY_KEY,
         Op.RETURN, Op.THROW, Op.DELETE_PROP, Op.GET_ITERATOR, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.GET_SUPER_BASE,
         Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> 1
-        Op.PUT_PROP, Op.GET_ELEM, Op.TO_KEY_FOR_BASE, Op.CONCAT, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
+        Op.PUT_PROP, Op.GET_ELEM, Op.TO_KEY_FOR_BASE, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
         Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
         Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE -> 2
         Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD -> 3
         Op.CALL, Op.TAIL_CALL -> a + 2
         Op.NEW -> a + 1
+        Op.CONCAT -> a
         else -> -1
     }
 
@@ -297,6 +298,8 @@ internal class TypeAnalysis(
                 s.push(if (JT.isNum(k)) k else JT.ANY)
                 next()
             }
+            // (a number stays the number it is)
+            Op.TO_PART -> { val k = s.pop(); s.push(if (JT.isNum(k)) k else JT.ANY); next() }
             Op.RETURN, Op.THROW, Op.THROW_ERROR -> {}
             else -> generic(pc, op, len, a, b, regs, s, work)
         }
@@ -350,6 +353,7 @@ internal class TypeAnalysis(
         return when (op) {
             Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
             Op.NEW -> -a
+            Op.CONCAT -> 1 - a
             Op.NEW_OBJECT_LITERAL -> 1 - b
             Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
             Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b

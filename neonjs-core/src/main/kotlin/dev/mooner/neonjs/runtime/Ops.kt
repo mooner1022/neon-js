@@ -476,7 +476,7 @@ object Ops {
         if (a is CharSequence && b is CharSequence) return Rope.concat(a, b)
         val pa = toPrimitive(a)
         val pb = toPrimitive(b)
-        if (pa is CharSequence || pb is CharSequence) return Rope.concat(toJSString(pa), toJSString(pb))
+        if (pa is CharSequence || pb is CharSequence) return Concat.concat2(Concat.part(pa, 0), Concat.part(pb, 0))
         val na = toNumericPrim(pa)
         val nb = toNumericPrim(pb)
         if (na is Double && nb is Double) return na + nb

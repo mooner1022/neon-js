@@ -9,6 +9,7 @@ import org.objectweb.asm.Opcodes.*
 // JavaScript's names in the generated code (the core's: Emit.kt)
 internal const val FRAME = "dev/mooner/neonjs/vm/Frame"
 internal const val RT = "dev/mooner/neonjs/jit/JitRt"
+private const val CONCAT = "dev/mooner/neonjs/runtime/Concat"
 internal const val FRAME_D = "Ldev/mooner/neonjs/vm/Frame;"
 internal const val AGENT = "dev/mooner/neonjs/runtime/Agent"
 internal const val CLOSURE = "dev/mooner/neonjs/vm/JSClosure"
@@ -189,6 +190,17 @@ internal interface JsEmit : Emit {
      * results are left there: a `JitRt` (or runtime) call. False, with nothing emitted, for the instructions every
      * generator compiles its own way: stack shuffles, registers, jumps, iteration steps and returns.
      */
+    /** CONCAT of the [n] parts on the stack, all Objects but the one at [num] (-1: none), a double. */
+    fun concat(n: Int, num: Int) {
+        if (n > 4) {
+            packArray(n)
+            return mv.visitMethodInsn(INVOKESTATIC, CONCAT, "concatN", "($CONSTS_D)$OBJ", false)
+        }
+        val desc = StringBuilder("(")
+        for (k in 0 until n) desc.append(if (k == num) "D" else OBJ)
+        mv.visitMethodInsn(INVOKESTATIC, CONCAT, "concat$n" + (if (num < 0) "" else "At$num"), desc.append(")$OBJ").toString(), false)
+    }
+
     fun emitHelper(op: Int, pc: Int, a: Int, b: Int, c: Int): Boolean {
         when (op) {
             Op.NOP -> {}
@@ -313,8 +325,8 @@ internal interface JsEmit : Emit {
             Op.TO_NUMERIC -> rt("toNumeric", "($OBJ)$OBJ")
             Op.INC -> rt("inc", "($OBJ)$OBJ")
             Op.DEC -> rt("dec", "($OBJ)$OBJ")
-            Op.TO_STRING -> rt("toStr", "($OBJ)$OBJ")
-            Op.CONCAT -> rt("concat", "($OBJ$OBJ)$OBJ")
+            Op.TO_PART -> { iconst(a); mv.visitMethodInsn(INVOKESTATIC, CONCAT, "part", "(${OBJ}I)$OBJ", false) }
+            Op.CONCAT -> concat(a, -1)
             Op.TO_OBJECT -> { frame(); rt("toObject", "($OBJ$FRAME_D)$OBJ") }
             Op.REQUIRE_COERCIBLE -> rt("requireCoercible", "($OBJ)$OBJ")
             Op.CHECK_OBJECT -> { iconst(a); consts(); rt("checkObject", "(${OBJ}I$CONSTS_D)$OBJ") }

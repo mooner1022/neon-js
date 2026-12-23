@@ -715,6 +715,15 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     there, and this code's own reads of such slots as values leave the cell (elsewhere they put a box in its place).
     `nbody` of `compare.js` on ART: 3,110 -> 1,495 ms; about 10% on HotSpot, which had moved most of the checks itself.
     `-Dneonjs.jit.cells=false` turns it off.
+  - strings of several parts (`"item" + i + ":" + x`, templates) are one instruction of the bytecode, CONCAT n
+    (`runtime.Concat`), in every tier: each operand becomes a string or a number where its `+` converts it (TO_PART),
+    then the parts are joined at once, a number written into the result without a box or a string of its own. A short
+    result is one flat string; a first part of 64 chars or more, or a rope, stays one, so a string that grows is not
+    copied each time. The joins are chains of `StringBuilder.append` on strings and ints, which ART (API 30) and HotSpot
+    compile to one allocation. Four parts, one an int: 383 -> 91 ns on ART.
+  - a method read of a number is cached as one of a string is (`Realm.numberShape`), and `n.toString()` with a radix
+    known in the code is computed in place (NUMBER_STRING). `strings` of `compare.js`, with the item above: 3,100 ->
+    1,363 ms on ART, 699 -> 408 ms on HotSpot.
   - smaller code, for the 8,000 bytes above: exits to one state share their code, values read only in their own block
     share locals, a block reads an object's array of values past the fourth once.
   - tried and left out: inlining recursion more than once (fib 35 -> 53-65 ns on ART).

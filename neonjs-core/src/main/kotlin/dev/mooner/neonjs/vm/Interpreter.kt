@@ -511,7 +511,7 @@ object Interpreter {
                             val o = s[sp - 1]
                             val site = k[code[pc++]] as PropSite
                             s[sp - 1] = if (o is JSObject) PropCache.get(o, site)
-                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site.key)
+                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site)
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_PROP -> {
@@ -1036,11 +1036,11 @@ object Interpreter {
                 Op.TO_NUMBER -> { val v = s[sp - 1]; if (v !is Double) s[sp - 1] = Ops.toNumber(v) }
                 Op.BNOT -> s[sp - 1] = Ops.bitNot(s[sp - 1])
                 Op.TYPEOF -> s[sp - 1] = Ops.typeOf(s[sp - 1])
-                Op.TO_STRING -> { val v = s[sp - 1]; if (v !is CharSequence) s[sp - 1] = Ops.toString(v) }
+                Op.TO_PART -> { s[sp - 1] = Concat.part(s[sp - 1], code[pc]); pc++ }
                 Op.CONCAT -> {
-                    val b = s[--sp]
-                    s[sp] = null
-                    s[sp - 1] = Rope.concat(s[sp - 1] as CharSequence, b as CharSequence)
+                    val at = sp - code[pc++]
+                    s[at] = Concat.concat(s, at, sp - at)
+                    while (sp > at + 1) s[--sp] = null
                 }
                 Op.TO_OBJECT -> s[sp - 1] = Ops.toObject(realm, s[sp - 1])
                 Op.REQUIRE_COERCIBLE -> {

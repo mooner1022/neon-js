@@ -544,6 +544,12 @@ internal class IrBuilder(
                 folded = true
                 continue
             }
+            // (a string or a number is a concatenation's part as it is)
+            if (i.op == Op.TO_PART && (JT.isNum(kinds.of(i.inputs[0])) || resolve(i.inputs[0]).let { JsIr.isString(it) || it is Inst && it.op == Op.CONCAT })) {
+                replaced[i] = i.inputs[0]
+                folded = true
+                continue
+            }
             if (i.op != JsIr.CHECK_NUMBER && i.op != JsIr.CHECK_INT32) continue
             val k = kinds.of(i.inputs[0])
             if (!JT.isNum(k) || (i.op == JsIr.CHECK_INT32 && k != JT.INT)) continue
@@ -969,6 +975,9 @@ internal class IrBuilder(
                 if (id == MathIntrinsic.CHAR_AT && !ofString) return false
                 val thisV = stack[stack.size - n + 1]
                 val args = Array(argc) { stack[stack.size - argc + it] }
+                // (in place where the method was read of a number, with a radix known here)
+                val radix = if (argc == 0) 10 else ((args[0] as? Const)?.value as? Double)?.let { if (it in 2.0..36.0) it.toInt() else 0 } ?: 0
+                if (id == MathIntrinsic.NUMBER_TO_STRING && (radix == 0 || (fn as? Inst)?.op != JsIr.STRING_SLOT || fn.c != 1)) return false
                 val before = state(pc)
                 add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), id, 0, 0, pc, stmt)).state = before
                 val r = when {
@@ -982,6 +991,12 @@ internal class IrBuilder(
                         }
                     }
                     code -> Inst(JsIr.CHAR_CODE, arrayOf(thisV, args[0]), 0, 0, 0, pc, stmt)
+                    id == MathIntrinsic.NUMBER_TO_STRING -> {
+                        val number = add(cur, Inst(JsIr.CHECK_NUMBER, arrayOf(thisV), 0, 0, 0, pc, stmt))
+                        number.hasResult = true
+                        number.state = before
+                        Inst(JsIr.NUMBER_STRING, arrayOf(number), radix, 0, 0, pc, stmt)
+                    }
                     MathIntrinsic.isInPlace(id) -> Inst(JsIr.BUILTIN, arrayOf(fn, thisV, *args), id, 0, 0, pc, stmt)
                     MathIntrinsic.isPredicate(id) -> Inst(JsIr.PREDICATE, args, id, 0, 0, pc, stmt)
                     else -> Inst(JsIr.MATH, args, id, 0, 0, pc, stmt)
@@ -1146,15 +1161,16 @@ internal class IrBuilder(
             }
         }
 
-        /** GET_PROP of property site [site] where it reads String.prototype's own of a string (a method; false: not so). */
+        /** GET_PROP of property site [site] where it reads String.prototype's own of a string, or Number.prototype's of a number (a method; false: not so). */
         private fun stringMethod(at: At, site: Any?): Boolean {
             with(at) {
                 val e = (site as? PropSite)?.entry ?: return false
                 if (!speculate || !exits || code.t2FailedAt(pc) || e.link != null || e.kind != PropCache.DATA) return false
                 val chain = e.chain
-                if (e.shape.ownerClass !== CharSequence::class.java || chain == null || chain.size != 1 || !chain[0].cacheable) return false
-                val s = add(cur, before(Inst(JsIr.CHECK_STRING, arrayOf(stack.last()), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
-                val m = add(cur, before(Inst(JsIr.STRING_SLOT, arrayOf(s), g.dataIndex(chain[0]), e.slot, 0, pc, stmt)))
+                val number = e.shape.ownerClass === java.lang.Double::class.java
+                if (!number && e.shape.ownerClass !== CharSequence::class.java || chain == null || chain.size != 1 || !chain[0].cacheable) return false
+                val s = add(cur, before(Inst(if (number) JsIr.CHECK_NUMBER else JsIr.CHECK_STRING, arrayOf(stack.last()), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
+                val m = add(cur, before(Inst(JsIr.STRING_SLOT, arrayOf(s), g.dataIndex(chain[0]), e.slot, if (number) 1 else 0, pc, stmt)))
                 m.hasResult = true
                 pop()
                 stack.add(m)
@@ -1456,7 +1472,7 @@ internal class IrBuilder(
         private fun intrinsicAt(pc: Int, argc: Int): Int {
             if (!speculate || code.t2FailedAt(pc)) return 0
             val id = jcode.callFeedback?.getOrNull(pc)?.intrinsic ?: return 0
-            return if (id > 0 && MathIntrinsic.arity(id) == argc) id else 0
+            return if (id > 0 && (MathIntrinsic.arity(id) == argc || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0)) id else 0
         }
 
         /**
@@ -1570,8 +1586,9 @@ internal class IrBuilder(
     private fun monomorphic(site: Any?, kind: Int): PropIC? {
         if (!speculate || site !is PropSite) return null
         val e = site.entry ?: return null
-        // (a string primitive's entry: Realm.stringShape, for receivers that are no objects)
-        if (e.link != null || e.kind != kind || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java) return null
+        // (a string's or a number's entry: Realm.stringShape, numberShape, for receivers that are no objects)
+        if (e.link != null || e.kind != kind || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
+            e.shape.ownerClass === java.lang.Double::class.java) return null
         if (kind == PropCache.STORE && e.chain != null) return null
         return e
     }
@@ -1649,11 +1666,11 @@ internal class IrBuilder(
                 Op.STORE_ENV, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.STORE_GLOBAL, Op.INIT_GLOBAL_LEX,
                 Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SET_ENV, Op.PUSH_WITH, Op.GET_REF, Op.GET_PROP, Op.DELETE_PROP,
                 Op.TO_PROPERTY_KEY, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
-                Op.INC, Op.DEC, Op.TO_STRING, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF,
+                Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF,
                 Op.ARRAY_HOLE, Op.NEW_ARRAY_OF, Op.HOSTED_COPY, Op.GET_ITERATOR, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
                 Op.HOSTED_SORTED, Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
                 Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE,
-                Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.CONCAT, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH, Op.GET_SUPER_PROP,
+                Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH, Op.GET_SUPER_PROP,
                 Op.ARRAY_SPREAD, Op.DEFINE_FIELD, Op.COPY_DATA_PROPS, Op.SET_PROTO, Op.DYNAMIC_IMPORT,
                 Op.DYNAMIC_IMPORT_PHASE, Op.ADD_DISPOSABLE, Op.CLASS_DEF_NEW, Op.CLASS_DECORATE, Op.DERIVED_RETURN -> 2
                 Op.GET_SUPER, Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD, Op.SUPER_CALL_SPREAD, Op.DEFINE_FIELD_ELEM,
@@ -1662,6 +1679,7 @@ internal class IrBuilder(
                 Op.PUT_SUPER, Op.CLASS_ELEMENT -> 4
                 Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL -> a + 2
                 Op.NEW -> a + 1
+                Op.CONCAT -> a
                 Op.COPY_DATA_PROPS_EXCL -> a + 2
                 Op.NEW_OBJECT_LITERAL -> b
                 Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> b

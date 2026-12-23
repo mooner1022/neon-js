@@ -14,6 +14,8 @@ class Realm(@JvmField val agent: Agent) {
      */
     @JvmField val stringShape: Shape = Shape.newRoot(CharSequence::class.java)
     lateinit var numberPrototype: JSObject
+    /** As [stringShape], of numbers (PropCache.getNumber): no own property, Number.prototype their prototype. */
+    @JvmField val numberShape: Shape = Shape.newRoot(java.lang.Double::class.java)
     lateinit var booleanPrototype: JSObject
     lateinit var symbolPrototype: JSObject
     lateinit var bigintPrototype: JSObject

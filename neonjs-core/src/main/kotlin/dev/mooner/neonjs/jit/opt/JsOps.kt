@@ -52,7 +52,7 @@ internal object JsOps : OpTable {
 
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
-        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER -> " ${i.a}"
+        i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING -> " ${i.a}"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
         else -> ""
@@ -82,6 +82,9 @@ internal object JsOps : OpTable {
         for (op in moved) def(op, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC_ARITH)
         for (op in intArrayOf(Op.LT, Op.GT, Op.LE, Op.GE, Op.EQ, Op.NE, Op.INC, Op.DEC)) def(op, ANYTHING or NUMERIC_PURE)
         def(JsIr.MATH, ANYTHING or NUMERIC_PURE, HOIST_NUMERIC)
+        // a string of strings and numbers (too long a one throws)
+        def(Op.TO_PART, ANYTHING or NUMERIC_PURE)
+        def(Op.CONCAT, THROWS or ALLOCATES)
         // Object.is only computes; Array.isArray throws for a revoked proxy
         def(JsIr.PREDICATE, object : OpInfo(JsIr.name(JsIr.PREDICATE), REMOVABLE) {
             override fun flagsOf(i: Inst) = if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IS_ARRAY) THROWS else flags
@@ -165,6 +168,7 @@ internal object JsOps : OpTable {
         def(JsIr.CHECK_STRING, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, ANYTHING or NUMERIC_PURE)
+        def(JsIr.NUMBER_STRING, REMOVABLE)
         def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
         for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
         // elements in place: the array and its view are for good, what holds the elements changes where code runs; a

@@ -47,6 +47,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 else JT.binaryResult(op, JT.binaryClass(op, kinds.of(inp[0]), kinds.of(inp[1])), intKind)
             Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC ->
                 if (i.state != null && JsIr.intArith(op) && kinds.of(inp[0]) == JT.INT) JT.INT else unaryResult(op, kinds.of(inp[0]))
+            Op.TO_PART -> kinds.of(inp[0]).let { if (JT.isNum(it)) it else JT.ANY }
             Op.TO_NUMBER -> when (kinds.of(inp[0])) {
                 JT.INT -> JT.INT
                 JT.BOOL -> intKind

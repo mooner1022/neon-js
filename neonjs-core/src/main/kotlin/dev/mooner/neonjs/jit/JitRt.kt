@@ -862,7 +862,7 @@ object JitRt {
 
     @JvmStatic fun getProp(o: Any?, site: Any?, f: Frame): Any? {
         val s = site.cast<PropSite>()
-        return if (o is JSObject) PropCache.get(o, s) else if (o is CharSequence) PropCache.getString(f.realm, o, s) else Rt.getPrimitiveProp(f.realm, o, s.key)
+        return if (o is JSObject) PropCache.get(o, s) else if (o is CharSequence) PropCache.getString(f.realm, o, s) else Rt.getPrimitiveProp(f.realm, o, s)
     }
 
     @JvmStatic fun putProp(o: Any?, v: Any?, site: Any?, f: Frame): Any? {
@@ -1018,7 +1018,6 @@ object JitRt {
     @JvmStatic fun toNumeric(a: Any?): Any? = if (a is Double) a else Ops.toNumeric(a)
     @JvmStatic fun inc(a: Any?): Any? = if (a is Double) a + 1.0 else Ops.inc(a)
     @JvmStatic fun dec(a: Any?): Any? = if (a is Double) a - 1.0 else Ops.dec(a)
-    @JvmStatic fun toStr(a: Any?): Any? = if (a is CharSequence) a else Ops.toString(a)
 
     // ------------------------------------------------------------------ unboxed numbers (JitTypes)
     // Operands typed `double` are JS numbers; the other operand of a mixed helper is any value. Mixed helpers fall back
@@ -1351,7 +1350,6 @@ object JitRt {
         Rt.putElem(f.realm, o, Ops.num(key), v, strict(f))
         return v
     }
-    @JvmStatic fun concat(a: Any?, b: Any?): Any? = Rope.concat(a.cast<CharSequence>(), b.cast<CharSequence>())
     @JvmStatic fun toObject(a: Any?, f: Frame): Any? = Ops.toObject(f.realm, a)
     @JvmStatic fun requireCoercible(v: Any?): Any? {
         if (v === Undefined || v === Null) throw JSException.typeError("Cannot destructure '${Ops.toDisplayString(v)}' as it is ${Ops.toDisplayString(v)}.")

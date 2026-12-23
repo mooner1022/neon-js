@@ -94,7 +94,7 @@ internal object NumberBuiltins {
             val radix = if (r === Undefined) 10.0 else Ops.toIntegerOrInfinity(r)
             if (radix < 2 || radix > 36) rangeErr("toString() radix must be between 2 and 36")
             NumberConv.toStringRadix(x, radix.toInt())
-        }
+        }.intrinsic = MathIntrinsic.NUMBER_TO_STRING
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisNumber(t, "valueOf") }
     }
 }

@@ -178,7 +178,8 @@ object JsIr {
 
     /**
      * Strings in place. (value) CHECK_STRING: a string as the java.lang.String it is (a rope's flat one); anything else
-     * exits to [Inst.state], before the instruction. (the string checked) STRING_SLOT: a data property of String.prototype read
+     * exits to [Inst.state], before the instruction. (the string checked) STRING_SLOT: a data property of String.prototype
+     * (or, of a number checked, [Inst.c] 1, of Number.prototype) read
      * through the shape the site's cache saw ([Inst.a] in the graph's data, slot [Inst.b]), else an exit.
      * (string, index) CHAR_AT: the character there as a string, "" past the ends as charAt gives it, or, of `s[i]`
      * ([Inst.a] 1), an exit for an index that is not one of the string.
@@ -207,7 +208,7 @@ object JsIr {
     const val HOSTED_ENTER = 2048
 
     /** Whether [v] is a java.lang.String for sure. */
-    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT) || v is Const && v.value is String
+    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING) || v is Const && v.value is String
 
     /**
      * The arithmetic that gives an int of int inputs where the builder gave it a state (Kinds): an exit to that state,
@@ -249,6 +250,9 @@ object JsIr {
     const val CELL_LOAD = 2050
     const val CELL_STORE = 2051
 
+    /** (number) Number.prototype.toString of it behind CHECK_INTRINSIC, with radix [Inst.a]: a java.lang.String. */
+    const val NUMBER_STRING = 2052
+
     /** The name of a JavaScript operation: the bytecode's, the builder's, or the core's. */
     fun name(op: Int): String = when (op) {
         PARAM -> "Param"
@@ -260,6 +264,7 @@ object JsIr {
         LOAD_SLOT -> "LoadSlot"
         STORE_SLOT -> "StoreSlot"
         SLOT_CELL -> "SlotCell"
+        NUMBER_STRING -> "NumberString"
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"

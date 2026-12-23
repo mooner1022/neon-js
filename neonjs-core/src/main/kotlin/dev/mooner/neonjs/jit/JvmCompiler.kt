@@ -1522,6 +1522,18 @@ object JvmCompiler {
                     }
                 }
             }
+            if (op == Op.TO_PART && JT.isNum(st.peek(0))) return
+            if (op == Op.CONCAT && a <= 4) {
+                // one part a number: written into the string without a box
+                val at = (0 until a).firstOrNull { JT.isNum(st.peek(a - 1 - it)) }
+                if (at != null) {
+                    convertTo(st.toArray().also { k -> for (i in 0 until a) k[k.size - a + i] = if (i == at) JT.NUM else JT.ANY })
+                    concat(a, at)
+                    repeat(a) { st.pop() }
+                    st.push(JT.ANY)
+                    return
+                }
+            }
             // everything else: the Object code; its results are Objects
             val pops = JT.pops(op, a)
             if (pops >= 0) {
@@ -1643,6 +1655,7 @@ object JvmCompiler {
             return when (op) {
                 Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
                 Op.NEW -> -a
+                Op.CONCAT -> 1 - a
                 Op.NEW_OBJECT_LITERAL -> 1 - b
                 Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
                 Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b

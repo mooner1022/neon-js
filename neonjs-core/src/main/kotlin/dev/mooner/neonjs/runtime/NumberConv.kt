@@ -100,6 +100,22 @@ object NumberConv {
     }
 
     private const val CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"
+    private val DIGITS = CHARS.toCharArray()
+
+    /** [v] in [radix]. (Long.toString makes an array of 65 chars for it: three times this on ART.) */
+    private fun digits(v: Int, radix: Int): String {
+        val b = CharArray(33)
+        var p = 33
+        // (down from zero: the least int32 has no positive)
+        var n = if (v > 0) -v else v
+        do {
+            val q = n / radix
+            b[--p] = DIGITS[q * radix - n]
+            n = q
+        } while (n != 0)
+        if (v < 0) b[--p] = '-'
+        return String(b, p, 33 - p)
+    }
 
     /** Number::toString with radix 2..36 (V8's DoubleToRadixCString algorithm). */
     @JvmStatic
@@ -110,6 +126,8 @@ object NumberConv {
         if (value0 == Double.NEGATIVE_INFINITY) return "-Infinity"
         if (value0 == 0.0) return "0"
         // integers below 2^53 are exact in any radix: no need for the digit-generation buffer
+        val i = value0.toInt()
+        if (i.toDouble() == value0) return digits(i, radix)
         if (value0 == round(value0) && abs(value0) < 9.007199254740992E15) return value0.toLong().toString(radix)
         val size = 2200
         val buffer = CharArray(size)

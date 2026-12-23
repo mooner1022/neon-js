@@ -111,7 +111,8 @@ object Rt {
     // ------------------------------------------------------------------ properties
 
     @JvmStatic
-    fun getPrimitiveProp(realm: Realm, o: Any?, key: Any): Any? = Ops.getV(realm, o, key)
+    fun getPrimitiveProp(realm: Realm, o: Any?, site: PropSite): Any? =
+        if (o is Double) PropCache.getNumber(realm, o, site) else Ops.getV(realm, o, site.key)
 
     @JvmStatic
     fun readOnlyError(key: Any, o: Any?): JSException =

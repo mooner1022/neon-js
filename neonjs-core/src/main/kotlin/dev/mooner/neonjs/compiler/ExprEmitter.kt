@@ -285,13 +285,104 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
     }
 
+    /** Whether [n]'s value is a string, by its form. */
+    private fun isStringValued(n: Node, deep: Int = 4): Boolean = n is StringLiteral || n is TemplateLiteral ||
+        n is UnaryExpression && n.op == "typeof" ||
+        n is BinaryExpression && n.op == "+" && deep > 0 && (isStringValued(n.left, deep - 1) || isStringValued(n.right, deep - 1))
+
+    /** The parts of a string that a CONCAT makes, pushed one after another; strings known here are joined. */
+    private inner class Parts {
+        private var count = 0
+        private var string = false
+        private var known = ""
+
+        /** A string part known here. */
+        fun add(s: String) { known += s }
+
+        /** A part just pushed: a string by its form ([string]), or any value TO_PART makes one of ([kind]). */
+        fun pushed(string: Boolean, kind: Int = 0) {
+            if (!string) emit(Op.TO_PART, kind)
+            count(string)
+        }
+
+        private fun count(s: Boolean) {
+            string = s
+            if (++count == dev.mooner.neonjs.runtime.Concat.MAX_PARTS) join()
+        }
+
+        fun flush() {
+            if (known.isEmpty()) return
+            emit(Op.PUSH_CONST, const(known))
+            known = ""
+            count(true)
+        }
+
+        private fun join() {
+            emit(Op.CONCAT, count)
+            count = 1
+            string = true
+        }
+
+        /** The string on the stack. */
+        fun end() {
+            flush()
+            if (count == 0) emit(Op.PUSH_CONST, const("")) else if (count > 1 || !string) join()
+        }
+    }
+
+    /**
+     * `a + b + c ...`: additions one after another up to the first operand that is a string by its form (a literal, a
+     * template, typeof); from there every `+` concatenates, and the parts are joined at once. Each operand is converted
+     * where its `+` would convert it, before the next one is evaluated.
+     */
+    private fun additions(n: BinaryExpression) {
+        val ops = ArrayList<BinaryExpression>()
+        var left: Node = n
+        while (left is BinaryExpression && left.op == "+") {
+            ops.add(left)
+            left = left.left
+        }
+        ops.reverse()
+        fun operand(j: Int) = if (j == 0) left else ops[j - 1].right
+        val first = (0..ops.size).firstOrNull { isStringValued(operand(it)) } ?: -1
+        val parts = Parts()
+        var j = 0
+        if (first != 0) {
+            // the additions before it; and with it where it is no literal: what it does comes before the conversion of the other
+            val sums = if (first < 0) ops.size else if (first == 1 && operand(1) !is StringLiteral) 1 else first - 1
+            expr(left)
+            for (k in 0 until sums) {
+                expr(ops[k].right)
+                mark(ops[k])
+                emit(Op.ADD)
+            }
+            if (first < 0) return
+            mark(ops[sums.coerceAtMost(ops.size - 1)])
+            parts.pushed(sums >= first)
+            j = sums + 1
+        }
+        while (j <= ops.size) {
+            val e = operand(j)
+            if (e is StringLiteral) parts.add(e.value)
+            else {
+                parts.flush()
+                expr(e)
+                mark(ops[maxOf(j - 1, 0)])
+                parts.pushed(isStringValued(e))
+            }
+            j++
+        }
+        parts.end()
+    }
+
     private fun binary(n: BinaryExpression) {
+        if (n.op == "+") return additions(n)
         expr(n.left)
         expr(n.right)
         mark(n)
         emit(
             when (n.op) {
-                "+" -> Op.ADD; "-" -> Op.SUB; "*" -> Op.MUL; "/" -> Op.DIV; "%" -> Op.MOD; "**" -> Op.EXP
+                "-" -> Op.SUB; "*" -> Op.MUL; "/" -> Op.DIV; "%" -> Op.MOD; "**" -> Op.EXP
                 "<<" -> Op.SHL; ">>" -> Op.SAR; ">>>" -> Op.SHR; "&" -> Op.BAND; "|" -> Op.BOR; "^" -> Op.BXOR
                 "==" -> Op.EQ; "!=" -> Op.NE; "===" -> Op.SEQ; "!==" -> Op.SNE
                 "<" -> Op.LT; ">" -> Op.GT; "<=" -> Op.LE; ">=" -> Op.GE
@@ -1018,17 +1109,15 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     // ================================================================== templates
 
     private fun template(n: TemplateLiteral) {
-        emit(Op.PUSH_CONST, const(n.quasis[0].cooked ?: ""))
+        val parts = Parts()
+        parts.add(n.quasis[0].cooked ?: "")
         for (i in n.expressions.indices) {
+            parts.flush()
             expr(n.expressions[i])
-            emit(Op.TO_STRING)
-            emit(Op.CONCAT)
-            val q = n.quasis[i + 1].cooked ?: ""
-            if (q.isNotEmpty()) {
-                emit(Op.PUSH_CONST, const(q))
-                emit(Op.CONCAT)
-            }
+            parts.pushed(isStringValued(n.expressions[i]), 1)
+            parts.add(n.quasis[i + 1].cooked ?: "")
         }
+        parts.end()
     }
 
     private fun taggedTemplate(n: TaggedTemplate) {
