@@ -78,13 +78,28 @@ class JSSymbol(val description: String?, val registryKey: String? = null) : Iden
 /**
  * Rope string produced by concatenation; flattened lazily. Implements CharSequence so it can be used as a JS string
  * value. Use [toString] to obtain the flat String.
+ *
+ * A string that many short ones were appended to in a row (`s += x` in a loop) goes on in one [Growing] buffer its
+ * versions share: each is the start of it, as long as it is, and the longest appends in place. A chain of ropes took
+ * four times as long on ART, most of it the collector's, which has to follow it.
  */
-class Rope(left: CharSequence, right: CharSequence) : CharSequence {
+class Rope private constructor(left: CharSequence, right: CharSequence?, override val length: Int, @JvmField val depth: Int) : CharSequence {
+    constructor(left: CharSequence, right: CharSequence) : this(left, right, left.length + right.length, maxOf(depthOf(left), depthOf(right)) + 1)
+
+    /** The parts, or a [Growing] whose start this is, and no other; null once [flat]. */
     private var left: CharSequence? = left
     private var right: CharSequence? = right
     private var flat: String? = null
-    override val length: Int = left.length + right.length
-    @JvmField val depth: Int = maxOf(depthOf(left), depthOf(right)) + 1
+
+    /**
+     * What strings are appended to: [chars], of which each version is a start; only [thread], which made it, appends (a
+     * value may be handed to another), and nothing is written that a version holds. [most]: the length it may have.
+     */
+    private class Growing(@JvmField val chars: StringBuilder, @JvmField val thread: Thread, @JvmField val most: Int) : CharSequence {
+        override val length: Int get() = chars.length
+        override fun get(index: Int): Char = chars[index]
+        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = chars.substring(startIndex, endIndex)
+    }
 
     override fun get(index: Int): Char = toString()[index]
     override fun subSequence(startIndex: Int, endIndex: Int): CharSequence = toString().substring(startIndex, endIndex)
@@ -92,9 +107,8 @@ class Rope(left: CharSequence, right: CharSequence) : CharSequence {
     override fun toString(): String {
         val f = flat
         if (f != null) return f
-        val sb = StringBuilder(length)
-        appendTo(sb)
-        val s = sb.toString()
+        val l = left
+        val s = if (l is Growing) l.chars.substring(0, length) else StringBuilder(length).also { appendTo(it) }.toString()
         flat = s
         left = null
         right = null
@@ -109,13 +123,34 @@ class Rope(left: CharSequence, right: CharSequence) : CharSequence {
             val cs = stack.removeLast()
             if (cs is Rope) {
                 val f = cs.flat
+                val l = cs.left
                 if (f != null) sb.append(f)
+                else if (l is Growing) sb.append(l.chars, 0, cs.length)
                 else {
                     stack.addLast(cs.right!!)
-                    stack.addLast(cs.left!!)
+                    stack.addLast(l!!)
                 }
             } else sb.append(cs)
         }
+    }
+
+    /** This and [b], short, in a buffer: the one this is all of, or, after [GROWS] appended one by one, a new one; null: neither. */
+    private fun appended(b: String): Rope? {
+        val g = left
+        if (g is Growing) {
+            val n = length + b.length
+            if (g.chars.length != length || n > g.most || g.thread !== Thread.currentThread()) return null
+            if (b.length == 1) g.chars.append(b[0]) else g.chars.append(b)
+            return Rope(g, null, n, 1)
+        }
+        if (depth < GROWS || flat != null || right.let { it !is String || it.length > SHORT }) return null
+        val n = length + b.length
+        val most = minOf(MOST_GROWN, Agent.current.get()?.config?.maxStringLength ?: MOST_GROWN)
+        if (n > most) return null
+        val chars = StringBuilder(n * 2)
+        appendTo(chars)
+        chars.append(b)
+        return Rope(Growing(chars, Thread.currentThread(), most), null, n, 1)
     }
 
     override fun equals(other: Any?): Boolean = other is CharSequence && toString() == other.toString()
@@ -127,8 +162,17 @@ class Rope(left: CharSequence, right: CharSequence) : CharSequence {
         /** Maximum string length (matches common engine limits, keeps memory bounded). */
         const val MAX_LENGTH = (1 shl 30) - 25
 
+        /** A string of this many ropes one on the other goes on in a buffer, with strings up to [SHORT] long, up to [MOST_GROWN] chars. */
+        private const val GROWS = 8
+        private const val SHORT = 256
+        private const val MOST_GROWN = 1 shl 20
+
         @JvmStatic
         fun concat(a: CharSequence, b: CharSequence): CharSequence {
+            if (a is Rope && b is String && b.length <= SHORT) {
+                if (b.isEmpty()) return a
+                a.appended(b)?.let { return it }
+            }
             if (a.isEmpty()) return b
             if (b.isEmpty()) return a
             val len = a.length.toLong() + b.length

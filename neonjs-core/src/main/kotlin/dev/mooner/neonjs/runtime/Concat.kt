@@ -108,7 +108,10 @@ object Concat {
     @JvmStatic
     fun concat3At0(a: Double, b: Any?, c: Any?): Any {
         val i = a.toInt()
-        if (i.toDouble() == a && b is String && c is String && b.length + c.length <= FLAT) return nss(i, b, c)
+        if (i.toDouble() == a && b is String) {
+            if (c is String && b.length + c.length <= FLAT) return nss(i, b, c)
+            if (c is Double && b.length <= FLAT) c.toInt().let { if (it.toDouble() == c) return nsn(i, b, it) }
+        }
         return concat3(NumberConv.toString(a), text(b), text(c))
     }
 
@@ -131,7 +134,10 @@ object Concat {
     @JvmStatic
     fun concat4At0(a: Double, b: Any?, c: Any?, d: Any?): Any {
         val i = a.toInt()
-        if (i.toDouble() == a && b is String && c is String && d is String && fits("", b, c, d)) return nsss(i, b, c, d)
+        if (i.toDouble() == a && b is String && d is String) {
+            if (c is String && fits("", b, c, d)) return nsss(i, b, c, d)
+            if (c is Double && fits("", b, "", d)) c.toInt().let { if (it.toDouble() == c) return nsns(i, b, it, d) }
+        }
         return concat4(NumberConv.toString(a), text(b), text(c), text(d))
     }
 
@@ -139,7 +145,10 @@ object Concat {
     fun concat4At1(a: Any?, b: Double, c: Any?, d: Any?): Any {
         if (grows(a)) return Rope.concat(a as CharSequence, concat3At0(b, c, d) as CharSequence)
         val i = b.toInt()
-        if (i.toDouble() == b && a is String && c is String && d is String && fits(a, "", c, d)) return snss(a, i, c, d)
+        if (i.toDouble() == b && a is String && c is String) {
+            if (d is String && fits(a, "", c, d)) return snss(a, i, c, d)
+            if (d is Double && fits(a, "", c, "")) d.toInt().let { if (it.toDouble() == d) return snsn(a, i, c, it) }
+        }
         return concat4(text(a), NumberConv.toString(b), text(c), text(d))
     }
 
@@ -183,10 +192,32 @@ object Concat {
         StringBuilder().append(a).append(b).append(c).append(d).toString()
     private fun ssns(a: String, b: String, c: Int, d: String): String =
         StringBuilder().append(a).append(b).append(c).append(d).toString()
+    private fun nsn(a: Int, b: String, c: Int): String = StringBuilder().append(a).append(b).append(c).toString()
+    private fun nsns(a: Int, b: String, c: Int, d: String): String =
+        StringBuilder().append(a).append(b).append(c).append(d).toString()
+    private fun snsn(a: String, b: Int, c: String, d: Int): String =
+        StringBuilder().append(a).append(b).append(c).append(d).toString()
     private fun sssn(a: String, b: String, c: String, d: Int): String =
         StringBuilder().append(a).append(b).append(c).append(d).toString()
     private fun eight(a: String, b: String, c: String, d: String, e: String, f: String, g: String, h: String): String =
         StringBuilder().append(a).append(b).append(c).append(d).append(e).append(f).append(g).append(h).toString()
+
+    /** The parts in one flat string, numbers among them written into it: null where there are none, or it is not short. */
+    private fun short(parts: Array<Any?>): String? {
+        var total = 0
+        var numbers = 0
+        for (p in parts) {
+            if (p is Double) {
+                numbers++
+                total += INT
+            } else if (p is String && p.length < FLAT) total += p.length else return null
+            if (total > FLAT) return null
+        }
+        if (numbers == 0 || parts[0].let { it is String && it.length >= LONG }) return null
+        val sb = StringBuilder(total)
+        for (p in parts) if (p is Double) NumberConv.append(sb, p) else sb.append(p as String)
+        return sb.toString()
+    }
 
     /**
      * Any number of parts: one flat string where it is short; else a rope of the long parts and of the short ones between
@@ -194,6 +225,7 @@ object Concat {
      */
     private fun pieces(parts: Array<Any?>): CharSequence {
         val n = parts.size
+        short(parts)?.let { return it }
         var total = 0L
         var flat = true
         for (k in 0 until n) {

@@ -1889,6 +1889,38 @@ internal class JsCodegen(
             mv.visitLabel(end)
             return done(i, JT.BOOL)
         }
+        val text = if (!strict) null else if (l is Const && l.value is String) l else if (r is Const && r.value is String) r else null
+        if (text != null && !(l is Const && r is Const)) {
+            // (a switch's cases: a string that is the constant itself, or another, by String.equals, an intrinsic)
+            val v = if (text === l) r else l
+            val yes = Label()
+            val slow = Label()
+            val end = Label()
+            load(v, JT.ANY)
+            load(text, JT.ANY)
+            mv.visitJumpInsn(IF_ACMPEQ, yes)
+            load(v, JT.ANY)
+            mv.visitTypeInsn(INSTANCEOF, "java/lang/String")
+            mv.visitJumpInsn(IFEQ, slow)
+            load(text, JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+            load(v, JT.ANY)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "equals", "($OBJ)Z", false)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(yes)
+            iconst(1)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(slow)
+            load(v, JT.ANY)
+            load(text, JT.ANY)
+            rt("strictEq", "($OBJ$OBJ)Z")
+            mv.visitLabel(end)
+            if (negated) {
+                iconst(1)
+                mv.visitInsn(IXOR)
+            }
+            return done(i, JT.BOOL)
+        }
         storePc(i)
         if ((op == Op.EQ || op == Op.NE) && (nullish(l) || nullish(r))) {
             load(if (nullish(l)) r else l, JT.ANY)

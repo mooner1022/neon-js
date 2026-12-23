@@ -10,7 +10,10 @@ import java.math.BigInteger
  * Host-side handle to a JS value of a [NeonContext]. All operations enter the context (and are serialized with
  * other users of the context).
  */
-class NeonValue internal constructor(val context: NeonContext, @PublishedApi internal val raw: Any?) {
+class NeonValue internal constructor(val context: NeonContext, value: Any?) {
+    /** (a string flat: the host may read it on another thread, while the program goes on appending to it) */
+    @PublishedApi internal val raw: Any? = if (value is Rope) value.toString() else value
+
     val isUndefined get() = raw === Undefined || raw == null
     val isNull get() = raw === Null
     val isNullish get() = isUndefined || isNull

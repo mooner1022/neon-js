@@ -860,7 +860,13 @@ On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `index
 `startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,
 `Date.now` 412 -> 33. Part of that is `Agent.threadState`: a builtin asks for its thread's agent, and `ThreadLocal.get`
 takes up to 250 ns on ART; the states of the threads running an agent are now also in an array by thread id. Constructors,
-HotSpot and ART: `new Array(8)` 15.6 -> 0.7 and 102 -> 38, `new Date(t)` 29 -> 6 and 176 -> 63.
+HotSpot and ART: `new Array(8)` 15.6 -> 0.7 and 102 -> 38, `new Date(t)` 29 -> 6 and 176 -> 63. Of objects:
+`Object.keys` 36 -> 26 and 184 -> 64, `values` 69 -> 25 and 199 -> 73, `entries` 59 -> 40 and 473 -> 218, `freeze` 81 -> 13
+and 520 -> 75, `subarray` 106 -> 32 and 495 -> 116, `localeCompare` 40 -> 18 and 180 -> 35, `test` 72 -> 52 and 298 -> 201;
+an entry of `for (const [k, v] of map)` 29 -> 9 and 176 -> 53.
+
+A value compared by `===` with a constant string, as a `switch` does, is compared by `String.equals` in place: a chain of
+four cases 8 on HotSpot, as before, and 29 -> 9 on ART.
 
 ## Elements by one key
 

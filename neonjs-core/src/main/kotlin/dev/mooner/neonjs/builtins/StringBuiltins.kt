@@ -474,11 +474,10 @@ internal object StringBuiltins {
                 return@method Builtins.arrayOf(f.realm, out)
             }
             if (r.isEmpty()) {
-                for (c in s) {
-                    out.add(Ops.charString(c))
-                    if (out.size.toLong() >= lim) break
-                }
-                return@method Builtins.arrayOf(f.realm, out)
+                val chars = arrayOfNulls<Any>(minOf(s.length.toLong(), lim).toInt())
+                if (chars.size >= 4096) f.realm.agent.reserveAllocation(chars.size * 8L)
+                for (i in chars.indices) chars[i] = Ops.charString(s[i])
+                return@method JSArray.of(f.realm.arrayPrototype, chars)
             }
             var p = 0
             // (one character: String.indexOf(int), which ART compiles as an intrinsic)
