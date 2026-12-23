@@ -83,6 +83,14 @@ internal object ArrayBuiltins {
         return true
     }
 
+    /** The most elements fill adds to an array at once (more are added one by one, checked as they go). */
+    private const val FILL_AT_ONCE = 1L shl 24
+
+    /** Elements a builtin is about to move or look at with no check inside, counted against the limits (VmAgent.work). */
+    private fun moved(n: Int) {
+        if (n >= 4096) Agent.current.get()?.work(n.toLong())
+    }
+
     /** ArraySpeciesCreate */
     fun speciesCreate(realm: Realm, original: JSObject, length: Long): JSObject {
         if (original is JSArray && defaultSpecies(realm, original)) return arrayCreate(realm, length)
@@ -169,13 +177,19 @@ internal object ArrayBuiltins {
         proto.method(realm, "concat", 1) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val a = speciesCreate(f.realm, o, 0)
+            // (a new array no code of the program has seen: elements are pushed to it, those of an array all at once)
+            val fresh = if (a is JSArray && o is JSArray && a !== o && defaultSpecies(f.realm, o)) a else null
             var n = 0L
-            val items = ArrayList<Any?>(args.size + 1)
-            items.add(o)
-            items.addAll(args)
-            for (e in items) {
+            for (x in -1 until args.size) {
+                val e: Any? = if (x < 0) o else args[x]
                 if (isConcatSpreadable(e)) {
                     e as JSObject
+                    if (fresh != null && fresh.denseLen.toLong() == n && e is JSArray && e.length == e.denseLen.toLong() && e.onlyDense() && n + e.length < Int.MAX_VALUE / 2) {
+                        moved(e.denseLen)
+                        fresh.appendInit(e.dense, e.denseLen)
+                        n += e.denseLen
+                        continue
+                    }
                     val l = len(e)
                     if (n + l > MAX_SAFE) typeErr("Invalid array length")
                     var k = 0L
@@ -187,10 +201,11 @@ internal object ArrayBuiltins {
                     }
                 } else {
                     if (n >= MAX_SAFE) typeErr("Invalid array length")
-                    a.createDataPropertyOrThrow(key(n), e)
+                    if (fresh != null && fresh.denseLen.toLong() == n) fresh.pushInit(e) else a.createDataPropertyOrThrow(key(n), e)
                     n++
                 }
             }
+            if (fresh != null && fresh.length == n) return@method a
             setLen(a, n)
             a
         }
@@ -231,6 +246,10 @@ internal object ArrayBuiltins {
             val v = args.arg(0)
             var k = relIndex(args.arg(1), n, 0)
             val fin = relIndex(args.arg(2), n, n)
+            if (o is JSArray && k < fin && fin <= minOf(o.length, o.denseLen + FILL_AT_ONCE)) {
+                moved((fin - k).toInt())
+                if (o.fillDense(v, k.toInt(), fin.toInt())) return@method o
+            }
             while (k < fin) {
                 o.setOrThrow(key(k), v)
                 k++
@@ -286,6 +305,15 @@ internal object ArrayBuiltins {
             else {
                 var k = startIndex(args.arg(1), n)
                 var r = false
+                if (o is JSArray && o.onlyDense()) {
+                    val to = minOf(n, o.denseLen.toLong()).toInt()
+                    if (k < to) {
+                        moved(to - k.toInt())
+                        if (o.denseIndexOf(args.arg(0), k.toInt(), to, true) >= 0) return@method true
+                    }
+                    // (past them the array has no elements: each is undefined)
+                    return@method args.arg(0) === Undefined && maxOf(k, to.toLong()) < n
+                }
                 while (k < n) {
                     if (Ops.sameValueZero(o.get(key(k), o), args.arg(0))) { r = true; break }
                     k++
@@ -300,6 +328,12 @@ internal object ArrayBuiltins {
             else {
                 var k = startIndex(args.arg(1), n)
                 var r = -1.0
+                if (o is JSArray && o.onlyDense()) {
+                    val to = minOf(n, o.denseLen.toLong()).toInt()
+                    if (k >= to) return@method r
+                    moved(to - k.toInt())
+                    return@method o.denseIndexOf(args.arg(0), k.toInt(), to, false).toDouble()
+                }
                 while (k < n) {
                     val pk = key(k)
                     if (o.hasProperty(pk) && Ops.strictEquals(o.get(pk, o), args.arg(0))) { r = k.toDouble(); break }
@@ -423,6 +457,11 @@ internal object ArrayBuiltins {
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
+            if (o is JSArray && o.movable()) {
+                moved(o.denseLen)
+                o.reverseDense()
+                return@method o
+            }
             val mid = n / 2
             var lower = 0L
             while (lower != mid) {
@@ -457,7 +496,8 @@ internal object ArrayBuiltins {
                 Undefined
             } else {
                 val a = plainDense(o)
-                if (a != null && a.lengthWritable && n == a.denseLen.toLong() && noHoles(a, 0, a.denseLen)) {
+                if (a != null && a.lengthWritable && n == a.denseLen.toLong() && a.dense[0] !== Hole && a.movable()) {
+                    moved(a.denseLen)
                     val d = a.dense
                     val first = d[0]
                     val m = a.denseLen - 1
@@ -487,7 +527,9 @@ internal object ArrayBuiltins {
             val fin = relIndex(args.arg(1), n, n)
             val count = maxOf(fin - k, 0)
             val src = plainDense(o)
-            if (src != null && fin <= src.denseLen && defaultSpecies(f.realm, src) && noHoles(src, k.toInt(), maxOf(fin, k).toInt())) {
+            if (src != null && fin <= src.denseLen && defaultSpecies(f.realm, src) && src.protoChainClean()) {
+                moved(count.toInt())
+                if (count >= 8192) Agent.current.get()?.reserveAllocation(count * 8)
                 return@method JSArray.of(f.realm.arrayPrototype, if (count == 0L) arrayOfNulls(0) else src.dense.copyOfRange(k.toInt(), fin.toInt()))
             }
             val a = speciesCreate(f.realm, o, count)
@@ -537,6 +579,20 @@ internal object ArrayBuiltins {
                 val removed = (o as ForeignArray).spliceElements(start.toInt(), delCount.toInt(), if (itemCount == 0) EMPTY_ARGS else args.copyOfRange(2, args.size))
                 for (i in removed.indices) a.createDataPropertyOrThrow(key(i.toLong()), removed[i])
                 setLen(a, delCount)
+                return@method a
+            }
+            if (o is JSArray && a is JSArray && a !== o && a.length == delCount && a.denseLen == 0 && a.proto === f.realm.arrayPrototype && a.props == null && a.extensible &&
+                n == o.length && n + itemCount < Int.MAX_VALUE / 2 && o.lengthWritable && o.movable()) {
+                // (a: a new array of speciesCreate, or one like it)
+                val from = start.toInt()
+                val gone = delCount.toInt()
+                moved(o.denseLen - from + itemCount)
+                if (gone > 0) {
+                    if (gone >= 8192) Agent.current.get()?.reserveAllocation(gone * 8L)
+                    a.dense = o.dense.copyOfRange(from, from + gone)
+                    a.denseLen = gone
+                }
+                o.replaceRange(from, gone, if (itemCount == 0) EMPTY_ARGS else args, if (itemCount == 0) 0 else 2)
                 return@method a
             }
             var k = 0L
@@ -655,6 +711,11 @@ internal object ArrayBuiltins {
                 if (c > 0) (o as ForeignArray).spliceElements(0, 0, args)
                 return@method (n + c).toDouble()
             }
+            if (o is JSArray && c > 0 && n + c < Int.MAX_VALUE / 2 && o.lengthWritable && o.movable()) {
+                moved(o.denseLen + c)
+                o.replaceRange(0, 0, args, 0)
+                return@method (n + c).toDouble()
+            }
             if (c > 0) {
                 if (n + c > MAX_SAFE) typeErr("Invalid array length")
                 var k = n
@@ -763,10 +824,9 @@ internal object ArrayBuiltins {
         while (si < srcLen) {
             // (arrays that share their elements, a = [a, a] repeated, are walked once per path: 2^depth steps)
             agent.tick()
-            val pk = key(si)
-            if (src.hasProperty(pk)) {
-                var el = src.get(pk, src)
-                if (mapper != null) el = mapper.call(thisArg, arrayOf(el, si.toDouble(), src))
+            var el = element(src, si)
+            if (el !== NotFound) {
+                if (mapper != null) el = mapper.call(thisArg, arrayOf(el, Ops.num(si), src))
                 var shouldFlatten = false
                 if (depth > 0) shouldFlatten = Ops.isArray(el)
                 if (shouldFlatten) {
@@ -776,7 +836,7 @@ internal object ArrayBuiltins {
                     targetIndex = agent.nested { flatten(target, el, elLen, targetIndex, if (depth == Double.POSITIVE_INFINITY) depth else depth - 1, null, null) }
                 } else {
                     if (targetIndex >= MAX_SAFE) typeErr("Invalid array length")
-                    target.createDataPropertyOrThrow(key(targetIndex), el)
+                    createElement(target, targetIndex, el)
                     targetIndex++
                 }
             }

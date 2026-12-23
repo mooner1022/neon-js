@@ -143,6 +143,101 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         }
     }
 
+    // ------------------------------------------------------------------ elements moved at once, for the builtins
+
+    /**
+     * Whether an element that is not in [dense] is nowhere: no index property here or on the prototype chain, nothing
+     * exotic about reading one. What a builtin reads of the elements is then [dense], a [Hole] an absent one.
+     */
+    fun onlyDense(): Boolean = special and SPECIAL_ALL == EXOTIC_OWN && !sparse && protoChainClean()
+
+    /**
+     * Whether the elements may be moved as they lie in [dense], holes included: the steps of the specification (Get and
+     * Set, or HasProperty and Delete, of each) do the same and nothing can see them.
+     */
+    fun movable(): Boolean = length == denseLen.toLong() && extensible && onlyDense()
+
+    /** Of a [movable] array whose length may change: [del] elements at [start] replaced by [items]' from [first] on. */
+    fun replaceRange(start: Int, del: Int, items: Array<Any?>, first: Int) {
+        val n = denseLen
+        val ins = items.size - first
+        val m = n - del + ins
+        val d = dense
+        if (m > d.size) {
+            val size = m + (m shr 1) + 8
+            if (size >= 8192) Agent.current.get()?.reserveAllocation(size * 8L)
+            val to = arrayOfNulls<Any?>(size)
+            System.arraycopy(d, 0, to, 0, start)
+            System.arraycopy(d, start + del, to, start + ins, n - start - del)
+            dense = to
+        } else if (ins != del) {
+            System.arraycopy(d, start + del, d, start + ins, n - start - del)
+            if (m < n) java.util.Arrays.fill(d, m, n, null)
+        }
+        if (ins != 0) System.arraycopy(items, first, dense, start, ins)
+        denseLen = m
+        length = m.toLong()
+    }
+
+    /** Pushes the first [n] of [values] (holes stay holes) to an array just made, its elements all in [dense]. */
+    fun appendInit(values: Array<Any?>, n: Int) {
+        val m = denseLen + n
+        if (m > dense.size) {
+            val size = if (denseLen == 0) m else m + (m shr 1)
+            if (size >= 8192) Agent.current.get()?.reserveAllocation(size * 8L)
+            dense = dense.copyOf(size)
+        }
+        System.arraycopy(values, 0, dense, denseLen, n)
+        denseLen = m
+        length = m.toLong()
+    }
+
+    /**
+     * The index of the first of the elements [from] until [to] of [dense] that is [x] (strict equality, or
+     * SameValueZero with [zero], where a hole is undefined), or -1.
+     */
+    fun denseIndexOf(x: Any?, from: Int, to: Int, zero: Boolean): Int {
+        val d = dense
+        if (x is Double) {
+            val v: Double = x
+            if (v != v) {
+                if (zero) for (i in from until to) { val e = d[i]; if (e is Double && e.isNaN()) return i }
+            } else for (i in from until to) { val e = d[i]; if (e is Double && e == v) return i }
+        } else if (x is String) {
+            for (i in from until to) {
+                val e = d[i]
+                if (e === x || (if (e is String) x == e else e is CharSequence && Ops.contentEquals(x, e))) return i
+            }
+        } else if (x is JSObject || x === Undefined || x === Null || x is JSSymbol) {
+            for (i in from until to) { val e = d[i]; if (e === x) return i }
+            if (zero && x === Undefined) for (i in from until to) if (d[i] === Hole) return i
+        } else for (i in from until to) if (Ops.strictEquals(d[i], x)) return i
+        return -1
+    }
+
+    /** Array.prototype.fill's [v] at [from] until [to], at most [length], where the steps do no more; false: they are to be taken. */
+    fun fillDense(v: Any?, from: Int, to: Int): Boolean {
+        if (from > denseLen || !extensible || !onlyDense()) return false
+        if (to > dense.size) {
+            if (to >= 8192) Agent.current.get()?.reserveAllocation(to * 8L)
+            dense = dense.copyOf(to)
+        }
+        java.util.Arrays.fill(dense, from, to, v)
+        if (to > denseLen) denseLen = to
+        return true
+    }
+
+    fun reverseDense() {
+        val d = dense
+        var i = 0
+        var j = denseLen - 1
+        while (i < j) {
+            val e = d[i]
+            d[i++] = d[j]
+            d[j--] = e
+        }
+    }
+
     private fun toSparse() {
         if (sparse) return
         val pm = ensureProps()
