@@ -239,8 +239,54 @@ internal object TypedArrayBuiltins {
         return ta
     }
 
+    /**
+     * What was found of a type's prototype, its constructor and %TypedArray%: with these shapes, `constructor` is at
+     * [ctorSlot] of the first, the second has no Symbol.species of its own, and the third's is at [speciesSlot].
+     */
+    private class Species(
+        @JvmField val proto: JSObject, @JvmField val protoShape: Shape, @JvmField val ctorSlot: Int,
+        @JvmField val ctor: JSObject, @JvmField val ctorShape: Shape,
+        @JvmField val base: JSObject, @JvmField val baseShape: Shape, @JvmField val speciesSlot: Int,
+    )
+
+    /**
+     * Whether SpeciesConstructor of [ta] is its type's own constructor in [realm], found without running code: nothing it
+     * is read from was changed. (Values change without the shape, and so does an accessor's getter: compared each time.)
+     */
+    fun defaultSpecies(realm: Realm, ta: JSTypedArray): Boolean {
+        var s = realm.typedSpecies[ta.type.ordinal] as Species?
+        if (s == null || s.proto.shape !== s.protoShape || s.ctor.shape !== s.ctorShape || s.base.shape !== s.baseShape) {
+            s = findSpecies(realm, ta.type)
+            realm.typedSpecies[ta.type.ordinal] = s
+            if (s == null) return false
+        }
+        if (ta.proto !== s.proto || ta.props.let { it != null && it.find("constructor") >= 0 }) return false
+        return s.proto.at(s.ctorSlot) === s.ctor && (s.base.at(s.speciesSlot) as? Accessor)?.getter === realm.typedSpeciesGetter
+    }
+
+    private fun findSpecies(realm: Realm, t: ElementType): Species? {
+        val proto = protoOf(realm, t)
+        val ctor = ctorOf(realm, t)
+        val base = realm.typedArrayConstructor ?: return null
+        val ps = proto.shape ?: return null
+        val cs = ctor.shape ?: return null
+        val bs = base.shape ?: return null
+        // (one that is not cacheable stays as properties change)
+        if (!ps.cacheable || !cs.cacheable || !bs.cacheable || ctor.proto !== base) return null
+        val c = proto.find("constructor")
+        val s = base.find(JSSymbol.species)
+        if (c < 0 || s < 0 || ctor.find(JSSymbol.species) >= 0) return null
+        return Species(proto, ps, c, ctor, cs, base, bs, s)
+    }
+
     /** TypedArraySpeciesCreate */
     fun speciesCreate(realm: Realm, exemplar: JSTypedArray, args: Array<Any?>, write: Boolean = false): JSTypedArray {
+        if (defaultSpecies(realm, exemplar)) {
+            // (what the type's constructor makes of a length, or of a buffer, an offset and perhaps a length)
+            val proto = exemplar.proto!!
+            return if (args.size == 1) allocate(realm, exemplar.type, proto, Ops.toIndex(args[0]))
+            else fromArrayBuffer(exemplar.type, proto, args[0] as JSArrayBuffer, args[1], args.arg(2))
+        }
         val c = Ops.speciesConstructor(exemplar, ctorOf(realm, exemplar.type))
         val r = createFromConstructor(c, args, write)
         if (r.type.isBigInt != exemplar.type.isBigInt) typeErr("TypedArray species constructor returned an array with an incompatible content type")
@@ -523,7 +569,8 @@ internal object TypedArrayBuiltins {
             for (k in args.indices) target.setIndex(k, args[k])
             target
         }
-        ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.typedSpeciesGetter = ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.typedArrayConstructor = ctor
     }
 
     // ================================================================== %TypedArray%.prototype
@@ -876,7 +923,7 @@ internal object TypedArrayBuiltins {
                 arrayOf(ta.buffer, beginByteOffset, maxOf(e - start, 0).toDouble())
             }
             speciesCreate(f.realm, ta, argList)
-        }
+        }.intrinsic = Direct.SUBARRAY
         proto.method(realm, "toLocaleString", 0) { f, t, _, _ ->
             val ta = validate(t, "%TypedArray%.prototype.toLocaleString")
             val len = ta.lengthOrOOB()

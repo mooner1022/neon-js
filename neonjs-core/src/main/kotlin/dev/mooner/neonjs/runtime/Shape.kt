@@ -49,8 +49,11 @@ class Shape private constructor(
     /** True when the shape belongs to a transition tree (append transitions are deterministic). */
     @JvmField val shared: Boolean = ownerClass != null || tree != null
 
-    /** The enumerable keys of the objects of this (shared) shape: an EnumCache.Entry, EnumCache.NONE, or null until asked. */
+    /** The enumerable keys of the objects of this (cacheable) shape: an EnumCache.Entry, or null until asked (EnumCache). */
     @JvmField var enumCache: Any? = null
+
+    /** The shape of this (shared) shape's objects once frozen (PropertyMap.freeze), or null until one was. */
+    @JvmField var frozen: Shape? = null
 
     /**
      * Single transition (Shape) or a map of them (ConcurrentHashMap<TransitionKey, Shape>: [appended] reads it on any

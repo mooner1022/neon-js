@@ -2,7 +2,7 @@ package dev.mooner.neonjs.runtime
 
 /**
  * The enumerable own string keys of ordinary objects, read from their property maps without descriptors, and kept on
- * shared shapes (all objects of a shared shape have the same keys at the same slots): for-in, Object.keys / values /
+ * cacheable shapes (all objects of one have the same keys at the same slots): for-in, Object.keys / values /
  * entries and JSON.stringify of plain objects made a descriptor and a lookup per key, and for-in walked the prototype
  * chain's (non-enumerable) properties the same way.
  */
@@ -13,11 +13,24 @@ object EnumCache {
      * (spread, Object.assign); [plain]: complete, and every one a data property with all attributes, as copying defines
      * them (a copy of the same prototype and class then has the same shape).
      */
-    class Entry(@JvmField val keys: Array<String>, @JvmField val slots: IntArray, @JvmField val hasAccessor: Boolean,
-                @JvmField val complete: Boolean, @JvmField val plain: Boolean)
+    class Entry(@JvmField val keys: Array<Any?>, @JvmField val slots: IntArray, @JvmField val hasAccessor: Boolean,
+                @JvmField val complete: Boolean, @JvmField val plain: Boolean) {
+        private var members: Array<String?>? = null
+
+        /** Key [j] (a String, as all of [keys]) as JSON.stringify writes it before its value: `"key":`. */
+        fun member(j: Int): String {
+            val m = members ?: arrayOfNulls<String>(keys.size).also { members = it }
+            return m[j] ?: StringBuilder().also {
+                dev.mooner.neonjs.builtins.JSONBuiltins.quote(keys[j] as String, it)
+                it.append(':')
+            }.toString().also { m[j] = it }
+        }
+    }
 
     /** Cached for shapes whose objects need the general steps. */
     @JvmField val NONE = Any()
+    /** Of a shape of one map alone, asked once: its keys are kept when asked again (most such objects are enumerated once). */
+    private val ONCE = Any()
 
     private val EMPTY = Entry(arrayOf(), IntArray(0), false, true, true)
 
@@ -29,13 +42,15 @@ object EnumCache {
     fun of(o: JSObject): Entry? {
         if (o.special and JSObject.SPECIAL_ALL != 0) return null
         val p = o.props ?: return EMPTY
+        val c = p.shape!!.enumCache
+        return if (c is Entry) c else if (c === NONE) null else read(p, c != null)
+    }
+
+    /** Reads [p]'s keys, and keeps them where its shape holds for good ([again], or shared: asked before, or likely again). */
+    private fun read(p: PropertyMap, again: Boolean): Entry? {
         val sh = p.shape!!
-        if (sh.shared) {
-            val c = sh.enumCache
-            if (c != null) return if (c === NONE) null else c as Entry
-        }
         val e = compute(p)
-        if (sh.shared) sh.enumCache = e ?: NONE
+        if (sh.cacheable) sh.enumCache = if (again || sh.shared || e == null) e ?: NONE else ONCE
         return e
     }
 
@@ -68,7 +83,7 @@ object EnumCache {
                 if (f and Attr.ACCESSOR != 0) accessor = true
             } else complete = false
         }
-        val keys = arrayOfNulls<String>(n)
+        val keys = arrayOfNulls<Any>(n)
         val slots = IntArray(n)
         var j = 0
         for (i in 0 until p.used) {
@@ -80,8 +95,7 @@ object EnumCache {
                 j++
             }
         }
-        @Suppress("UNCHECKED_CAST")
-        return Entry(keys as Array<String>, slots, accessor, complete, complete && plain)
+        return Entry(keys, slots, accessor, complete, complete && plain)
     }
 
     /**
@@ -96,10 +110,10 @@ object EnumCache {
             if (p.special and JSObject.SPECIAL_ALL != 0 || ++depth > 32) return false
             val pm = p.props
             if (pm != null) {
-                val sh = pm.shape!!
-                val c = if (sh.shared) sh.enumCache else null
+                var c = pm.shape!!.enumCache
+                if (c !is Entry && c !== NONE) c = read(pm, true)
                 if (c is Entry) {
-                    if (c.keys.isNotEmpty()) return false
+                    if (c.keys.size != 0) return false
                 } else {
                     for (i in 0 until pm.used) {
                         if (!pm.isLive(i)) continue

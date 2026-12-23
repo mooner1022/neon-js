@@ -132,6 +132,10 @@ object Builtins {
     @JvmStatic
     fun setIntegrityLevel(o: JSObject, frozen: Boolean): Boolean {
         if (!o.preventExtensions()) return false
+        if (frozen && o.javaClass === JSObject::class.java && o.special and JSObject.SPECIAL_ALL == 0) {
+            o.props?.freeze(Shape.emptyShapeOf(o))
+            return true
+        }
         val keys = o.ownPropertyKeys()
         if (!frozen) {
             for (k in keys) o.definePropertyOrThrow(k, PropertyDescriptor().configurable(false))
@@ -208,12 +212,12 @@ internal object ObjectBuiltins {
                             if (to.startAs(p)) continue
                         }
                         while (done < ks.size && from.props === p && p.shape === shape) {
-                            to.setOrThrow(ks[done], p.at(e.slots[done]))
+                            to.setOrThrow(ks[done]!!, p.at(e.slots[done]))
                             done++
                         }
                     }
                     if (done == ks.size) continue
-                    keys = ks.asList()
+                    keys = (ks.asList() as List<Any>)
                 }
                 val all = keys ?: from.ownPropertyKeys()
                 for (j in done until all.size) {
@@ -245,12 +249,12 @@ internal object ObjectBuiltins {
             o.definePropertyOrThrow(key, d)
             o
         }
-        ctor.method(realm, "entries", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 2) }
+        ctor.method(realm, "entries", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 2) }.intrinsic = Direct.ENTRIES
         ctor.method(realm, "freeze", 1) { _, _, args, _ ->
             val o = args.arg(0)
             if (o is JSObject && !Builtins.setIntegrityLevel(o, true)) typeErr("Cannot freeze")
             o
-        }
+        }.intrinsic = Direct.FREEZE
         ctor.method(realm, "fromEntries", 1) { f, _, args, _ ->
             val iterable = Ops.requireObjectCoercible(args.arg(0))
             val obj = JSObject(f.realm.objectPrototype)
@@ -306,7 +310,7 @@ internal object ObjectBuiltins {
         ctor.method(realm, "isExtensible", 1) { _, _, args, _ -> val o = args.arg(0); o is JSObject && o.isExtensible() }
         ctor.method(realm, "isFrozen", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, true) }
         ctor.method(realm, "isSealed", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, false) }
-        ctor.method(realm, "keys", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 0) }
+        ctor.method(realm, "keys", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 0) }.intrinsic = Direct.KEYS
         ctor.method(realm, "preventExtensions", 1) { _, _, args, _ ->
             val o = args.arg(0)
             if (o is JSObject && !o.preventExtensions()) typeErr("Cannot prevent extensions")
@@ -324,7 +328,7 @@ internal object ObjectBuiltins {
             if (o is JSObject && !o.setPrototypeOf(p as? JSObject)) typeErr("Cannot set prototype")
             o
         }
-        ctor.method(realm, "values", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 1) }
+        ctor.method(realm, "values", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 1) }.intrinsic = Direct.VALUES
 
         // ---------------- Object.prototype
         proto.method(realm, "hasOwnProperty", 1) { _, t, args, _ ->
@@ -386,14 +390,14 @@ internal object ObjectBuiltins {
      * Whether a [[Set]] of each of [keys] on an object without them, of prototype [proto], adds a data property: no
      * object up the chain has a setter or a read-only property of the key (or its own [[Set]]).
      */
-    private fun settableThrough(proto: JSObject?, keys: Array<String>): Boolean {
+    private fun settableThrough(proto: JSObject?, keys: Array<Any?>): Boolean {
         var o = proto
         var depth = 0
         while (o != null) {
             if (o.special and JSObject.SPECIAL_ALL != 0 || ++depth > 16) return false
             val p = o.props
             if (p != null) for (k in keys) {
-                val i = p.find(k)
+                val i = p.find(k!!)
                 if (i >= 0 && p.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return false
             }
             o = o.proto
@@ -447,19 +451,7 @@ internal object ObjectBuiltins {
         // an ordinary object's keys from its property map (EnumCache); values read from their slots unless a getter
         // could run (it might delete or redefine the keys still to come)
         val e = EnumCache.of(o)
-        if (e != null && (kind == 0 || !e.hasAccessor)) {
-            val n = e.keys.size
-            val vals = o.props
-            val out = ArrayList<Any?>(n)
-            for (j in 0 until n) {
-                when (kind) {
-                    0 -> out.add(e.keys[j])
-                    1 -> out.add(vals!!.at(e.slots[j]))
-                    else -> out.add(Builtins.arrayOf(realm, listOf(e.keys[j], vals!!.at(e.slots[j]))))
-                }
-            }
-            return Builtins.arrayOf(realm, out)
-        }
+        if (e != null && (kind == 0 || !e.hasAccessor)) return enumerableOwn(realm, o, e, kind)
         val out = ArrayList<Any?>()
         val agent = realm.agent
         for (k in o.ownPropertyKeys()) {
@@ -475,6 +467,26 @@ internal object ObjectBuiltins {
             }
         }
         return Builtins.arrayOf(realm, out)
+    }
+
+    /** [enumerableOwn] of an object whose keys are [e], none an accessor where [kind] is not 0. */
+    fun enumerableOwn(realm: Realm, o: JSObject, e: EnumCache.Entry, kind: Int): JSArray {
+        val proto = realm.arrayPrototype
+        val slots = e.slots
+        val out = arrayOfNulls<Any>(slots.size)
+        if (kind == 0) {
+            // (clone is a native call on ART)
+            System.arraycopy(e.keys, 0, out, 0, out.size)
+            return JSArray.of(proto, out)
+        }
+        val p = o.props
+        if (p != null) for (j in slots.indices) {
+            // (the slot stays as it is, a number's cell in it: compiled code may hold that, and takes this call to write nothing)
+            var v = p.slot(slots[j])
+            if (v is PropertyMap.NumberCell) v = v.value
+            out[j] = if (kind == 1) v else JSArray.of(proto, arrayOf(e.keys[j], v))
+        }
+        return JSArray.of(proto, out)
     }
 
     /** GroupBy(items, callback, keyCoercion property|zero) */

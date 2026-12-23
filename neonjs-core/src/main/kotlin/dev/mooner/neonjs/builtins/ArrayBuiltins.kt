@@ -1007,7 +1007,9 @@ internal object ArrayBuiltins {
         if (mapping && !Ops.isCallable(mapfn)) typeErr("${Ops.describe(mapfn)} is not a function")
         val usingIterator = Ops.getMethod(items, JSSymbol.iterator)
         if (usingIterator !== Undefined) {
-            val a: JSObject = if (Ops.isConstructor(c)) (c as JSObject).construct(EMPTY_ARGS, c) as JSObject else arrayCreate(realm, 0)
+            // (Array itself: a new array nothing of the program sees before it is returned, whose elements are pushed)
+            val fresh = if (c is NativeFunction && c.intrinsic == Direct.NEW_ARRAY) JSArray(c.realm.arrayPrototype) else null
+            val a: JSObject = fresh ?: if (Ops.isConstructor(c)) (c as JSObject).construct(EMPTY_ARGS, c) as JSObject else arrayCreate(realm, 0)
             val rec = Iteration.fromMethod(items, usingIterator)
             var k = 0L
             while (true) {
@@ -1017,12 +1019,12 @@ internal object ArrayBuiltins {
                 }
                 val v = Iteration.stepValue(rec)
                 if (v === NotFound) {
-                    setLen(a, k)
+                    if (fresh == null) setLen(a, k)
                     return a
                 }
                 try {
                     val mv = if (mapping) (mapfn as JSObject).call(thisArg, arrayOf(v, k.toDouble())) else v
-                    a.createDataPropertyOrThrow(key(k), mv)
+                    if (fresh != null) fresh.pushInit(mv) else a.createDataPropertyOrThrow(key(k), mv)
                 } catch (t: Throwable) {
                     Iteration.closeAndRethrow(rec, t)
                 }

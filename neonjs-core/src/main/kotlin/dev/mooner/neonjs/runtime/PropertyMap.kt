@@ -235,6 +235,38 @@ abstract class PropertyMap {
         restructured(l)
     }
 
+    /**
+     * Makes every property (but private names, which are none) one that cannot be deleted, redefined or, a data property,
+     * written, as Object.freeze does. [root]: the empty shape of the owner's (prototype, class), whose tree gives objects
+     * frozen alike one shape. (A definition each took 100 ns a property on ART, and left every frozen object a shape of
+     * its own: reading one was a cache miss at every site that saw a few.)
+     */
+    fun freeze(root: Shape?) {
+        val s = shape!!
+        val shared = s.shared && root != null && root.cacheable
+        if (shared) {
+            var f = s.frozen
+            if (f == null) {
+                val l = s.layout!!
+                f = root
+                for (i in 0 until s.size) f = f?.append(l.keys[i]!!, frozen(l.keys[i]!!, l.flags[i]))
+                s.frozen = f
+            }
+            if (f != null) {
+                shape = f
+                return
+            }
+        }
+        for (i in 0 until used) if (isLive(i)) {
+            val l = layout
+            setFlags(i, frozen(l.keys[i]!!, l.flags[i]))
+        }
+    }
+
+    private fun frozen(key: Any, f: Int): Int =
+        if (key is dev.mooner.neonjs.vm.PrivateName) f else if (f and Attr.ACCESSOR != 0) f and Attr.CONFIGURABLE.inv()
+        else f and (Attr.CONFIGURABLE or Attr.WRITABLE).inv()
+
     /** Called after the owner's prototype changed: [newRoot] is the empty shape for the new (prototype, class). */
     fun reroot(newRoot: Shape?) {
         val s = shape!!

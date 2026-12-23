@@ -625,7 +625,7 @@ object Rt {
         }
         val slots = e.slots
         for (i in 0 until n) {
-            val k = keys[i]
+            val k = keys[i]!!
             if (ex != null && ex.has(k)) continue
             target.createDataPropertyOrThrow(k, p.at(slots[i]))
         }

@@ -82,6 +82,16 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var iterAipShape: Shape? = null
     @JvmField var iterAipSlot = -1
     @JvmField var closeAipShape: Shape? = null
+
+    /** By element type: TypedArrayBuiltins.defaultSpecies. */
+    @JvmField internal val typedSpecies = arrayOfNulls<Any>(16)
+    /** %TypedArray% and its Symbol.species's intrinsic getter. */
+    @JvmField internal var typedArrayConstructor: JSObject? = null
+    @JvmField internal var typedSpeciesGetter: JSObject? = null
+
+    /** Where JSON.stringify reads the `toJSON` of the objects it writes, and how long the last text was. */
+    @JvmField internal val toJSON = PropSite("toJSON")
+    @JvmField internal var jsonLength = 16
     @JvmField var closeIpShape: Shape? = null
     @JvmField var closeOpShape: Shape? = null
 

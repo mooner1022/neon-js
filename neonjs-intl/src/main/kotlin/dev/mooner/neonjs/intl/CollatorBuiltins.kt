@@ -5,6 +5,7 @@ import com.ibm.icu.text.Collator
 import com.ibm.icu.text.RuleBasedCollator
 import com.ibm.icu.text.UnicodeSet
 import com.ibm.icu.util.ULocale
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.runtime.*
 
 /** Intl.Collator instance (`[[InitializedCollator]]`). */
@@ -219,8 +220,11 @@ internal object CollatorBuiltins {
                 val key = if (locales === Undefined) "Collator:" else "Collator:$locales"
                 IntlState.of(f.realm).cached(key) { create(f.realm, ctor, locales, Undefined) }
             } else create(f.realm, ctor, locales, options)
-            compareStrings(coll, s, that)
-        }
+            val r = compareStrings(coll, s, that)
+            // (for the compiled code: from now on such strings are compared without a collator)
+            if (coll.ascii && locales === Undefined && options === Undefined) f.slot0 = AsciiOrder
+            r
+        }.intrinsic = Direct.INTL_COMPARE
         sp.method(realm, "toLocaleLowerCase", 0) { f, t, args, _ -> transformCase(f.realm, thisString(t), args.arg(0), false) }
         sp.method(realm, "toLocaleUpperCase", 0) { f, t, args, _ -> transformCase(f.realm, thisString(t), args.arg(0), true) }
     }

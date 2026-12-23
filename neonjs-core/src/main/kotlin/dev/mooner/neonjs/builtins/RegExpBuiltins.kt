@@ -132,6 +132,7 @@ internal object RegExpBuiltins {
         "exec", JSSymbol.match, JSSymbol.matchAll, JSSymbol.replace, JSSymbol.search, JSSymbol.split, "constructor",
     )
     private const val ACCESSORS = 9
+    private const val EXEC_KEY = 9
     private const val CONSTRUCTOR = 15
 
     fun install(realm: Realm) {
@@ -186,9 +187,9 @@ internal object RegExpBuiltins {
         proto.method(realm, "test", 1) { f, t, args, _ ->
             val r = t as? JSObject ?: typeErr("RegExp.prototype.test called on non-object ${Ops.describe(t)}")
             val str = Ops.toString(args.arg(0))
-            if (pristine(f.realm, r) || r is JSRegExp && r.get("exec", r) === f.realm.intrinsics[EXEC]) builtinExec(f.realm, r as JSRegExp, str, false) !== Null
+            if (r is JSRegExp && (plainExec(f.realm, r) || r.get("exec", r) === f.realm.intrinsics[EXEC])) builtinExec(f.realm, r, str, false) !== Null
             else regExpExec(f.realm, r, str) !== Null
-        }
+        }.intrinsic = Direct.TEST
         proto.method(realm, "toString", 0) { _, t, _, _ ->
             val r = t as? JSObject ?: typeErr("RegExp.prototype.toString called on non-object ${Ops.describe(t)}")
             val p = Ops.toString(r.get("source", r))
@@ -251,6 +252,23 @@ internal object RegExpBuiltins {
         }
         for (i in ACCESSORS until KEYS.size) if (pm.at(sl[i]) !== og[i]) return false
         return true
+    }
+
+    /** True if `exec` of [o] is the intrinsic one, found as [pristine] does: all that `test` reads but [o]'s own lastIndex. */
+    private fun plainExec(realm: Realm, o: JSRegExp): Boolean {
+        val p = o.proto as? RegExpPrototype ?: return false
+        val own = o.props
+        if (p.realm !== realm || own == null || own.count != 1) return false
+        val pm = p.props ?: return false
+        return (pm.shape === p.keyShape || locate(p, pm)) && pm.at(p.keySlots[EXEC_KEY]) === p.originals[EXEC_KEY]
+    }
+
+    /** `test` of [r], for compiled code: 0, 1, or -1 where `exec` or `lastIndex` is not as they are made. */
+    internal fun plainTest(realm: Realm, r: JSRegExp, s: String): Int {
+        if (!plainExec(realm, r) || !ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return -1
+        val v = r.s0
+        if (v !is Double && v !is PropertyMap.NumberCell) return -1
+        return if (builtinExec(realm, r, s, false) === Null) 0 else 1
     }
 
     /**

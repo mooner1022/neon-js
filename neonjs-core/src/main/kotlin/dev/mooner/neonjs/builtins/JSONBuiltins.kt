@@ -109,7 +109,7 @@ internal object JSONBuiltins {
                 while (i < s.length && s[i] in '0'..'9') i++
             }
             val text = s.substring(st, i)
-            return Node(java.lang.Double.parseDouble(text), text, null, null)
+            return Node(Decimals.read(text, 0, text.length), text, null, null)
         }
 
         private fun string(): String {
@@ -283,7 +283,7 @@ internal object JSONBuiltins {
                 while (i < s.length && s[i] in '0'..'9') i++
             }
             if (simple) return if (neg) (if (v == 0L) -0.0 else -v.toDouble()) else v.toDouble()
-            return java.lang.Double.parseDouble(s.substring(st, i))
+            return Decimals.read(s, st, i)
         }
 
         /** A string: cut from the text where it has no escape, else built. */
@@ -495,12 +495,15 @@ internal object JSONBuiltins {
             else -> ""
         }
         val st = State(realm, replacerFn, propList, gap)
+        // (the object with the value at "" is a replacer's `this`, and nothing else's)
         val wrapper = JSObject(realm.objectPrototype)
-        wrapper.createDataPropertyOrThrow("", value)
-        val sb = StringBuilder()
-        val ok = serializeProperty(st, "", wrapper, sb)
+        if (replacerFn != null) wrapper.createDataPropertyOrThrow("", value)
+        // room for as much as was written last, where that was little
+        val sb = StringBuilder(minOf(realm.jsonLength, 4096))
+        val ok = serializeValue(st, "", 0, wrapper, value, sb)
         if (!ok) return Undefined
         realm.agent.checkStringLength(sb.length.toLong())
+        realm.jsonLength = sb.length
         return sb.toString()
     }
 
@@ -517,8 +520,15 @@ internal object JSONBuiltins {
             st.realm.agent.checkStringLength(sb.length.toLong())
         }
         var value = value0
+        // (what most values are)
+        if (st.replacer == null && value is String) {
+            quote(value, sb)
+            if (sb.length > 65536) st.realm.agent.checkStringLength(sb.length.toLong())
+            return true
+        }
         if (value is JSObject || value is BigInteger) {
-            val toJSON = Ops.getV(st.realm, value, "toJSON")
+            // (cached by the shapes of what is written)
+            val toJSON = if (value is JSObject) PropCache.get(value, st.realm.toJSON) else Ops.getV(st.realm, value, "toJSON")
             if (Ops.isCallable(toJSON)) value = (toJSON as JSObject).call(value, arrayOf(PK.toValue(key ?: PK.fromIndex(index))))
         }
         if (st.replacer != null) value = st.replacer.call(holder, arrayOf(PK.toValue(key ?: PK.fromIndex(index)), value))
@@ -534,9 +544,7 @@ internal object JSONBuiltins {
         }
         when (value) {
             is RawJSONObject -> { sb.append(value.raw); return true }
-            Null -> { sb.append("null"); return true }
-            true -> { sb.append("true"); return true }
-            false -> { sb.append("false"); return true }
+            is Boolean -> { sb.append(if (value) "true" else "false"); return true }
             is CharSequence -> {
                 quote(value, sb)
                 // (a long string quoted may be several times as long)
@@ -544,7 +552,7 @@ internal object JSONBuiltins {
                 return true
             }
             is Double -> {
-                if (value.isNaN() || value.isInfinite()) sb.append("null") else sb.append(NumberConv.toString(value))
+                if (value.isNaN() || value.isInfinite()) sb.append("null") else NumberConv.append(sb, value)
                 return true
             }
             is BigInteger -> throw JSException.typeError("Do not know how to serialize a BigInt")
@@ -554,6 +562,7 @@ internal object JSONBuiltins {
                 st.realm.agent.nested { if (Ops.isArray(value)) serializeArray(st, value, sb) else serializeObject(st, value, sb) }
                 return true
             }
+            Null -> { sb.append("null"); return true }
             else -> return false
         }
     }
@@ -607,16 +616,40 @@ internal object JSONBuiltins {
     }
 
     /**
-     * The enumerable string keys of ordinary object [o] in order, from its property map without descriptors
-     * (EnumCache), or null where [o]'s keys need the general steps.
+     * The properties of ordinary object [o] whose keys are [e] ([serializeObject]'s, without a gap or a list of keys): a
+     * value read from its slot, and the key written as it was before (EnumCache.Entry.member).
      */
-    private fun plainKeys(o: JSObject): List<Any>? = EnumCache.of(o)?.keys?.asList()
+    private fun serializePlain(st: State, o: JSObject, e: EnumCache.Entry, sb: StringBuilder) {
+        val keys = e.keys
+        val shape = o.props?.shape
+        var first = true
+        for (j in keys.indices) {
+            val k = keys[j]!!
+            val mark = sb.length
+            if (!first) sb.append(',')
+            sb.append(e.member(j))
+            // (a toJSON method, a replacer or a getter may have changed the object: a shape that may be a cached one's
+            // is another then)
+            val p = o.props
+            val v = if (p != null && p.shape === shape && shape!!.cacheable && !e.hasAccessor) p.at(e.slots[j]) else o.get(k, o)
+            if (serializeValue(st, k, 0, o, v, sb)) first = false else sb.setLength(mark)
+        }
+    }
 
     private fun serializeObject(st: State, o: JSObject, sb: StringBuilder) {
         enter(st, o)
         val stepback = st.indent
         if (st.gap.isNotEmpty()) st.indent += st.gap
-        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) } ?: plainKeys(o)
+        val plain = if (st.propertyList == null) EnumCache.of(o) else null
+        if (plain != null && st.gap.isEmpty()) {
+            sb.append('{')
+            serializePlain(st, o, plain, sb)
+            sb.append('}')
+            st.stack.removeAt(st.stack.size - 1)
+            return
+        }
+        @Suppress("UNCHECKED_CAST")
+        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) } ?: (plain?.keys?.asList() as List<Any>?)
             ?: o.ownPropertyKeys().filter { it !is JSSymbol && (o.getOwnProperty(it)?.enumerable == true) }
         sb.append('{')
         var first = true

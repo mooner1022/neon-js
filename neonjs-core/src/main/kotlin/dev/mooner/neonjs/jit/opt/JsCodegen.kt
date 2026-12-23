@@ -1784,6 +1784,7 @@ internal class JsCodegen(
     /** DIRECT: the builtin's static method. */
     private fun direct(i: Inst) {
         val e = Direct.entries[i.a]
+        if (e.heap) storePc(i)
         var n = 0
         for (c in e.params) when (c) {
             'S' -> {
@@ -1797,6 +1798,10 @@ internal class JsCodegen(
                 load(i.inputs[n++], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, Direct.className(c))
             }
+        }
+        if (e.function) {
+            load(i.inputs[n], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, Direct.className('F'))
         }
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
         val exit = Label()

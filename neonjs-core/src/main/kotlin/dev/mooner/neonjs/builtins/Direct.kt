@@ -1,7 +1,10 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.Agent
+import dev.mooner.neonjs.runtime.AsciiOrder
+import dev.mooner.neonjs.runtime.EnumCache
 import dev.mooner.neonjs.runtime.JSArray
+import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.NativeFunction
 import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.runtime.Ops
@@ -23,13 +26,16 @@ import kotlin.math.abs
 object Direct {
     /**
      * [method] of builtin [id] for calls whose `this` and arguments are of the kinds [params]: `S` a string, `N` a
-     * number, `*` any value, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
+     * number, `*` any value, `J` any object, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
      * has none), `F` in its place the function called itself, for its realm. [result]: `S` a string (null: leave), `O` any value (null: leave), `D` a number ([LEAVE], where
      * [leaves]), `I` an int (negative: leave, where [leaves]), `Z` a boolean (of one that [leaves] an int: negative),
-     * `U` undefined (false: leave). [writes]: it changes what no other instruction reads in place; [array]: its array.
+     * `U` undefined (false: leave). [writes]: it changes what no other instruction reads in place; [array]: its array;
+     * [heap]: any object.
      */
     class Entry(@JvmField val index: Int, @JvmField val id: Int, @JvmField val method: String, @JvmField val params: String, @JvmField val result: Char, @JvmField val leaves: Boolean,
-        @JvmField val writes: Boolean, @JvmField val array: Boolean) {
+        @JvmField val writes: Boolean, @JvmField val array: Boolean, @JvmField val heap: Boolean,
+        /** Whether the function called is passed last, for its realm or what it keeps. */
+        @JvmField val function: Boolean) {
         @JvmField val descriptor: String = buildString {
             append('(')
             for (c in params) when (c) {
@@ -39,15 +45,17 @@ object Direct {
                 '-' -> {}
                 else -> append('L').append(className(c)).append(';')
             }
+            if (function) append('L').append(className('F')).append(';')
             append(')').append(when (result) { 'S' -> "Ljava/lang/String;"; 'O' -> "Ljava/lang/Object;"; 'U' -> "Z"; 'Z' -> if (leaves) "I" else "Z"; else -> result.toString() })
         }
         override fun toString() = "$method($params)$result"
     }
 
     /** The classes of objects a method takes, by the letter in [Entry.params]. */
-    private const val CLASSES = "MWAVTF"
+    private const val CLASSES = "MWAVTFJYR"
     private val CLASS_NAMES = arrayOf("dev/mooner/neonjs/builtins/JSMapObject", "dev/mooner/neonjs/builtins/JSWeakCollection", "dev/mooner/neonjs/runtime/JSArray",
-        "dev/mooner/neonjs/builtins/JSDataView", "dev/mooner/neonjs/builtins/JSDate", "dev/mooner/neonjs/runtime/NativeFunction")
+        "dev/mooner/neonjs/builtins/JSDataView", "dev/mooner/neonjs/builtins/JSDate", "dev/mooner/neonjs/runtime/NativeFunction", "dev/mooner/neonjs/runtime/JSObject",
+        "dev/mooner/neonjs/builtins/JSTypedArray", "dev/mooner/neonjs/builtins/JSRegExp")
     fun isClass(c: Char): Boolean = c in CLASSES
     fun className(c: Char): String = CLASS_NAMES[CLASSES.indexOf(c)]
 
@@ -126,14 +134,24 @@ object Direct {
     const val NEW_MAP = 157
     const val NEW_SET = 158
     const val NEW_DATE = 159
-    private const val LAST = 159
+    /** Object's functions of one object. */
+    const val KEYS = 160
+    const val VALUES = 161
+    const val ENTRIES = 162
+    const val FREEZE = 163
+    const val SUBARRAY = 164
+    /** RegExp.prototype.test. */
+    const val TEST = 165
+    /** String.prototype.localeCompare of the Intl module (its own: [LOCALE_COMPARE]). */
+    const val INTL_COMPARE = 166
+    private const val LAST = 166
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
      * A call of Array makes what `new` of it does.
      */
-    fun constructs(id: Int): Boolean = id >= NEW_ARRAY
-    fun calls(id: Int): Boolean = id <= NEW_ARRAY
+    fun constructs(id: Int): Boolean = id in NEW_ARRAY..NEW_DATE
+    fun calls(id: Int): Boolean = id <= NEW_ARRAY || id > NEW_DATE
 
     @JvmField val VIEW_TYPES = arrayOf("Int8", "Uint8", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64")
     @JvmField val DATE_FIELDS = arrayOf("Date", "Day", "FullYear", "Hours", "Milliseconds", "Minutes", "Month", "Seconds")
@@ -148,7 +166,7 @@ object Direct {
             byId[id - FIRST] = Array(forms.size) {
                 val f = forms[it]
                 val colon = f.indexOf(':')
-                Entry(all.size, id, method, f.substring(0, colon), f[colon + 1], '?' in f, '=' in f, '!' in f).also { e -> all.add(e) }
+                Entry(all.size, id, method, f.substring(0, colon), f[colon + 1], '?' in f, '=' in f, '!' in f, '#' in f, '@' in f).also { e -> all.add(e) }
             }
         }
         def(SLICE, "slice", "SN:S", "SNN:S")
@@ -215,6 +233,13 @@ object Direct {
         def(NEW_MAP, "newMap", "F:O")
         def(NEW_SET, "newSet", "F:O")
         def(NEW_DATE, "newDate", "F:O", "FN:O")
+        def(KEYS, "keys", "FJ:O?")
+        def(VALUES, "values", "FJ:O?")
+        def(ENTRIES, "entries", "FJ:O?")
+        def(FREEZE, "freeze", "-J:O?#")
+        def(SUBARRAY, "subarray", "YN:O?#@", "YNN:O?#@")
+        def(TEST, "test", "RS:Z?#@")
+        def(INTL_COMPARE, "intlCompare", "SS:D@")
         for ((k, t) in VIEW_TYPES.withIndex()) {
             def(VIEW_GET + k, "get$t", "VN:D?", "VN*:D?")
             def(VIEW_SET + k, "set$t", "VNN:U?=", "VNN*:U?=")
@@ -400,6 +425,26 @@ object Direct {
     }
 
     @JvmStatic fun localeCompare(s: String, x: String): Double = StringBuiltins.localeCompare(s, x)
+    /** (without a locale; strings its collator is not known to order as [AsciiOrder] does: the function itself) */
+    @JvmStatic fun intlCompare(s: String, x: String, f: NativeFunction): Double {
+        if (f.slot0 === AsciiOrder) {
+            val r = AsciiOrder.compare(s, x)
+            if (r != AsciiOrder.UNKNOWN) return r.toDouble()
+        }
+        return f.call(s, arrayOf(x)) as Double
+    }
+
+    @JvmStatic fun subarray(a: JSTypedArray, from: Double, f: NativeFunction): Any? = subarray(a, from, Double.POSITIVE_INFINITY, f)
+    /** (another constructor than its type's, or a buffer that may change its length or is gone: null) */
+    @JvmStatic fun subarray(a: JSTypedArray, from: Double, to: Double, f: NativeFunction): Any? {
+        val n = a.lengthOrOOB()
+        if (n < 0 || !a.isFixedLength() || !TypedArrayBuiltins.defaultSpecies(f.realm, a)) return null
+        val start = relative(from, n)
+        return JSTypedArray(a.proto, a.type, a.buffer, a.byteOffset + (start shl a.type.shift), maxOf(relative(to, n) - start, 0))
+    }
+
+    /** (an `exec` or a `lastIndex` that may run code or throw: leave) */
+    @JvmStatic fun test(r: JSRegExp, s: String, f: NativeFunction): Int = RegExpBuiltins.plainTest(f.realm, r, s)
     @JvmStatic fun string(s: String): String = s
     @JvmStatic fun string(v: Double): String = NumberConv.toString(v)
     @JvmStatic fun fromCharCode(v: Double): String = Ops.charString(Ops.toInt32(v).toChar())
@@ -478,6 +523,17 @@ object Direct {
     @JvmStatic fun newSet(f: NativeFunction): Any? = JSMapObject(f.realm.setPrototype, true)
     @JvmStatic fun newDate(f: NativeFunction): Any? = JSDate(f.realm.datePrototype, DateTime.now())
     @JvmStatic fun newDate(f: NativeFunction, time: Double): Any? = JSDate(f.realm.datePrototype, DateTime.timeClip(time))
+
+    /** (null, to leave, where a proxy's or a host object's code would run, or a getter) */
+    private fun own(f: NativeFunction, o: JSObject, kind: Int): Any? {
+        val e = EnumCache.of(o)
+        return if (e == null || kind != 0 && e.hasAccessor) null else ObjectBuiltins.enumerableOwn(f.realm, o, e, kind)
+    }
+    @JvmStatic fun keys(f: NativeFunction, o: JSObject): Any? = own(f, o, 0)
+    @JvmStatic fun values(f: NativeFunction, o: JSObject): Any? = own(f, o, 1)
+    @JvmStatic fun entries(f: NativeFunction, o: JSObject): Any? = own(f, o, 2)
+    @JvmStatic fun freeze(o: JSObject): Any? =
+        if (o.javaClass === JSObject::class.java && o.special and JSObject.SPECIAL_ALL == 0 && Builtins.setIntegrityLevel(o, true)) o else null
 
     @JvmStatic fun mapGet(m: JSMapObject, k: Double): Any? = if (m.isSet) null else m.table.get(k)
     @JvmStatic fun mapGet(m: JSMapObject, k: String): Any? = if (m.isSet) null else m.table.get(k)

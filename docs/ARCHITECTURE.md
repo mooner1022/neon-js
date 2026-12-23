@@ -390,7 +390,12 @@ contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
 again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves
 the map: `at` gives the number and puts its box back, a copied map gets boxes. Only the tier's code makes cells.
-`PropertyMap.cells` says whether a map ever had one, which is all other maps' reads test.
+`PropertyMap.cells` says whether a map ever had one, which is all other maps' reads test. `Object.values` and `entries`
+read the slots and leave the cells where they are: compiled code that holds one takes them to write nothing.
+
+A cacheable shape keeps the enumerable string keys of its objects and their slots (`EnumCache`), which `for-in`,
+`Object.keys`, `values` and `entries` and `JSON.stringify` read (each key's text in JSON with it), and the shape its
+objects have frozen (`Shape.frozen`).
 
 ## Environments
 
@@ -438,7 +443,7 @@ A regexp whose flags, `exec` and Symbol methods are the intrinsic ones (`RegExpB
 `lastIndex`, the flag getters and methods of RegExp.prototype unchanged) has its flags taken from its program, and the
 String methods call its Symbol methods directly; the `flags` getter alone made nine property reads and eight calls per
 `replace`. Redefining a getter changes its `Accessor` in place, without a new shape, so the check compares the getters
-each time, not only the prototype's shape. Exec results get `index`, `input` and `groups` from one shared layout.
+each time, not only the prototype's shape. `test` needs `exec` unchanged and no more (`plainExec`). Exec results get `index`, `input` and `groups` from one shared layout.
 `split` by such a regexp, whose species is %RegExp%, makes no splitter regexp: the splitter would be unreachable
 and made by reading intrinsics only, so the regexp's own program searches for it.
 
@@ -452,6 +457,10 @@ of the set, or cannot fail (`RegExpJit.exclusive`): each would fail at once, or 
 (back references, class strings, the end of a lookaround) call the matcher. Programs over 4,000 ints or whose method
 the platform's JIT would not compile stay interpreted, and so does everything in the interpreter's execution mode.
 `-Dneonjs.regexp.jitThreshold=0` compiles each program before its first match (tests), `-Dneonjs.regexp.jit=false` none.
+
+The species of a typed array is found in the same way (`TypedArrayBuiltins.defaultSpecies`): with the shapes of its type's
+prototype and constructor and of %TypedArray% as they were, the values of `constructor` and the getter of
+`Symbol.species` are compared each time, and `subarray`, `slice` and the others make their result without a call.
 
 Maps and Sets (`OrderedTable`) keep their entries in arrays in the order added, chained by index within a bucket, with
 each key's hash; a deleted entry is a tombstone until half are, when a compaction moves the live cursors too. From the

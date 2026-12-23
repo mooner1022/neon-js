@@ -1430,6 +1430,7 @@ internal class IrBuilder(
                         else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else if (c == 'N') JsIr.CHECK_NUMBER else JsIr.CHECK_CLASS, arrayOf(ops[k]), if (Direct.isClass(c)) c.code else 0, 0, 0, pc, stmt))
                             .also { it.hasResult = true; it.state = before })
                 }
+                if (e.function) inputs.add(fn)
                 repeat(n) { stack.removeAt(stack.size - 1) }
                 val r = add(cur, Inst(JsIr.DIRECT, inputs.toTypedArray(), e.index, 0, 0, pc, stmt))
                 r.hasResult = e.result != 'U'

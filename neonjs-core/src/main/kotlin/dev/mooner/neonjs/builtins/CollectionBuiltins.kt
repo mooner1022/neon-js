@@ -409,16 +409,18 @@ internal object CollectionBuiltins {
                 val adder = o.get(if (isSet) "add" else "set", o)
                 if (!Ops.isCallable(adder)) typeErr("'${if (isSet) "add" else "set"}' returned for property is not a function")
                 val rec = Iteration.getIterator(f.realm, iterable, false)
+                // (the original add or set: what it does to a new collection, without the call)
+                val direct = adder is NativeFunction && adder.intrinsic == (if (isSet) MathIntrinsic.SET_ADD else MathIntrinsic.MAP_SET)
                 while (true) {
                     val next = Iteration.stepValue(rec)
                     if (next === NotFound) break
                     try {
-                        if (isSet) (adder as JSObject).call(o, arrayOf(next))
+                        if (isSet) if (direct) o.table.add(next) else (adder as JSObject).call(o, arrayOf(next))
                         else {
                             if (next !is JSObject) typeErr("Iterator value ${Ops.toDisplayString(next)} is not an entry object")
                             val k = next.get(0, next)
                             val v = next.get(1, next)
-                            (adder as JSObject).call(o, arrayOf(k, v))
+                            if (direct) o.table.set(k, v) else (adder as JSObject).call(o, arrayOf(k, v))
                         }
                     } catch (t: Throwable) {
                         Iteration.closeAndRethrow(rec, t)

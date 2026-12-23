@@ -848,6 +848,9 @@ a number...), about 45 builtins of String, Number, Math, Date and the global obj
 - Of objects, `CHECK_CLASS` asks for the class the builtin is for: `get`, `has`, `set` and `add` of Map and Set (with a
   key known to be a number or a string, looked up as it is; other keys through `BUILTIN`), WeakMap and WeakSet, `get` and
   `set` of DataView, the getters of Date, and `push` of one element, `pop` and `shift` of arrays that are plain.
+- `Object.keys`, `values`, `entries` and `freeze` of any object (what they leave for: a proxy, a host object, a getter),
+  `subarray` of a typed array, `test` of a regexp and the Intl module's `localeCompare`, which get the function called for its
+  realm (`F` in the place of `this`, `@` after the arguments). `freeze`, `subarray` and `test` count as writes to the heap.
 - `push`, `pop` and `shift` write an array and nothing else (`OpInfo.WRITES_ARRAY`): lengths and element stores are read
   again after them, while shapes stay known, so that a loop that pushes finds the method once, before it.
 

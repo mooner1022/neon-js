@@ -265,7 +265,10 @@ internal object JsOps : OpTable {
         def(JsIr.DIRECT, object : OpInfo(JsIr.name(JsIr.DIRECT), REMOVABLE) {
             override fun flagsOf(i: Inst): Int {
                 val e = Direct.entries[i.a]
-                val f = if ('*' in e.params) OBJECT_OPERANDS else 0
+                val f = if ('*' in e.params || 'J' in e.params) OBJECT_OPERANDS else 0
+                if (e.heap) return THROWS or WRITES_HEAP or f
+                // (unused, what it does of an object it leaves for is not nothing)
+                if (e.id in Direct.KEYS..Direct.ENTRIES) return ALLOCATES or f
                 if (Direct.constructs(e.id)) return REMOVABLE or ALLOCATES
                 return if (e.array) THROWS or OpInfo.WRITES_ARRAY or f else if (e.writes || e.id == Direct.RANDOM) f else flags or f
             }

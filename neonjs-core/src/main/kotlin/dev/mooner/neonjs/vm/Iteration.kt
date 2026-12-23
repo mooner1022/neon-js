@@ -82,7 +82,7 @@ class ForInIterator(start: JSObject) {
     private var obj: JSObject? = start
     private var keys: List<Any>? = null
     private var idx = 0
-    private val visited = HashSet<Any>()
+    private var visited: HashSet<Any>? = null
 
     /**
      * The usual case, an ordinary object whose prototypes have no enumerable property: its enumerable keys as they were
@@ -107,7 +107,7 @@ class ForInIterator(start: JSObject) {
             val o = obj!!
             while (idx < f.keys.size) {
                 val i = idx++
-                val k = f.keys[i]
+                val k = f.keys[i]!!
                 val p = o.props ?: continue
                 // unchanged shape: the key is still there, enumerable; else it may have been deleted or redefined
                 if (p.shape === fastShape) return k
@@ -127,9 +127,10 @@ class ForInIterator(start: JSObject) {
             while (idx < ks.size) {
                 val k = ks[idx++]
                 if (k is JSSymbol) continue
-                if (visited.contains(k)) continue
+                val seen = visited ?: HashSet<Any>().also { visited = it }
+                if (seen.contains(k)) continue
                 val d = o.getOwnProperty(k) ?: continue
-                visited.add(k)
+                seen.add(k)
                 if (d.enumerable) return PK.toValue(k)
             }
             obj = o.getPrototypeOf()

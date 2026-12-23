@@ -35,6 +35,10 @@ show('boxes', warm(function (p, i) { return boxes(p, i % 3 ? p : new P(1, 1)); }
 var seen = [];
 function reads(p) { for (var i = 0; i < 6; i++) { p.x += 0.25; JSON.stringify(p); p.x += 0.25; seen = Object.values(p); p.x += seen[0]; p.w += p.sum(); } return p; }
 show('reads', warm(reads, function (i) { return new P(i, 2); }));
+function values(p) { for (var i = 0; i < 6; i++) { p.x += 0.25; seen = Object.values(p); p.x += seen[0]; } return p; }
+show('values', warm(values, function (i) { return new P(i, 2); }));
+function entries(p) { for (var i = 0; i < 6; i++) { p.x += 0.25; seen = Object.entries(p); p.x += seen[0][1] + Object.keys(p).length; } return p; }
+show('entries', warm(entries, function (i) { return new P(i, 2); }));
 
 // copies have cells of their own
 function copies(p) { var list = []; for (var i = 0; i < 6; i++) { p.x += 0.5; var c = { ...p }; c.x += 100; p.x += 1; list.push(c, Object.assign({}, p)); } p.x += 1; return list.concat(p); }
