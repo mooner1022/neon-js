@@ -184,7 +184,11 @@ abstract class GraphBuilder(
             stateOut[from] = regs
             depthOut[from] = 0
             for ((pc, e) in catchEntries) buildCatchEntry(e, pc)
-            for (b in order) buildBlock(b)
+            for (b in order) {
+                if (b.preds.isNotEmpty()) buildBlock(b)
+                // (every block that would go to it was built to go elsewhere: [At.never])
+                else for (s in successors(b.pc)) blockAt[s]!!.preds.remove(b)
+            }
             for (b in order) fillPhis(b)
             // the edges out of a bytecode block leave from its last block
             for (b in order) for (k in b.preds.indices) b.preds[k] = tail[b.preds[k]] ?: b.preds[k]
@@ -495,6 +499,14 @@ abstract class GraphBuilder(
             fun before(i: Inst): Inst {
                 i.state = state(pc)
                 return i
+            }
+
+            /**
+             * The block's last instruction, about to be built, is built never to go to [target], one of those the
+             * bytecode has it go to and which is not built yet: another way to it is one less.
+             */
+            fun never(target: Block) {
+                target.preds.remove(b)
             }
 
             /**

@@ -199,6 +199,13 @@ object JsIr {
     const val HELD_NUMBER = 2046
     const val HELD_CHAR = 2047
 
+    /**
+     * (fn, this, callback) the call of a builtin whose steps are built in place as bytecode ([HostedSite], [Inst.a] in
+     * the graph's data): the function that code is the code of, for the frames of exits in it; an exit to
+     * [Inst.state], before the CALL, where the call has to be made (JitRt.hosted).
+     */
+    const val HOSTED_ENTER = 2048
+
     /** Whether [v] is a java.lang.String for sure. */
     fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT) || v is Const && v.value is String
 
@@ -267,6 +274,7 @@ object JsIr {
         BUILTIN -> "Builtin"
         HELD_NUMBER -> "HeldNumber"
         HELD_CHAR -> "HeldChar"
+        HOSTED_ENTER -> "HostedEnter"
         TYPEOF_IS -> "TypeofIs"
         CHECK_UNINIT -> "CheckUninit"
         DERIVED_RESULT -> "DerivedResult"

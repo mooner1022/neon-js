@@ -100,6 +100,10 @@ internal object JsOps : OpTable {
         })
         def(Op.NEW_OBJECT, ALLOCATES or THROWS or LICM_BARRIER)
         def(Op.NEW_ARRAY, ALLOCATES or THROWS or LICM_BARRIER)
+        def(Op.NEW_ARRAY_OF, ALLOCATES or THROWS or LICM_BARRIER)
+        def(Op.HOSTED_COPY, ALLOCATES or THROWS or LICM_BARRIER)
+        // (entering a builtin's bytecode: reads the array and the builtin, no code runs)
+        def(JsIr.HOSTED_ENTER, 0)
         def(Op.ARRAY_PUSH, ALLOCATES or THROWS or LICM_BARRIER or OBJECT_OPERANDS)
         def(Op.ARRAY_HOLE, ALLOCATES or THROWS or LICM_BARRIER)
         // `this` of a construction compiled inlined: a class constructor's fields are defined by code

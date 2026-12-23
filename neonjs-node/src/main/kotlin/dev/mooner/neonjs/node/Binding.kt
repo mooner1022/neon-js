@@ -182,7 +182,7 @@ internal class Binding(private val rt: NodeRuntime) {
             }
             while (frame != null && sites.size < max) {
                 frame.inlineFn?.let { add(it.debugName(), it.code, frame.inlinePc) }
-                if (sites.size < max) add(frame.fn?.debugName() ?: "", frame.code, frame.pc)
+                if (sites.size < max && frame.code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED == 0) add(frame.fn?.debugName() ?: "", frame.code, frame.pc)
                 frame = frame.parent
             }
             JSArray.of(f.realm.arrayPrototype, sites.toTypedArray())

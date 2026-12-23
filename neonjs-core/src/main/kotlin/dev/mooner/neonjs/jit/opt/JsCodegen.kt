@@ -391,7 +391,16 @@ internal class JsCodegen(
             }
             Ir.INLINE_ENTER -> {
                 if (i.callee!!.quiet) return // nothing sees it: no record (QuietInlines)
-                if (curSite == null) {
+                val inside = curSite.shown()
+                if (i.callee!!.hosted) {
+                    // (a builtin: no record either; where it is called is where the frame is, as in any call)
+                    frame()
+                    iconst(curSite.shownPc(i.a))
+                    mv.visitFieldInsn(PUTFIELD, FRAME, if (inside != null) "inlinePc" else "pc", "I")
+                    storedPc = -2
+                    return
+                }
+                if (inside == null) {
                     inlineEnter(i)
                     storedPc = -2
                     return
@@ -399,15 +408,15 @@ internal class JsCodegen(
                 frame()
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, CLOSURE)
-                iconst(i.a)
+                iconst(curSite.shownPc(i.a))
                 // a call inlined in an inlined body: that one goes on the frame's stack of outer calls
-                rt(if (curSite != null) "inlineEnterNested" else "inlineEnter", "($FRAME_D$CLOSURE_D" + "I)V")
+                rt("inlineEnterNested", "($FRAME_D$CLOSURE_D" + "I)V")
                 storedPc = -2
                 return
             }
             Ir.INLINE_EXIT -> {
-                if (i.callee!!.quiet) return
-                if (curSite == null) {
+                if (i.callee!!.quiet || i.callee!!.hosted) return
+                if (curSite.shown() == null) {
                     // JitRt.inlineExit
                     frame()
                     mv.visitInsn(ACONST_NULL)
@@ -422,7 +431,7 @@ internal class JsCodegen(
                     return
                 }
                 frame()
-                rt(if (curSite != null) "inlineExitNested" else "inlineExit", "($FRAME_D)V")
+                rt("inlineExitNested", "($FRAME_D)V")
                 storedPc = -2
                 return
             }
@@ -558,6 +567,30 @@ internal class JsCodegen(
             }
             Op.ITER_STEP -> {
                 iterStep(i)
+                return
+            }
+            JsIr.HOSTED_ENTER -> {
+                val l = Label()
+                for (v in i.inputs) load(v, JT.ANY)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                frame()
+                rt("hosted", "($OBJ$OBJ$OBJ$OBJ$FRAME_D)$CLOSURE_D")
+                done(i, JT.ANY)
+                load(i, JT.ANY)
+                mv.visitJumpInsn(IFNULL, l)
+                exits.add(specExit(l, i))
+                return
+            }
+            Op.HOSTED_ELEM -> {
+                for (v in i.inputs) load(v, JT.ANY)
+                rt("hostedElem", "($OBJ$OBJ)$OBJ")
+                done(i, JT.ANY)
+                return
+            }
+            Op.ARRAY_PUSH -> if (curSite?.hosted == true) {
+                hostedPush(i)
                 return
             }
             Op.ITER_STEP_U -> {
@@ -1008,8 +1041,8 @@ internal class JsCodegen(
     /** CALL with a JS function's arguments as JVM parameters: JitRt.directTarget(fn, f).directN(f, fn, this, args...). */
     private fun directCall(i: Inst) {
         frame()
-        iconst(i.pc)
-        mv.visitFieldInsn(PUTFIELD, FRAME, if (curSite != null) "inlinePc" else "pc", "I")
+        iconst(curSite.shownPc(i.pc))
+        mv.visitFieldInsn(PUTFIELD, FRAME, if (curSite.shown() != null) "inlinePc" else "pc", "I")
         load(i.inputs[0], JT.ANY)
         frame()
         rt("directTarget", "($OBJ$FRAME_D)L$SUPER;")
@@ -1761,14 +1794,61 @@ internal class JsCodegen(
     }
 
     /**
+     * ARRAY_PUSH of a builtin's bytecode ([HostedSite]): its result, an array that only this code has and only pushes
+     * to, so its length is that of its elements; in place where there is room.
+     */
+    private fun hostedPush(i: Inst) {
+        val slow = Label()
+        val end = Label()
+        val arr = temp()
+        val data = temp()
+        val n = temp()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, data)
+        mv.visitInsn(ARRAYLENGTH)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ISTORE, n)
+        mv.visitJumpInsn(IF_ICMPLE, slow)
+        mv.visitVarInsn(ALOAD, data)
+        mv.visitVarInsn(ILOAD, n)
+        load(i.inputs[1], JT.ANY)
+        mv.visitInsn(AASTORE)
+        mv.visitIincInsn(n, 1)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "denseLen", "I")
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitInsn(I2L)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "length", "J")
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(slow)
+        mv.visitVarInsn(ALOAD, arr)
+        load(i.inputs[1], JT.ANY)
+        rt("arrayPush", "($OBJ$OBJ)$OBJ")
+        mv.visitInsn(POP)
+        mv.visitLabel(end)
+        mv.visitVarInsn(ALOAD, arr)
+        done(i, JT.ANY)
+    }
+
+    /**
      * JitRt.inlineEnter for a call inlined in the function compiled: the depth and the call budget counted in place,
      * the helper called only where one runs out (it counts them again, then throws or checks for an interrupt).
      */
     private fun inlineEnter(i: Inst) {
         val slow = Label()
         val done = Label()
+        val at = curSite.shownPc(i.a)
         frame()
-        iconst(i.a)
+        iconst(at)
         mv.visitFieldInsn(PUTFIELD, FRAME, "pc", "I")
         mv.visitVarInsn(ALOAD, L_AGENT)
         mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
@@ -1802,7 +1882,7 @@ internal class JsCodegen(
         frame()
         load(i.inputs[0], JT.ANY)
         mv.visitTypeInsn(CHECKCAST, CLOSURE)
-        iconst(i.a)
+        iconst(at)
         rt("inlineEnter", "($FRAME_D$CLOSURE_D" + "I)V")
         mv.visitLabel(done)
     }

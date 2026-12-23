@@ -20,4 +20,22 @@ internal val InlineSite.thisValue: Value get() = frame[1]
 internal val InlineSite.args: Array<Value> get() = frame.copyOfRange(2, frame.size - 1)
 internal val InlineSite.env: Value get() = frame[frame.size - 1]
 internal val InlineSite.construct: Boolean get() = flags and SITE_CONSTRUCT != 0
+/** Whether the body is a builtin's bytecode ([HostedSite]): the frame has no record of the call, as of any builtin's. */
+internal val InlineSite.hosted: Boolean get() = code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED != 0
+/** This site, or the innermost around it that the frame has a record of; null: the function compiled itself. */
+internal fun InlineSite?.shown(): InlineSite? {
+    var s = this
+    while (s != null && s.hosted) s = s.parent
+    return s
+}
+/** The pc, in the code of [shown], of what is at [pc] in this site's: where a stack trace has it. */
+internal fun InlineSite?.shownPc(pc: Int): Int {
+    var s = this
+    var at = pc
+    while (s != null && s.hosted) {
+        at = s.callPc
+        s = s.parent
+    }
+    return at
+}
 internal val InlineSite.derived: Boolean get() = flags and SITE_DERIVED != 0

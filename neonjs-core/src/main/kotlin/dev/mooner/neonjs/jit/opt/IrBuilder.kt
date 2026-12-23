@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.CallFeedback
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
@@ -511,6 +512,7 @@ internal class IrBuilder(
                 // tests have no effect)
                 isJumpOp(op) -> if (bc[pc + 1] == next) intArrayOf(next) else intArrayOf(bc[pc + 1], next)
                 op == Op.ITER_STEP || op == Op.FOR_IN_NEXT -> intArrayOf(bc[pc + 2], next)
+                op == Op.HOSTED_ELEM -> intArrayOf(bc[pc + 3], next)
                 // (to its target where the activation resumed to return)
                 op == Op.RESUME_DISPATCH -> if (bc[pc + 1] == next) intArrayOf(next) else intArrayOf(bc[pc + 1], next)
                 op == Op.ITER_RESULT_STEP -> intArrayOf(bc[pc + 2], next)
@@ -532,6 +534,7 @@ internal class IrBuilder(
             Op.ITER_CLOSE_THROW, Op.FOR_IN_NEXT, Op.JUMP_TABLE, Op.ITER_NEXT_CALL, Op.ITER_RESULT_STEP, Op.ASYNC_ITER_CLOSE ->
                 intArrayOf(bc[pc + 1])
             Op.MAKE_METHOD -> intArrayOf(bc[pc + 2])
+            Op.HOSTED_ELEM -> intArrayOf(bc[pc + 1], bc[pc + 2])
             // (its old value read: `this` once only)
             Op.INIT_THIS_REG -> intArrayOf(bc[pc + 1])
             // yield*: the iterator and the mode (written where it is done, read before)
@@ -549,7 +552,8 @@ internal class IrBuilder(
         override fun buildOp(at: At): Boolean = with(at) {
             if (speculate && pc == b.pc && cur === b) stepNumber(at)
             when (op) {
-                Op.NOP -> {}
+                // (the rest of a builtin's work, which an exit leaves to it: the code here does it itself)
+                Op.NOP, Op.HOSTED_REST -> {}
                 Op.PUSH_UNDEF -> stack.add(dead())
                 Op.PUSH_NULL -> stack.add(Const(Null))
                 Op.PUSH_TRUE -> stack.add(Const(true))
@@ -619,6 +623,10 @@ internal class IrBuilder(
                     val count = bc[pc + 2]
                     end()
                     add(cur, Inst(Ir.SWITCH, arrayOf(regs[reg]!!), 0, 0, 0, pc, stmt)).targets = List(count + 1) { blockAt[bc[pc + 3 + it]]!! }
+                    return true
+                }
+                Op.HOSTED_ELEM -> {
+                    hostedElem(at)
                     return true
                 }
                 Op.ITER_STEP_U, Op.ITER_REST -> inst(op, arrayOf(regs[a]!!), result = true)
@@ -836,8 +844,9 @@ internal class IrBuilder(
                     }
                 }
                 Op.CALL -> {
+                    if (site?.hosted == true) numberArgs(at, a)
                     val target = inlineTarget(pc)
-                    if (target == null && builtin(at, a)) {
+                    if (target == null && (builtin(at, a) || hostedCall(at, a) || hostedCallback(at, a))) {
                         // computed in place
                     } else if (target == null || stack.size < a + 2) {
                         val n = a + 2
@@ -851,6 +860,8 @@ internal class IrBuilder(
                         cur = inline(cur, target, pc, a, stmt, regs, stack)
                     }
                 }
+                // (`return a.map(f)` in strict code: the call, then the RETURN after it)
+                Op.TAIL_CALL -> if (!hostedCall(at, a)) generic(at)
                 Op.SEQ, Op.SNE, Op.EQ, Op.NE -> equality(at)
                 Op.GET_ELEM, Op.PUT_ELEM -> {
                     val form = elemForm(pc, pc)
@@ -864,10 +875,12 @@ internal class IrBuilder(
                 else -> generic(at)
             }
             // a load whose values were only numbers: a number from here on, or an exit after the load
-            if (speculate && (op == Op.GET_PROP || op == Op.GET_ELEM || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
+            // (a builtin's elements: checked for its callback, [numberArgs]; but reduce's first, which starts its result)
+            if (speculate && (op == Op.GET_PROP || op == Op.GET_ELEM && (site?.hosted != true || (code.dialectData as HostedSite).id == MathIntrinsic.REDUCE) || op == Op.LOAD_ENV || op == Op.LOAD_ENV_TDZ ||
                     op == Op.LOAD_GLOBAL || op == Op.CALL) && !code.t2FailedAt(pc)) {
                 val top = stack.lastOrNull()
-                val bits = jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
+                val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements
+                    else jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
                 if (top is Inst && top.pc == pc && top.block?.site == site) numberCheck(bits)?.let { check ->
                     val i = Inst(check, arrayOf(top), 0, 0, 0, pc, stmt)
                     i.state = state(pc + len)
@@ -915,6 +928,110 @@ internal class IrBuilder(
                 }
                 repeat(n) { stack.removeAt(stack.size - 1) }
                 stack.add(add(cur, r.also { it.hasResult = true }))
+                return true
+            }
+        }
+
+        /**
+         * The CALL of [argc] arguments where the feedback saw one builtin that calls a function for each element of an
+         * array: its bytecode built in place ([HostedSite]), as a call of a function is ([inline]), behind a guard that
+         * leaves before the call for anything else. False where it is to be made as a call.
+         */
+        private fun hostedCall(at: At, argc: Int): Boolean {
+            with(at) {
+                if (!speculate || !exits || maxInlineDepth == 0 || code.t2FailedAt(pc) || stack.size < argc + 2) return false
+                val fn = stack[stack.size - argc - 2]
+                val h = hostedSite(pc, argc, fn) ?: return false
+                if (inlined + h.block.code.size > INLINE_BUDGET) return false
+                val enter = before(Inst(JsIr.HOSTED_ENTER, arrayOf(fn, stack[stack.size - argc - 1], stack[stack.size - argc]), g.dataIndex(h), 0, 0, pc, stmt))
+                add(cur, enter).hasResult = true
+                cur = inline(cur, h.block, pc, argc, stmt, regs, stack, hosted = enter)
+                return true
+            }
+        }
+
+        /** The builtin's bytecode for the CALL at [pc] of [fn] ([hostedCall]), with what the feedback saw there; or null. */
+        private fun hostedSite(pc: Int, argc: Int, fn: Value): HostedSite? {
+            var fb = jcode.callFeedback?.getOrNull(pc)
+            if (fb == null && T2.STRESS) {
+                // (nothing has run: a method of the name is taken for the builtin)
+                val at = fn as? Inst ?: return null
+                if (at.block?.site !== site || at.pc !in bc.indices || bc[at.pc] != Op.GET_PROP) return null
+                val id = HostedSite.named((code.constants[bc[at.pc + 1]] as? PropSite)?.key)
+                if (id == 0) return null
+                @Suppress("UNCHECKED_CAST")
+                val seen = (jcode.dialectData ?: HashMap<Int, CallFeedback>().also { jcode.dialectData = it }) as HashMap<Int, CallFeedback>
+                fb = seen.getOrPut(pc) { CallFeedback().also { it.intrinsic = id } }
+            }
+            if (fb == null || fb.count >= Inlining.MIN_COUNT || !HostedSite.covers(fb.intrinsic, argc)) return null
+            val h = (fb.hosted as HostedSite?)?.takeIf { it.id == fb.intrinsic && it.argc == argc }
+                ?: HostedSite(fb.intrinsic, argc).also { fb.hosted = it }
+            h.learn(fb.callback?.target, fb.elements)
+            return h
+        }
+
+        /**
+         * HOSTED_ELEM: the element read in place, one that is not there leaving before the instruction; where that
+         * failed before, through the helper, and a branch on whether there is one.
+         */
+        private fun hostedElem(at: At) {
+            with(at) {
+                val absent = blockAt[c]!!
+                val next = blockAt[pc + len]!!
+                val o = regs[a]!!
+                val k = regs[bb]!!
+                if (elemForm(pc, pc) == 0) {
+                    val v = add(cur, Inst(op, arrayOf(o, k), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+                    edgeOut[b] = absent to Array(nregs + stack.size) { if (it < nregs) regs[it]!! else stack[it - nregs] }
+                    stack.add(v)
+                    end()
+                    add(cur, Inst(Ir.BRANCH, arrayOf(v), Op.ITER_STEP, 0, 0, pc, stmt)).targets = listOf(absent, next)
+                    return
+                }
+                never(absent)
+                val form = ElemForm.ARRAY
+                val obj = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(o), form, 0, 0, pc, stmt))).also { it.hasResult = true }
+                val data = add(cur, before(Inst(JsIr.ELEM_DATA, arrayOf(obj), form, 0, 0, pc, stmt))).also { it.hasResult = true }
+                stack.add(add(cur, before(Inst(JsIr.ELEM_LOAD, arrayOf(data, k), form, 0, 0, pc, stmt))).also { it.hasResult = true })
+                end()
+                goto(cur, next)
+            }
+        }
+
+        /**
+         * A builtin's CALL of its callback, about to be built: the elements among its [argc] arguments are numbers where
+         * all were (else the call is the interpreter's). Checked for the callback only: what the builtin does with them
+         * (filter's result, sort's) takes them as they are, no box made again. A failure is noted inside the CALL, where
+         * no other is: the callback stays in place.
+         */
+        private fun numberArgs(at: At, argc: Int) {
+            with(at) {
+                val h = code.dialectData as HostedSite
+                if (!speculate || code.t2FailedAt(pc + 1)) return
+                val check = numberCheck(h.elements) ?: return
+                val s = state(pc)
+                for (k in 0 until h.elementArgs) {
+                    val i = stack.size - argc + h.firstElement + k
+                    stack[i] = add(cur, Inst(check, arrayOf(stack[i]), 0, 0, 0, pc + 1, stmt)).also { it.hasResult = true; it.state = s }
+                }
+            }
+        }
+
+        /**
+         * A builtin's CALL of its callback ([HostedSite]) that is not built in place: with the arguments the function
+         * the feedback saw takes, behind a guard that it is that function. The others (the index and the array, mostly)
+         * are not made, and nothing misses them: such a function has no `arguments` (DirectCalls.params).
+         */
+        private fun hostedCallback(at: At, argc: Int): Boolean {
+            with(at) {
+                if (site?.hosted != true || !speculate || code.t2FailedAt(pc) || stack.size < argc + 2) return false
+                val target = jcode.callFeedback?.getOrNull(pc)?.target ?: return false
+                val n = DirectCalls.params(target)
+                if (n !in 0 until argc) return false
+                val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
+                add(cur, before(Inst(Ir.CHECK_CLOSURE, arrayOf(ops[0]), g.dataIndex(target), 0, 0, pc, stmt)))
+                repeat(argc + 2) { stack.removeAt(stack.size - 1) }
+                stack.add(add(cur, Inst(Op.CALL, ops.copyOf(n + 2).requireNoNulls(), n, 0, 0, pc, stmt)).also { it.hasResult = true })
                 return true
             }
         }
@@ -1250,7 +1367,8 @@ internal class IrBuilder(
 
         /** The code block to compile the CALL at [pc] (or, [construct], the NEW) inlined with, or null. */
         private fun inlineTarget(pc: Int, construct: Boolean = false): CodeBlock? {
-            val depth = site?.depth ?: 0
+            // (a builtin's bytecode around a callback is no call that counts)
+            val depth = generateSequence(site) { it.parent }.count { !it.hosted }
             // (where a call made there was another function before, CodeBlock.t2Failed, the call is made as a call when
             // it is another again: inline)
             if (depth >= maxInlineDepth) return null
@@ -1284,23 +1402,24 @@ internal class IrBuilder(
         /**
          * The CALL at [pc] of [argc] arguments (or, [construct], the NEW) with [target]'s body built in place, from block
          * [cur], with the caller's [regs] and [stack] (the call's operands on top, its result there after). Returns the
-         * block where the body's returns meet, where the caller goes on.
+         * block where the body's returns meet, where the caller goes on. With [hosted], [target] is a builtin's
+         * bytecode, and [hosted] its function, checked already: the function called is the builtin ([hostedCall]).
          */
         private fun inline(cur: Block, target: CodeBlock, pc: Int, argc: Int, stmt: Int, regs: Array<Value?>, stack: ArrayList<Value>,
-                           construct: Boolean = false): Block {
+                           construct: Boolean = false, hosted: Value? = null): Block {
             // (fn, this, args) or (fn, args)
             val n = if (construct) argc + 1 else argc + 2
             if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
             inlined += target.code.size
             T2.inlinedCalls.incrementAndGet()
             val ops = ArrayList(stack.subList(stack.size - n, stack.size))
-            val fn = ops[0]
+            val fn = hosted ?: ops[0]
             // where the guard failed before (CodeBlock.t2Failed: a callback site that gets several functions), another
             // function is called as a call, on a branch of its own; elsewhere the guard leaves before the call, which the
             // interpreter then makes. A parameter never assigned is the same all through a loop: its site is built so
             // tentatively, the guard's state kept (Unswitch copies the loop on the test, or makes it a guard)
-            val polymorphic = code.t2FailedAt(pc) || !exits
-            val tentative = !polymorphic && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
+            val polymorphic = hosted == null && (code.t2FailedAt(pc) || !exits)
+            val tentative = !polymorphic && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
             var start = cur
             var other: Block? = null
             if (polymorphic || tentative) {
@@ -1311,7 +1430,7 @@ internal class IrBuilder(
                 add(cur, Inst(Ir.BRANCH, arrayOf(test), Op.JUMP_IF_FALSE, 0, 0, pc, stmt)).targets = listOf(other, start)
                 start.preds.add(cur)
                 other.preds.add(cur)
-            } else {
+            } else if (hosted == null) {
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
                 guard.state = FrameState(pc, Array(nregs + stack.size) { if (it < nregs) regAt(pc, it, regs[it]!!) else stack[it - nregs] }, site)
             }
@@ -1326,7 +1445,7 @@ internal class IrBuilder(
             }
             val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
-            val thisValue = if (made != null) made else if (!construct && readsThis(target)) {
+            val thisValue = if (made != null) made else if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
                 val bound = if (target.flags and (CodeBlock.STRICT or CodeBlock.ARROW) != 0) 1 else 0
                 add(start, Inst(JsIr.INLINE_THIS, arrayOf(fn, ops[1]), bound, 0, 0, pc, stmt).also { it.hasResult = true })
             } else dead()
@@ -1425,7 +1544,7 @@ internal class IrBuilder(
 
         /** Instructions with no [arity] that the builder builds itself (iteration, the finally dispatch, methods). */
         private val BUILT_OPS = setOf(Op.ITER_STEP, Op.FOR_IN_NEXT, Op.JUMP_TABLE, Op.ITER_STEP_U, Op.ITER_REST,
-            Op.ITER_CLOSE, Op.ITER_CLOSE_THROW, Op.MAKE_METHOD, Op.MAKE_CLASS, Op.INIT_THIS_REG, Op.GENERATOR_INIT, Op.YIELD,
+            Op.ITER_CLOSE, Op.ITER_CLOSE_THROW, Op.HOSTED_ELEM, Op.MAKE_METHOD, Op.MAKE_CLASS, Op.INIT_THIS_REG, Op.GENERATOR_INIT, Op.YIELD,
             Op.YIELD_RAW, Op.AWAIT, Op.AWAIT_IGNORE, Op.AWAIT_CATCH, Op.RESUME_DISPATCH, Op.ITER_NEXT_CALL, Op.ITER_RESULT_STEP,
             Op.ASYNC_ITER_CLOSE, Op.YSTAR, Op.YSTAR_ASYNC_CALL, Op.YSTAR_ASYNC_RESULT, Op.DISPOSE_STEP)
 
@@ -1456,7 +1575,7 @@ internal class IrBuilder(
             val a = if (Op.operands[op] >= 1) code[pc + 1] else 0
             val b = if (Op.operands[op] >= 2) code[pc + 2] else 0
             return when (op) {
-                Op.NOP, Op.PUSH_UNDEF, Op.PUSH_NULL, Op.PUSH_TRUE, Op.PUSH_FALSE, Op.PUSH_INT, Op.PUSH_CONST, Op.POP, Op.DUP,
+                Op.NOP, Op.HOSTED_REST, Op.PUSH_UNDEF, Op.PUSH_NULL, Op.PUSH_TRUE, Op.PUSH_FALSE, Op.PUSH_INT, Op.PUSH_CONST, Op.POP, Op.DUP,
                 Op.DUP2, Op.DUP3, Op.SWAP, Op.ROT3, Op.ROT4, Op.LOAD_REG, Op.STORE_REG, Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ,
                 Op.TO_KEY_FOR_BASE, Op.SET_FUNCTION_NAME -> 0 // built by IrBuilder itself
                 Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT, Op.LOAD_NAME, Op.LOAD_NAME_TYPEOF,
@@ -1468,8 +1587,8 @@ internal class IrBuilder(
                 Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SET_ENV, Op.PUSH_WITH, Op.GET_REF, Op.GET_PROP, Op.DELETE_PROP,
                 Op.TO_PROPERTY_KEY, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
                 Op.INC, Op.DEC, Op.TO_STRING, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF,
-                Op.ARRAY_HOLE, Op.GET_ITERATOR, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
-                Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
+                Op.ARRAY_HOLE, Op.NEW_ARRAY_OF, Op.HOSTED_COPY, Op.GET_ITERATOR, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
+                Op.HOSTED_SORTED, Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
                 Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE,
                 Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN, Op.CONCAT, Op.NEW_SPREAD, Op.INIT_INSTANCE, Op.ARRAY_PUSH, Op.GET_SUPER_PROP,
                 Op.ARRAY_SPREAD, Op.DEFINE_FIELD, Op.COPY_DATA_PROPS, Op.SET_PROTO, Op.DYNAMIC_IMPORT,

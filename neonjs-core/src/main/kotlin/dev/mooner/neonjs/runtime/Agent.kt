@@ -574,7 +574,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
             }
             if (skipping) {
                 if (f.fn != null && f.fn === skipThrough) skipping = false
-            } else {
+            } else if (f.code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED == 0) {
                 out.add(f.fn ?: f.code.name, f.code, f.pc)
                 n++
             }

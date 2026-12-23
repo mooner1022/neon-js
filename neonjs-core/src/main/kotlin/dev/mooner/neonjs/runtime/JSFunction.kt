@@ -77,8 +77,21 @@ object MathIntrinsic {
     const val SET_HAS = 28
     fun isInPlace(id: Int) = id in ARRAY_PUSH..SET_HAS
 
+    /** Builtins of Array.prototype that call a function for each element (jit/opt: HostedSite). */
+    const val FOR_EACH = 29
+    const val MAP = 30
+    const val FILTER = 31
+    const val SOME = 32
+    const val EVERY = 33
+    const val FIND = 34
+    const val FIND_INDEX = 35
+    const val REDUCE = 36
+    const val SORT = 37
+    const val TO_SORTED = 38
+    fun takesCallback(id: Int) = id in FOR_EACH..TO_SORTED
+
     /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
-    fun arity(id: Int) = if (id == TYPED_LENGTH) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
+    fun arity(id: Int) = if (id == TYPED_LENGTH || takesCallback(id)) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
 
     /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS

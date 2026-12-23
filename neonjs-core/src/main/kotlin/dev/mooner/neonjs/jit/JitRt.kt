@@ -488,6 +488,48 @@ object JitRt {
         f.realm.agent.depth--
     }
 
+    /**
+     * The builtin [fn] called on [t] with the callback [cb], entered as the bytecode of [site] (a HostedSite,
+     * JsIr.HOSTED_ENTER): the function whose code that is; or null, where the call is to be made as a call: another
+     * function, or an array (or none) of which the steps before the first element are not just reads of what is there.
+     */
+    @JvmStatic fun hosted(fn: Any?, t: Any?, cb: Any?, site: Any?, f: Frame): JSClosure? {
+        val h = site as dev.mooner.neonjs.jit.opt.HostedSite
+        val realm = f.realm
+        if (fn !is dev.mooner.neonjs.runtime.NativeFunction || fn.intrinsic != h.id || fn.realm !== realm || cb !is JSClosure) return null
+        if (t !is JSArray || t.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN || t.sparse || t.length != t.denseLen.toLong()) return null
+        return when (h.id) {
+            MathIntrinsic.MAP, MathIntrinsic.FILTER -> dev.mooner.neonjs.builtins.ArrayBuiltins.defaultSpecies(realm, t)
+            // (the first element is what it starts with)
+            MathIntrinsic.REDUCE -> h.argc > 1 || t.denseLen > 0 && t.dense[0] !== Hole
+            // (what is not there is left out, undefined goes last: neither is compared)
+            MathIntrinsic.SORT, MathIntrinsic.TO_SORTED -> {
+                val d = t.dense
+                (0 until t.denseLen).none { d[it] === Hole || d[it] === Undefined }
+            }
+            else -> true
+        }.let { if (it) h.closureIn(realm) else null }
+    }
+
+    /** HOSTED_ELEM: the element of [o] at [k], NotFound where there is none. */
+    @JvmStatic fun hostedElem(o: Any?, k: Any?): Any? =
+        dev.mooner.neonjs.builtins.ArrayBuiltins.element(o.cast<JSObject>(), (k as Double).toLong())
+
+    /** NEW_ARRAY_OF: an empty array with room for [n] elements, as far as that is a size to make beforehand. */
+    @JvmStatic fun newArrayOf(n: Any?, f: Frame): Any? =
+        JSArray(f.realm.arrayPrototype, (n as Double).coerceIn(0.0, MOST_ROOM).toInt())
+
+    private const val MOST_ROOM = 1048576.0
+
+    /** HOSTED_COPY: a new array of [a]'s elements, all dense. */
+    @JvmStatic fun hostedCopy(a: Any?, f: Frame): Any? =
+        a.cast<JSArray>().let { JSArray.of(f.realm.arrayPrototype, it.dense.copyOf(it.denseLen)) }
+
+    /** HOSTED_SORTED: the elements of [items] put in [o], which had as many. */
+    @JvmStatic fun hostedSorted(o: Any?, items: Any?): Any? = items.cast<JSArray>().let {
+        dev.mooner.neonjs.builtins.ArrayBuiltins.putSorted(o.cast<JSObject>(), it.denseLen.toLong(), it.dense)
+    }
+
     /** The `this` of an inlined body of [fn] called with [thisArg], as a call of it would bind it. */
     @JvmStatic fun inlineThis(fn: JSClosure, thisArg: Any?): Any? = Interpreter.thisFor(fn, fn.code.flags, fn.realm, thisArg)
 

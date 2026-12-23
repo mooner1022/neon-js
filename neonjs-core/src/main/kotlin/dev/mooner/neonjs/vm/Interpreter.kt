@@ -357,9 +357,11 @@ object Interpreter {
     private fun newProfile(cb: CodeBlock): ValueProfile = ValueProfile(cb.code.size, cb.formalCount).also { cb.profile = it }
 
     /** Notes that the CALL at [pc] in [cb] called the builtin intrinsic [id] (NativeFunction.intrinsic). */
-    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int) {
-        val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
-        (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordIntrinsic(id)
+    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int, thisV: Any?, args: Array<Any?>) {
+        val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
+        fb.recordIntrinsic(id)
+        if (MathIntrinsic.takesCallback(id) && args.isNotEmpty()) fb.recordHosted(thisV, args[0])
     }
 
     /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
@@ -676,7 +678,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic)
+                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args)
                             }
                             s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                             else throw Rt.notCallable(fnv, cb, opStart)
@@ -690,7 +692,10 @@ object Interpreter {
                             s[sp] = null
                             val fnv = s[sp - 1]
                             f.pc = opStart
-                            if (recordCalls && fnv is JSClosure) recordCall(cb, opStart, fnv.code)
+                            if (recordCalls) {
+                                if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
+                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic, thisV, args)
+                            }
                             val r = tailCall(f, fnv, thisV, args)
                             if (r === TAIL) return r
                             s[sp - 1] = r
@@ -738,6 +743,16 @@ object Interpreter {
                                 prof?.record(opStart, v)
                             }
                         }
+                        Op.HOSTED_ELEM -> {
+                            val v = dev.mooner.neonjs.jit.JitRt.hostedElem(s[code[pc]], s[code[pc + 1]])
+                            if (v === NotFound) pc = code[pc + 2]
+                            else {
+                                s[sp++] = v
+                                pc += 3
+                                prof?.record(opStart, v)
+                            }
+                        }
+                        Op.HOSTED_REST -> return dev.mooner.neonjs.jit.opt.HostedSite.rest(f, code[pc])
                         Op.FOR_IN_NEXT -> {
                             val it = s[code[pc++]] as ForInIterator
                             val t = code[pc++]
@@ -1096,6 +1111,13 @@ object Interpreter {
                     Rt.initializeInstanceElements(s[sp - 1] as JSObject, fnv as JSClosure)
                 }
                 Op.ARRAY_HOLE -> (s[sp - 1] as JSArray).pushHoleInit()
+                Op.HOSTED_COPY -> s[sp - 1] = dev.mooner.neonjs.jit.JitRt.hostedCopy(s[sp - 1], f)
+                Op.HOSTED_SORTED -> {
+                    val v = s[--sp]
+                    s[sp] = null
+                    s[sp - 1] = dev.mooner.neonjs.jit.JitRt.hostedSorted(s[sp - 1], v)
+                }
+                Op.NEW_ARRAY_OF -> s[sp - 1] = dev.mooner.neonjs.jit.JitRt.newArrayOf(s[sp - 1], f)
                 Op.ARRAY_SPREAD -> {
                     val v = s[--sp]
                     s[sp] = null

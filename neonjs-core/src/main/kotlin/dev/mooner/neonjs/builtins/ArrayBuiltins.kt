@@ -55,7 +55,7 @@ internal object ArrayBuiltins {
      * Array.prototype as its prototype and no `constructor` of its own, Array.prototype's is the original Array, and
      * Array's @@species the original getter. Read from the property maps: no getter or trap runs.
      */
-    private fun defaultSpecies(realm: Realm, a: JSArray): Boolean {
+    fun defaultSpecies(realm: Realm, a: JSArray): Boolean {
         if (a.proto !== realm.arrayPrototype || a.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN) return false
         val own = a.props
         if (own != null && own.find("constructor") >= 0) return false
@@ -223,16 +223,8 @@ internal object ArrayBuiltins {
         proto.method(realm, "every", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
-            val cb = callable(args.arg(0))
-            var r = true
-            var k = 0L
-            while (k < n) {
-                val v = element(o, k)
-                if (v !== NotFound && !Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, Ops.num(k), o)))) { r = false; break }
-                k++
-            }
-            r
-        }
+            everyFrom(o, n, callable(args.arg(0)), args.arg(1), 0)
+        }.intrinsic = MathIntrinsic.EVERY
         proto.method(realm, "fill", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -249,19 +241,8 @@ internal object ArrayBuiltins {
             val o = Ops.toObject(t)
             val n = len(o)
             val cb = callable(args.arg(0))
-            val a = speciesCreate(f.realm, o, 0)
-            var to = 0L
-            var k = 0L
-            while (k < n) {
-                val v = element(o, k)
-                if (v !== NotFound && Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, Ops.num(k), o)))) {
-                    createElement(a, to, v)
-                    to++
-                }
-                k++
-            }
-            a
-        }
+            filterFrom(o, n, cb, args.arg(1), 0, speciesCreate(f.realm, o, 0), 0)
+        }.intrinsic = MathIntrinsic.FILTER
         for ((name, fromEnd, wantIndex) in listOf(
             Triple("find", false, false), Triple("findIndex", false, true),
             Triple("findLast", true, false), Triple("findLastIndex", true, true),
@@ -270,18 +251,8 @@ internal object ArrayBuiltins {
                 val o = Ops.toObject(t)
                 val n = len(o)
                 val cb = callable(args.arg(0))
-                var result: Any? = if (wantIndex) -1.0 else Undefined
-                var k = if (fromEnd) n - 1 else 0L
-                while (if (fromEnd) k >= 0 else k < n) {
-                    val v = o.get(key(k), o)
-                    if (Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, k.toDouble(), o)))) {
-                        result = if (wantIndex) k.toDouble() else v
-                        break
-                    }
-                    if (fromEnd) k-- else k++
-                }
-                result
-            }
+                findFrom(o, n, cb, args.arg(1), if (fromEnd) n - 1 else 0L, fromEnd, wantIndex)
+            }.also { if (name == "find") it.intrinsic = MathIntrinsic.FIND else if (name == "findIndex") it.intrinsic = MathIntrinsic.FIND_INDEX }
         }
         proto.method(realm, "flat", 0) { f, t, args, _ ->
             val o = Ops.toObject(t)
@@ -306,15 +277,8 @@ internal object ArrayBuiltins {
         proto.method(realm, "forEach", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
-            val cb = callable(args.arg(0))
-            var k = 0L
-            while (k < n) {
-                val v = element(o, k)
-                if (v !== NotFound) cb.call(args.arg(1), arrayOf(v, Ops.num(k), o))
-                k++
-            }
-            Undefined
-        }
+            forEachFrom(o, n, callable(args.arg(0)), args.arg(1), 0)
+        }.intrinsic = MathIntrinsic.FOR_EACH
         proto.method(realm, "includes", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -385,15 +349,8 @@ internal object ArrayBuiltins {
             val o = Ops.toObject(t)
             val n = len(o)
             val cb = callable(args.arg(0))
-            val a = speciesCreate(f.realm, o, n)
-            var k = 0L
-            while (k < n) {
-                val v = element(o, k)
-                if (v !== NotFound) createElement(a, k, cb.call(args.arg(1), arrayOf(v, Ops.num(k), o)))
-                k++
-            }
-            a
-        }
+            mapFrom(o, n, cb, args.arg(1), 0, speciesCreate(f.realm, o, n))
+        }.intrinsic = MathIntrinsic.MAP
         proto.method(realm, "pop", 0) { _, t, _, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -460,13 +417,8 @@ internal object ArrayBuiltins {
                     }
                     if (!found) typeErr("Reduce of empty array with no initial value")
                 }
-                while (if (right) k >= 0 else k < n) {
-                    val v = element(o, k)
-                    if (v !== NotFound) acc = cb.call(Undefined, arrayOf(acc, v, Ops.num(k), o))
-                    if (right) k-- else k++
-                }
-                acc
-            }
+                reduceFrom(o, n, cb, acc, k, right)
+            }.also { if (!right) it.intrinsic = MathIntrinsic.REDUCE }
         }
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val o = Ops.toObject(t)
@@ -552,34 +504,16 @@ internal object ArrayBuiltins {
         proto.method(realm, "some", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
-            val cb = callable(args.arg(0))
-            var r = false
-            var k = 0L
-            while (k < n) {
-                val v = element(o, k)
-                if (v !== NotFound && Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, Ops.num(k), o)))) { r = true; break }
-                k++
-            }
-            r
-        }
+            someFrom(o, n, callable(args.arg(0)), args.arg(1), 0)
+        }.intrinsic = MathIntrinsic.SOME
         proto.method(realm, "sort", 1) { _, t, args, _ ->
             val cmp = args.arg(0)
             if (cmp !== Undefined && !Ops.isCallable(cmp)) typeErr("The comparison function must be either a function or undefined")
             val o = Ops.toObject(t)
             val n = len(o)
             val items = collectItems(o, n, true)
-            val sorted = mergeSort(items, cmp)
-            var i = 0L
-            for (v in sorted) {
-                o.setOrThrow(key(i), v)
-                i++
-            }
-            while (i < n) {
-                o.deleteOrThrow(key(i))
-                i++
-            }
-            o
-        }
+            putSorted(o, n, mergeSort(items, cmp))
+        }.intrinsic = MathIntrinsic.SORT
         proto.method(realm, "splice", 2) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -671,9 +605,9 @@ internal object ArrayBuiltins {
             val a = arrayCreate(f.realm, n)
             val items = collectItems(o, n, false)
             val sorted = mergeSort(items, cmp)
-            for ((i, v) in sorted.withIndex()) a.createDataPropertyOrThrow(key(i.toLong()), v)
+            for (i in sorted.indices) createElement(a, i.toLong(), sorted[i])
             a
-        }
+        }.intrinsic = MathIntrinsic.TO_SORTED
         proto.method(realm, "toSpliced", 2) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -851,15 +785,109 @@ internal object ArrayBuiltins {
         return targetIndex
     }
 
-    fun collectItems(o: JSObject, n: Long, skipHoles: Boolean): ArrayList<Any?> {
+    /** SortIndexedProperties' first step: the elements of [o] below [n], those absent left out ([skipHoles]) or undefined. */
+    private fun collectItems(o: JSObject, n: Long, skipHoles: Boolean): Array<Any?> {
+        val a = plainDense(o)
+        if (a != null && a.denseLen.toLong() == n && noHoles(a, 0, a.denseLen)) return a.dense.copyOf(a.denseLen)
         val items = ArrayList<Any?>()
         var k = 0L
         while (k < n) {
-            val pk = key(k)
-            if (!skipHoles || o.hasProperty(pk)) items.add(o.get(pk, o))
+            val v = element(o, k)
+            if (v !== NotFound) items.add(v) else if (!skipHoles) items.add(Undefined)
             k++
         }
-        return items
+        return items.toTypedArray()
+    }
+
+    /** sort's last steps: [items] written to [o] in order, and what is left below [n] deleted (a comparator may have changed it). */
+    fun putSorted(o: JSObject, n: Long, items: Array<Any?>): JSObject {
+        val a = plainDense(o)
+        if (a != null && a.denseLen == items.size && noHoles(a, 0, a.denseLen)) {
+            // (an array's dense elements are writable data properties)
+            System.arraycopy(items, 0, a.dense, 0, items.size)
+        } else for (i in items.indices) o.setOrThrow(key(i.toLong()), items[i])
+        var k = items.size.toLong()
+        while (k < n) o.deleteOrThrow(key(k++))
+        return o
+    }
+
+    // The loops of the builtins with a callback, from element [from] on: all of a call's work after its arguments are
+    // looked at, and what is left of it where compiled code that had the builtin in place left it (jit.opt.HostedSite).
+
+    fun forEachFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long): Any? {
+        var k = from
+        while (k < n) {
+            val v = element(o, k)
+            if (v !== NotFound) cb.call(thisArg, arrayOf(v, Ops.num(k), o))
+            k++
+        }
+        return Undefined
+    }
+
+    fun mapFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long, a: JSObject): Any? {
+        var k = from
+        while (k < n) {
+            val v = element(o, k)
+            if (v !== NotFound) createElement(a, k, cb.call(thisArg, arrayOf(v, Ops.num(k), o)))
+            k++
+        }
+        return a
+    }
+
+    /** ([a] has [count] elements so far) */
+    fun filterFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long, a: JSObject, count: Long): Any? {
+        var to = count
+        var k = from
+        while (k < n) {
+            val v = element(o, k)
+            if (v !== NotFound && Ops.toBoolean(cb.call(thisArg, arrayOf(v, Ops.num(k), o)))) {
+                createElement(a, to, v)
+                to++
+            }
+            k++
+        }
+        return a
+    }
+
+    fun everyFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long): Any? {
+        var k = from
+        while (k < n) {
+            val v = element(o, k)
+            if (v !== NotFound && !Ops.toBoolean(cb.call(thisArg, arrayOf(v, Ops.num(k), o)))) return false
+            k++
+        }
+        return true
+    }
+
+    fun someFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long): Any? {
+        var k = from
+        while (k < n) {
+            val v = element(o, k)
+            if (v !== NotFound && Ops.toBoolean(cb.call(thisArg, arrayOf(v, Ops.num(k), o)))) return true
+            k++
+        }
+        return false
+    }
+
+    fun findFrom(o: JSObject, n: Long, cb: JSObject, thisArg: Any?, from: Long, fromEnd: Boolean, wantIndex: Boolean): Any? {
+        var k = from
+        while (if (fromEnd) k >= 0 else k < n) {
+            val v = element(o, k).let { if (it === NotFound) Undefined else it }
+            if (Ops.toBoolean(cb.call(thisArg, arrayOf(v, Ops.num(k), o)))) return if (wantIndex) k.toDouble() else v
+            if (fromEnd) k-- else k++
+        }
+        return if (wantIndex) -1.0 else Undefined
+    }
+
+    fun reduceFrom(o: JSObject, n: Long, cb: JSObject, start: Any?, from: Long, right: Boolean): Any? {
+        var acc = start
+        var k = from
+        while (if (right) k >= 0 else k < n) {
+            val v = element(o, k)
+            if (v !== NotFound) acc = cb.call(Undefined, arrayOf(acc, v, Ops.num(k), o))
+            if (right) k-- else k++
+        }
+        return acc
     }
 
     /** SortCompare */
@@ -876,59 +904,9 @@ internal object ArrayBuiltins {
         return xs.compareTo(ys).let { if (it < 0) -1 else if (it > 0) 1 else 0 }
     }
 
-    /** Stable merge sort tolerant of inconsistent comparators. */
-    fun mergeSort(items: List<Any?>, cmp: Any?): List<Any?> {
-        val n = items.size
-        if (n < 2) return items
-        // the default order compares in Kotlin (strings of any length): the agent's limits are checked once per 1,024
-        // comparisons (a comparator's calls check them too)
-        val agent = Agent.current.get()
-        var compares = 0
-        fun compare(x: Any?, y: Any?): Int {
-            if (++compares and 1023 == 0) agent?.checkInterrupt()
-            return sortCompare(x, y, cmp)
-        }
-        var src = items.toTypedArray()
-        var dst = arrayOfNulls<Any?>(n)
-        // insertion sort runs of 8
-        val run = 8
-        var i = 0
-        while (i < n) {
-            val end = minOf(i + run, n)
-            for (j in i + 1 until end) {
-                val v = src[j]
-                var k = j - 1
-                while (k >= i && compare(src[k], v) > 0) {
-                    src[k + 1] = src[k]
-                    k--
-                }
-                src[k + 1] = v
-            }
-            i = end
-        }
-        var width = run
-        while (width < n) {
-            var lo = 0
-            while (lo < n) {
-                val mid = minOf(lo + width, n)
-                val hi = minOf(lo + 2 * width, n)
-                var a = lo
-                var b = mid
-                var o = lo
-                while (a < mid && b < hi) {
-                    if (compare(src[b], src[a]) < 0) dst[o++] = src[b++] else dst[o++] = src[a++]
-                }
-                while (a < mid) dst[o++] = src[a++]
-                while (b < hi) dst[o++] = src[b++]
-                lo = hi
-            }
-            val t = src
-            src = dst
-            dst = t
-            width *= 2
-        }
-        return src.asList()
-    }
+    /** Stable merge sort tolerant of inconsistent comparators. [items] is written to. */
+    fun mergeSort(items: Array<Any?>, cmp: Any?): Array<Any?> =
+        if (items.size < 2) items else MergeSort(items, arrayOfNulls(items.size), cmp).runsFrom(0)
 
     /** Array.from */
     fun from(realm: Realm, c: Any?, items: Any?, mapfn: Any?, thisArg: Any?): Any? {
@@ -976,4 +954,84 @@ internal object ArrayBuiltins {
 interface TypedArrayLike {
     fun typedLength(): Long
     fun isOutOfBounds(): Boolean
+}
+
+/**
+ * The merge sort of `sort` and `toSorted` (the default order's and any comparator's), [src] the items and [dst] as much
+ * room: insertion sort of runs of [RUN] ([runsFrom]), then merges of runs of twice the width each time ([mergeFrom]).
+ * Compiled code with the sort in place does the very same steps on two such arrays (jit.opt.HostedSite), and leaves
+ * the rest to these from any run or any point of a merge: what a comparator that contradicts itself results in does
+ * not depend on who sorts.
+ */
+internal class MergeSort(private var src: Array<Any?>, private var dst: Array<Any?>, private val cmp: Any?) {
+    private val n = src.size
+    // the default order compares in Kotlin (strings of any length): the agent's limits are checked once per 1,024
+    // comparisons (a comparator's calls check them too)
+    private val agent = Agent.current.get()
+    private var compares = 0
+
+    private fun compare(x: Any?, y: Any?): Int {
+        if (++compares and 1023 == 0) agent?.checkInterrupt()
+        return ArrayBuiltins.sortCompare(x, y, cmp)
+    }
+
+    /** From the run at [from] on: the items sorted. */
+    fun runsFrom(from: Int): Array<Any?> {
+        var i = from
+        while (i < n) {
+            val end = minOf(i + RUN, n)
+            for (j in i + 1 until end) {
+                val v = src[j]
+                var k = j - 1
+                while (k >= i && compare(src[k], v) > 0) {
+                    src[k + 1] = src[k]
+                    k--
+                }
+                src[k + 1] = v
+            }
+            i = end
+        }
+        return merges(RUN, 0)
+    }
+
+    private fun merges(from: Int, start: Int): Array<Any?> {
+        var width = from
+        var lo = start
+        while (width < n) {
+            while (lo < n) {
+                val mid = minOf(lo + width, n)
+                val hi = minOf(lo + 2 * width, n)
+                merge(mid, hi, lo, mid, lo)
+                lo = hi
+            }
+            val t = src
+            src = dst
+            dst = t
+            width *= 2
+            lo = 0
+        }
+        return src
+    }
+
+    /** What is left of the runs up to [mid] and up to [hi] merged, from [a0] and [b0], to [o0] on. */
+    private fun merge(mid: Int, hi: Int, a0: Int, b0: Int, o0: Int) {
+        var a = a0
+        var b = b0
+        var o = o0
+        while (a < mid && b < hi) {
+            if (compare(src[b], src[a]) < 0) dst[o++] = src[b++] else dst[o++] = src[a++]
+        }
+        while (a < mid) dst[o++] = src[a++]
+        while (b < hi) dst[o++] = src[b++]
+    }
+
+    /** From inside a merge of runs of [width] on: the items sorted. */
+    fun mergeFrom(width: Int, mid: Int, hi: Int, a: Int, b: Int, o: Int): Array<Any?> {
+        merge(mid, hi, a, b, o)
+        return merges(width, hi)
+    }
+
+    companion object {
+        const val RUN = 8
+    }
 }

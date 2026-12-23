@@ -369,6 +369,9 @@ internal interface JsEmit : Emit {
             Op.NEW_ARRAY -> { frame(); rt("newArray", "($FRAME_D)$OBJ") }
             Op.ARRAY_PUSH -> rt("arrayPush", "($OBJ$OBJ)$OBJ")
             Op.ARRAY_HOLE -> rt("arrayHole", "($OBJ)$OBJ")
+            Op.HOSTED_COPY -> { frame(); rt("hostedCopy", "($OBJ$FRAME_D)$OBJ") }
+            Op.HOSTED_SORTED -> rt("hostedSorted", "($OBJ$OBJ)$OBJ")
+            Op.NEW_ARRAY_OF -> { frame(); rt("newArrayOf", "($OBJ$FRAME_D)$OBJ") }
             Op.ARRAY_SPREAD -> { frame(); rt("arraySpread", "($OBJ$OBJ$FRAME_D)$OBJ") }
             Op.DEFINE_FIELD -> { constant(a); rt("defineField", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.DEFINE_FIELD_ELEM -> rt("defineFieldElem", "($OBJ$OBJ$OBJ)$OBJ")

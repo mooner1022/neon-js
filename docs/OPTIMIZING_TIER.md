@@ -761,6 +761,31 @@ On ART (redroid, API 30) `fib` went from 35 to 19 ns a call, a call with small i
 `regex` 1.3. With numbers unboxed `fib` takes 14 ns, `ack` 17 (29 before), a call with a double argument 16 (27).
 `-Dneonjs.jit.directCalls=false` turns them off.
 
+## Builtins with callbacks
+
+`forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `reduce`, `sort` and `toSorted` of arrays called with a
+function are built at the call as if they were JavaScript (`jit.opt.HostedSite`): the site has a small code block of its
+own with the builtin's loop in bytecode, inlined like any callee, and the callback the site was seen to call is inlined
+in that. Element, index and result stay unboxed, and what the callback captures is the caller's.
+
+- `HOSTED_ENTER` (`JitRt.hosted`) guards the entry: the builtin is the one seen, the receiver a plain array with only
+  dense elements (`JSArray.protoChainClean`), its species the default; else the call is made as before. After that only
+  the callback changes anything. `HOSTED_ELEM` reads an element, or goes on with the next where there is none.
+- An exit gives the builtin a frame like any inlined callee's. The interpreter runs the block only to the loop's next
+  turn: `HOSTED_REST` there has `ArrayBuiltins` do what is left (`forEachFrom`, `mapFrom`..., `MergeSort`), whatever the
+  callback did to the array. The bytecode and the builtin make the same steps in the same order, so a comparator that
+  contradicts itself gives the same order in either, and an exit in the middle of a merge changes nothing.
+- The block's frames are not shown: stack traces, `Error.stack` and `getCallSites` leave out `CodeBlock.HOSTED`, as they
+  have no frame for a builtin.
+- Elements are checked to be numbers once per call of the callback, and the check's failure is noted at that call only.
+- A callback that is not inlined (too large, or recursive) is called directly with the arguments it takes.
+- Only the optimizing tier does this. The interpreter and the baseline call the builtin, and record the callback at the
+  site (`CallFeedback.hosted`). `-Dneonjs.jit.hosted=false` turns it off.
+
+Per element on HotSpot, before -> after (node): `map` 21.6 -> 6.4 ns (2.4), `filter` 21.2 -> 6.7 (4.4), `reduce` 23.4 -> 3.0
+(0.4), `some` 14.6 -> 1.1 (0.4), `sort` with a comparator 319 -> 129 (122). `functional` of `compare.js` is 2.0 times as
+fast.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's

@@ -109,6 +109,28 @@ class CallFeedback {
         intrinsic = if (intrinsic == 0 || intrinsic == id) id else -1
     }
 
+    /**
+     * Of a builtin that calls a function for each element of an array: that function's code, by majority as [target]
+     * is, and what the array's elements were ([ValueProfile] bits, of a few of them).
+     */
+    @JvmField var callback: CallFeedback? = null
+    @JvmField var elements = 0
+    /** The builtin as the optimizing tier builds it at the call (a jit.opt.HostedSite). */
+    @JvmField var hosted: Any? = null
+
+    fun recordHosted(array: Any?, fn: Any?) {
+        if (fn is dev.mooner.neonjs.vm.JSClosure) (callback ?: CallFeedback().also { callback = it }).let {
+            if (it.target === fn.code) it.count++ else if (it.count == 0) { it.target = fn.code; it.count = 1 } else it.count--
+        }
+        if (array is dev.mooner.neonjs.runtime.JSArray) {
+            val n = array.denseLen
+            if (n > 0) for (i in intArrayOf(0, n / 2, n - 1)) {
+                val v = array.dense[i]
+                if (v != null && v !== dev.mooner.neonjs.runtime.Hole) elements = elements or ValueProfile.kindOf(v)
+            }
+        }
+    }
+
     fun record(cb: CodeBlock) {
         if (target === cb) {
             if (++count == dev.mooner.neonjs.jit.Inlining.MIN_COUNT) cb.calledAtSites = true
@@ -367,6 +389,8 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
          * for its closures), which the optimizing tier's inlined constructions rely on.
          */
         const val PLAIN_INSTANCES = 16384
+        /** A builtin's steps as bytecode (jit.opt.HostedSite): its frames show nowhere, as a builtin has none. */
+        const val HOSTED = 32768
 
         const val CTX_NEW_TARGET = 1
         const val CTX_SUPER_PROP = 2
