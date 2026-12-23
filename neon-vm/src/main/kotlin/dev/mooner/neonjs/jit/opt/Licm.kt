@@ -22,6 +22,14 @@ internal object Licm {
         for ((k, b) in g.blocks.withIndex()) b.id = k
     }
 
+    /**
+     * Whether loop [h], [body] being the blocks that reach its back edges without passing it, is entered at [h] only.
+     * A `continue` out of a `try` with a `finally` makes loops that are not: the handler and the `continue` enter the
+     * `finally` block, which goes back to the loop's own header, and either is a header to the other. The blocks then go
+     * back to the method's entry, or a handler's. What moved before one of the two ways in would not run on the other.
+     */
+    fun natural(h: Block, body: Set<Block>): Boolean = body.none { it !== h && it.preds.isEmpty() }
+
     private fun hoist(g: Graph, h: Block, kinds: Kinds) {
         val regs = h.entryRegs ?: return
         if (h.entryDepth != 0 || h.catchEntry) return
@@ -41,6 +49,7 @@ internal object Licm {
             val b = work.removeLast()
             if (body.add(b)) work.addAll(b.preds)
         }
+        if (!natural(h, body)) return
         var opaque = false
         var envStores = false
         val stores = ArrayList<Pair<Any?, Int>>()

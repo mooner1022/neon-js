@@ -66,6 +66,24 @@ class T2Test {
         )
     }
 
+    /**
+     * A `continue` out of a `try` with a `finally`: the `finally` block and the loop's header each start a loop the other
+     * is in, entered at both. What was moved before one of the two did not run on the way in through the other
+     * (Licm.natural): the JVM rejected the class, and the block had no code of the tier's.
+     */
+    @Test
+    fun loopsWithTwoWaysIn() {
+        same(
+            """
+            function a(k) { var y = 0, s = 0, c = 0, t = [1, 2, 3, 4]; for (var i = 0; i < k; i++) { y += t[2 & 3]; try { if (i % 4 === 1) continue; s ^= 5 } finally { c++ } } return [y, s, c] }
+            function b(o, k) { var c = 0; for (var i = 0; i < k; i++) { o.n = i; y = o.m * 2; try { if (i % 3 === 1) continue; if (i > 7) throw i } catch (e) { c += e } finally { c++ } } return [c, o.n, y] }
+            var y;
+            """.trimIndent(),
+            listOf("a", "b"),
+            "[a(0), a(1), a(20), b({ m: 1, n: 0 }, 12), b({ n: 'x', z: 1, m: 3 }, 5)].join('|')",
+        )
+    }
+
     @Test
     fun objectsStringsAndCalls() {
         same(

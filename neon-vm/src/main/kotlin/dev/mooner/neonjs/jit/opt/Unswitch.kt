@@ -79,7 +79,7 @@ internal object Unswitch {
     private fun copy(g: Graph, h: Block, body: Set<Block>, br: Inst, made: MutableList<Block>): Boolean {
         val test = br.inputs[0] as Inst
         val fn = test.inputs[0]
-        if (body.any { (it.loopHeader && it !== h) || it.catchEntry }) return false
+        if (body.any { (it.loopHeader && it !== h) || it.catchEntry } || !Licm.natural(h, body)) return false
         if ((fn is Inst && fn.block in body) || (fn is Phi && fn.block in body)) return false
         if (body.sumOf { it.insts.size + it.phis.size } > MAX_INSTS) return false
         val outside = h.preds.filter { it !in body }
