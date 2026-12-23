@@ -74,6 +74,8 @@ class Kinds(@JvmField val system: KindSystem) {
                 }
             }
         }
+        // (a home nothing is stored in has any value: what was found without it does not hold)
+        if (waitForHomes && g.blocks.any { b -> b.insts.any { it.op == Ir.LOAD_HOME && it.kind == none } }) return false
         // a phi whose inputs never got a kind only merges itself: nothing reads a number from it
         for (b in g.blocks) {
             for (p in b.phis) if (p.kind == none) p.kind = any

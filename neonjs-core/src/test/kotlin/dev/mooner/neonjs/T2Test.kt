@@ -1539,6 +1539,19 @@ class T2Test {
             }
     }
 
+    /** A `try` that no path reaches: its handler goes with it (the registers it reads are stored nowhere). */
+    @Test
+    fun handlersOfCodeThatIsNotReached() {
+        same(
+            """
+            function g(x) { if (x > 3) throw x; return x }
+            function f(k, a) { let v = a, t = 0; for (let i = 0; i < 3; i++) { if (k) t += i; else { continue;
+              try { v = 1; g(t) } catch (e) { t = 7; v = e } for (let j = 0; j < 2; j++) t++ } v = t * 2 } return v + t }
+            """.trimIndent(),
+            listOf("f"), "[f(1, 2.5), f(0, 1), f(0, 'x'), f(2, null)].join('|')",
+        )
+    }
+
     /** The IR of function [name] after [src] ran in the interpreter (its caches and profiles filled). */
     private fun irOf(src: String, name: String, profiled: Boolean = false): String =
         NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).console(null).build().newContext().use { ctx ->

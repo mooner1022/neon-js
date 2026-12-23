@@ -638,6 +638,16 @@ internal class IrBuilder(
             }
             // (a string or a number is a concatenation's part as it is)
             if (i.op == Op.TO_PART && (JT.isNum(kinds.of(i.inputs[0])) || resolve(i.inputs[0]).let { JsIr.isString(it) || it is Inst && it.op == Op.CONCAT })) {
+                // (what it would do with another value is done where the check of this one leaves: the check stays)
+                relyOnChecks(i.inputs[0])
+                replaced[i] = i.inputs[0]
+                folded = true
+                continue
+            }
+            // (a number converted to one is itself; one of a constant whose check goes below would be left with another kind)
+            if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && kinds.of(i.inputs[0]).let { JT.isNum(it) && (it == i.kind || i.inputs[0] is Const) }) {
+                // (what it would do with another value is done where the check of this one leaves: the check stays)
+                relyOnChecks(i.inputs[0])
                 replaced[i] = i.inputs[0]
                 folded = true
                 continue

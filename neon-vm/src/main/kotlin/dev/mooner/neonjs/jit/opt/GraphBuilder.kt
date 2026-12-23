@@ -135,7 +135,7 @@ abstract class GraphBuilder(
     }
 
     /** The checks that say what [v] is ([OpInfo.SPECULATES]), all of a phi's, stay. */
-    private fun relyOnChecks(v: Value) {
+    protected fun relyOnChecks(v: Value) {
         val seen = HashSet<Value>()
         val work = ArrayDeque<Value>()
         work.add(v)
@@ -583,6 +583,23 @@ abstract class GraphBuilder(
 
     // ------------------------------------------------------------------ the graph
 
+    /** The exception entries of the blocks reached from [start], by jumps and by what those blocks throw. */
+    private fun caught(start: Block): Set<Block> {
+        val seen = HashSet<Block>()
+        val found = HashSet<Block>()
+        val work = ArrayDeque<Block>()
+        fun reach(b: Block) {
+            if (seen.add(b)) work.addLast(b)
+        }
+        reach(start)
+        while (work.isNotEmpty()) {
+            val b = work.removeLast()
+            b.succs.forEach(::reach)
+            b.handler?.let { found.add(it); reach(it) }
+        }
+        return found
+    }
+
     /**
      * The graph's blocks: those reachable from [start], in reverse post order, numbered so; predecessors not reachable
      * (the block after a call that never returns) are dropped with their phi inputs, and loop headers found again.
@@ -592,8 +609,9 @@ abstract class GraphBuilder(
         val state = HashMap<Block, Int>()
         val stack = ArrayDeque<Pair<Block, Iterator<Block>>>()
         for (b in made) b.loopHeader = false
-        // from the start, and from each exception entry (which only exceptions reach)
-        for (root in (listOf(start) + made.filter { it.catchEntry }).asReversed()) {
+        // from the start, and from each exception entry (which only exceptions reach) of code that is reached
+        val live = caught(start)
+        for (root in (listOf(start) + made.filter { it.catchEntry && it in live }).asReversed()) {
         if (state.containsKey(root)) continue
         state[root] = 1
         stack.addLast(root to root.succs.iterator())
