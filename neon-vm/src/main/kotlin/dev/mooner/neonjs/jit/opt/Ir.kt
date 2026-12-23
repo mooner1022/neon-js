@@ -204,7 +204,7 @@ class Inst(
     @JvmField var inputs: Array<Value>,
     @JvmField val a: Int,
     @JvmField val b: Int,
-    @JvmField val c: Int,
+    @JvmField var c: Int,
     @JvmField val pc: Int,
     @JvmField val stmt: Int,
 ) : Value() {

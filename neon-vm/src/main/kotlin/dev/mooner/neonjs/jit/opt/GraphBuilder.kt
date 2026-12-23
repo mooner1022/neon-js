@@ -226,9 +226,9 @@ abstract class GraphBuilder(
         val returned = ArrayList<Value>()
         /** The state on the edge to [Pair.first] where it differs from [stateOut] (ITER_STEP's: without the value). */
         val edgeOut = HashMap<Block, Pair<Block, Array<Value>>>()
-        /** The exception entry of each handler, by its pc; the registers some handler may read (kept in homes). */
+        /** The exception entry of each handler, by its pc; the registers each may read (kept in homes where its range is). */
         val catchEntries = HashMap<Int, Block>()
-        var homeRegs = IntArray(0)
+        val homeRegs = HashMap<Block, IntArray>()
 
         /** Builds the body entered from [from] (which jumps to its first block) with registers [regs]. */
         fun build(from: Block, regs: Array<Value>) {
@@ -245,7 +245,9 @@ abstract class GraphBuilder(
             for ((pc, e) in catchEntries) blockAt[pc]!!.preds.add(e)
             for (b in order) b.handler = coverOf(b.pc) ?: outerHandler
             liveness()
-            if (catchEntries.isNotEmpty()) homeRegs = homes()
+            // (those of the outer handlers among them, which its own range is in: but not those of a handler elsewhere, whose
+            // register may hold a value from long ago here, an iterator that nothing else would keep: ArrayPatterns)
+            for ((pc, e) in catchEntries) homeRegs[e] = (0 until nregs).filter { liveIn[pc][it] }.toIntArray()
             goto(from, first)
             stateOut[from] = regs
             depthOut[from] = 0
@@ -290,13 +292,6 @@ abstract class GraphBuilder(
          * writes it before it reads it), so that an exit does not keep the value (nor a phi of it) alive.
          */
         fun regAt(pc: Int, r: Int, v: Value): Value = if (pc < bc.size && !liveIn[pc][r]) dead().also { it.dead = true } else v
-
-        /** The registers live at some handler's start: those kept in homes. */
-        private fun homes(): IntArray {
-            val out = ArrayList<Int>()
-            for (r in 0 until nregs) if (catchEntries.keys.any { liveIn[it][r] }) out.add(r)
-            return out.toIntArray()
-        }
 
         /** [liveIn]: the registers the bytecode may read before writing them, from each instruction on. */
         private fun liveness() {
@@ -479,8 +474,8 @@ abstract class GraphBuilder(
                 b.entryDepth = stack.size
             }
             // in a handler's range: the registers it may read where it finds them
-            val at = At(b, regs, stack, homed = site == null && b.handler != null && homeRegs.isNotEmpty())
-            if (at.homed) for (r in homeRegs) at.home(r)
+            val at = At(b, regs, stack, if (site == null) homeRegs[b.handler] ?: NO_REGISTERS else NO_REGISTERS)
+            at.homeAll()
             if (stressExits && (b.pc == 0 || b.loopHeader)) {
                 add(at.cur, Inst(Ir.STRESS_EXIT, NO_VALUES, 0, 0, 0, b.pc, stmtOf[b.pc])).state = at.state(b.pc)
             }
@@ -507,8 +502,8 @@ abstract class GraphBuilder(
             @JvmField val b: Block,
             @JvmField val regs: Array<Value?>,
             @JvmField val stack: ArrayList<Value>,
-            /** Whether a handler's range covers the block: registers it may read are kept in their homes ([home]). */
-            @JvmField val homed: Boolean,
+            /** The registers the handler whose range covers the block may read (none: no handler), kept in their homes ([home]). */
+            private val homed: IntArray,
         ) {
             @JvmField var cur: Block = b
             @JvmField var pc = 0
@@ -536,7 +531,11 @@ abstract class GraphBuilder(
 
             /** Register [r] changed: its home too, where a handler may read it. */
             fun home(r: Int) {
-                if (homed && r in homeRegs) add(cur, Inst(Ir.SET_HOME, arrayOf(regs[r]!!), r, 0, 0, -1, -1))
+                if (r in homed) add(cur, Inst(Ir.SET_HOME, arrayOf(regs[r]!!), r, 0, 0, -1, -1))
+            }
+
+            internal fun homeAll() {
+                for (r in homed) home(r)
             }
 
             /** The block's code ends here: its state out is the registers and the stack as they are. */
@@ -601,7 +600,7 @@ abstract class GraphBuilder(
                 for (r in 0 until nregs) regs[r] = if (!liveIn[next][r]) dead() else if (r < named) slot(r) else slot(r - named, 1)
                 for (k in stack.indices) stack[k] = slot(named + k)
                 if (received) stack.add(slot(named + stack.size))
-                if (homed) for (r in homeRegs) home(r)
+                homeAll()
             }
         }
 
@@ -833,5 +832,6 @@ abstract class GraphBuilder(
     }
     protected companion object {
         @JvmField val NO_VALUES = arrayOf<Value>()
+        private val NO_REGISTERS = IntArray(0)
     }
 }

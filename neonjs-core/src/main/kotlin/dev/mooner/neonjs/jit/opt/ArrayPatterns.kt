@@ -99,6 +99,12 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         b.insts.add(b.insts.indexOf(at) + 1, i)
     }
 
+    private fun insertBefore(at: Inst, i: Inst) {
+        val b = at.block!!
+        i.block = b
+        b.insts.add(b.insts.indexOf(at), i)
+    }
+
     // -------------------------------------------------------------------------------------------- patterns
 
     /** Where the walk over a pattern finds what it needs changed. */
@@ -116,9 +122,19 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         val r = region(it) ?: return
         val source = it.inputs[0].let { v -> resolved[v] ?: v }
         val literal = source is Inst && source.op == JsIr.ARRAY_LITERAL && !source.virtual && uses[source]?.all { u -> u === it } == true
-        val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), 0, 0, 0, it.pc, it.stmt)
+        val entry = !literal && entryOnly(source, it, r)
+        val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), if (entry) 1 else 0, 0, 0, it.pc, it.stmt)
         check.state = it.state
         check.hasResult = !literal
+        if (entry) {
+            (source as Inst).c = 1
+            val held = Inst(JsIr.HELD_ENTRY, arrayOf(source), 0, 0, 0, it.pc, it.stmt).also { h ->
+                h.hasResult = true
+                h.virtual = true
+                insertBefore(it, h)
+            }
+            it.state!!.values.let { v -> for (n in v.indices) if (v[n] === source) v[n] = held }
+        }
         insertAfter(it, check)
         gone.add(it)
         val array: Value = if (literal) source else check
@@ -136,7 +152,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         for ((s, k) in r.steps) {
             gone.add(s)
             val v: Value = if (!literal) {
-                Inst(if (s.op == Op.ITER_REST) JsIr.ARRAY_REST else JsIr.ARRAY_ITEM, arrayOf(array), k, 0, 0, s.pc, s.stmt).also { e ->
+                Inst(if (s.op == Op.ITER_REST) JsIr.ARRAY_REST else JsIr.ARRAY_ITEM, arrayOf(array), k, if (entry) 1 else 0, 0, s.pc, s.stmt).also { e ->
                     e.state = s.state
                     e.hasResult = true
                     insertAfter(s, e)
@@ -159,13 +175,44 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
     }
 
     /**
+     * Whether [source] is the value of a for-of's step that nothing but the pattern [it] starts takes (and the loop's
+     * branch, whether there is one; and the state before the pattern), and that pattern only elements 0 and 1 of it or
+     * past them: then a Map's entry need not be an array.
+     */
+    private fun entryOnly(source: Value, it: Inst, r: Region): Boolean {
+        if (source !is Inst || source.op != Op.ITER_STEP || r.rest >= 0) return false
+        if (!uses[source].orEmpty().all { u -> u === it || u is Inst && u.op == Ir.BRANCH && u.block === source.block }) return false
+        return inside(source, setOf(it.state!!))
+    }
+
+    /** Whether no state but [states] holds [v]. */
+    private fun inside(v: Value, states: Set<FrameState>): Boolean {
+        val sites = HashSet<InlineSite>()
+        for (x in g.blocks) {
+            for (i in x.insts) {
+                if (i in gone) continue
+                var s = i.state
+                while (s != null) {
+                    if (s.values.any { w -> w === v } && s !in states) return false
+                    s = s.site?.callerState
+                }
+            }
+            var s = x.site
+            while (s != null && sites.add(s)) {
+                if (s.callerState.values.any { w -> w === v } && s.callerState !in states) return false
+                s = s.parent
+            }
+        }
+        return true
+    }
+
+    /**
      * The instructions of the pattern [it] starts, up to its ITER_CLOSE on every way: null unless they neither run code,
      * nor throw, nor change a shape, and nothing but they and exits' states there use the iterator.
      */
     private fun region(it: Inst): Region? {
         val r = Region()
         val entered = HashMap<Block, Int>()
-        val sites = HashSet<InlineSite>()
         val work = ArrayDeque<Block>()
         // false: one state at two places
         fun state(s0: FrameState?, k: Int): Boolean {
@@ -221,23 +268,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         if (r.closes.isEmpty()) return null
         // nothing outside uses the iterator, a state least of all
         for (u in uses[it].orEmpty()) if (u !is Inst || !(u in r.steps || u in r.closes || u.op == Ir.SET_HOME)) return null
-        val inside = r.states.keys
-        for (x in g.blocks) {
-            for (i in x.insts) {
-                if (i in gone) continue
-                var s = i.state
-                while (s != null) {
-                    if (s.values.any { v -> v === it } && s !in inside) return null
-                    s = s.site?.callerState
-                }
-            }
-            var s = x.site
-            while (s != null && sites.add(s)) {
-                if (s.callerState.values.any { v -> v === it } && s.callerState !in inside) return null
-                s = s.parent
-            }
-        }
-        return r
+        return if (inside(it, r.states.keys)) r else null
     }
 
     companion object {

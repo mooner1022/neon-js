@@ -221,6 +221,9 @@ object JsIr {
      * - (array) ARRAY_ITEM: its element [Inst.a]; one that is not there (past the end, a hole) exits, before the
      *   ITER_STEP_U. ARRAY_REST: a new array of its elements from [Inst.a] on; exits where one is not there.
      * - (array) HELD_ITERATOR, virtual: the iterator record of the array after [Inst.a] steps, [Inst.b] 1 where done.
+     * - Where a pattern alone takes the value of an ITER_STEP (its [Inst.c] 1), that is not the array but what holds a
+     *   Map's key and value for the time being (Iteration.stepEntry), PLAIN_ITERABLE's result (its [Inst.a] 1) too, and an
+     *   ARRAY_ITEM (its [Inst.b] 1) reads either. (value) HELD_ENTRY, virtual: the array.
      */
     const val ARRAY_LITERAL = 2054
     const val PLAIN_ITERATION = 2055
@@ -228,6 +231,7 @@ object JsIr {
     const val ARRAY_ITEM = 2057
     const val ARRAY_REST = 2058
     const val HELD_ITERATOR = 2059
+    const val HELD_ENTRY = 2095
 
     /**
      * Private elements through what their site's cache held: (value) CHECK_IS, an exit to [Inst.state] where the value is
@@ -470,6 +474,7 @@ object JsIr {
         STAND_IN -> "StandIn"
         ARRAY_REST -> "ArrayRest"
         HELD_ITERATOR -> "HeldIterator"
+        HELD_ENTRY -> "HeldEntry"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

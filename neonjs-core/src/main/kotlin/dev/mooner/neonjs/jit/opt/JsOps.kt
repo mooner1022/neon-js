@@ -168,7 +168,7 @@ internal object JsOps : OpTable {
         def(JsIr.ARGS_ITEM, REMOVABLE)
         def(JsIr.CHECK_ARGS, 0, HOIST_ALWAYS)
         def(JsIr.ARRAY_REST, ALLOCATES)
-        def(JsIr.HELD_ITERATOR, REMOVABLE)
+        for (op in intArrayOf(JsIr.HELD_ITERATOR, JsIr.HELD_ENTRY)) def(op, REMOVABLE)
         def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)
         def(JsIr.CHECK_CLASS, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.PRIVATE_METHOD, REMOVABLE, HOIST_ALWAYS)

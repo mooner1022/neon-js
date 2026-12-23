@@ -29,6 +29,7 @@ private const val JITRT = "dev/mooner/neonjs/jit/JitRt"
 private const val HOLE = "dev/mooner/neonjs/runtime/Hole"
 private const val NOT_FOUND = "dev/mooner/neonjs/runtime/NotFound"
 private const val ITER_RECORD = "dev/mooner/neonjs/vm/IteratorRecord"
+private const val CURSOR = "dev/mooner/neonjs/builtins/TableCursor"
 private const val GLOBAL_ENV_D = "L$GLOBAL_ENV;"
 private const val ACCESSOR = "dev/mooner/neonjs/runtime/Accessor"
 private const val ENV = "dev/mooner/neonjs/runtime/Env"
@@ -1201,7 +1202,7 @@ internal class JsCodegen(
         mv.visitInsn(POP)
         mv.visitLabel(slow)
         mv.visitVarInsn(ALOAD, rec)
-        rt("iterStep", "($OBJ)$OBJ")
+        rt(if (i.c == 1) "iterStepEntry" else "iterStep", "($OBJ)$OBJ")
         mv.visitLabel(end)
         done(i, JT.ANY)
     }
@@ -1452,7 +1453,7 @@ internal class JsCodegen(
                 when (i.op) {
                     JsIr.ARRAY_REST -> rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ")
                     JsIr.ARRAY_OF -> rt("arrayOf", "(${OBJ}II$FRAME_D)$OBJ")
-                    else -> rt("plainIterable", "($OBJ$FRAME_D)$OBJ")
+                    else -> rt(if (i.a == 1) "plainEntry" else "plainIterable", "($OBJ$FRAME_D)$OBJ")
                 }
                 mv.visitInsn(DUP)
                 val ok = Label()
@@ -1464,7 +1465,25 @@ internal class JsCodegen(
             }
             JsIr.ARRAY_ITEM -> {
                 val arr = temp()
+                val got = Label()
+                if (i.b == 1 && i.a < 2) {
+                    val array = Label()
+                    load(i.inputs[0], JT.ANY)
+                    mv.visitTypeInsn(INSTANCEOF, CURSOR)
+                    mv.visitJumpInsn(IFEQ, array)
+                    load(i.inputs[0], JT.ANY)
+                    mv.visitTypeInsn(CHECKCAST, CURSOR)
+                    mv.visitFieldInsn(GETFIELD, CURSOR, if (i.a == 0) "key" else "value", OBJ)
+                    mv.visitJumpInsn(GOTO, got)
+                    mv.visitLabel(array)
+                }
                 load(i.inputs[0], JT.ANY)
+                if (i.b == 1) {
+                    // (past a Map's entry's two)
+                    mv.visitTypeInsn(INSTANCEOF, ARRAY)
+                    mv.visitJumpInsn(IFEQ, l)
+                    load(i.inputs[0], JT.ANY)
+                }
                 mv.visitTypeInsn(CHECKCAST, ARRAY)
                 mv.visitInsn(DUP)
                 mv.visitVarInsn(ASTORE, arr)
@@ -1482,6 +1501,7 @@ internal class JsCodegen(
                 mv.visitInsn(POP)
                 mv.visitJumpInsn(GOTO, l)
                 mv.visitLabel(ok)
+                mv.visitLabel(got)
                 done(i, JT.ANY)
             }
         }
@@ -3617,6 +3637,12 @@ internal class JsCodegen(
             dataOf(em, v.a)
             em.mv.visitVarInsn(ALOAD, L_FRAME)
             return em.rt("heldClosure", "($CONSTS_D$OBJ$FRAME_D)$OBJ")
+        }
+        if (v.op == JsIr.HELD_ENTRY) {
+            em.iconst(0)
+            em.mv.visitInsn(AALOAD)
+            em.mv.visitVarInsn(ALOAD, L_FRAME)
+            return em.rt("heldEntry", "($OBJ$FRAME_D)$OBJ")
         }
         if (v.op == JsIr.HELD_ITERATOR) {
             em.iconst(v.a)

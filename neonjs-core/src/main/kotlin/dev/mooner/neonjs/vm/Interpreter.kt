@@ -1370,6 +1370,7 @@ object Interpreter {
                         val v = Iteration.stepInLoop(rec)
                         s[sp++] = if (v === NotFound) Undefined else v
                     }
+                    cb.profile?.record(opStart, s[sp - 1])
                 }
                 Op.ITER_REST -> s[sp++] = Iteration.rest(realm, s[code[pc++]] as IteratorRecord)
                 Op.ITER_CLOSE -> Iteration.closeNormal(s[code[pc++]] as IteratorRecord)

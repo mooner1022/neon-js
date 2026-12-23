@@ -1140,6 +1140,10 @@ Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 la
 - A literal only a pattern reads is not made: a swap is two moves, `const [q, r] = divmod(a, b)` with `divmod` inlined
   its two values.
 - The check moves out of a loop that writes no object: a write to a slot may replace the iterator's `next`.
+- `[k, v]` of what a loop over a Map gives, where only the pattern takes it: the step gives the table's cursor
+  (`Iteration.stepEntry`) and the items are read from it, with no array made for the entry. An exit makes the array
+  (`HELD_ENTRY`). A handler's homes keep the registers live at that handler only: with all of them, the loop before kept
+  its iterator in a home and the pattern was never taken apart.
 
 In every tier the iterator object of an array is made only when something asks for it (`IteratorRecord.iterator`): a
 `return` method found on its prototypes.

@@ -2,10 +2,10 @@ package dev.mooner.neonjs.vm
 
 import dev.mooner.neonjs.builtins.ArrayBuiltins
 import dev.mooner.neonjs.builtins.ArrayIteratorObject
-import dev.mooner.neonjs.builtins.CollectionBuiltins
 import dev.mooner.neonjs.builtins.CollectionIterator
 import dev.mooner.neonjs.builtins.StringBuiltins
 import dev.mooner.neonjs.builtins.StringIteratorObject
+import dev.mooner.neonjs.builtins.TableCursor
 import dev.mooner.neonjs.runtime.*
 
 /** Iterator Record. */
@@ -38,6 +38,9 @@ class IteratorRecord {
      */
     @JvmField var array: JSArray? = null
     @JvmField var index: Int = 0
+
+    /** [iterator] where it is a Map's or a Set's and [nextMethod] the original one, of the current realm ([Iteration.fromMethod]). */
+    @JvmField var collection: CollectionIterator? = null
 
     val iterator: JSObject get() = made ?: make()
 
@@ -164,8 +167,34 @@ object Iteration {
         val it = Ops.call(method, obj, EMPTY_ARGS)
         if (it !is JSObject) throw JSException.typeError("Result of the Symbol.iterator method is not an object")
         val next = it.get("next", it)
-        return IteratorRecord(it, next)
+        val rec = IteratorRecord(it, next)
+        if (it is CollectionIterator && next is NativeFunction) {
+            val realm = next.realm
+            if ((next === realm.mapIteratorNext || next === realm.setIteratorNext) && realm.agent.currentRealm === realm) rec.collection = it
+        }
+        return rec
     }
+
+    /**
+     * A step of [rec], an iterator of a Map or a Set ([IteratorRecord.collection]): its next's result object would be
+     * fresh, reading it unobservable. The value, or NotFound at the end; an entry is the table's cursor where [raw], which
+     * holds its key and value until the next step.
+     */
+    private fun stepCollection(rec: IteratorRecord, it: CollectionIterator, raw: Boolean): Any? {
+        // (the program may have the iterator too, and have come to its end)
+        val c = it.cursor
+        if (c == null || !c.table.advance(c)) {
+            it.cursor = null
+            rec.done = true
+            return NotFound
+        }
+        return if (it.kind == 0) c.key else if (it.kind == 1) c.value else if (raw) c
+        else JSArray.of((rec.nextMethod as NativeFunction).realm.arrayPrototype, arrayOf(c.key, c.value))
+    }
+
+    /** [stepInLoop] for code that only takes the value apart, `[k, v]`: a Map's entry is a [TableCursor] at it, no array. */
+    @JvmStatic
+    fun stepEntry(rec: IteratorRecord): Any? = rec.collection.let { if (it != null) stepCollection(rec, it, true) else stepInLoop(rec) }
 
     /**
      * [stepValue] for the loops of interpreted and compiled code (for-of, destructuring), whose back edges check the
@@ -184,7 +213,7 @@ object Iteration {
                     return v
                 }
             }
-        }
+        } else rec.collection?.let { return stepCollection(rec, it, false) }
         return stepValue(rec)
     }
 
@@ -205,6 +234,10 @@ object Iteration {
                 }
             }
             return rec.stepArray(array)
+        }
+        rec.collection?.let {
+            (nm as NativeFunction).realm.agent.tick()
+            return stepCollection(rec, it, false)
         }
         val it = rec.iterator
         if (it is ArrayIteratorObject && nm is NativeFunction && nm === nm.realm.arrayIteratorNext && nm.realm.agent.currentRealm === nm.realm) {
@@ -234,7 +267,7 @@ object Iteration {
             it.rawResult = null
             return resultValue(rec, raw)
         }
-        if (it is StringIteratorObject || it is CollectionIterator) {
+        if (it is StringIteratorObject) {
             val v = builtinStep(it, nm)
             if (v === NotFound) rec.done = true
             if (v != null) return v
@@ -253,21 +286,16 @@ object Iteration {
     }
 
     /**
-     * A step of string, Map or Set iterator [it] whose next method [nm] is the intrinsic one, of the current realm: its
+     * A step of string iterator [it] whose next method [nm] is the intrinsic one, of the current realm: its
      * result object would be fresh, reading it unobservable. The value, NotFound at the end; null where [nm] is another.
      */
-    private fun builtinStep(it: JSObject, nm: Any?): Any? {
+    private fun builtinStep(it: StringIteratorObject, nm: Any?): Any? {
         if (nm !is NativeFunction) return null
         val realm = nm.realm
         if (realm.agent.currentRealm !== realm) return null
-        if (it is StringIteratorObject) {
-            if (nm !== realm.stringIteratorNext) return null
-            realm.agent.tick()
-            return StringBuiltins.step(it)
-        }
-        if (nm !== realm.mapIteratorNext && nm !== realm.setIteratorNext) return null
+        if (nm !== realm.stringIteratorNext) return null
         realm.agent.tick()
-        return CollectionBuiltins.step(realm, it as CollectionIterator)
+        return StringBuiltins.step(it)
     }
 
     /**
