@@ -34,14 +34,18 @@ object JsIr {
     const val LOAD_SLOT = 2006
     const val STORE_SLOT = 2007
     /**
-     * (no inputs) a global variable read through the entry its site's cache held (GlobalCache.load): LOAD_GLOBAL_LEX
-     * reads a lexical binding, [Inst.a] indexing the global environment's token in the graph's data and [Inst.b] being
-     * the binding's index; LOAD_GLOBAL_SLOT reads a data property of the global object, [Inst.a] indexing its shape,
-     * [Inst.b] being the slot and [Inst.c] the environment's lexical epoch. Anything else (another realm, a binding
-     * not initialized, another shape or epoch) exits to [Inst.state], before the instruction.
+     * Global variables through the entry their site's cache held (GlobalCache), an exit to [Inst.state], before the
+     * instruction, for anything else. A lexical one: () GLOBAL_BINDING, the binding [Inst.b] of the global environment
+     * whose token the graph's data holds at [Inst.a]; (binding) LOAD_GLOBAL_LEX, its value (with [Inst.c] 1 a constant's),
+     * and (binding, value) STORE_GLOBAL_LEX, both with the binding's token and index as well, an exit where it is not
+     * initialized. A property of the global object: () CHECK_EPOCH, that no lexical variable was declared since
+     * ([Inst.a]: GlobalEnv.lexicalEpoch), and () GLOBAL_OBJECT, whose slot is read and written as any object's.
      */
     const val LOAD_GLOBAL_LEX = 2008
-    const val LOAD_GLOBAL_SLOT = 2009
+    const val GLOBAL_BINDING = 2009
+    const val STORE_GLOBAL_LEX = 2090
+    const val GLOBAL_OBJECT = 2091
+    const val CHECK_EPOCH = 2092
     /**
      * (fn) the guard of a builtin computed in place: unless fn is a builtin of intrinsic [Inst.a] (NativeFunction.
      * intrinsic), an exit to [Inst.state], before the CALL. (args) MATH: that builtin's result, a double, as its Java
@@ -465,7 +469,10 @@ object JsIr {
         CELL_LOAD -> "CellLoad"
         CELL_STORE -> "CellStore"
         LOAD_GLOBAL_LEX -> "LoadGlobalLex"
-        LOAD_GLOBAL_SLOT -> "LoadGlobalSlot"
+        GLOBAL_BINDING -> "GlobalBinding"
+        STORE_GLOBAL_LEX -> "StoreGlobalLex"
+        GLOBAL_OBJECT -> "GlobalObject"
+        CHECK_EPOCH -> "CheckEpoch"
         CHECK_INTRINSIC -> "CheckIntrinsic"
         MATH -> "Math"
         ADD_SLOT -> "AddSlot"

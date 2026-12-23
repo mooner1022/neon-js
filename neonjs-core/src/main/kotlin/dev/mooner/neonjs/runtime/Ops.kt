@@ -549,6 +549,9 @@ object Ops {
     fun pow(x: Double, y: Double): Double {
         if (y != y) return Double.NaN
         if (y == 0.0) return 1.0
+        // (rounded as exactly, and what compiled code computes: JsCodegen.power)
+        if (y == 2.0) return x * x
+        if (y == 0.5 && x > 0.0) return Math.sqrt(x)
         if ((x == 1.0 || x == -1.0) && y.isInfinite()) return Double.NaN
         return x.pow(y)
     }

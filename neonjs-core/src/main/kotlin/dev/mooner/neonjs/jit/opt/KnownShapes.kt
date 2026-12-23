@@ -205,6 +205,17 @@ internal object KnownShapes {
                     val held = facts[k] ?: facts[k.copy(constant = !k.constant)]
                     if (held != null) ctx.drop(held as Value) else facts[k] = i
                 }
+                // a global binding's value, until something writes it or code runs; a constant's for good
+                JsIr.LOAD_GLOBAL_LEX -> {
+                    val k = global(i)
+                    val held = facts[k]
+                    if (held != null) ctx.drop(held as Value) else facts[k] = i
+                }
+                JsIr.STORE_GLOBAL_LEX -> {
+                    // (read or written before: initialized, which it stays)
+                    if (global(i) in facts) i.state = null
+                    facts[global(i)] = ctx.r(i.inputs[1])
+                }
                 // (an object is `this` as it is: sloppy code boxes what is none)
                 JsIr.INLINE_THIS -> if (i.a == 0 && objs(ctx.r(i.inputs[1])) != null) ctx.drop(ctx.r(i.inputs[1])) else ended(i, facts)
                 Op.STORE_ENV -> {
@@ -225,6 +236,9 @@ internal object KnownShapes {
                 }
             }
         }
+
+        /** The global binding [i] reads or writes. */
+        private fun global(i: Inst): Any = if (i.c == 1) Pure(JsIr.LOAD_GLOBAL_LEX, i.a, i.b, 1, emptyList()) else Load(JsIr.LOAD_GLOBAL_LEX, i.a, i.b, 0, emptyList())
 
         /** What STORE_SLOT [i] of [obj] ends: what is known of the slot in every object that may be that one. */
         private fun written(i: Inst, obj: Value, facts: HashMap<Any, Any>) {
@@ -264,6 +278,7 @@ internal object KnownShapes {
                 JsIr.STORE_SLOT -> written(i, ctx.r(i.inputs[0]), facts)
                 JsIr.STORE_SLOTS -> if (i.b == 1) ended(i, facts) else writtenIn((g.data[i.a] as JsIr.SlotCases).slots, facts)
                 JsIr.CELL_STORE -> facts.keys.removeIf { it is Key && it.slot == i.b }
+                JsIr.STORE_GLOBAL_LEX -> facts.remove(global(i))
                 // (the object it adds to may be any of its shape, or a prototype of any)
                 JsIr.ADD_SLOT -> {
                     facts.keys.removeIf { it is Load && it.op == JsIr.CHECK_CHAIN }

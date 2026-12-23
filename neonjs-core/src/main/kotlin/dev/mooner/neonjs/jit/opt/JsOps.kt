@@ -244,11 +244,15 @@ internal object JsOps : OpTable {
         def(JsIr.ADD_SLOT, WRITES_HEAP or WRITES_FIRST or OBJECT_OPERANDS)
         def(JsIr.ADD_SLOTS, WRITES_HEAP or WRITES_FIRST or OBJECT_OPERANDS)
         def(JsIr.ACCESSOR, REMOVABLE, HOIST_LOAD)
-        def(JsIr.LOAD_GLOBAL_LEX, object : OpInfo(JsIr.name(JsIr.LOAD_GLOBAL_LEX), REMOVABLE, HOIST_LOAD) {
+        // (a global environment's bindings are never replaced, nor is its object)
+        def(JsIr.GLOBAL_BINDING, REMOVABLE or SPECULATES, HOIST_ALWAYS)
+        def(JsIr.GLOBAL_OBJECT, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.CHECK_EPOCH, 0, HOIST_LOAD)
+        def(JsIr.STORE_GLOBAL_LEX, SlotOp(JsIr.STORE_GLOBAL_LEX, WRITES_SLOT, HOIST_NEVER))
+        def(JsIr.LOAD_GLOBAL_LEX, object : SlotOp(JsIr.LOAD_GLOBAL_LEX, REMOVABLE, HOIST_SLOT_LOAD) {
             // (c == 1: a constant)
             override fun hoistOf(i: Inst) = if (i.c == 1) HOIST_ALWAYS else hoist
         })
-        def(JsIr.LOAD_GLOBAL_SLOT, SlotOp(JsIr.LOAD_GLOBAL_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
         def(JsIr.LENGTH, REMOVABLE, HOIST_ARRAY_LOAD)
         // (a string never changes)
         def(JsIr.CHECK_STRING, REMOVABLE or SPECULATES, HOIST_ALWAYS)

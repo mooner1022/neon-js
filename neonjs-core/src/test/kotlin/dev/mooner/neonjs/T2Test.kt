@@ -596,7 +596,7 @@ class T2Test {
                 JvmCompiler.DEOPT_STRESS = 0
             }
         }
-        assertTrue(irOf(src, "pi").contains("LoadGlobalSlot"), irOf(src, "pi"))
+        assertTrue(irOf(src, "pi").let { "CheckEpoch" in it && "GlobalObject" in it && "LOAD_GLOBAL" !in it }, irOf(src, "pi"))
         assertTrue(irOf(src, "both").contains("LoadGlobalLex"), irOf(src, "both"))
     }
 
@@ -896,7 +896,7 @@ class T2Test {
                         }
                         if (stress == 0) {
                             // (repeatf's callback is a parameter: its loop is copied, Unswitch, the closure tested before)
-                            assertTrue(moved["repeatf"]!!.containsAll(listOf("ClosureEnv", "LoadGlobalSlot", "LoadSlot", "CheckNumber")), "$moved")
+                            assertTrue(moved["repeatf"]!!.containsAll(listOf("ClosureEnv", "CheckEpoch", "GlobalObject", "LoadSlot", "CheckNumber")), "$moved")
                             assertFalse(moved["writes"]!!.contains("LoadSlot"), "$moved")
                             assertFalse(moved["calls"]!!.contains("LoadGlobalLex"), "$moved")
                             assertFalse(moved["sometimes"]!!.contains("LoadSlot"), "$moved")
@@ -1281,7 +1281,8 @@ class T2Test {
         // the constructor's second property added without a check, its properties then read as the values added
         val mk = irOf(src, "make", profiled = true)
         // (and so the object is not made at all: MadeObjects)
-        assertTrue(!mk.contains("AddSlot") && !mk.contains("NewInstance") && !mk.contains("LoadSlot"), mk)
+        assertTrue(!mk.contains("AddSlot") && !mk.contains("NewInstance"), mk)
+        assertFalse(mk.substringAfter(" loop\n").contains("LoadSlot"), mk)
         same(src, listOf("len2", "make", "addBoth", "storeLoad", "viaCall", "shadowed", "guarded"),
             "var o = { x: 5 }; var r1 = addBoth(o, o); var q = { x: 0 }; [len2({ x: 3, y: 4 }), make(10), r1, JSON.stringify(o), " +
                 "storeLoad(q, q), viaCall({ x: 1 }, bump), viaCall({ x: 1 }, keep), addBoth({ x: 1 }, { x: 2 }), " +

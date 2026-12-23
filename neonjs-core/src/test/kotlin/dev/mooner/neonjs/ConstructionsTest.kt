@@ -32,7 +32,7 @@ class ConstructionsTest {
     @Test
     fun writesAreValues() {
         val ir = ir("function f(n) { var s = 0; for (var i = 0; i < n; i++) { var p = new P(i, 1); p.x += 2; p.y = p.x * 2; s += p.y } return s }", "f(20)")
-        assertEquals(0, ir.count("NewInstance") + ir.count("Slot") - ir.count("LoadGlobalSlot"), ir)
+        assertEquals(0, ir.count("NewInstance") + ir.count("Slot"), ir)
     }
 
     /** All its properties at once, after every check on the way. */

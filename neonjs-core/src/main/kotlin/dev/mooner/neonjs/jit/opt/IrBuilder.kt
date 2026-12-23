@@ -13,6 +13,7 @@ import dev.mooner.neonjs.compiler.ValueProfile
 import dev.mooner.neonjs.runtime.Null
 import dev.mooner.neonjs.runtime.PropCache
 import dev.mooner.neonjs.runtime.PropIC
+import dev.mooner.neonjs.runtime.GlobalIC
 import dev.mooner.neonjs.runtime.GlobalSite
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.PropSite
@@ -1004,15 +1005,17 @@ internal class IrBuilder(
                     else {
                         // the binding, or the global object's slot, the cache saw; anything else leaves before the
                         // instruction
+                        val from = globalHolder(at, ic)
                         val load = before(
-                            if (ic.shape == null) Inst(JsIr.LOAD_GLOBAL_LEX, NO_VALUES, g.dataIndex(ic.token), ic.index, if (ic.constant) 1 else 0, pc, stmt)
-                            else Inst(JsIr.LOAD_GLOBAL_SLOT, NO_VALUES, g.dataIndex(ic.shape), ic.slot, ic.epoch, pc, stmt),
+                            if (ic.shape == null) Inst(JsIr.LOAD_GLOBAL_LEX, arrayOf(from), g.dataIndex(ic.token), ic.index, if (ic.constant) 1 else 0, pc, stmt)
+                            else Inst(JsIr.LOAD_SLOT, arrayOf(from), g.dataIndex(ic.shape), ic.slot, -1, pc, stmt),
                         )
                         add(cur, load).hasResult = true
                         stack.add(load)
                     }
                 }
                 Op.PUT_PROP -> putProp(at)
+                Op.STORE_GLOBAL -> storeGlobal(at)
                 Op.INIT_THIS_REG -> {
                     // a derived constructor's `this`, from super(): its register and the frame's (JitRt.initThisReg);
                     // compiled inlined, the register only (the frame is the caller's), after the check that it was not
@@ -2083,6 +2086,32 @@ internal class IrBuilder(
                 if (putSlot(at, code.constants[a], 2) || setter(at) || slotCases(at)) return
                 val v = pop()
                 inst(op, arrayOf(pop(), v), result = true)
+            }
+        }
+
+        private var globalObject: Inst? = null
+
+        /** What holds the global variable of cache entry [ic]: its binding, or the global object, where no lexical variable hides it. */
+        private fun globalHolder(at: At, ic: GlobalIC): Inst {
+            with(at) {
+                if (ic.shape == null) return add(cur, before(Inst(JsIr.GLOBAL_BINDING, NO_VALUES, g.dataIndex(ic.token), ic.index, 0, pc, stmt))).also { it.hasResult = true }
+                add(cur, before(Inst(JsIr.CHECK_EPOCH, NO_VALUES, ic.epoch, 0, 0, pc, stmt)))
+                // (one for the accesses of a block: what is read and written through one value is seen to be one slot)
+                globalObject?.let { if (it.block === cur) return it }
+                return add(cur, Inst(JsIr.GLOBAL_OBJECT, NO_VALUES, 0, 0, 0, pc, stmt)).also { it.hasResult = true; globalObject = it }
+            }
+        }
+
+        /** STORE_GLOBAL (v --) of a variable the site's cache saw, which can be written; else as the instruction. */
+        private fun storeGlobal(at: At) {
+            with(at) {
+                val ic = if (speculate && exits && !code.t2FailedAt(pc)) (code.constants[a] as? GlobalSite)?.cache else null
+                if (ic == null || (if (ic.shape == null) ic.constant else JsIr.lazySlot(ic.shape, ic.slot))) return generic(at)
+                val to = globalHolder(at, ic)
+                add(cur, before(
+                    if (ic.shape == null) Inst(JsIr.STORE_GLOBAL_LEX, arrayOf(to, stack.last()), g.dataIndex(ic.token), ic.index, 0, pc, stmt)
+                    else Inst(JsIr.STORE_SLOT, arrayOf(to, stack.last()), g.dataIndex(ic.shape), ic.slot, -1, pc, stmt)))
+                pop()
             }
         }
 

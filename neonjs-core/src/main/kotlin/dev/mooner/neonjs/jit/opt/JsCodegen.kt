@@ -16,6 +16,7 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
 
 private const val GLOBAL_ENV = "dev/mooner/neonjs/runtime/GlobalEnv"
+private const val GLOBAL_BINDING = "dev/mooner/neonjs/runtime/GlobalBinding"
 private const val NATIVE = "dev/mooner/neonjs/runtime/NativeFunction"
 private const val ARRAY = "dev/mooner/neonjs/runtime/JSArray"
 private const val TYPED = "dev/mooner/neonjs/builtins/JSTypedArray"
@@ -507,51 +508,7 @@ internal class JsCodegen(
                 load(i.inputs[1], JT.NUM)
                 return mv.visitFieldInsn(PUTFIELD, NUMBER_CELL, "value", "D")
             }
-            JsIr.LOAD_GLOBAL_LEX, JsIr.LOAD_GLOBAL_SLOT -> {
-                // the checks GlobalCache.load makes, against the entry the site's cache held; else an exit
-                val l = Label()
-                val ge = temp()
-                frame()
-                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "globalEnv", GLOBAL_ENV_D)
-                mv.visitVarInsn(ASTORE, ge)
-                if (op == JsIr.LOAD_GLOBAL_LEX) {
-                    mv.visitVarInsn(ALOAD, ge)
-                    mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "token", OBJ)
-                    mv.visitVarInsn(ALOAD, dataLocal)
-                    iconst(i.a)
-                    mv.visitInsn(AALOAD)
-                    mv.visitJumpInsn(IF_ACMPNE, l)
-                    mv.visitVarInsn(ALOAD, ge)
-                    mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "lexicalSlots", "[Ldev/mooner/neonjs/runtime/GlobalBinding;")
-                    iconst(i.b)
-                    mv.visitInsn(AALOAD)
-                    mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/GlobalBinding", "value", OBJ)
-                    mv.visitInsn(DUP)
-                    mv.visitFieldInsn(GETSTATIC, "dev/mooner/neonjs/runtime/Uninitialized", "INSTANCE", "Ldev/mooner/neonjs/runtime/Uninitialized;")
-                    val ok = Label()
-                    mv.visitJumpInsn(IF_ACMPNE, ok)
-                    mv.visitInsn(POP)
-                    mv.visitJumpInsn(GOTO, l)
-                    mv.visitLabel(ok)
-                } else {
-                    mv.visitVarInsn(ALOAD, ge)
-                    mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "lexicalEpoch", "I")
-                    iconst(i.c)
-                    mv.visitJumpInsn(IF_ICMPNE, l)
-                    val g0 = temp()
-                    mv.visitVarInsn(ALOAD, ge)
-                    mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "global", "Ldev/mooner/neonjs/runtime/JSObject;")
-                    mv.visitVarInsn(ASTORE, g0)
-                    shapeCheck(g0, i.a, l)
-                    mv.visitVarInsn(ALOAD, g0)
-                    getSlot(i.b)
-                    slotValue(g0, i.b)
-                }
-                done(i, JT.ANY)
-                exits.add(specExit(l, i))
-                return
-            }
+            JsIr.GLOBAL_BINDING, JsIr.LOAD_GLOBAL_LEX, JsIr.STORE_GLOBAL_LEX, JsIr.GLOBAL_OBJECT, JsIr.CHECK_EPOCH -> return global(i)
             Ir.CATCH_VALUE -> {
                 // a catch entry: the JVM's exception on the stack becomes the JS value caught (and inlined calls end).
                 // Kept in a local first: a throw of this code that the handler covers jumps in after that (throwOrJump)
@@ -1296,11 +1253,27 @@ internal class JsCodegen(
         }
     }
 
+    /** The number on the stack to the power [y]: Ops.pow (not Math.pow: 1 ** Infinity is NaN in JS), a square in place. */
+    private fun power(y: Value) {
+        if (y is Const && y.value == 2.0) {
+            mv.visitInsn(DUP2)
+            mv.visitInsn(DMUL)
+        } else {
+            load(y, JT.NUM)
+            rt("powDD", "(DD)D")
+        }
+    }
+
     /** A function of Math on numbers. */
     private fun math(i: Inst) {
         if (i.a == MathIntrinsic.IMUL) {
             imul(i)
             return
+        }
+        if (i.a == MathIntrinsic.POW && i.inputs.all { JT.isNum(kindOf(it)) }) {
+            load(i.inputs[0], JT.NUM)
+            power(i.inputs[1])
+            return done(i, JT.NUM)
         }
         // the arguments as numbers (ToNumber may run valueOf: the position first), then the builtin's Java method
         for (v in i.inputs) {
@@ -1313,7 +1286,7 @@ internal class JsCodegen(
             }
         }
         when (i.a) {
-            MathIntrinsic.POW -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "pow", "(DD)D", false)
+            MathIntrinsic.POW -> rt("powDD", "(DD)D")
             MathIntrinsic.ATAN2 -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "atan2", "(DD)D", false)
             MathIntrinsic.MIN -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "min", "(DD)D", false)
             MathIntrinsic.MAX -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Math", "max", "(DD)D", false)
@@ -1666,6 +1639,97 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
+    /** Global variables: the checks GlobalCache makes, against the entry the site's cache held, else an exit. */
+    private fun global(i: Inst) {
+        val l = Label()
+        val uninitialized = "dev/mooner/neonjs/runtime/Uninitialized"
+        fun environment() {
+            frame()
+            mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+            mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "globalEnv", GLOBAL_ENV_D)
+        }
+        /** The binding, an input. */
+        fun binding() {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, GLOBAL_BINDING)
+        }
+        /** Leaves where the slot's content on the stack says that the binding is not initialized. */
+        fun initialized(keep: Boolean) {
+            val ok = Label()
+            if (keep) mv.visitInsn(DUP)
+            mv.visitFieldInsn(GETSTATIC, uninitialized, "INSTANCE", "L$uninitialized;")
+            if (!keep) return mv.visitJumpInsn(IF_ACMPEQ, l)
+            mv.visitJumpInsn(IF_ACMPNE, ok)
+            mv.visitInsn(POP)
+            mv.visitJumpInsn(GOTO, l)
+            mv.visitLabel(ok)
+        }
+        when (i.op) {
+            JsIr.CHECK_EPOCH -> {
+                environment()
+                mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "lexicalEpoch", "I")
+                iconst(i.a)
+                mv.visitJumpInsn(IF_ICMPNE, l)
+            }
+            JsIr.GLOBAL_OBJECT -> {
+                environment()
+                mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "global", "Ldev/mooner/neonjs/runtime/JSObject;")
+                return done(i, JT.ANY)
+            }
+            JsIr.GLOBAL_BINDING -> {
+                val ge = temp()
+                environment()
+                mv.visitVarInsn(ASTORE, ge)
+                mv.visitVarInsn(ALOAD, ge)
+                mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "token", OBJ)
+                mv.visitVarInsn(ALOAD, dataLocal)
+                iconst(i.a)
+                mv.visitInsn(AALOAD)
+                mv.visitJumpInsn(IF_ACMPNE, l)
+                mv.visitVarInsn(ALOAD, ge)
+                mv.visitFieldInsn(GETFIELD, GLOBAL_ENV, "lexicalSlots", "[L$GLOBAL_BINDING;")
+                iconst(i.b)
+                mv.visitInsn(AALOAD)
+                done(i, JT.ANY)
+            }
+            JsIr.LOAD_GLOBAL_LEX -> {
+                binding()
+                mv.visitFieldInsn(GETFIELD, GLOBAL_BINDING, "raw", OBJ)
+                // (a constant has no cell; a number check right after takes one as it is: [slotNumber])
+                if (i.c == 0 && i !in slotsAsNumbers) {
+                    val value = Label()
+                    mv.visitInsn(DUP)
+                    mv.visitTypeInsn(INSTANCEOF, NUMBER_CELL)
+                    mv.visitJumpInsn(IFEQ, value)
+                    mv.visitInsn(POP)
+                    binding()
+                    mv.visitMethodInsn(INVOKESTATIC, GLOBAL_BINDING, "numberOf", "(L$GLOBAL_BINDING;)$OBJ", false)
+                    mv.visitLabel(value)
+                }
+                if (i.state == null) return done(i, JT.ANY)
+                initialized(keep = true)
+                done(i, JT.ANY)
+            }
+            else -> {
+                if (i.state != null) {
+                    binding()
+                    mv.visitFieldInsn(GETFIELD, GLOBAL_BINDING, "raw", OBJ)
+                    initialized(keep = false)
+                }
+                binding()
+                if (JT.isNum(kindOf(i.inputs[1])) && i.inputs[1] !is Const) {
+                    load(i.inputs[1], JT.NUM)
+                    mv.visitMethodInsn(INVOKESTATIC, GLOBAL_BINDING, "putNumber", "(L$GLOBAL_BINDING;D)V", false)
+                } else {
+                    load(i.inputs[1], JT.ANY)
+                    mv.visitFieldInsn(PUTFIELD, GLOBAL_BINDING, "raw", OBJ)
+                }
+                if (i.state == null) return
+            }
+        }
+        exits.add(specExit(l, i))
+    }
+
     /** DIRECT: the builtin's static method. */
     private fun direct(i: Inst) {
         val e = Direct.entries[i.a]
@@ -1976,14 +2040,14 @@ internal class JsCodegen(
         when (cls) {
             JT.NN -> {
                 load(l, JT.NUM)
-                load(r, JT.NUM)
+                if (op != Op.EXP) load(r, JT.NUM)
                 when (op) {
                     Op.ADD -> mv.visitInsn(DADD)
                     Op.SUB -> mv.visitInsn(DSUB)
                     Op.MUL -> mv.visitInsn(DMUL)
                     Op.DIV -> mv.visitInsn(DDIV)
                     Op.MOD -> mv.visitInsn(DREM) // fmod: the sign of the dividend, as JS %
-                    Op.EXP -> rt("powDD", "(DD)D") // not Math.pow: 1 ** Infinity is NaN in JS
+                    Op.EXP -> power(r)
                     // bitwise ones without INT
                     else -> if (JT.isCompare(op)) compareDoubles(op) else rt(base + "DD", "(DD)D")
                 }
@@ -3377,14 +3441,14 @@ internal class JsCodegen(
 
     /**
      * The LOAD_SLOTs and ENV_LOADs whose only use is the CHECK_NUMBER right after them (and its exit), or an ENV_LOAD's
-     * the CHECK_INT32: their local holds what the slot
+     * or LOAD_GLOBAL_LEX's the CHECK_INT32: their local holds what the slot
      * does, a cell or a box, and the check takes either ([slotNumber]). A cell changes with the next write of the slot,
      * so no other instruction may see it.
      */
     private val slotsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
         readByNextOnly { e, c ->
             c.state != null && (c.op == JsIr.CHECK_NUMBER && e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) ||
-                (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && e.op == JsIr.ENV_LOAD && e.c and JsIr.ENV_CONSTANT == 0)
+                (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && (e.op == JsIr.ENV_LOAD && e.c and JsIr.ENV_CONSTANT == 0 || e.op == JsIr.LOAD_GLOBAL_LEX && e.c == 0))
         }
     }
 

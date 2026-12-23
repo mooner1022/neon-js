@@ -58,7 +58,35 @@ class DeclEnv(parent: Env?, @JvmField val info: ScopeInfo, @JvmField val vars: A
 class ObjectEnv(parent: Env?, @JvmField val obj: JSObject, @JvmField val isWith: Boolean) : Env(parent)
 
 /** Mutable/immutable binding of the global declarative record. */
-class GlobalBinding(@JvmField var value: Any?, @JvmField val mutable: Boolean)
+class GlobalBinding(value: Any?, @JvmField val mutable: Boolean) {
+    /** [value], or the cell of a number the optimizing tier's code writes again and again (as [DeclEnv.vars]). */
+    @JvmField var raw: Any? = value
+
+    var value: Any?
+        get() {
+            val v = raw
+            return if (v is PropertyMap.NumberCell) Ops.num(v.value).also { raw = it } else v
+        }
+        set(v) { raw = v }
+
+    // (apart, so that ART inlines putNumber into its callers)
+    private fun newNumber(d: Double, before: Any?) {
+        raw = if (PropertyMap.CELLS && before is Double) PropertyMap.NumberCell(d) else Ops.num(d)
+    }
+
+    companion object {
+        /** Writes the number [d]: into the cell, which [b] gets when it held a number before. */
+        @JvmStatic
+        fun putNumber(b: GlobalBinding, d: Double) {
+            val v = b.raw
+            if (v is PropertyMap.NumberCell) v.value = d else b.newNumber(d, v)
+        }
+
+        /** [value] for compiled code, which saw a cell there. */
+        @JvmStatic
+        fun numberOf(b: GlobalBinding): Any? = b.value
+    }
+}
 
 /** Global environment: declarative record (let/const/class) + object record (global object). */
 class GlobalEnv(@JvmField val realm: Realm, @JvmField val global: JSObject, @JvmField val thisValue: Any?) : Env(null) {

@@ -345,8 +345,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     the API 34 emulator a `{x, y}` literal in a loop went 376-474 -> 4.1-4.4 ms, the same as the loop written
     without it (the bound above).
   - global variables (P3's global cells): a LOAD_GLOBAL whose site's cache holds an entry is read inline through
-    it (LOAD_GLOBAL_LEX: the realm's token, then the binding's value and a TDZ check; LOAD_GLOBAL_SLOT: the lexical
-    epoch and the global object's shape, then the slot), exiting before the read otherwise.
+    it (the realm's token, then the binding's value and a TDZ check; or the lexical epoch and the global object's
+    shape, then the slot), exiting before the read otherwise; writes too ("Global variables" below).
   - quiet inlined calls (`QuietInlines`): a body (with the calls inlined in it) that neither throws, calls, loops nor
     catches is entered and left without the frame's record of inlined calls (InlineEnter/InlineExit generate
     nothing): no stack trace, depth limit or handler can look for it. Its exits still give it a frame; only the calls
@@ -916,6 +916,26 @@ reads through `at`.
 
 ns a turn, before -> after: a `forEach` whose callback adds to a variable around it, in a loop of its own: HotSpot
 5.4 -> 3.7, ART 16.9 -> 8.6.
+
+## Global variables
+
+A script's own variables are global: `var` and functions make properties of the global object, `let`, `const` and
+classes bindings of the global environment (`GlobalEnv`). Compiled code reads and writes both through what the site's
+cache saw (`GlobalCache`), an exit where that is no longer so:
+
+- A lexical variable is a `GlobalBinding` object. `GLOBAL_BINDING` finds it (its environment's token, then its index: a
+  binding is never replaced, so this leaves every loop), `LOAD_GLOBAL_LEX` and `STORE_GLOBAL_LEX` read and write it, with
+  an exit where it is not initialized, but once it was read or written it stays so. Numbers are kept as captured
+  variables' are (`GlobalBinding.raw`: a cell from the second number written on; everything but compiled code reads
+  `value`, which puts the box back). A write to a constant is the interpreter's.
+- A property of the global object is read and written with `LOAD_SLOT` and `STORE_SLOT`, as any object's of a known
+  layout, so all that is known of those holds here too (the values and cells of its slots, what leaves loops, an access
+  through `globalThis` being perhaps the same slot). The object is `GLOBAL_OBJECT`; `CHECK_EPOCH` sees that no lexical
+  variable was declared since that may hide the property.
+
+Before, a write was the generic operation, which ended all that was known of objects and kept every load in its loop.
+In a loop, `counter++` is a load and a store of a double. ns a turn of a loop that adds to a global variable, before ->
+after: HotSpot 9.3 -> 0.75, ART 30 -> 2.7.
 
 ## Environments as values
 
