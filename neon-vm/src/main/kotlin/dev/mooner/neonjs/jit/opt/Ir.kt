@@ -37,6 +37,11 @@ class Graph(
     @JvmField var osrDeclined = 0
     /** Whether loops have no entry because an allocation that is not made is live there (GraphBuilder.forgetEntries). */
     @JvmField var closed = false
+    /**
+     * Whether the code makes what a version not to be entered at loops would not (CodeUnit.enteredAtLoops): activations
+     * that start in it are worth one of their own (T2Code.startedAgain).
+     */
+    @JvmField var forLoops = false
     /** How many registers of the language's own the function's body has (GraphBuilder.Body.hidden), after the bytecode's. */
     @JvmField var hidden = 0
     /** Objects the code needs at run time (T2Code.data), each once. */

@@ -107,11 +107,12 @@ object Jit {
     fun osr(f: VmFrame): Any? {
         val unit = f.unit
         val c = unit.compiled as CompiledCode
-        var r = if (c is dev.mooner.neonjs.jit.opt.T2Code && !c.hasEntry(f.pc)) VmRt.NO_OSR else enter(c, f)
+        val at = if (c is dev.mooner.neonjs.jit.opt.T2Code) c.enteredAt(f.pc) else c
+        var r = if (at == null) VmRt.NO_OSR else enter(at, f)
         // the optimizing tier's code declines a frame whose registers lack the kinds it speculated on (it changed
         // nothing then): the baseline, which takes any, continues the loop, and the tier's code is not tried there again
         if (r === VmRt.NO_OSR && c is dev.mooner.neonjs.jit.opt.T2Code) {
-            c.declined(f.pc)
+            ((at ?: c) as dev.mooner.neonjs.jit.opt.T2Code).declined(f.pc)
             val b = unit.baseline as CompiledCode?
             if (b != null && b !== c) r = enter(b, f)
         }
@@ -142,6 +143,10 @@ object Jit {
         cb.compiled = code
         return true
     }
+
+    /** [install]s [code] where [cb]'s activations run [old] (it did not give way meanwhile). */
+    @JvmStatic
+    fun replace(cb: CodeUnit, old: CompiledCode, code: CompiledCode): Boolean = COMPILED.compareAndSet(cb, old, code)
 
     /** Makes [cb]'s baseline the code new activations run again, if [code] is the one they run now. */
     @JvmStatic

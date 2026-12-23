@@ -146,6 +146,12 @@ internal class VirtualEnvironments(
         if (held(v)) make(v)
     }
 
+    /** [v] is held at a loop to be entered. */
+    private fun atLoop(v: Value) {
+        if (held(r(v))) g.forLoops = true
+        use(v)
+    }
+
     // ------------------------------------------------------------------ the walk
 
     private fun walk() {
@@ -167,7 +173,7 @@ internal class VirtualEnvironments(
             if (b !== g.entry && !b.catchEntry && b.preds.none { it to b in reached }) continue
             val now = enter(b)
             starts[b] = HashMap(now)
-            b.entryRegs?.let { regs -> for (v in regs) if (entered && b.site == null) use(v) else mentioned(v, now) }
+            b.entryRegs?.let { regs -> for (v in regs) if (entered && b.site == null) atLoop(v) else mentioned(v, now) }
             b.site?.let { s -> if (b.loopHeader) mentions(s).forEach { mentioned(it, now) } }
             for (i in b.insts) {
                 i.state?.let { s ->

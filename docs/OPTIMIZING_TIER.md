@@ -1004,6 +1004,10 @@ JVM local.
   which something else may have. An activation that comes to such a loop goes on in the baseline. If it is still there some
   ten thousand turns later (`T2Code.missed`), or if the function was hardly called before its loop asked for the code
   (`Jit.loop`), the code is made to be entered (`CodeUnit.enteredAtLoops`), and what is live at its loops is made.
+- Such a function may be called again: the first activation that starts in code made to be entered, where that made
+  something for it (`Graph.forLoops`), has the function compiled once more, for its calls (`T2Code.startedAgain`). That
+  version is installed and names the other (`T2Code.atLoops`), where activations in a loop go on
+  (`T2Code.enteredAt`). A sum over `forEach` in a function of long loops: 3.7 -> 0.8 ns an element on HotSpot.
 
 `-Dneonjs.jit.virtualEnvs=false` makes all of them, to compare.
 

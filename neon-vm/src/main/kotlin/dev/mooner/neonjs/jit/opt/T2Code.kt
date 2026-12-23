@@ -35,6 +35,10 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     @JvmField var closed = false
     private var misses = 0
 
+    /** Of a version for calls ([startedAgain]): the one it was made after, which activations in a loop of theirs enter. */
+    @JvmField var atLoops: T2Code? = null
+    private var again = false
+
     /** What is said of [code] besides its data and its block, and holds for any instance of its class: how it is entered, called and left. */
     class Traits(code: T2Code) {
         private val definer = java.lang.ref.WeakReference(code.definer)
@@ -114,6 +118,24 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
 
     fun hasEntry(pc: Int): Boolean = java.util.Arrays.binarySearch(osrPcs, pc) >= 0
 
+    /** The version that can be entered at the loop header [pc]: this one, or the one made for that. */
+    fun enteredAt(pc: Int): T2Code? {
+        if (hasEntry(pc)) return this
+        val l = atLoops
+        return if (l != null && !l.reverted && l.hasEntry(pc)) l else null
+    }
+
+    /**
+     * An activation starts in the code, which was made to be entered at loops and makes for that what it would not
+     * (Graph.forLoops): the block is called again after all, and compiled once more for the calls. This version stays,
+     * for activations that are in a loop.
+     */
+    fun startedAgain(agent: dev.mooner.neonjs.runtime.VmAgent) {
+        if (again) return
+        again = true
+        T2.submitForCalls(this, definer ?: return, agent.config.backgroundJit)
+    }
+
     /**
      * The code declined a frame at the loop header [pc] (a register without the kind it speculated on: an int sum that
      * overflowed in the interpreter, say): that entry is not offered again (Jit.osr goes to the baseline there).
@@ -127,7 +149,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
      * thousand iterations each) is worth more than what the calls save: the block is compiled again, to be entered there.
      */
     fun missed(f: VmFrame) {
-        if (block.enteredAtLoops || ++misses < MISSES) return
+        if (block.enteredAtLoops || atLoops?.reverted == false || ++misses < MISSES) return
         block.enteredAtLoops = true
         definer?.let { T2.submit(block, it, f.agent.config.backgroundJit) }
     }
@@ -183,7 +205,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
                 T2.reverted.incrementAndGet()
                 val b = code.block
                 if (++b.t2Recompiles > RECOMPILES) b.t2Off = true
-                else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit) }
+                else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit, code.atLoops) }
             }
         }
     }

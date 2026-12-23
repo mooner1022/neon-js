@@ -175,7 +175,7 @@ object T2 {
         // Debugging: `-Dneonjs.jit.t2Stats` prints the counters when the process exits
         if (System.getProperty("neonjs.jit.t2Stats") != null) Runtime.getRuntime().addShutdownHook(Thread {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
-                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} reasons=$failureReasons")
+                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} for calls=$forCalls reasons=$failureReasons")
             System.err.println("T2 baselines=$baselines the only code=$baselinesWhole (not, for an entry: $baselinesNotWhole)" +
                 " shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
@@ -524,16 +524,37 @@ object T2 {
 
     /**
      * Compiles [cb] on the tier's background thread (on the calling thread without [background]) and installs the code
-     * over its baseline, which runs meanwhile.
+     * over its baseline, which runs meanwhile. [atLoops]: the version its predecessor had for that ([T2Code.atLoops]).
      */
-    fun submit(cb: CodeUnit, definer: CodeDefiner, background: Boolean = true) {
+    fun submit(cb: CodeUnit, definer: CodeDefiner, background: Boolean = true, atLoops: T2Code? = null) {
         if (cb.t2Off || !Jit.canCompile(cb)) return
-        if (background) queue.execute { compileOver(cb, definer) } else compileOver(cb, definer)
+        if (background) queue.execute { compileOver(cb, definer, atLoops) } else compileOver(cb, definer, atLoops)
     }
 
+    /**
+     * Compiles the block of [code] ([T2Code.startedAgain]) once more, not to be entered at loops, and installs that over
+     * [code], which it names for them.
+     */
+    fun submitForCalls(code: T2Code, definer: CodeDefiner, background: Boolean) {
+        val cb = code.block
+        if (cb.t2Off) return
+        fun run() {
+            if (cb.compiled !== code) return
+            cb.enteredAtLoops = false
+            val c = compile(cb, definer) as T2Code? ?: return
+            c.atLoops = code
+            if (Jit.replace(cb, code, c)) forCalls.incrementAndGet()
+        }
+        if (background) queue.execute { run() } else run()
+    }
+
+    /** Versions made for calls after one made for loops ([submitForCalls]). */
+    @JvmField val forCalls = AtomicLong()
+
     /** Compiles [cb] with [definer] and installs the code over its baseline (the stress mode). */
-    fun compileOver(cb: CodeUnit, definer: CodeDefiner) {
+    fun compileOver(cb: CodeUnit, definer: CodeDefiner, atLoops: T2Code? = null) {
         val code = compile(cb, definer) ?: return
+        if (atLoops != null && !atLoops.reverted) (code as T2Code).atLoops = atLoops
         Jit.install(cb, code)
     }
 }

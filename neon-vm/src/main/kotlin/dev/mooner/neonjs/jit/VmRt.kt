@@ -27,6 +27,9 @@ object VmRt {
         return x === v || x is Number && x.equals(v) || x is CharSequence && v is CharSequence && x.length == v.length && x.toString() == v.toString()
     }
 
+    /** An activation starts in [code] (Graph.forLoops). */
+    @JvmStatic fun started(code: Any?, agent: dev.mooner.neonjs.runtime.VmAgent) = (code as dev.mooner.neonjs.jit.opt.T2Code).startedAgain(agent)
+
     /** Result [r] of a call from or in [f] as a direct call that returns a number gives it (VmAgent.notNumber). */
     @JvmStatic fun asNumber(r: Any?, f: VmFrame): Double {
         if (r is Double) return r
@@ -41,7 +44,7 @@ object VmRt {
     @JvmStatic fun canTierUp(f: VmFrame, code: Any?, pc: Int): Boolean {
         val c = f.unit.compiled
         if (c === code || c !is dev.mooner.neonjs.jit.opt.T2Code) return false
-        if (c.hasEntry(pc)) return true
+        if (c.enteredAt(pc).let { it != null && it !== code }) return true
         if (c.closed) c.missed(f)
         return false
     }

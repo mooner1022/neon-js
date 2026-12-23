@@ -108,6 +108,11 @@ abstract class IrCodegen(
         allocate()
         prologue()
         osrEntries()
+        if (g.forLoops && !g.baselineCode) {
+            mv.visitVarInsn(ALOAD, 0)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitMethodInsn(INVOKESTATIC, VM_RT, "started", "(${OBJ}Ldev/mooner/neonjs/runtime/VmAgent;)V", false)
+        }
         for (b in g.blocks) emitBlock(b)
         emitExits()
         otherKind?.let {
