@@ -32,6 +32,7 @@ internal fun makeCtor(realm: Realm, name: String, length: Int, proto: JSObject?,
     val c = NativeFunction(realm, name, length, impl, isConstructor = true, proto = ctorProto)
     if (proto != null) {
         c.defineOwn("prototype", proto, Attr.NONE)
+        c.instances = proto
         proto.defineOwn("constructor", c, Attr.WC)
     }
     return c

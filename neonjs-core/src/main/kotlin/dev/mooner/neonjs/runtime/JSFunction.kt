@@ -110,6 +110,9 @@ object MathIntrinsic {
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS
 }
 
+/** What the builtin functions of a realm start with: the shape of `length` and `name`, for those of a prototype that has [roots] (JSObject.childShapes). */
+internal class NativeSite(@JvmField val roots: Any?, @JvmField val shape: Shape)
+
 /** Builtin function implemented in Kotlin. */
 open class NativeFunction(
     realm: Realm,
@@ -127,11 +130,31 @@ open class NativeFunction(
      * same in every realm: the function's Kotlin, not the object.
      */
     @JvmField var intrinsic = 0
+    /** A builtin constructor's `prototype`, a property of it that never changes (builtins.makeCtor), else null. */
+    @JvmField internal var instances: JSObject? = null
 
     init {
         if (isConstructor) special = special or CONSTRUCTOR
-        defineOwn("length", length.toDouble(), Attr.CONFIGURABLE)
-        setFunctionName(name, namePrefix)
+        val site = if (name is String && namePrefix == null && javaClass === NativeFunction::class.java) site(realm) else null
+        if (site != null) {
+            shape = site.shape
+            s0 = Ops.num(length)
+            s1 = name
+        } else {
+            defineOwn("length", length.toDouble(), Attr.CONFIGURABLE)
+            setFunctionName(name, namePrefix)
+        }
+    }
+
+    /** The realm's [NativeSite] where this function, still without properties, starts so; else null. */
+    private fun site(realm: Realm): NativeSite? {
+        val p = proto ?: return null
+        val site = realm.nativeSite
+        if (site != null && site.roots === p.childShapes) return site
+        // (Function.prototype, the first function there is, is one of these itself; Object.prototype is its prototype)
+        if (p !is NativeFunction || p !== realm.functionPrototype) return null
+        val shape = Shape.emptyShapeOf(this)?.takeIf { it.shared }?.appendAll(arrayOf("length", "name"), Attr.CONFIGURABLE) ?: return null
+        return NativeSite(p.childShapes, shape).also { realm.nativeSite = it }
     }
 
     override fun call(thisArg: Any?, args: Array<Any?>): Any? {

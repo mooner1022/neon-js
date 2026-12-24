@@ -826,6 +826,7 @@ object Ops {
 
     @JvmStatic
     fun getPrototypeFromConstructor(ctor: JSObject, default: (Realm) -> JSObject): JSObject {
+        if (ctor is NativeFunction) ctor.instances?.let { return it }
         val p = ctor.get("prototype", ctor)
         if (p is JSObject) return p
         return default(getFunctionRealm(ctor))

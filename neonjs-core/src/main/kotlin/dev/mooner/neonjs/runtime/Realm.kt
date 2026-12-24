@@ -49,6 +49,7 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField val closureShapes = arrayOfNulls<Shape>(32)
     /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
     @JvmField val argumentsShapes = arrayOfNulls<Shape>(12)
+    @JvmField internal var nativeSite: NativeSite? = null
     /** The shape of a constructor's `prototype` object: `constructor` alone. */
     @JvmField var prototypeShape: Shape? = null
     /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
