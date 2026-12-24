@@ -30,6 +30,7 @@ internal object JsDialect : Dialect {
         val t = JvmCompiler.backEdgeTargets(g.code.code)
         out.writeInt(t.size)
         for (pc in t) out.writeInt(pc)
+        for (b in g.blocks) b.site.shown()?.let { out.writeInt(it.place(g.code as CodeBlock).id) }
     }
 
     override fun build(cb: CodeUnit, stressExits: Boolean, unswitch: Boolean, baseline: Boolean): Graph =
@@ -92,7 +93,9 @@ internal object JsDialect : Dialect {
 
     override fun leaveCompiled(e: Throwable, f: VmFrame): Throwable = JitRt.leaveCompiled(e, f as Frame)
 
-    override fun dropInlined(f: VmFrame) = JitRt.dropInlined(f as Frame)
+    override fun dropInlined(f: VmFrame) {
+        (f as Frame).inlined = 0
+    }
 
     /** undefined, null, true and false (constants of no index). */
     override fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean {

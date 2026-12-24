@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.vm
 
 import dev.mooner.neonjs.compiler.CodeBlock
+import dev.mooner.neonjs.compiler.InlinePlace
 import dev.mooner.neonjs.runtime.*
 
 /**
@@ -80,8 +81,16 @@ open class Frame(
         slots = NO_SLOTS
         parent = null
         next = null
-        leaveAllInlined()
+        inlined = 0
         inlinePc = 0
+        if (inlineFn1 != null) {
+            inlineFn1 = null
+            inlineFn2 = null
+            inlineFn3 = null
+            inlineFn4 = null
+            inlineFn5 = null
+            inlineFn6 = null
+        }
     }
 
     /** As [reuse], of a frame with slots ([finish]ed): made that of a new call of [fn], as the constructor makes it for the interpreter. */
@@ -147,72 +156,54 @@ open class Frame(
     /** Active function for eval code inside functions. */
     @JvmField var parent: Frame? = null
     /**
-     * The function whose body compiled code is running inlined in this frame (dev.mooner.neonjs.jit.Inlining), and the
-     * pc in that body; [pc] stays at the call. Stack traces show the inlined call as a frame of its own. Calls inlined
-     * into it, the optimizing tier's, make it the innermost one; the others are [outerFn]'s.
+     * The call whose body compiled code is running inlined in this frame (docs/OPTIMIZING_TIER.md): 0 in none, else what
+     * tells which (InlinePlace.id), its last bits in how many. The closures called, the outermost first, are kept until the
+     * next call there; [inlinePc] is the position in the innermost body. Stack traces show each as a frame of its own, and the
+     * frames of the calls made from there count them (Interpreter.runFrame): entering one stores two fields, leaving it one.
      */
-    @JvmField var inlineFn: JSClosure? = null
+    @JvmField var inlined = 0
+    @JvmField var inlineFn1: JSClosure? = null
+    @JvmField var inlineFn2: JSClosure? = null
+    @JvmField var inlineFn3: JSClosure? = null
+    @JvmField var inlineFn4: JSClosure? = null
+    @JvmField var inlineFn5: JSClosure? = null
+    @JvmField var inlineFn6: JSClosure? = null
 
-    /**
-     * Calls compiled inlined into one another (the optimizing tier's), but the innermost ([inlineFn]): [inlineCount] of
-     * them, the function of each, outermost first, and its position, the call of the next one. Two have fields: a frame with a
-     * [FrameExt] is not used again (Agent.framePool), and few calls are inlined deeper.
-     */
-    @JvmField var inlineCount = 0
-    private var outerFn0: JSClosure? = null
-    private var outerFn1: JSClosure? = null
-    private var outerPc0 = 0
-    private var outerPc1 = 0
+    /** How many calls compiled code is in here without a frame of their own. */
+    val inlinedDepth: Int get() = inlined and InlinePlace.DEPTH
 
-    fun outerFn(level: Int): JSClosure = (if (level == 0) outerFn0 else if (level == 1) outerFn1 else ext!!.outerFns!![level - 2])!!
-    fun outerPc(level: Int): Int = if (level == 0) outerPc0 else if (level == 1) outerPc1 else ext!!.outerPcs!![level - 2]
+    /** The closure of the inlined call [depth] calls deep (from 1). */
+    fun inlineFn(depth: Int): JSClosure = (when (depth) {
+        1 -> inlineFn1
+        2 -> inlineFn2
+        3 -> inlineFn3
+        4 -> inlineFn4
+        5 -> inlineFn5
+        else -> inlineFn6
+    })!!
 
-    /** The innermost inlined call is at the call at [at] of its body, of [callee]: that one is the innermost now. */
-    fun enterInlined(callee: JSClosure, at: Int) {
-        val n = inlineCount
-        if (n == 0) {
-            outerFn0 = inlineFn
-            outerPc0 = at
-        } else if (n == 1) {
-            outerFn1 = inlineFn
-            outerPc1 = at
-        } else ext().enter(n - 2, inlineFn!!, at)
-        inlineCount = n + 1
-        inlinePc = 0
-        inlineFn = callee
-    }
+    /** The code running: the innermost inlined body's, or the frame's own. */
+    val body: CodeBlock get() = if (inlined == 0) code else inlineFn(inlinedDepth).code
 
-    /** That call returned: the one it was made in is the innermost again. */
-    fun leaveInlined() {
-        val n = inlineCount - 1
-        inlineCount = n
-        if (n == 0) {
-            inlineFn = outerFn0
-            inlinePc = outerPc0
-            outerFn0 = null
-        } else if (n == 1) {
-            inlineFn = outerFn1
-            inlinePc = outerPc1
-            outerFn1 = null
-        } else {
-            inlineFn = outerFn(n)
-            inlinePc = outerPc(n)
-            ext!!.outerFns!![n - 2] = null
+    /** Each activation the frame stands for, the innermost first: its closure (null: none), its code and its position. */
+    inline fun activations(take: (JSClosure?, CodeBlock, Int) -> Unit) {
+        val at = inlined
+        var pc = pc
+        if (at != 0) {
+            if (at and InlinePlace.BASELINE != 0) {
+                val fn = inlineFn1!!
+                take(fn, fn.code, inlinePc)
+            } else {
+                var p: InlinePlace? = code.place(at)
+                pc = inlinePc
+                while (p != null) {
+                    take(inlineFn(p.depth), p.code, pc)
+                    pc = p.callPc
+                    p = p.parent
+                }
+            }
         }
-    }
-
-    /** Ends all inlined calls: how many there were. */
-    fun leaveAllInlined(): Int {
-        if (inlineFn == null) return 0
-        inlineFn = null
-        val n = inlineCount
-        if (n > 0) {
-            inlineCount = 0
-            outerFn0 = null
-            outerFn1 = null
-            ext?.outerFns?.let { java.util.Arrays.fill(it, null) }
-        }
-        return n + 1
+        take(fn, code, pc)
     }
 
     init {
@@ -246,23 +237,6 @@ open class Frame(
         @JvmField var argumentsObject: JSObject? = null
         @JvmField var pendingThrow: Throwable? = null
         @JvmField var throwPc = 0
-        /** The inlined calls [outerFn] has no fields for, from the third on. */
-        @JvmField var outerFns: Array<JSClosure?>? = null
-        @JvmField var outerPcs: IntArray? = null
-
-        fun enter(n: Int, fn: JSClosure, pc: Int) {
-            var fns = outerFns
-            var pcs = outerPcs
-            if (fns == null || n == fns.size) {
-                fns = (fns ?: arrayOfNulls(4)).copyOf(maxOf(4, n * 2))
-                pcs = (pcs ?: IntArray(4)).copyOf(maxOf(4, n * 2))
-                outerFns = fns
-                outerPcs = pcs
-            }
-            fns[n] = fn
-            pcs!![n] = pc
-        }
-
         /** As new. */
         fun clear() {
             resumeMode = 0
@@ -276,8 +250,6 @@ open class Frame(
             argumentsObject = null
             pendingThrow = null
             throwPc = 0
-            outerFns = null
-            outerPcs = null
         }
     }
 

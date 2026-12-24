@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.compiler.CodeBlock
+import dev.mooner.neonjs.compiler.InlinePlace
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
 import org.objectweb.asm.ClassWriter
@@ -214,6 +215,8 @@ internal object DirectCalls {
         private val storesArgs = has(cb) { it == Op.LOAD_ARG }
         private val tailCalls = tailCalls(cb)
         val caller = em.temp()
+        /** agent.depth before the call. */
+        private val depth = em.temp()
         private var orRun = false
 
         /**
@@ -226,6 +229,7 @@ internal object DirectCalls {
             val fn = em.temp()
             val thisV = em.temp()
             val me = em.temp()
+            val calls = em.temp()
             val ordinary = Label()
             val limits = Label()
             val counted = Label()
@@ -247,16 +251,27 @@ internal object DirectCalls {
             mv.visitVarInsn(ASTORE, L_AGENT)
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
+            mv.visitVarInsn(ISTORE, depth)
+            // (and the calls the caller's code has inlined around this one: Frame.inlined)
+            mv.visitVarInsn(ILOAD, depth)
+            em.frame()
+            mv.visitFieldInsn(GETFIELD, FRAME, "inlined", "I")
+            em.iconst(InlinePlace.DEPTH)
+            mv.visitInsn(IAND)
+            mv.visitInsn(IADD)
+            mv.visitVarInsn(ISTORE, calls)
+            mv.visitVarInsn(ILOAD, calls)
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitFieldInsn(GETFIELD, AGENT, "maxDepth", "I")
             mv.visitJumpInsn(IF_ICMPGE, limits)
-            count("callBudget", ISUB)
+            count()
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitFieldInsn(GETFIELD, AGENT, "callBudget", "I")
             mv.visitJumpInsn(IFGE, counted)
             mv.visitLabel(limits)
             mv.visitVarInsn(ALOAD, L_AGENT)
-            em.rt("directLimits", "($AGENT_D)V")
+            mv.visitVarInsn(ILOAD, calls)
+            em.rt("directLimits", "(${AGENT_D}I)V")
             mv.visitLabel(counted)
             em.frame()
             mv.visitVarInsn(ASTORE, caller)
@@ -322,7 +337,11 @@ internal object DirectCalls {
             mv.visitInsn(ICONST_1)
             mv.visitInsn(IADD)
             mv.visitFieldInsn(PUTFIELD, FRAME, "activation", "I")
-            count("depth", IADD)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitVarInsn(ILOAD, calls)
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(IADD)
+            mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitVarInsn(ALOAD, me)
             mv.visitFieldInsn(PUTFIELD, AGENT, "topFrame", FRAME_D)
@@ -333,6 +352,8 @@ internal object DirectCalls {
                 mv.visitLabel(ordinary)
                 mv.visitInsn(ACONST_NULL)
                 mv.visitVarInsn(ASTORE, caller)
+                mv.visitInsn(ICONST_0)
+                mv.visitVarInsn(ISTORE, depth)
                 mv.visitLabel(done)
             }
         }
@@ -354,7 +375,9 @@ internal object DirectCalls {
             if (storesThis) clear("thisValue", OBJ)
             if (storesEnv) clear("env", ENV_D)
             if (storesArgs) clear("args", CONSTS_D, "ARGS_NOT_KEPT")
-            count("depth", ISUB)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitVarInsn(ILOAD, depth)
+            mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitVarInsn(ALOAD, caller)
             mv.visitFieldInsn(PUTFIELD, AGENT, "topFrame", FRAME_D)
@@ -439,14 +462,14 @@ internal object DirectCalls {
             mv.visitFieldInsn(PUTFIELD, FRAME, field, desc)
         }
 
-        /** agent.[field] plus or minus 1 ([op]). */
-        private fun count(field: String, op: Int) {
+        /** agent.callBudget less 1. */
+        private fun count() {
             mv.visitVarInsn(ALOAD, L_AGENT)
             mv.visitInsn(DUP)
-            mv.visitFieldInsn(GETFIELD, AGENT, field, "I")
+            mv.visitFieldInsn(GETFIELD, AGENT, "callBudget", "I")
             mv.visitInsn(ICONST_1)
-            mv.visitInsn(op)
-            mv.visitFieldInsn(PUTFIELD, AGENT, field, "I")
+            mv.visitInsn(ISUB)
+            mv.visitFieldInsn(PUTFIELD, AGENT, "callBudget", "I")
         }
 
         private companion object {

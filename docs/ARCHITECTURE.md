@@ -261,19 +261,18 @@ and jumps to the end of the body; when every return gives a number of one kind a
 number, the instructions after the call are compiled twice as for `GET_ELEM` above, the fast copy with the result
 unboxed. The rules that keep calls the same as before:
 
-- Depth and interrupts: `JitRt.inlineEnter` counts the call against the depth limit and the interrupt budget as
-  `Interpreter.execute` would, and the depth is given back on the way out of the body: by `inlineExit`, by
-  `JitRt.catchValue` when the caller catches an exception from it, by `JitRt.leaveCompiled` when the exception leaves
-  the caller.
-- Stack traces: while the body runs, `Frame.inlineFn` is the callee and `Frame.inlinePc` its position (compiled code
+- Depth: `JitRt.inlineEnter` records the call in the frame (`Frame.inlined`), and a call made from the body counts it
+  against the depth limit with its own (`Frame.inlinedDepth`). The record ends on the way out of the body: by
+  `inlineExit`, by `JitRt.catchValue` when the caller catches an exception from it, by `JitRt.leaveCompiled` when the
+  exception leaves the caller.
+- Stack traces: while the body runs, `Frame.inlineFn1` is the callee and `Frame.inlinePc` its position (compiled code
   stores positions there instead of `Frame.pc`, which stays at the call). `Agent.captureStack` prints the inlined
   call as a frame of its own; errors raised by the body (and messages such as "f is not a function", which quote the
   source) name the callee's code. An exception caught by the caller gets its stack before the frame leaves the body.
 - Realms: one code block runs in several realms (a script compiled once, Test262's `createRealm`) and compiled code
   reads globals and intrinsics from the frame's realm, so a closure of the same code from another realm is called.
 - Strictness: the helpers that behave differently in strict code (`PUT_PROP`, `PUT_ELEM`, `STORE_GLOBAL`: a failed
-  assignment throws) read that of the innermost call the frame records (`JitRt.strict`: `Frame.inlineFn`'s, else the
-  frame's function's), so a callee of the other strictness (class methods are strict, scripts mostly sloppy) is
+  assignment throws) read that of the innermost call the frame records (`JitRt.strict`, `Frame.body`), so a callee of the other strictness (class methods are strict, scripts mostly sloppy) is
   inlined as any other; its `this` is bound by its own strictness.
 - Identity: the inlined sites and the callees' own `JitInput`s are part of the caller's `JitInput`, and
   `CodeBlock.inlineTargets` is set before the code is installed through the volatile `compiled` field. A block whose
@@ -339,12 +338,11 @@ stored: a parallel copy), so the JVM operand stack is empty at every block bound
 instruction (`JvmEmitter`); its on-stack replacement entries load each register into the local of the value it holds
 at the loop header. Blocks with exception handlers or instructions the IR does not have yet keep their baseline.
 Calls that feedback or static targets name, and `Inlining.eligible` accepts, have the callee's body built in place,
-up to three levels deep, behind a guard (the closure's code block and realm) that exits before the `CALL` when it
+up to three levels deep (small ones six), behind a guard (the closure's code block and realm) that exits before the `CALL` when it
 fails. An exit (`FrameState` on the instruction) is a private method of the generated class (a `T2Code`) that boxes
 the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 64 exits
-the block's baseline runs again for good (`CodeBlock.t2Off`). The innermost inlined call is `Frame.inlineFn` as in T1,
-the ones around it a stack in `FrameExt` (`JitRt.inlineEnterNested`), and `JitRt.dropInlined` gives back the call
-depth of every level when an exception leaves the frame or it deoptimizes. Nothing uses the tier yet but
+the block's baseline runs again for good (`CodeBlock.t2Off`). The inlined calls the code is in are one
+number in the frame (`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. Nothing uses the tier yet but
 `-Dneonjs.jit.t2Stress`, which compiles every block right after its baseline is installed and installs the result
 over it (`Jit.install`); Test262 passes that way in every mode, with `-Dneonjs.jit.deoptStress` too.
 

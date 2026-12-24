@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.builtins.Direct
+import dev.mooner.neonjs.compiler.InlinePlace
 import dev.mooner.neonjs.compiler.CallFeedback
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.ElemForm
@@ -2187,9 +2188,8 @@ internal class IrBuilder(
         private fun superCall(at: At, argc: Int): Boolean {
             with(at) {
                 if (!speculate || !exits || code.t2FailedAt(pc)) return false
-                val depth = site?.depth ?: 0
-                if (depth >= maxInlineDepth) return false
                 val target = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
+                if (!roomInside(site?.depth ?: 0, target)) return false
                 val built = baseToBuild(target)
                 if (built == false) return false
                 val bodiless = built == true
@@ -2276,11 +2276,11 @@ internal class IrBuilder(
         private fun newOfDefaultDerived(at: At, argc: Int): Boolean {
             with(at) {
                 if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < argc + 1) return false
-                if ((site?.depth ?: 0) >= maxInlineDepth) return false
                 val cls = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
                 val want = CodeBlock.CONSTRUCTOR or CodeBlock.DERIVED or CodeBlock.DEFAULT_CTOR or CodeBlock.PLAIN_INSTANCES
                 if (cls.flags and (want or CodeBlock.NO_JIT) != want || cls.superMixed) return false
                 val parent = cls.superTarget ?: return false
+                if (!roomInside(site?.depth ?: 0, parent)) return false
                 val built = baseToBuild(parent)
                 if (built == false) return false
                 val bodiless = built == true
@@ -2888,11 +2888,15 @@ internal class IrBuilder(
             return all.indices.sortedByDescending { fb.changes!![it] }.map { all[it] }
         }
 
+        /** Whether [target]'s body may be built inside [depth] inlined calls: a small one deeper than others ([SMALL_CODE]). */
+        private fun roomInside(depth: Int, target: CodeBlock): Boolean =
+            depth < maxInlineDepth || maxInlineDepth > 0 && depth < InlinePlace.MOST && target.code.size <= SMALL_CODE
+
         /** Whether a call (or, [construct], a construction) of [target] here may be compiled inlined. */
         private fun inlines(target: CodeBlock, construct: Boolean): Boolean {
             // (a builtin's bytecode around a callback is no call that counts)
             val depth = generateSequence(site) { it.parent }.count { !it.hosted }
-            if (depth >= maxInlineDepth) return false
+            if (!roomInside(depth, target)) return false
             // (helpers read the strictness of the innermost call the frame records, JitRt.strict: a body that runs one is
             // not quiet, QuietInlines, and records its call)
             if (if (construct) !(Inlining.constructible(target, MAX_CALLEE_CODE) || Inlining.constructibleDerived(target, MAX_CALLEE_CODE))
@@ -3186,6 +3190,9 @@ internal class IrBuilder(
         /** Calls compiled inlined into one another at most; bytecode ints of one callee and of all of them, at most. */
         const val MAX_INLINE_DEPTH = 3
         const val MAX_CALLEE_CODE = 400
+
+        /** A body of at most this many ints is built inside more calls than that, up to as many as a frame can tell apart. */
+        const val SMALL_CODE = 60
 
         /** Largest body inlined where a call has several ([inlineTargets]). */
         const val MAX_SHARED_CODE = 120

@@ -127,8 +127,8 @@ An exit leaves compiled code for the interpreter in the middle of a function:
    that only exist as fields of a scalar-replaced object (P4) are allocated as the object.
 2. `Deopt.resume(f, pc, values, inner)` converts `f`, the frame of the compiled activation, into an interpreted frame
    in place (`Frame.slots` becomes a `var`): it keeps its identity, which `JSErrorObject.capturedAt`, `Frame.parent`
-   chains and `Agent.topFrame` hold. An inlined call recorded in the frame (`Frame.inlineFn`) ends, with the call depth
-   given back, since the inlined callee is about to get a frame of its own.
+   chains and `Agent.topFrame` hold. An inlined call recorded in the frame (`Frame.inlined`) ends, since the inlined
+   callee is about to get a frame of its own.
 3. The innermost frame runs first: each inlined callee becomes an interpreted frame (`Interpreter.execute`, so it has
    its depth, realm and `topFrame` bookkeeping and shows in stack traces with its caller's `pc` at the call), resumes at
    its exit pc, and its result is pushed onto its caller's stack, which then resumes after the `CALL`. An exception
@@ -294,13 +294,17 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     and the block is not compiled by the tier again (`CodeBlock.t2Off`). `deoptStress` gives T2 code exits at the start
     and loop headers of each body, as it does T1's.
   - Inlining in the builder: calls named by feedback or static targets that `Inlining.eligible` accepts (400 bytecode
-    ints at most, 2000 per function, three levels deep, recursion once as in T1), behind a guard (a closure of that
+    ints at most, 2000 per function, three levels deep, or six for callees of 60 ints at most, recursion once as in T1), behind a guard (a closure of that
     code block in the frame's realm) that exits before the CALL. The callee's registers are graph values, so arguments
     and results stay unboxed; exits inside a body carry the caller's state at the call and the callee's closure,
     `this`, arguments and environment (InlineSite), and Deopt.resume rebuilds a frame per level.
-  - Frames: the innermost inlined call stays in `Frame.inlineFn`/`inlinePc` (T1's helpers keep working); the calls
-    around it go on a stack in FrameExt, allocated at the first nesting; `JitRt.dropInlined` gives back the depth of
-    every level when an exception leaves or the frame deoptimizes; stack traces show each level.
+  - Frames: where the code runs is one number, `Frame.inlined`: 0, or which of the root block's inlined places
+    (`CodeBlock.place`: a table of the callee, the position of its call and the place around it) and how deep it is. A
+    body is entered by storing its closure in the field of its depth (`Frame.inlineFn1` to `inlineFn6`) and the number,
+    and left by storing the number of the place around it. Stack traces show each level (`Frame.activations`), and a
+    call made from there adds the levels to the depth it counts itself: entering and leaving count nothing. (Every
+    nested call was pushed on a list in FrameExt and counted in `Agent.depth` before: a call four levels deep took
+    95-105 ns on ART and takes 56-71, 41 and 28 on HotSpot.)
   - Result: Test262 0 failures with `t2Stress` and `t2Stress` + `deoptStress` in compiled, adaptive and
     adaptive + `osrStress` mode (120K calls inlined in compiled mode; up to 520M exits, 218K inside inlined calls);
     fuzzer clean. On HotSpot: the nested-calls bound 200 ms -> 79 ms (flattened: 22-26 ms), a method using `this`
@@ -349,8 +353,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     shape, then the slot), exiting before the read otherwise; writes too ("Global variables" below).
   - quiet inlined calls (`QuietInlines`): a body (with the calls inlined in it) that neither throws, calls nor catches
     is entered and left without the frame's record of inlined calls (InlineEnter/InlineExit generate nothing): no
-    stack trace, depth limit or handler can look for it. Its exits still give it a frame; only the calls recorded give
-    back depth there. Back edges keep their own interrupt checks, which throw only what ends the evaluation.
+    stack trace, depth limit or handler can look for it. Its exits still give it a frame. Back edges keep their own interrupt checks, which throw only what ends the evaluation.
   - LICM (`Licm`): closure guards, number checks, closure environments, `this` bound without allocating (strict
     code, arrows), and shape-guarded slot and global loads whose inputs come from outside a loop move into a block
     before its header ([Block.loopEntry]), from the blocks every iteration runs. Loads move only out of loops whose

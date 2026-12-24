@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.ValueProfile
@@ -548,9 +549,9 @@ internal class JsCodegen(
                 mv.visitLabel(landing(i.block!!))
                 mv.visitVarInsn(ALOAD, caughtLocal())
                 frame()
-                val records = i.block!!.site.records()
-                if (records == 0) rt("catchValue", "(Ljava/lang/Throwable;$FRAME_D)$OBJ") else {
-                    iconst(records)
+                val inside = i.block!!.site.shown()
+                if (inside == null) rt("catchValue", "(Ljava/lang/Throwable;$FRAME_D)$OBJ") else {
+                    iconst(inside.place(g.code as CodeBlock).id)
                     rt("catchValueIn", "(Ljava/lang/Throwable;${FRAME_D}I)$OBJ")
                 }
                 done(i, JT.ANY)
@@ -1411,39 +1412,28 @@ internal class JsCodegen(
             storedPc = -2
             return
         }
-        if (inside == null) {
-            inlineEnter(i)
-            storedPc = -2
-            return
-        }
+        val place = i.callee!!.place(g.code as CodeBlock)
         frame()
         load(i.inputs[0], JT.ANY)
         mv.visitTypeInsn(CHECKCAST, CLOSURE)
-        iconst(curSite.shownPc(i.a))
-        // a call inlined in an inlined body: that one goes on the frame's stack of outer calls
-        rt("inlineEnterNested", "($FRAME_D$CLOSURE_D" + "I)V")
-        storedPc = -2
+        mv.visitFieldInsn(PUTFIELD, FRAME, "inlineFn${place.depth}", CLOSURE_D)
+        frame()
+        mv.visitInsn(ICONST_0)
+        mv.visitFieldInsn(PUTFIELD, FRAME, "inlinePc", "I")
+        inlined(place.id)
     }
 
     /** And ends. */
     private fun inlineOut(i: Inst) {
         if (i.callee!!.quiet || i.callee!!.hosted) return
-        if (curSite.shown() == null) {
-            // JitRt.inlineExit
-            frame()
-            mv.visitInsn(ACONST_NULL)
-            mv.visitFieldInsn(PUTFIELD, FRAME, "inlineFn", CLOSURE_D)
-            mv.visitVarInsn(ALOAD, L_AGENT)
-            mv.visitInsn(DUP)
-            mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
-            mv.visitInsn(ICONST_1)
-            mv.visitInsn(ISUB)
-            mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
-            storedPc = -2
-            return
-        }
+        inlined(curSite.shown()?.place(g.code as CodeBlock)?.id ?: 0)
+    }
+
+    /** Frame.inlined = [id]: where the code is from here on. */
+    private fun inlined(id: Int) {
         frame()
-        rt("inlineExitNested", "($FRAME_D)V")
+        iconst(id)
+        mv.visitFieldInsn(PUTFIELD, FRAME, "inlined", "I")
         storedPc = -2
     }
 
@@ -2955,54 +2945,6 @@ internal class JsCodegen(
         mv.visitLabel(end)
         mv.visitVarInsn(ALOAD, arr)
         done(i, JT.ANY)
-    }
-
-    /**
-     * JitRt.inlineEnter for a call inlined in the function compiled: the depth and the call budget counted in place,
-     * the helper called only where one runs out (it counts them again, then throws or checks for an interrupt).
-     */
-    private fun inlineEnter(i: Inst) {
-        val slow = Label()
-        val done = Label()
-        val at = curSite.shownPc(i.a)
-        frame()
-        iconst(at)
-        mv.visitFieldInsn(PUTFIELD, FRAME, "pc", "I")
-        mv.visitVarInsn(ALOAD, L_AGENT)
-        mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
-        mv.visitVarInsn(ALOAD, L_AGENT)
-        mv.visitFieldInsn(GETFIELD, AGENT, "maxDepth", "I")
-        mv.visitJumpInsn(IF_ICMPGE, slow)
-        mv.visitVarInsn(ALOAD, L_AGENT)
-        mv.visitFieldInsn(GETFIELD, AGENT, "callBudget", "I")
-        mv.visitJumpInsn(IFLE, slow)
-        mv.visitVarInsn(ALOAD, L_AGENT)
-        mv.visitInsn(DUP)
-        mv.visitFieldInsn(GETFIELD, AGENT, "depth", "I")
-        mv.visitInsn(ICONST_1)
-        mv.visitInsn(IADD)
-        mv.visitFieldInsn(PUTFIELD, AGENT, "depth", "I")
-        mv.visitVarInsn(ALOAD, L_AGENT)
-        mv.visitInsn(DUP)
-        mv.visitFieldInsn(GETFIELD, AGENT, "callBudget", "I")
-        mv.visitInsn(ICONST_1)
-        mv.visitInsn(ISUB)
-        mv.visitFieldInsn(PUTFIELD, AGENT, "callBudget", "I")
-        frame()
-        mv.visitInsn(ICONST_0)
-        mv.visitFieldInsn(PUTFIELD, FRAME, "inlinePc", "I")
-        frame()
-        load(i.inputs[0], JT.ANY)
-        mv.visitTypeInsn(CHECKCAST, CLOSURE)
-        mv.visitFieldInsn(PUTFIELD, FRAME, "inlineFn", CLOSURE_D)
-        mv.visitJumpInsn(GOTO, done)
-        mv.visitLabel(slow)
-        frame()
-        load(i.inputs[0], JT.ANY)
-        mv.visitTypeInsn(CHECKCAST, CLOSURE)
-        iconst(at)
-        rt("inlineEnter", "($FRAME_D$CLOSURE_D" + "I)V")
-        mv.visitLabel(done)
     }
 
     /**

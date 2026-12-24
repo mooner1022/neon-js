@@ -285,8 +285,11 @@ object Interpreter {
         val prevRealm = agent.currentRealm
         val prevTop = agent.topFrame
         // (as runFrame: the depth limit and the interrupt budget of a call)
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
+        // (the calls the caller's code has inlined, whose frame this is called from, count as calls: Frame.inlined)
+        val calls = if (prevTop == null) 1 else 1 + prevTop.inlinedDepth
+        agent.depth += calls
+        if (agent.depth > agent.maxDepth) {
+            agent.depth -= calls
             throw JSException.rangeError("Maximum call stack size exceeded")
         }
         if (--agent.callBudget < 0) {
@@ -294,7 +297,7 @@ object Interpreter {
             try {
                 agent.checkInterrupt()
             } catch (t: Throwable) {
-                agent.depth--
+                agent.depth -= calls
                 throw t
             }
         }
@@ -309,7 +312,7 @@ object Interpreter {
             }
             return if (r === dev.mooner.neonjs.jit.JitRt.NO_OSR || r === dev.mooner.neonjs.jit.JitRt.DEOPTED) run(f) else r
         } finally {
-            agent.depth--
+            agent.depth -= calls
             agent.topFrame = prevTop
             agent.currentRealm = prevRealm
             f.next = null
@@ -325,8 +328,11 @@ object Interpreter {
         val agent = f.realm.agent
         val prevRealm = agent.currentRealm
         val prevTop = agent.topFrame
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
+        // (the calls the caller's code has inlined, whose frame this is called from, count as calls: Frame.inlined)
+        val calls = if (prevTop == null) 1 else 1 + prevTop.inlinedDepth
+        agent.depth += calls
+        if (agent.depth > agent.maxDepth) {
+            agent.depth -= calls
             throw JSException.rangeError("Maximum call stack size exceeded")
         }
         if (--agent.callBudget < 0) {
@@ -334,7 +340,7 @@ object Interpreter {
             try {
                 agent.checkInterrupt()
             } catch (t: Throwable) {
-                agent.depth--
+                agent.depth -= calls
                 throw t
             }
         }
@@ -350,7 +356,7 @@ object Interpreter {
                 throw dev.mooner.neonjs.jit.JitRt.leaveCompiled(e, f)
             }
         } finally {
-            agent.depth--
+            agent.depth -= calls
             agent.topFrame = prevTop
             agent.currentRealm = prevRealm
         }

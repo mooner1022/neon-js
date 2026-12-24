@@ -60,7 +60,7 @@ object Deopt {
         count.incrementAndGet()
         val entered = !f.isCompiled
         // the calls compiled code ran inlined in the frame end here: they get frames of their own (finishCall)
-        JitRt.dropInlined(f)
+        f.inlined = 0
         VmDeopt.write(f, values)
         f.pc = pc
         if (inner != null) {

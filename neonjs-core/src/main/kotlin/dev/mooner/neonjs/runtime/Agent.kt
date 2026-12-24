@@ -557,39 +557,18 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
         // (what the frame, or the body in it, is in a call of)
         var callee: dev.mooner.neonjs.compiler.CodeBlock? = null
         while (f != null && n < limit) {
-            // a call compiled code runs inlined in this frame is a frame of its own here, as are the calls it is inlined
-            // in (the optimizing tier's)
-            val inl = f.inlineFn
-            if (inl != null) {
-                var level = f.inlineCount
-                var fn: dev.mooner.neonjs.vm.JSClosure = inl
-                var pc = f.inlinePc
-                while (true) {
-                    if (dev.mooner.neonjs.vm.Rt.replaced(fn.code, pc, callee)) {
-                        // (a tail call took its place)
-                    } else if (skipping) {
-                        if (fn === skipThrough) skipping = false
-                    } else {
-                        out.add(fn, fn.code, pc)
-                        if (++n >= limit) break
-                    }
-                    callee = fn.code
-                    if (level == 0) break
-                    level--
-                    fn = f.outerFn(level)
-                    pc = f.outerPc(level)
+            // (a call compiled code runs inlined in the frame is a frame of its own here)
+            f.activations { fn, code, pc ->
+                if (dev.mooner.neonjs.vm.Rt.replaced(code, pc, callee)) {
+                    // (a tail call took its place)
+                } else if (skipping) {
+                    if (fn != null && fn === skipThrough) skipping = false
+                } else if (code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED == 0) {
+                    out.add(fn ?: code.name, code, pc)
+                    if (++n >= limit) return
                 }
-                if (n >= limit) break
+                callee = code
             }
-            if (dev.mooner.neonjs.vm.Rt.replaced(f.code, f.pc, callee)) {
-                // (nor is there a frame of it)
-            } else if (skipping) {
-                if (f.fn != null && f.fn === skipThrough) skipping = false
-            } else if (f.code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED == 0) {
-                out.add(f.fn ?: f.code.name, f.code, f.pc)
-                n++
-            }
-            callee = f.code
             f = f.parent
         }
     }

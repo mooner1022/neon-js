@@ -282,11 +282,11 @@ object JitRt {
     // ------------------------------------------------------------------ names & globals
 
     /**
-     * The strictness of the code running in [f]: the innermost call compiled inlined there ([Frame.inlineFn]: callees of
+     * The strictness of the code running in [f]: the innermost call compiled inlined there ([Frame.inlined]: callees of
      * the other strictness are inlined, and every body that runs such a helper records its call; the optimizing tier's
      * quiet ones run none), else the frame's function.
      */
-    private fun strict(f: Frame) = (f.inlineFn?.code ?: f.code).flags and CodeBlock.STRICT != 0
+    private fun strict(f: Frame) = f.body.flags and CodeBlock.STRICT != 0
 
     @JvmStatic fun loadName(f: Frame, name: Any?): Any? = Names.load(f.env, name.cast<String>(), strict(f), false)
     @JvmStatic fun loadNameTypeof(f: Frame, name: Any?): Any? = Names.load(f.env, name.cast<String>(), strict(f), true)
@@ -367,7 +367,7 @@ object JitRt {
     @JvmStatic fun catchValue(t: Throwable, f: Frame): Any? {
         // the stack trace first, while an inlined call the exception came from still shows in it
         val v = Rt.catchValue(t, f.realm, f, f.pc)
-        dropInlined(f)
+        f.inlined = 0
         // a step for the limits: a loop that goes round through its handler (`for (;;) { try { throw 1 } catch (e) {} }`)
         // has no back edge in the optimizing tier's layout, where handlers come before the loop's header, and ran on
         // past every limit
@@ -375,20 +375,12 @@ object JitRt {
         return v
     }
 
-    /** [catchValue] for a handler of a call compiled inlined, the [records]-th of those [f] is running: that one goes on. */
-    @JvmStatic fun catchValueIn(t: Throwable, f: Frame, records: Int): Any? {
+    /** [catchValue] for a handler in the body of a call compiled inlined, which goes on: [place] is its (InlinePlace.id). */
+    @JvmStatic fun catchValueIn(t: Throwable, f: Frame, place: Int): Any? {
         val v = Rt.catchValue(t, f.realm, f, f.pc)
-        while (f.inlineCount >= records) inlineExitNested(f)
+        f.inlined = place
         f.realm.agent.tick()
         return v
-    }
-
-    /**
-     * Ends the calls compiled inlined that [f] is running (an exception leaves them, or the frame deoptimizes): the call
-     * depth they count is given back.
-     */
-    @JvmStatic fun dropInlined(f: Frame) {
-        if (f.inlineFn != null) f.realm.agent.depth -= f.leaveAllInlined()
     }
 
     // ------------------------------------------------------------------ inlined calls (Inlining)
@@ -437,62 +429,19 @@ object JitRt {
     @JvmStatic fun addSlot(o: JSObject, next: Shape, v: Any?) = o.addTransition(next, v)
 
     /**
-     * Entering the body of [fn] inlined at the call at [pc]: the steps of a call that matter without a frame of its
-     * own (Interpreter.execute's depth limit and call budget, in the same order), then the frame records the call for
-     * stack traces. The realm is the caller's (the generated guard checks it). An exception leaving the body is
-     * cleaned up by [catchValue] (a handler of the caller) or by [leaveCompiled] (leaving the caller).
+     * Baseline code entering the body of [fn] inlined at the call at [pc] ([Frame.inlined]): a frame's record for stack traces.
+     * The realm is the caller's (the generated guard checks it). An exception leaving the body ends it ([catchValue], in a
+     * handler of the caller, or [leaveCompiled]).
      */
     @JvmStatic fun inlineEnter(f: Frame, fn: JSClosure, pc: Int) {
         f.pc = pc
-        val agent = f.realm.agent
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
-            throw JSException.rangeError("Maximum call stack size exceeded")
-        }
-        if (--agent.callBudget < 0) {
-            agent.callBudget = 1024
-            try {
-                agent.checkInterrupt()
-            } catch (t: Throwable) {
-                agent.depth--
-                throw t
-            }
-        }
         f.inlinePc = 0
-        f.inlineFn = fn
+        f.inlineFn1 = fn
+        f.inlined = dev.mooner.neonjs.compiler.InlinePlace.BASELINE or 1
     }
 
     @JvmStatic fun inlineExit(f: Frame) {
-        f.inlineFn = null
-        f.realm.agent.depth--
-    }
-
-    /**
-     * [inlineEnter] for a call compiled inlined in the body of another ([Frame.inlineFn], at the call at [pc] there): that
-     * one goes to the frame's outer calls.
-     */
-    @JvmStatic fun inlineEnterNested(f: Frame, fn: JSClosure, pc: Int) {
-        val agent = f.realm.agent
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
-            throw JSException.rangeError("Maximum call stack size exceeded")
-        }
-        if (--agent.callBudget < 0) {
-            agent.callBudget = 1024
-            try {
-                agent.checkInterrupt()
-            } catch (t: Throwable) {
-                agent.depth--
-                throw t
-            }
-        }
-        f.enterInlined(fn, pc)
-    }
-
-    /** Leaving a call [inlineEnterNested] entered: the call it was inlined in is the innermost again. */
-    @JvmStatic fun inlineExitNested(f: Frame) {
-        f.leaveInlined()
-        f.realm.agent.depth--
+        f.inlined = 0
     }
 
     /**
@@ -547,9 +496,8 @@ object JitRt {
      */
     @JvmStatic fun leaveCompiled(t: Throwable, f: Frame): Throwable {
         if (t is JSException) Rt.attachStack(t, f, f.pc)
-        // (before the calls inlined here give their depth back: VmAgent.stackRanOut)
         else if (t is StackOverflowError) f.realm.agent.stackRanOut()
-        dropInlined(f)
+        f.inlined = 0
         return t
     }
 
@@ -704,9 +652,9 @@ object JitRt {
         return n
     }
 
-    /** The depth limit or the call budget ran out at a direct call (as Interpreter.runFrame checks them). */
-    @JvmStatic fun directLimits(agent: Agent) {
-        if (agent.depth >= agent.maxDepth) throw JSException.rangeError("Maximum call stack size exceeded")
+    /** The depth limit or the call budget ran out at a direct call from [depth] calls deep (as Interpreter.runFrame checks them). */
+    @JvmStatic fun directLimits(agent: Agent, depth: Int) {
+        if (depth >= agent.maxDepth) throw JSException.rangeError("Maximum call stack size exceeded")
         agent.callBudget = 1024
         // the frames of deeper calls that returned are not kept for good
         agent.topFrame?.next?.next = null
@@ -755,7 +703,7 @@ object JitRt {
     @JvmStatic fun directThrown(t: Throwable, f: Frame, caller: Frame): Throwable {
         val e = leaveCompiled(t, f)
         val agent = caller.realm.agent
-        agent.depth--
+        agent.depth -= 1 + caller.inlinedDepth
         agent.topFrame = caller
         return e
     }
@@ -776,39 +724,39 @@ object JitRt {
         override fun run(f: dev.mooner.neonjs.vm.VmFrame): Any? = throw IllegalStateException()
         override fun direct0(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?): Any? {
             f as Frame
-            return if (f.inlineFn != null) icall0(fn, t, f, f.inlinePc) else call0(fn, t, f, f.pc)
+            return if (f.inlined != 0) icall0(fn, t, f, f.inlinePc) else call0(fn, t, f, f.pc)
         }
         override fun direct1(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?): Any? {
             f as Frame
-            return if (f.inlineFn != null) icall1(fn, t, a, f, f.inlinePc) else call1(fn, t, a, f, f.pc)
+            return if (f.inlined != 0) icall1(fn, t, a, f, f.inlinePc) else call1(fn, t, a, f, f.pc)
         }
         override fun direct2(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?): Any? {
             f as Frame
-            return if (f.inlineFn != null) icall2(fn, t, a, b, f, f.inlinePc) else call2(fn, t, a, b, f, f.pc)
+            return if (f.inlined != 0) icall2(fn, t, a, b, f, f.inlinePc) else call2(fn, t, a, b, f, f.pc)
         }
         override fun direct3(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?): Any? {
             f as Frame
-            return if (f.inlineFn != null) icall3(fn, t, a, b, c, f, f.inlinePc) else call3(fn, t, a, b, c, f, f.pc)
+            return if (f.inlined != 0) icall3(fn, t, a, b, c, f, f.inlinePc) else call3(fn, t, a, b, c, f, f.pc)
         }
         override fun direct4(f: dev.mooner.neonjs.vm.VmFrame, fn: Any?, t: Any?, a: Any?, b: Any?, c: Any?, d: Any?): Any? {
             f as Frame
-            return if (f.inlineFn != null) icall4(fn, t, a, b, c, d, f, f.inlinePc) else call4(fn, t, a, b, c, d, f, f.pc)
+            return if (f.inlined != 0) icall4(fn, t, a, b, c, d, f, f.inlinePc) else call4(fn, t, a, b, c, d, f, f.pc)
         }
     }
 
     // calls from an inlined body: the frame's pc stays at the inlined call, and the body's position is inlinePc
     @JvmStatic fun icall(fnv: Any?, thisV: Any?, args: Array<Any?>, f: Frame, at: Int): Any? {
         // (a tail call the body is replaced by where it is of a function of JS's only: Interpreter.tailCall)
-        val pc = if (fnv is JSClosure) at else Rt.calledAt(f.inlineFn!!.code, at)
+        val pc = if (fnv is JSClosure) at else Rt.calledAt(f.body, at)
         f.inlinePc = pc
         if (fnv is JSClosure) return Interpreter.callClosure(fnv, thisV, args)
         if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) return fnv.call(thisV, args)
-        throw Rt.notCallable(fnv, f.inlineFn!!.code, pc)
+        throw Rt.notCallable(fnv, f.body, pc)
     }
     @JvmStatic fun iconstruct(fnv: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
         f.inlinePc = pc
         if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) {
-            throw JSException.typeError("${Rt.calleeText(f.inlineFn!!.code, pc, fnv)} is not a constructor")
+            throw JSException.typeError("${Rt.calleeText(f.body, pc, fnv)} is not a constructor")
         }
         return fnv.construct(args, fnv)
     }

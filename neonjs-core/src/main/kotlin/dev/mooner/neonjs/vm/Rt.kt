@@ -1004,10 +1004,9 @@ object Rt {
     /** The position of [f] at [pc] (of the body inlined there, if any) in its source, or null without one. */
     @JvmStatic
     fun locationAt(f: Frame, pc: Int): SourceLocation? {
-        val inl = f.inlineFn
-        val code = inl?.code ?: f.code
+        val code = f.body
         val src = code.source ?: return null
-        val pos = code.positionAt(if (inl != null) f.inlinePc else pc)
+        val pos = code.positionAt(if (f.inlined != 0) f.inlinePc else pc)
         if (pos < 0) return null
         val (l, c) = src.lineCol(pos)
         return SourceLocation(src.name, l, c)

@@ -62,4 +62,36 @@ function forever(n) { return e1(n + 1) + 1; }
 function e1(n) { return e2(n) + 0; }
 function e2(n) { return forever(n) + 0; }
 for (i = 0; i < 20; i++) { try { forever(0); out.push('no limit'); } catch (e) { if (i > 17) out.push(e.name + ' ' + down(500)); } }
+// small bodies seven calls deep: constructions, a derived class's, a callback; caught at each level, thrown from the deepest
+class V { constructor(x, y) { this.x = x; this.y = look(y); } plus(o) { return new V(this.x + o.x, this.y + o.y); } twice() { return this.plus(this); } four() { return this.twice().twice(); } }
+class W extends V { constructor(x) { super(x, 1); this.w = x; } eight() { return this.four().twice(); } }
+class X extends W { sixteen() { return this.eight().twice(); } }
+function deepest(n) { return new X(n).sixteen().x; }
+function g1(n) { return deepest(n) + 1; }
+function g2(n) { return g1(n) + 1; }
+var sum = 0; for (i = 0; i < 400; i++) sum += g2(i & 7);
+out.push(sum); when = 16; g2(5); when = 1; g2(5); when = -1;
+out.push(seen.join('\n')); seen = [];
+var bad = -1;
+function c7(n) { if (n === bad) throw new Error('c7'); return n; }
+function c6(n) { return c7(n) + 1; }
+function c5(n) { try { return c6(n) + 1; } catch (e) { if (n & 1) throw e; return names(e) + '|' + names(new Error('5')); } }
+function c4(n) { return c5(n); }
+function c3(n) { try { return c4(n); } catch (e) { if (n & 2) throw e; return names(e) + '|' + names(new Error('3')); } finally { bad = -1; } }
+function c2(n) { return c3(n); }
+function c1(n) { try { return c2(n); } catch (e) { return names(e) + '|' + names(new Error('1')); } }
+function c0(n) { return c1(n); }
+for (i = 0; i < 400; i++) c0(i);
+for (i = 400; i < 420; i++) { bad = i % 5 === 4 ? i : -1; out.push(i + ' ' + c0(i)); }
+for (i = 420; i < 620; i++) { bad = i; c0(i); }
+for (i = 620; i < 624; i++) { bad = i; out.push(i + ' ' + c0(i)); }
+// (a value of another kind in the deepest: the code is left there, in seven frames)
+function k6(o) { return o.v + 1; }
+function k5(o) { return k6(o) + 1; }
+function k4(o) { var r = k5(o); return r + 1; }
+function k3(o) { var r = k4(o); return r + 1; }
+function k2(o) { var r = k3(o); return r + look(1) * 0; }
+function k1(o) { var r = k2(o); return [r, o.v].join(); }
+var num = { v: 1 }; for (i = 0; i < 400; i++) k1(num);
+out.push(k1({ v: 's' }), k1({ v: { valueOf() { return names(new Error('v')).length > 20 ? 7 : 8; }, toString() { return 'O'; } } }), k1({ v: null }), k1(num));
 out.join('\n');

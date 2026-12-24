@@ -1,5 +1,9 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.CodeBlock
+import dev.mooner.neonjs.compiler.InlinePlace
+import dev.mooner.neonjs.compiler.Op
+
 /**
  * JavaScript's frame of a call compiled inlined ([InlineSite.frame]): the closure called, `this` as the call binds it
  * (undefined where the callee does not read it), the arguments, the environment; and whether the call is a construction
@@ -31,15 +35,11 @@ internal fun InlineSite?.shown(): InlineSite? {
     return s
 }
 
-/** How many calls the frame records in code of this one (Frame.inlineFn and those before it). */
-internal fun InlineSite?.records(): Int {
-    var n = 0
-    var s = shown()
-    while (s != null) {
-        n++
-        s = s.parent.shown()
-    }
-    return n
+/** Where the code of this site, one [shown], is in the calls inlined in [root]'s code: what the frame has there (Frame.inlined). */
+internal fun InlineSite.place(root: CodeBlock): InlinePlace {
+    // (a tail call's is after it, for a trace of the stack: Rt.replaced)
+    val at = if (flags and SITE_TAIL != 0) callPc + Op.length(parent?.code?.code ?: root.code, callPc) else callPc
+    return root.placeOf(parent.shown()?.place(root), parent.shownPc(at), code as CodeBlock)
 }
 /** The pc, in the code of [shown], of what is at [pc] in this site's: where a stack trace has it. */
 internal fun InlineSite?.shownPc(pc: Int): Int {

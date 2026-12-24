@@ -528,6 +528,22 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
      * called is a closure of exactly `inlineTargets[k]`. Set before the baseline is installed, never changed after.
      */
     @JvmField var inlineTargets: Array<CodeBlock?>? = null
+
+    /** Where the optimizing tier's code of this block is in the calls it has inlined, by [InlinePlace.number]. Only grows. */
+    @Volatile private var places = arrayOfNulls<InlinePlace>(0)
+
+    /** The place in the body of [code], inlined at the call at [callPc] of [parent]'s body (null: this block's own). */
+    @Synchronized
+    fun placeOf(parent: InlinePlace?, callPc: Int, code: CodeBlock): InlinePlace {
+        val all = places
+        for (p in all) if (p!!.parent === parent && p.callPc == callPc && p.code === code) return p
+        val made = InlinePlace(all.size, code, callPc, parent)
+        places = all.copyOf(all.size + 1).also { it[all.size] = made }
+        return made
+    }
+
+    /** The place that [Frame.inlined][dev.mooner.neonjs.vm.Frame.inlined] of a frame of this block, its optimized code's, tells. */
+    fun place(inlined: Int): InlinePlace = places[InlinePlace.number(inlined)]!!
     /** Context flags for direct eval inside this function (CTX_*). */
     @JvmField var evalCtx = 0
     /** Private names visible to direct eval inside this function. */
@@ -647,5 +663,28 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
         }
         for (i in handlers.indices step 4) sb.append("handler [${handlers[i]}, ${handlers[i + 1]}) -> ${handlers[i + 2]} depth ${handlers[i + 3]}\n")
         return sb.toString()
+    }
+}
+
+/**
+ * The body of [code] as compiled code has it inlined in the body of another ([parent]; null: in the function compiled) at
+ * the call at [callPc] there. The frame has [id] while the code is in it (Frame.inlined): what a stack trace needs to
+ * know is known where the code is made, but for the closures.
+ */
+class InlinePlace(number: Int, @JvmField val code: CodeBlock, @JvmField val callPc: Int, @JvmField val parent: InlinePlace?) {
+    /** How many inlined calls the code is in there. */
+    @JvmField val depth: Int = (parent?.depth ?: 0) + 1
+    @JvmField val id: Int = number shl SHIFT or depth
+
+    companion object {
+        /** The most calls inlined into one another: Frame has a field for the closure of each. */
+        const val MOST = 6
+        /** The bits of [id] that are the depth. */
+        const val DEPTH = 7
+        /** A baseline's (JvmCompiler), which inlines no call in another: the frame's pc is the call's, its closure tells the body. */
+        const val BASELINE = 8
+        private const val SHIFT = 4
+
+        fun number(id: Int) = id ushr SHIFT
     }
 }
