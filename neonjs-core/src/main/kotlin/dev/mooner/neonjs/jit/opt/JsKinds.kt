@@ -59,7 +59,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             Ir.IS_CLOSURE -> JT.BOOL
             JsIr.MATH -> if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IMUL) intKind else JT.NUM
             // (with a state: an exit where the index is not one of the string, but for CHAR_OPEN)
-            JsIr.CHAR_CODE -> if (i.state != null && i.a != JsIr.CHAR_OPEN) intKind else JT.NUM
+            JsIr.CHAR_CODE -> if (i.c == JsIr.CHAR_LESS || i.state != null && i.a != JsIr.CHAR_OPEN) intKind else JT.NUM
             JsIr.BUILTIN -> when (i.a) {
                 dev.mooner.neonjs.runtime.MathIntrinsic.ARRAY_PUSH -> JT.NUM
                 dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS, dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS -> JT.BOOL

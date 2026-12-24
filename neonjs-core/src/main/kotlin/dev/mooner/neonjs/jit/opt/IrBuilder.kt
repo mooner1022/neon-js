@@ -467,7 +467,7 @@ internal class IrBuilder(
 
     /**
      * A value checked as an int32 (CHECK_INT32) is held as an int, which pays only where it is used as one: a bitwise
-     * operand, an element key, an int phi, a comparison with what is an int in any case (a counter). Where it is only used
+     * operand, an element key, a comparison with what is an int in any case (a counter), or a phi so used. Where it is only used
      * as a double, it would be widened at every use (in a loop, every iteration), and two such values compare as well as the
      * doubles they are, so it is checked as a number instead, once. Returns whether a check changed (kinds are inferred
      * again then).
@@ -476,7 +476,6 @@ internal class IrBuilder(
         val asInt = HashSet<Value>()
         val compares = ArrayList<Inst>()
         for (b in g.blocks) {
-            for (p in b.phis) if (p.kind == JT.INT) asInt.addAll(p.inputs)
             for (i in b.insts) when {
                 JT.isBitwise(i.op) || i.op == Op.BNOT -> asInt.addAll(i.inputs)
                 JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) compares.add(i)
@@ -489,11 +488,12 @@ internal class IrBuilder(
                 }
             }
         }
-        fun free(v: Value) = v is Const || v is Inst && v.op == JsIr.CHECK_INT32 && v !in asInt
+        fun free(v: Value) = v is Const || (v is Phi || v is Inst && v.op == JsIr.CHECK_INT32) && v !in asInt
         // (what a conversion of a number gives is the number it takes: `k - x-- | 0` uses x's)
         do {
             var more = false
             for (i in compares) if (!(free(i.inputs[0]) && free(i.inputs[1])) && asInt.addAll(i.inputs)) more = true
+            for (b in g.blocks) for (p in b.phis) if (p.kind == JT.INT && p in asInt && asInt.addAll(p.inputs)) more = true
             for (b in g.blocks) for (i in b.insts) {
                 if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && i in asInt && asInt.add(i.inputs[0])) more = true
                 if (i.op == Ir.RESUME_SLOT && i.kind == JT.INT && i in asInt && g.resumed(i)?.let { asInt.add(it) } == true) more = true
@@ -667,9 +667,10 @@ internal class IrBuilder(
 
     /**
      * Characters (`s[i]`, `s.charAt(i)`) only compared with characters, constant ones or others such: as code units
-     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any) or none
-     * (undefined is neither, nor equal to one: as NaN). Two that may both be none, "" or undefined, are not compared for
-     * equality so: they are equal then.
+     * (CHAR_CODE), no string made. Where there is none, `s[i]` is undefined, which is neither above nor below nor equal to
+     * a character, as NaN; charAt's "" is below any and equal to another, as -1 (CHAR_LESS). Two of `s[i]` that may both be
+     * none are not compared for equality so (they are equal then), nor is charAt of what may be no number compared so but
+     * with a constant.
      * An exit whose state holds one makes the string. One that something else takes too is read once more as a code unit,
      * for those of its uses that compare it with one constant character. Returns whether there were any (the kinds are
      * inferred again then).
@@ -684,15 +685,20 @@ internal class IrBuilder(
         val all = found.toList()
         found.removeAll { it in held.fixed }
         fun character(v: Value) = v in found || v is Const && (v.value as? String)?.length == 1
+        // (the ways to say "none": 1 has none)
+        fun none(v: Value): Int = if (v is Const) 1 else (v as Inst).let { if (it.a == 0 && JT.isNum(it.inputs[1].kind)) JsIr.CHAR_LESS else it.a }
         fun compared(c: Inst) = uses[c]?.all {
-            it is Inst && JT.isCompare(it.op) && character(it.inputs[0]) && character(it.inputs[1]) &&
-                if (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE) it.inputs.any { v -> v is Const || (v as Inst).a == 1 }
-                else it.inputs.all { v -> v is Const || (v as Inst).a != 0 }
+            it is Inst && JT.isCompare(it.op) && character(it.inputs[0]) && character(it.inputs[1]) && none(it.inputs[0]).let { a ->
+                val b = none(it.inputs[1])
+                if (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE) a == 1 || b == 1 || a + b >= JsIr.CHAR_OPEN + JsIr.CHAR_LESS
+                else a != 0 && b != 0
+            }
         } == true
         while (found.removeAll { !compared(it) }) Unit
         val strings = HashMap<Value, Value>()
         for (c in found) {
             c.op = JsIr.CHAR_CODE
+            if (none(c) == JsIr.CHAR_LESS) c.c = JsIr.CHAR_LESS
             for (u in uses[c]!!) (u as Inst).inputs.let { inputs ->
                 for (k in inputs.indices) ((inputs[k] as? Const)?.value as? String)?.let { inputs[k] = Const(it[0].code.toDouble()) }
             }
@@ -706,12 +712,13 @@ internal class IrBuilder(
     private fun comparedToo(of: List<Inst>, uses: Map<Value, List<Any>>): Boolean {
         var any = false
         for (c in of) {
+            val none = if (c.a == 0 && JT.isNum(c.inputs[1].kind)) JsIr.CHAR_LESS else c.a
             val compared = uses[c]?.filter {
                 it is Inst && JT.isCompare(it.op) && it.inputs.any { v -> v is Const && (v.value as? String)?.length == 1 } &&
-                    (c.a != 0 || it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE)
+                    (none != 0 || it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE)
             }?.distinct()
             if (compared.isNullOrEmpty()) continue
-            val code = Inst(JsIr.CHAR_CODE, c.inputs.copyOf(), c.a, c.b, c.c, c.pc, c.stmt)
+            val code = Inst(JsIr.CHAR_CODE, c.inputs.copyOf(), c.a, c.b, if (none == JsIr.CHAR_LESS) none else c.c, c.pc, c.stmt)
             code.hasResult = true
             code.state = c.state
             code.origin = c.origin

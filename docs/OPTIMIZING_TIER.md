@@ -766,10 +766,13 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     - strings: a method read of a string is String.prototype's slot behind a check of the string and of the prototype's
       shape (`CheckString`, `StringSlot`; both leave a loop), `s[i]` and `s.charAt(i)` are a `CharAt`, and
       `s.charCodeAt(i)` is an int where the site gave code units only. Characters only compared with characters
-      (`c >= '0' && c <= '9'`, a `switch`) are code units and no string is made (`IrBuilder.compareCharacters`). One that
-      something else takes too (`value: c`) is read twice, as a string and as a code unit for its comparisons. Any other
-      string is compared with one character by its first (`JitRt.geCharacter`). A loop of
-      `charCodeAt` 76.5 -> 3 ns a character, of `s[i] === 'e'` 51.5 -> 2.5, of `charAt` 138.5 -> 3.5.
+      (`c >= '0' && c <= '9'`, a `switch`, `a.charAt(i) === b.charAt(j)`) are code units and no string is made
+      (`IrBuilder.compareCharacters`). Where there is none, `s[i]`'s undefined is NaN and charAt's "" is -1, which compare as
+      they do; but two of `s[i]` that may both be undefined are compared as they are. One that something else takes too
+      (`value: c`) is read twice, as a string and as a code unit for its comparisons. Any other string is compared with one
+      character by its first (`JitRt.geCharacter`). A loop of
+      `charCodeAt` 76.5 -> 3 ns a character, of `s[i] === 'e'` 51.5 -> 2.5, of `charAt` 138.5 -> 3.5,
+      of `a.charAt(i) === b.charAt(j)` 9 -> 4 (23 -> 5 on ART).
     - arithmetic of which only the low 32 bits are used (`h * 31 + c | 0`) is made on ints that wrap, as long as the
       numbers on the way are exact as doubles (`IrBuilder.lowBits`): a string's hash 75.5 -> 3 ns a character.
     - an exit whose state holds such a character or number makes it (virtual instructions `HeldChar`, `HeldNumber`): the

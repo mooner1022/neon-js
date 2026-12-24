@@ -363,7 +363,7 @@ internal class JsCodegen(
                 val proto = temp()
                 mv.visitVarInsn(ALOAD, L_FRAME)
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getObjectPrototype", "()L$JSOBJECT;", false)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "objectPrototype", "L$JSOBJECT;")
                 mv.visitInsn(DUP)
                 mv.visitVarInsn(ASTORE, proto)
                 mv.visitFieldInsn(GETFIELD, JSOBJECT, "childShapes", OBJ)
@@ -1342,7 +1342,7 @@ internal class JsCodegen(
                 val proto = temp()
                 frame()
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-                mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", if (i.c == 1) "getNumberPrototype" else "getStringPrototype", "()Ldev/mooner/neonjs/runtime/JSObject;", false)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", if (i.c == 1) "numberPrototype" else "stringPrototype", "L$JSOBJECT;")
                 mv.visitVarInsn(ASTORE, proto)
                 shapeCheck(proto, i.a, exit)
                 mv.visitVarInsn(ALOAD, proto)
@@ -2111,7 +2111,9 @@ internal class JsCodegen(
         val slow = Label()
         val known = JsIr.isString(i.inputs[0])
         val open = i.a == JsIr.CHAR_OPEN
+        val less = code && i.c == JsIr.CHAR_LESS
         val element = i.a == 1 || open
+        if (less && !(known && JT.isNum(kindOf(index)))) throw JitBailout("a character at what may be no number")
         if (element || JT.isNum(kindOf(index))) {
             val s = temp()
             load(i.inputs[0], JT.ANY)
@@ -2140,7 +2142,7 @@ internal class JsCodegen(
             mv.visitVarInsn(ALOAD, s)
             mv.visitVarInsn(ILOAD, k)
             mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C", false)
-            val int = code && i.state != null && ints && !open
+            val int = code && (i.state != null || less) && ints && !open
             if (!code) mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "charString", "(C)Ljava/lang/String;", false)
             else if (!int) mv.visitInsn(I2D)
             if (open) {
@@ -2164,7 +2166,11 @@ internal class JsCodegen(
             }
             mv.visitJumpInsn(GOTO, end)
             mv.visitLabel(past)
-            mv.visitLdcInsn(if (code) Double.NaN else "")
+            if (int) iconst(-1) else mv.visitLdcInsn(if (less) -1.0 else if (code) Double.NaN else "")
+            if (less) {
+                mv.visitLabel(end)
+                return done(i, if (int) JT.INT else JT.NUM)
+            }
             mv.visitJumpInsn(GOTO, end)
         }
         mv.visitLabel(slow)
@@ -2254,7 +2260,7 @@ internal class JsCodegen(
         mv.visitJumpInsn(IF_ACMPNE, l)
         mv.visitVarInsn(ALOAD, L_FRAME)
         mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-        mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getArrayPrototype", "()L$JSOBJECT;", false)
+        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "arrayPrototype", "L$JSOBJECT;")
         done(i, JT.ANY)
         exits.add(specExit(l, i))
     }

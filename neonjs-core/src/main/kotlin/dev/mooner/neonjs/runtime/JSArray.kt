@@ -249,11 +249,25 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
      * out of their boxes as they are moved, an array's first with them.
      */
     fun trySetNumber(i: Int, v: Double): Boolean {
-        val n = nums ?: (if (i == denseLen && i == elems.size) unbox() else null) ?: return trySetIndexFast(i, Ops.num(v))
-        if (i < denseLen) {
-            n[i] = v
-            return true
+        val n = nums
+        if (n != null) {
+            if (i < denseLen) {
+                n[i] = v
+                return true
+            }
+            // (one after another, where there is room: without the calls [setNumber] makes, which ART makes each)
+            if (i == denseLen && i < n.size && special and (SPECIAL_ALL or LENGTH_FIXED or NOT_EXTENSIBLE or SPARSE) == EXOTIC_OWN && plainPrototypes()) {
+                n[i] = v
+                denseLen = i + 1
+                if (i >= length) length = i + 1L
+                return true
+            }
         }
+        return setNumber(i, v)
+    }
+
+    private fun setNumber(i: Int, v: Double): Boolean {
+        nums ?: (if (i == denseLen && i == elems.size) unbox() else null) ?: return trySetIndexFast(i, Ops.num(v))
         if (i != denseLen || !extensible || !lengthWritable || !protoChainClean()) return false
         appendNumber(v)
         if (denseLen.toLong() > length) length = denseLen.toLong()

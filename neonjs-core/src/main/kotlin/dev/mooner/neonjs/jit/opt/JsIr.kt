@@ -218,6 +218,8 @@ object JsIr {
     const val CHAR_AT = 2044
     /** [Inst.a] of the CHAR_AT, or the CHAR_CODE made of it, that is undefined (NaN) where there is no character. */
     const val CHAR_OPEN = 2
+    /** [Inst.c] of the CHAR_CODE made of a charAt at a number: an int, -1 (below any character, as "" is) where there is none. */
+    const val CHAR_LESS = 3
     /**
      * (fn, this, args) builtin [Inst.a] (MathIntrinsic.isInPlace) behind its CHECK_INTRINSIC, called as JitRt has it for
      * the usual receiver, no argument array made; another receiver's call is made as any.

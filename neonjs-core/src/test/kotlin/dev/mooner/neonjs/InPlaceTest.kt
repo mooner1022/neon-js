@@ -5,6 +5,7 @@ import dev.mooner.neonjs.jit.opt.IrPrinter
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -57,6 +58,35 @@ class InPlaceTest {
         val expected = javaClass.getResource("/characters.txt")!!.readText().trimEnd('\n')
         assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() })
         Programs.assertAsTheInterpreter("characters.js", 180, 6, 110)
+    }
+
+    /** Two characters compared, there or not, and numbers only stored: every way and operator; Node.js 24's results. */
+    @Test
+    fun comparedWithEachOther() {
+        val source = javaClass.getResource("/pairs.js")!!.readText()
+        val expected = javaClass.getResource("/pairs.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() }.trimEnd('\n'))
+        Programs.assertAsTheInterpreter("pairs.js", 120, 6, 110)
+    }
+
+    @Test
+    fun pairsOfCharactersMakeNoStrings() {
+        for (op in arrayOf("===", "!=", "<", ">=")) {
+            val ir = Programs.ir("function f(s, t, i) { return s.charAt(i) $op t.charAt(i + 1) }", "f", "f('ab', 'ba', w % 4)")
+            assertTrue("CharCode" in ir && "CharAt" !in ir, ir)
+        }
+        // (two that are both undefined are equal, which no code unit is to itself then)
+        val open = Programs.ir("function f(s, t, i) { return s[i] === t[i] }", "f", "f('ab', 'ba', w % 4)")
+        assertTrue("CharAt" in open && "CharCode" !in open, open)
+    }
+
+    /** What is a number by every way, and only stored, is not checked to be an int; what is an index or a counter is one. */
+    @Test
+    fun numbersOnlyStored() {
+        val stored = Programs.ir("function f(a, l, i, k) { var x = k ? a[i] : a[i + 1]; l[i] = x }", "f", "f([1, 2, 3], [1, 2, 3], w % 2, w % 3)")
+        assertFalse("CheckInt32" in stored.substringAfter("ElemLoad"), stored)
+        val index = Programs.ir("function f(a, l, i, k) { var x = k ? a[i] : a[i + 1]; return l[x] }", "f", "f([1, 2, 3], [1, 2, 3, 4], w % 2, w % 3)")
+        assertTrue("CheckInt32" in index.substringAfter("ElemLoad"), index)
     }
 
     /** Characters past the end, once the code was made for those within: "" of charAt, equal to another, and undefined of `s[i]`. */
