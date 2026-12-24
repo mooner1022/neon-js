@@ -561,8 +561,7 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
             // in (the optimizing tier's)
             val inl = f.inlineFn
             if (inl != null) {
-                val e = f.ext
-                var level = e?.inlineCount ?: 0
+                var level = f.inlineCount
                 var fn: dev.mooner.neonjs.vm.JSClosure = inl
                 var pc = f.inlinePc
                 while (true) {
@@ -577,8 +576,8 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
                     callee = fn.code
                     if (level == 0) break
                     level--
-                    fn = e!!.inlineFns!![level]!!
-                    pc = e.inlinePcs!![level]
+                    fn = f.outerFn(level)
+                    pc = f.outerPc(level)
                 }
                 if (n >= limit) break
             }

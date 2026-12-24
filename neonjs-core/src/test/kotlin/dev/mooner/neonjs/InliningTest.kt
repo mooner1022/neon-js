@@ -79,6 +79,10 @@ class InliningTest {
         )
     }
 
+    /** Calls inlined into one another: their stack traces, exceptions that leave some of them, the depth that is given back. */
+    @Test
+    fun callsInlinedIntoOneAnother() = Programs.assertAsTheInterpreter("nested-inlines.js", 33, 6, 30)
+
     @Test
     fun stackTracesShowTheInlinedCall() {
         same(

@@ -378,7 +378,7 @@ object JitRt {
     /** [catchValue] for a handler of a call compiled inlined, the [records]-th of those [f] is running: that one goes on. */
     @JvmStatic fun catchValueIn(t: Throwable, f: Frame, records: Int): Any? {
         val v = Rt.catchValue(t, f.realm, f, f.pc)
-        while ((f.ext?.inlineCount ?: 0) >= records) inlineExitNested(f)
+        while (f.inlineCount >= records) inlineExitNested(f)
         f.realm.agent.tick()
         return v
     }
@@ -388,16 +388,7 @@ object JitRt {
      * depth they count is given back.
      */
     @JvmStatic fun dropInlined(f: Frame) {
-        if (f.inlineFn == null) return
-        var n = 1
-        val e = f.ext
-        if (e != null && e.inlineCount > 0) {
-            n += e.inlineCount
-            e.inlineCount = 0
-            java.util.Arrays.fill(e.inlineFns!!, null)
-        }
-        f.inlineFn = null
-        f.realm.agent.depth -= n
+        if (f.inlineFn != null) f.realm.agent.depth -= f.leaveAllInlined()
     }
 
     // ------------------------------------------------------------------ inlined calls (Inlining)
@@ -478,7 +469,7 @@ object JitRt {
 
     /**
      * [inlineEnter] for a call compiled inlined in the body of another ([Frame.inlineFn], at the call at [pc] there): that
-     * one goes on the frame's stack of outer calls (FrameExt.inlineFns), allocated the first time.
+     * one goes to the frame's outer calls.
      */
     @JvmStatic fun inlineEnterNested(f: Frame, fn: JSClosure, pc: Int) {
         val agent = f.realm.agent
@@ -495,31 +486,12 @@ object JitRt {
                 throw t
             }
         }
-        val e = f.ext ?: Frame.FrameExt().also { f.ext = it }
-        var fns = e.inlineFns
-        var pcs = e.inlinePcs
-        val n = e.inlineCount
-        if (fns == null || n == fns.size) {
-            fns = (fns ?: arrayOfNulls(4)).copyOf(maxOf(4, n * 2))
-            pcs = (pcs ?: IntArray(4)).copyOf(maxOf(4, n * 2))
-            e.inlineFns = fns
-            e.inlinePcs = pcs
-        }
-        fns[n] = f.inlineFn
-        pcs!![n] = pc
-        e.inlineCount = n + 1
-        f.inlinePc = 0
-        f.inlineFn = fn
+        f.enterInlined(fn, pc)
     }
 
     /** Leaving a call [inlineEnterNested] entered: the call it was inlined in is the innermost again. */
     @JvmStatic fun inlineExitNested(f: Frame) {
-        val e = f.ext!!
-        val n = e.inlineCount - 1
-        f.inlineFn = e.inlineFns!![n]
-        f.inlinePc = e.inlinePcs!![n]
-        e.inlineFns!![n] = null
-        e.inlineCount = n
+        f.leaveInlined()
         f.realm.agent.depth--
     }
 

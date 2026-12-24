@@ -80,7 +80,7 @@ open class Frame(
         slots = NO_SLOTS
         parent = null
         next = null
-        inlineFn = null
+        leaveAllInlined()
         inlinePc = 0
     }
 
@@ -149,9 +149,71 @@ open class Frame(
     /**
      * The function whose body compiled code is running inlined in this frame (dev.mooner.neonjs.jit.Inlining), and the
      * pc in that body; [pc] stays at the call. Stack traces show the inlined call as a frame of its own. Calls inlined
-     * into it, the optimizing tier's, make it the innermost one ([FrameExt.inlineFns] holds the others).
+     * into it, the optimizing tier's, make it the innermost one; the others are [outerFn]'s.
      */
     @JvmField var inlineFn: JSClosure? = null
+
+    /**
+     * Calls compiled inlined into one another (the optimizing tier's), but the innermost ([inlineFn]): [inlineCount] of
+     * them, the function of each, outermost first, and its position, the call of the next one. Two have fields: a frame with a
+     * [FrameExt] is not used again (Agent.framePool), and few calls are inlined deeper.
+     */
+    @JvmField var inlineCount = 0
+    private var outerFn0: JSClosure? = null
+    private var outerFn1: JSClosure? = null
+    private var outerPc0 = 0
+    private var outerPc1 = 0
+
+    fun outerFn(level: Int): JSClosure = (if (level == 0) outerFn0 else if (level == 1) outerFn1 else ext!!.outerFns!![level - 2])!!
+    fun outerPc(level: Int): Int = if (level == 0) outerPc0 else if (level == 1) outerPc1 else ext!!.outerPcs!![level - 2]
+
+    /** The innermost inlined call is at the call at [at] of its body, of [callee]: that one is the innermost now. */
+    fun enterInlined(callee: JSClosure, at: Int) {
+        val n = inlineCount
+        if (n == 0) {
+            outerFn0 = inlineFn
+            outerPc0 = at
+        } else if (n == 1) {
+            outerFn1 = inlineFn
+            outerPc1 = at
+        } else ext().enter(n - 2, inlineFn!!, at)
+        inlineCount = n + 1
+        inlinePc = 0
+        inlineFn = callee
+    }
+
+    /** That call returned: the one it was made in is the innermost again. */
+    fun leaveInlined() {
+        val n = inlineCount - 1
+        inlineCount = n
+        if (n == 0) {
+            inlineFn = outerFn0
+            inlinePc = outerPc0
+            outerFn0 = null
+        } else if (n == 1) {
+            inlineFn = outerFn1
+            inlinePc = outerPc1
+            outerFn1 = null
+        } else {
+            inlineFn = outerFn(n)
+            inlinePc = outerPc(n)
+            ext!!.outerFns!![n - 2] = null
+        }
+    }
+
+    /** Ends all inlined calls: how many there were. */
+    fun leaveAllInlined(): Int {
+        if (inlineFn == null) return 0
+        inlineFn = null
+        val n = inlineCount
+        if (n > 0) {
+            inlineCount = 0
+            outerFn0 = null
+            outerFn1 = null
+            ext?.outerFns?.let { java.util.Arrays.fill(it, null) }
+        }
+        return n + 1
+    }
 
     init {
         if (compiled == null) initSlots()
@@ -184,13 +246,22 @@ open class Frame(
         @JvmField var argumentsObject: JSObject? = null
         @JvmField var pendingThrow: Throwable? = null
         @JvmField var throwPc = 0
-        /**
-         * Calls compiled inlined into one another (the optimizing tier's), but the innermost ([inlineFn]): the function of
-         * each, outermost first, and its position, the call of the next one; [inlineCount] of them.
-         */
-        @JvmField var inlineFns: Array<JSClosure?>? = null
-        @JvmField var inlinePcs: IntArray? = null
-        @JvmField var inlineCount = 0
+        /** The inlined calls [outerFn] has no fields for, from the third on. */
+        @JvmField var outerFns: Array<JSClosure?>? = null
+        @JvmField var outerPcs: IntArray? = null
+
+        fun enter(n: Int, fn: JSClosure, pc: Int) {
+            var fns = outerFns
+            var pcs = outerPcs
+            if (fns == null || n == fns.size) {
+                fns = (fns ?: arrayOfNulls(4)).copyOf(maxOf(4, n * 2))
+                pcs = (pcs ?: IntArray(4)).copyOf(maxOf(4, n * 2))
+                outerFns = fns
+                outerPcs = pcs
+            }
+            fns[n] = fn
+            pcs!![n] = pc
+        }
 
         /** As new. */
         fun clear() {
@@ -205,9 +276,8 @@ open class Frame(
             argumentsObject = null
             pendingThrow = null
             throwPc = 0
-            inlineFns = null
-            inlinePcs = null
-            inlineCount = 0
+            outerFns = null
+            outerPcs = null
         }
     }
 
