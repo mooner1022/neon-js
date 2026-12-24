@@ -572,10 +572,13 @@ object Iteration {
         throw t
     }
 
-    /** AsyncIteratorClose: calls return(); returns the call result (to be awaited) or [NotFound]. */
+    /**
+     * AsyncIteratorClose: calls return(); returns the call result (to be awaited) or [NotFound], also where [rec] was closed
+     * already: what throws while a loop left by a `break` is closed gets to the loop's handler.
+     */
     @JvmStatic
     fun asyncCloseCall(rec: IteratorRecord, isThrow: Boolean): Any? {
-        if (rec.done && !isThrow) return NotFound
+        if (rec.done) return NotFound
         rec.done = true
         val it = rec.iterator
         if (isThrow) {

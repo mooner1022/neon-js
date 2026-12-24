@@ -34,6 +34,41 @@ class AsyncStepsTest {
         }
     }
 
+    /** A loop left early asks its iterator to `return` once, also where that fails (which the loop's handler sees). */
+    @Test
+    fun loopsLeftEarlyCloseOnce() {
+        val src = """
+            var log = [], lines = [];
+            function it(ret) { return { [Symbol.asyncIterator]() { return this }, next() { return { value: 0, done: false } }, get return() { log.push('get'); return ret } } }
+            var rets = { number() { log.push('call'); return 1 }, throws() { log.push('call'); throw 'T' }, rejects() { log.push('call'); return Promise.reject('R') }, object() { log.push('call'); return {} }, noFunction: 5, none: undefined };
+            var ways = {
+                async break(r) { for await (var x of it(r)) break; return 'end' },
+                async return(r) { for await (var x of it(r)) return 'returned' },
+                async throw(r) { for await (var x of it(r)) throw 'body' },
+                async continue(r) { o: for (var k = 0; k < 2; k++) for await (var x of it(r)) continue o; return 'end' },
+                async *generator(r) { for await (var x of it(r)) yield x },
+            };
+            (async () => {
+                for (var w in ways) for (var k in rets) {
+                    log = [w, k];
+                    try { var v = ways[w](rets[k]); if (w === 'generator') { await v.next(); v = (await v.return('g')).value } else v = await v; log.push('=' + v) } catch (e) { log.push('!' + (e.name ?? e)) }
+                    lines.push(log.join(' '));
+                }
+            })()"""
+        val ends = listOf("number get call !TypeError", "throws get call !T", "rejects get call !R", "object get call =%s", "noFunction get !TypeError", "none get =%s")
+        val expected = listOf("break" to "end", "return" to "returned", "throw" to "", "continue" to "end", "generator" to "g").flatMap { (way, v) ->
+            ends.map { e ->
+                if (way == "throw") "throw " + e.replace(Regex("[!=].*"), "!body")
+                else "$way " + (if (way == "continue" && '=' in e) e.replace(Regex("(get.*) ="), "$1 $1 =") else e).replace("%s", v)
+            }
+        }.joinToString("\n")
+        for (mode in ExecutionMode.entries) Programs.context(mode, 3).use { c ->
+            c.eval(src)
+            c.runJobs()
+            assertEquals(expected, c.eval("lines.join('\\n')").asString(), "$mode")
+        }
+    }
+
     /** A function called once whose loop awaits or yields is compiled: each resumption counts as a call. */
     @Test
     fun loopsOfAwaitsAreCompiled() {
