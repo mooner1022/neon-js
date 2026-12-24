@@ -13,6 +13,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     /** Emits a `return` of the value on top of the stack (through finally blocks / iterator closes). */
     abstract fun emitReturnValue()
 
+    /** Whether the function is one of [CodeBlock.PROMISES]. */
+    protected var returnsPromise = false
+
     val isAsyncGenerator get() = fi.isAsync && fi.isGenerator
 
     // ================================================================== entry points
@@ -94,6 +97,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     }
 
     fun emitAwait() {
+        check(!returnsPromise) { "an async function awaits unseen" }
         emit(Op.AWAIT)
     }
 

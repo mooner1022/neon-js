@@ -122,7 +122,7 @@ internal object Inlining {
         for (op in SCOPES) a[op] = true
         for (op in STATEMENTS) a[op] = true
         for (op in OBJECTS) a[op] = true
-        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD, Op.PROMISE_OF)) a[op] = true
         for (op in ARGUMENTS) a[op] = true
         // (a call like any other there: the body it would replace has no frame of its own)
         a[Op.TAIL_CALL] = true

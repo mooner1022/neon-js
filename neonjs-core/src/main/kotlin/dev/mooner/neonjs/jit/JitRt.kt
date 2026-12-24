@@ -1490,6 +1490,7 @@ object JitRt {
         Rt.putElem(f.realm, o, Ops.num(key), v, strict(f))
         return v
     }
+    @JvmStatic fun promiseOf(v: Any?, f: Frame, k: Int): Any? = Rt.promiseOf(f.realm, v, k)
     @JvmStatic fun toObject(a: Any?, f: Frame): Any? = Ops.toObject(f.realm, a)
     @JvmStatic fun requireCoercible(v: Any?): Any? {
         if (v === Undefined || v === Null) throw JSException.typeError("Cannot destructure '${Ops.toDisplayString(v)}' as it is ${Ops.toDisplayString(v)}.")

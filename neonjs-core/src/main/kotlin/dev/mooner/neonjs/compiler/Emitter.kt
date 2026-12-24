@@ -185,7 +185,9 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         if (fn.strict) flags = flags or CodeBlock.STRICT
         if (fn.kind == FunctionKind.ARROW) flags = flags or CodeBlock.ARROW
         if (fn.isGenerator) flags = flags or CodeBlock.GENERATOR
-        if (fn.isAsync) flags = flags or CodeBlock.ASYNC
+        val promises = fn.isAsync && !fn.isGenerator && !f.awaitsOrLoops && !f.hasDirectEval
+        if (fn.isAsync) flags = flags or (if (promises) CodeBlock.PROMISES else CodeBlock.ASYNC)
+        returnsPromise = promises
         when (fn.kind) {
             FunctionKind.CLASS_CONSTRUCTOR -> flags = flags or CodeBlock.CLASS_CTOR or CodeBlock.CONSTRUCTOR or CodeBlock.METHOD
             FunctionKind.DERIVED_CONSTRUCTOR -> flags = flags or CodeBlock.CLASS_CTOR or CodeBlock.DERIVED or CodeBlock.CONSTRUCTOR or CodeBlock.METHOD
@@ -315,6 +317,14 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
                     exprNamed(body, StaticName(name))
                 } else expr(body)
             } else exprReturned(body)
+            emitReturn()
+        }
+        if (promises) {
+            // (everything in it: parameters' initializers too)
+            val end = pc
+            resetDepth(1)
+            addHandler(0, end, end, 0)
+            emit(Op.PROMISE_OF, 1)
             emit(Op.RETURN)
         }
         finishBlock(cb)
@@ -352,6 +362,12 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
             return
         }
         emit(Op.PUSH_UNDEF)
+        emitReturn()
+    }
+
+    /** The end of the activation, of the value on the stack. */
+    private fun emitReturn() {
+        if (returnsPromise) emit(Op.PROMISE_OF, 0)
         emit(Op.RETURN)
     }
 
@@ -392,7 +408,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
             emitLoadBinding(tb, false)
             emit(Op.DERIVED_RETURN)
         }
-        emit(Op.RETURN)
+        emitReturn()
     }
 
     private fun emitIterClose(c: IterCtl) {

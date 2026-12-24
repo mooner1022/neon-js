@@ -149,7 +149,7 @@ object JvmCompiler {
     /** Most instructions after a GET_ELEM compiled twice (Gen.planSplit). */
     private const val MAX_SPLIT = 6
 
-    fun canCompile(cb: CodeBlock): Boolean = !cb.isGenerator && !cb.isAsync && cb.flags and CodeBlock.NO_JIT == 0
+    fun canCompile(cb: CodeBlock): Boolean = !cb.suspends && cb.flags and CodeBlock.NO_JIT == 0
 
     /**
      * The targets of the backward jumps (`JUMP`, `JUMP_IF_TRUE`, `JUMP_IF_FALSE`) in [code], sorted: the loop headers

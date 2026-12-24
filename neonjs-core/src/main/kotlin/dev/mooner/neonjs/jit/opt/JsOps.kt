@@ -159,6 +159,10 @@ internal object JsOps : OpTable {
         def(Op.TEMPLATE_OBJECT, REMOVABLE, HOIST_ALWAYS)
         def(Op.CREATE_REST, ALLOCATES or THROWS or LICM_BARRIER)
         def(Op.REQUIRE_COERCIBLE, THROWS)
+        // (of a primitive only a new object; an object may have a `then` to read, and a rejection is told to the host)
+        def(Op.PROMISE_OF, object : OpInfo(JsIr.name(Op.PROMISE_OF), ANYTHING) {
+            override fun flagsOf(i: Inst) = if (i.a == 0 && KnownValues.primitive(i.inputs[0], 4)) REMOVABLE or ALLOCATES else flags
+        })
         def(Op.HAS_PRIVATE, THROWS)
         def(Op.CHECK_ENV_TDZ, THROWS)
         // a TDZ check throws

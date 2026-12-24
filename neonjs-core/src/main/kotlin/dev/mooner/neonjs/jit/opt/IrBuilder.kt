@@ -60,10 +60,10 @@ internal class IrBuilder(
     private var inlined = 0
 
     override fun unbuildable(): String? =
-        if ((jcb.isGenerator || jcb.isAsync) && !T2.SUSPENDABLE) "generator or async" else null
+        if (jcb.suspends && !T2.SUSPENDABLE) "generator or async" else null
 
     override fun root(): Body {
-        g.startsInterpreted = jcb.isGenerator || jcb.isAsync
+        g.startsInterpreted = jcb.suspends
         return JsBody(jcb, null)
     }
 
@@ -3164,7 +3164,7 @@ internal class IrBuilder(
                 Op.STORE_ENV, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.STORE_GLOBAL, Op.INIT_GLOBAL_LEX,
                 Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SET_ENV, Op.PUSH_WITH, Op.GET_REF, Op.GET_PROP, Op.DELETE_PROP,
                 Op.TO_PROPERTY_KEY, Op.SPREAD_OBJECT, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
-                Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.ARGS_ELEM, Op.SPREAD_ARGS,
+                Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.ARGS_ELEM, Op.SPREAD_ARGS, Op.PROMISE_OF,
                 Op.ARRAY_HOLE, Op.NEW_ARRAY_OF, Op.HOSTED_COPY, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
                 Op.HOSTED_SORTED, Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,
                 Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE,

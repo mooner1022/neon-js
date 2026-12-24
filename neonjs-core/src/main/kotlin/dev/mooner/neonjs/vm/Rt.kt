@@ -108,6 +108,14 @@ object Rt {
         throw JSException.syntaxError("'super' keyword unexpected here")
     }
 
+    /** Op.PROMISE_OF. */
+    @JvmStatic
+    fun promiseOf(realm: Realm, v: Any?, k: Int): Any? {
+        val p = Promises.newPromise(realm)
+        if (k == 0) Promises.resolvePromise(realm, p, v) else Promises.rejectPromise(realm, p, v)
+        return p
+    }
+
     // ------------------------------------------------------------------ properties
 
     @JvmStatic
@@ -422,7 +430,7 @@ object Rt {
     @JvmStatic
     fun makeClosure(realm: Realm, code: CodeBlock, env: Env?, home: JSObject?): JSClosure {
         val proto = when {
-            code.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0 -> realm.functionPrototype
+            !code.isGenerator && !code.isAsync -> realm.functionPrototype
             code.isGenerator && code.isAsync -> realm.asyncGeneratorFunctionPrototype
             code.isGenerator -> realm.generatorFunctionPrototype
             else -> realm.asyncFunctionPrototype
@@ -471,7 +479,7 @@ object Rt {
      * exposed.
      */
     private fun isSloppy(code: CodeBlock) =
-        code.kind == FunctionKind.NORMAL && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0
+        code.kind == FunctionKind.NORMAL && !code.isGenerator && !code.isAsync && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW) == 0
 
     /** Whether closures of [code] start with a `prototype` (a class's is defined with the class). */
     private fun hasPrototype(code: CodeBlock) =

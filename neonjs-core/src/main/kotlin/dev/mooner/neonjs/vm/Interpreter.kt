@@ -1156,6 +1156,7 @@ object Interpreter {
                     while (sp > at + 1) s[--sp] = null
                 }
                 Op.TO_OBJECT -> s[sp - 1] = Ops.toObject(realm, s[sp - 1])
+                Op.PROMISE_OF -> s[sp - 1] = Rt.promiseOf(realm, s[sp - 1], code[pc++])
                 Op.REQUIRE_COERCIBLE -> {
                     val v = s[sp - 1]
                     if (v === Undefined || v === Null) throw JSException.typeError("Cannot destructure '${Ops.toDisplayString(v)}' as it is ${Ops.toDisplayString(v)}.")

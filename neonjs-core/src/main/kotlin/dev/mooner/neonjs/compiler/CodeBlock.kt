@@ -535,7 +535,10 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     }
 
     val isGenerator get() = flags and GENERATOR != 0
-    val isAsync get() = flags and ASYNC != 0
+    /** Whether calls give promises: code that awaits ([ASYNC]) and code that does not ([PROMISES]). */
+    val isAsync get() = flags and (ASYNC or PROMISES) != 0
+    /** Whether an activation may suspend. */
+    val suspends get() = flags and (GENERATOR or ASYNC) != 0
     val isClassConstructor get() = flags and CLASS_CTOR != 0
     /**
      * For a derived class's default constructor: the code of the parent its constructions constructed (the interpreter
@@ -575,6 +578,11 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
         const val PLAIN_INSTANCES = 16384
         /** A builtin's steps as bytecode (jit.opt.HostedSite): its frames show nowhere, as a builtin has none. */
         const val HOSTED = 32768
+        /**
+         * An async function that awaits nothing and has no loop: its code is that of a function returning a promise of what
+         * the body returns or throws (Op.PROMISE_OF), and it is called, compiled and inlined as any other.
+         */
+        const val PROMISES = 65536
 
         const val CTX_NEW_TARGET = 1
         const val CTX_SUPER_PROP = 2

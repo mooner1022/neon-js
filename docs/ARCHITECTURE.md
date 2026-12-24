@@ -104,11 +104,18 @@ Node.js, with the builtins changed as well:
   `Symbol.species` (`Promises.plain`). `new Promise(resolve => ...)` makes `reject` only where the executor's code can see
   a second argument (`CodeBlock.seesSecondArgument`).
 - Each resumption counts as a call to the JIT: a function called once whose loop awaits is never seen running long.
+- An async function without an `await` never suspends. Its code is a plain function's (`CodeBlock.PROMISES`) that makes the
+  promise where it returns, and in a handler around all of it where it throws (`PROMISE_OF`): no activation to keep, no
+  steps, compiled and inlined as any function, and the promise not made where nothing takes it. One with a loop, or with a
+  direct `eval`, is compiled as before: ART does not optimize loops in a method with a handler. Where the stack ends, the
+  call throws, as V8's does, and not its promise.
 
 ns an operation, before and after, HotSpot with the baseline tier | ART with the optimizing tier: `await` of a value in a
 loop 131 -> 40 | 559 -> 168, a call of an async function 162 -> 51 | 496 -> 171, awaiting one 248 -> 116 | 810 -> 376,
 `new Promise` awaited 432 -> 163 | 1,435 -> 622, a chain of `then` 274 -> 83 | 872 -> 348, `Promise.all` of ten, each
-518 -> 172 | 1,556 -> 441, a step of `for await` over an async generator 509 -> 225 | 1,554 -> 589.
+518 -> 172 | 1,556 -> 441, a step of `for await` over an async generator 509 -> 225 | 1,554 -> 589. Of a function that awaits
+nothing, HotSpot with the baseline tier | with the optimizing one | ART with that: a call whose promise is kept 45 -> 19 | 51 -> 10 |
+174 -> 54, one whose promise nothing takes 39 -> 7 | 51 -> 1 | 172 -> 8, one awaited 140 -> 78 | 126 -> 58 | 382 -> 249.
 
 Every call allocates a `Frame`, so it is kept small (64 bytes on ART, where each allocation costs: going from 96 made
 calls 10-17% faster). The state only generators, async functions, pending tail calls and eval code use (resume mode,
@@ -146,7 +153,7 @@ maps to the JVM operand stack and registers map to JVM locals; exception handler
 converting the throwable with the same `catchValue` logic as the interpreter; loop back-edges count down an
 interrupt budget. Operations call static helpers in `JitRt`, which HotSpot inlines; the call each instruction gets
 when nothing about it is specialized is emitted by `JvmEmitter` (`jit/JvmEmitter.kt`), which every code generator
-extends. Generators and async functions are not compiled by this generator: the optimizing tier's pipeline makes their
+extends. Generators and async functions that suspend are not compiled by this generator: the optimizing tier's pipeline makes their
 code (docs/IR_NEUTRALITY.md, §9); the rare unsupported instruction or oversized function stays in the interpreter.
 
 Generated classes (JIT code and `Java.extend` adapters) become classes through a `CodeDefiner`
@@ -237,7 +244,7 @@ loop before any call) uses the compiler's static targets instead (`CodeBlock.cal
 name that a function declaration, or a `var`/`let`/`const` declaration with a function or arrow, binds (the emitter
 records the call sites and `ScopeAnalyzer.resolveCallSites` looks the bindings up once the whole source is compiled,
 so a function declared after its caller is found too). At most 8 calls per function are inlined, and never further
-inside an inlined body. The callee must be an ordinary function (not a generator, async function or class constructor)
+inside an inlined body. The callee must be an ordinary function (not a generator, a function that awaits or a class constructor)
 of at most 96 bytecode ints, with no exception handlers and only instructions from a closed list: none reads the
 callee's own frame (`arguments`, `new.target`, the function), creates scopes or closures, or resolves names
 dynamically. A parameter with a default value or a pattern is read with `LOAD_ARG`: in an inlined body, the call's

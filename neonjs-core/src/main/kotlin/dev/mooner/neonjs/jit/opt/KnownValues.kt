@@ -69,6 +69,21 @@ internal object KnownValues {
 
     fun notNullish(v: Value): Boolean = isNone(UNDEFINED or NULL or UNINITIALIZED or 32, v)
 
+    /** Whether [v] is no object, by what makes it (a phi by its inputs, [depth] deep). */
+    fun primitive(v: Value, depth: Int): Boolean = when {
+        v is Const -> v.value !is dev.mooner.neonjs.runtime.JSObject
+        // (its inputs come after the graph is built)
+        v is Phi -> depth > 0 && v.inputs.isNotEmpty() && v.inputs.all { it === v || primitive(it, depth - 1) }
+        v !is Inst -> false
+        else -> when (v.op) {
+            Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT,
+            Op.LE, Op.GE, Op.NEG, Op.BNOT, Op.NOT, Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC, Op.TYPEOF, Op.CONCAT, Op.TO_PART, Op.INSTANCEOF, Op.IN,
+            JsIr.MATH, JsIr.LENGTH, JsIr.CHECK_NUMBER, JsIr.CHECK_STRING, JsIr.CHECK_INT32, JsIr.CHAR_CODE, JsIr.CHAR_AT, JsIr.NUMBER_STRING -> true
+            JsIr.DIRECT -> dev.mooner.neonjs.builtins.Direct.entries[v.a].result != 'O'
+            else -> false
+        }
+    }
+
     private fun isNone(sorts: Int, v: Value): Boolean {
         val guards = ArrayList<Inst>()
         return (sorts(v, guards) and sorts == 0).also { if (it) relyOn(guards) }

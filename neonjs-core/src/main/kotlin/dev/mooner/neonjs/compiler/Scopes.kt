@@ -70,6 +70,8 @@ class FnInfo(val node: Node, val parent: FnInfo?) {
     var strict = false
     var isAsync = false
     var isGenerator = false
+    /** Whether its code awaits, or loops ([dev.mooner.neonjs.compiler.CodeBlock.PROMISES]). */
+    var awaitsOrLoops = false
     var kind: FunctionKind = FunctionKind.NORMAL
     var hasParamExpressions = false
     var hasDirectEval = false
@@ -393,6 +395,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             null -> {}
             is ExpressionStatement -> visitExpr(n.expression)
             is VariableDeclaration -> {
+                if (n.kind == VarKind.AWAIT_USING) curFn.awaitsOrLoops = true
                 for (d in n.declarations) {
                     if (n.kind == VarKind.VAR) {
                         visitPattern(d.id, isDeclaration = false)
@@ -411,6 +414,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             }
             is ForStatement -> {
                 val init = n.init
+                curFn.awaitsOrLoops = true
                 if (init is VariableDeclaration && init.kind != VarKind.VAR) {
                     val s = push(ScopeKind.FOR, n)
                     for (d in init.declarations) for (id in boundNames(d.id)) {
@@ -436,8 +440,8 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             }
             is ForInStatement -> visitForInOf(n, n.left, n.right, n.body)
             is ForOfStatement -> visitForInOf(n, n.left, n.right, n.body)
-            is WhileStatement -> { visitExpr(n.test); visitSubStatement(n.body) }
-            is DoWhileStatement -> { visitSubStatement(n.body); visitExpr(n.test) }
+            is WhileStatement -> { curFn.awaitsOrLoops = true; visitExpr(n.test); visitSubStatement(n.body) }
+            is DoWhileStatement -> { curFn.awaitsOrLoops = true; visitSubStatement(n.body); visitExpr(n.test) }
             is ReturnStatement -> visitExpr(n.argument)
             is ThrowStatement -> visitExpr(n.argument)
             is BreakStatement, is ContinueStatement -> {}
@@ -537,6 +541,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
     }
 
     private fun visitForInOf(n: Node, left: Node, right: Node, body: Node) {
+        curFn.awaitsOrLoops = true
         if (left is VariableDeclaration && left.kind != VarKind.VAR) {
             // TDZ scope for the RHS expression with the same names
             val tdz = push(ScopeKind.FOR, right)
@@ -680,7 +685,10 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
             is ChainExpression -> visitExpr(n.expression)
             is SequenceExpression -> n.expressions.forEach { visitExpr(it) }
             is YieldExpression -> visitExpr(n.argument)
-            is AwaitExpression -> visitExpr(n.argument)
+            is AwaitExpression -> {
+                curFn.awaitsOrLoops = true
+                visitExpr(n.argument)
+            }
             is MetaProperty -> if (n.meta == "new") ref(n, "new.target")
             is ImportCall -> { visitExpr(n.source); visitExpr(n.options) }
             is FunctionNode -> visitFunction(n)

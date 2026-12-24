@@ -385,6 +385,7 @@ internal interface JsEmit : Emit {
             Op.ARGS_LENGTH -> { frame(); rt("argsLength", "($FRAME_D)$OBJ") }
             Op.ARGS_ELEM -> { frame(); iconst(a); rt("argsElem", "($OBJ${FRAME_D}I)$OBJ") }
             Op.APPLY_ARGS -> { frame(); iconst(a); iconst(pc); rt("applyArgs", "($OBJ$OBJ$OBJ${FRAME_D}II)$OBJ") }
+            Op.PROMISE_OF -> { frame(); iconst(a); rt("promiseOf", "($OBJ${FRAME_D}I)$OBJ") }
             Op.SPREAD_ARGS -> { frame(); iconst(a); rt("spreadArgs", "($OBJ${FRAME_D}I)$OBJ") }
             Op.HOSTED_SORTED -> rt("hostedSorted", "($OBJ$OBJ)$OBJ")
             Op.NEW_ARRAY_OF -> { frame(); rt("newArrayOf", "($OBJ$FRAME_D)$OBJ") }
