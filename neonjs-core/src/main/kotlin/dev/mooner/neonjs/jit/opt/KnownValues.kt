@@ -184,7 +184,7 @@ internal object KnownValues {
         is Boolean -> if (v) TRUTHY else FALSY
         is Double -> if (v == 0.0 || v != v) FALSY else TRUTHY
         is CharSequence -> if (v.isEmpty()) FALSY else TRUTHY
-        is java.math.BigInteger -> if (v.signum() == 0) FALSY else TRUTHY
+        is dev.mooner.neonjs.runtime.JSBigInt -> if (v.isZero) FALSY else TRUTHY
         is JSObject -> if (v.special and JSObject.HTMLDDA == 0) TRUTHY else 32
         else -> TRUTHY
     }

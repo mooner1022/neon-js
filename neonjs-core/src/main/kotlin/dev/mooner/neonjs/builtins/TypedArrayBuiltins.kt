@@ -2,7 +2,6 @@ package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.Iteration
-import java.math.BigInteger
 import kotlin.math.floor
 
 /** TypedArray instance: an integer-indexed exotic object viewing an [JSArrayBuffer]. */
@@ -78,7 +77,7 @@ class JSTypedArray internal constructor(
         if (i < lengthOrOOB()) BufferOps.storeInt(buffer, byteOffset + (i shl type.shift), type, v)
     }
 
-    /** Stores an already converted value (Double / BigInteger) if the index is valid. */
+    /** Stores an already converted value (Double / JSBigInt) if the index is valid. */
     internal fun storeIndex(i: Int, num: Any) {
         if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
@@ -755,7 +754,7 @@ internal object TypedArrayBuiltins {
             if (n == Double.POSITIVE_INFINITY) return@method -1.0
             var k = if (n >= 0) n.toLong() else maxOf(len + n, 0.0).toLong()
             val search = args.arg(0)
-            if (search !is Double && search !is BigInteger) return@method -1.0
+            if (search !is Double && search !is JSBigInt) return@method -1.0
             val agent = f.realm.agent
             while (k < len) {
                 val v = ta.getIndex(k.toInt())
@@ -773,7 +772,7 @@ internal object TypedArrayBuiltins {
             if (n == Double.NEGATIVE_INFINITY) return@method -1.0
             var k = if (n >= 0) minOf(n, (len - 1).toDouble()).toLong() else (len + n).toLong()
             val search = args.arg(0)
-            if (search !is Double && search !is BigInteger) return@method -1.0
+            if (search !is Double && search !is JSBigInt) return@method -1.0
             val agent = f.realm.agent
             while (k >= 0) {
                 val v = ta.getIndex(k.toInt())
@@ -987,7 +986,7 @@ internal object TypedArrayBuiltins {
             val agent = Agent.current.get()
             if (ta.type.isBigInt) {
                 val b = Array<Any?>(len) { ta.getIndex(it) }
-                return sortInRuns(b, agent) { x, y -> (x as BigInteger).compareTo(y as BigInteger) }
+                return sortInRuns(b, agent) { x, y -> (x as JSBigInt).compareTo(y as JSBigInt) }
             }
             val d = DoubleArray(len) { ta.getIndex(it) as Double }
             val sorted = sortInRuns(d, agent)

@@ -28,7 +28,7 @@ internal object InstantBuiltins {
         realm.intrinsics[TCreate.P_INSTANT] = proto
         val ctor = makeCtor(realm, "Instant", 1, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.Instant requires 'new'")
-            val ns = checkNs(Ops.toBigInt(args.arg(0)))
+            val ns = checkNs(Ops.toBigInt(args.arg(0)).toBigInteger())
             TCreate.instant(ns, nt)
         }
         temporal.defineOwn("Instant", ctor, Attr.WC)
@@ -38,7 +38,7 @@ internal object InstantBuiltins {
             TCreate.instant(checkNs(msToNs(ms)))
         }
         ctor.method(realm, "fromEpochNanoseconds", 1) { _, _, args, _ ->
-            TCreate.instant(checkNs(Ops.toBigInt(args.arg(0))))
+            TCreate.instant(checkNs(Ops.toBigInt(args.arg(0)).toBigInteger()))
         }
         ctor.method(realm, "compare", 2) { _, _, args, _ ->
             val a = TConv.toInstantNs(args.arg(0))
@@ -50,7 +50,7 @@ internal object InstantBuiltins {
             val ns = thisInstant(t, "epochMilliseconds").epochNs
             floorDiv(ns, TNum.BI_1E6).toDouble()
         }
-        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> thisInstant(t, "epochNanoseconds").epochNs }
+        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> JSBigInt.of(thisInstant(t, "epochNanoseconds").epochNs) }
         installMethods(realm, proto)
     }
 

@@ -6,7 +6,6 @@ import dev.mooner.neonjs.interop.HostObject
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.JSClosure
 import dev.mooner.neonjs.vm.JSPromise
-import java.math.BigInteger
 
 /**
  * Node-like value formatting for console output and the REPL. Never invokes user code (getters, toString,
@@ -68,7 +67,7 @@ object Inspector {
             is Boolean -> sb.append(v)
             is Double -> sb.append(if (v == 0.0 && 1.0 / v < 0) "-0" else NumberConv.toString(v))
             is CharSequence -> sb.append(quote(v.toString()))
-            is BigInteger -> sb.append(dev.mooner.neonjs.runtime.BigInts.toString(v)).append('n')
+            is dev.mooner.neonjs.runtime.JSBigInt -> sb.append(dev.mooner.neonjs.runtime.BigInts.toString(v)).append('n')
             is JSSymbol -> sb.append(v.toString())
             is HostObject -> sb.append("[Host ").append(v.target.javaClass.simpleName).append(": ").append(hostText(v.target)).append(']')
             is HostClassObject -> sb.append("[HostClass ").append(v.cls.name).append(']')

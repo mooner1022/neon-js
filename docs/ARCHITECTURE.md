@@ -371,7 +371,11 @@ present generator follows them, and so must anything added next to it:
 ## Object model (`runtime/`)
 
 - **Values**: `Undefined`, `Null`, `Boolean`, `Double` (all numbers), `String`/`Rope` (`CharSequence`),
-  `BigInteger`, `JSSymbol`, `JSObject`. Internal sentinels: `Uninitialized` (TDZ), `Hole`, `NotFound`.
+  `JSBigInt`, `JSSymbol`, `JSObject`. Internal sentinels: `Uninitialized` (TDZ), `Hole`, `NotFound`.
+- **BigInts**: a `JSBigInt` holds a long, a magnitude of 64 bits and a sign, or up to 16 ints (32 on Android), with its own
+  arithmetic; beyond that a `java.math.BigInteger`. `BigInts` charges what operations of the last kind will take. On older
+  Androids a BigInteger is a number in native memory, whatever its size, and about a microsecond to make. Hosts give and
+  get `BigInteger`s.
 - **Strings that grow**: a concatenation of some length is a `Rope`, flattened when its characters are asked for. One that
   short strings were appended to several times in a row goes on in a buffer its versions share, each the start of it; only
   the longest appends in place, and only on the thread that made the buffer. A string that leaves its context (a

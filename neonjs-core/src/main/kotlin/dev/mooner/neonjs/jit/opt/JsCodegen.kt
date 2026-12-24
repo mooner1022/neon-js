@@ -1870,7 +1870,7 @@ internal class JsCodegen(
                 mv.visitTypeInsn(CHECKCAST, "java/lang/String")
             }
             'N' -> load(i.inputs[n++], JT.NUM)
-            '*' -> load(i.inputs[n++], JT.ANY)
+            '*', 'B' -> load(i.inputs[n++], JT.ANY)
             '-' -> {}
             else -> {
                 load(i.inputs[n++], JT.ANY)

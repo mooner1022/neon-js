@@ -92,7 +92,7 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
         fun from(value: Any?): IntlMV {
             if (value is Double) return of(value)
             val prim = Ops.toPrimitive(value, Ops.HINT_NUMBER)
-            if (prim is BigInteger) return of(prim)
+            if (prim is JSBigInt) return of(prim.toBigInteger())
             if (prim is CharSequence) return parse(prim.toString())
             val x = Ops.toNumber(prim)
             return of(x)

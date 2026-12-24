@@ -54,7 +54,7 @@ internal class StructuredClone(private val realm: Realm) {
 
     private fun clone(v: Any?): Any? {
         when (v) {
-            null, Undefined, Null, is Boolean, is Double, is java.math.BigInteger -> return v
+            null, Undefined, Null, is Boolean, is Double, is dev.mooner.neonjs.runtime.JSBigInt -> return v
             // (flat: another thread may get it)
             is CharSequence -> return v.toString()
             is JSSymbol -> throw dataCloneError("Symbol() could not be cloned")

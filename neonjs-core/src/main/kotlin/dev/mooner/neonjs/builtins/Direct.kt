@@ -4,6 +4,7 @@ import dev.mooner.neonjs.runtime.Agent
 import dev.mooner.neonjs.runtime.AsciiOrder
 import dev.mooner.neonjs.runtime.EnumCache
 import dev.mooner.neonjs.runtime.JSArray
+import dev.mooner.neonjs.runtime.JSBigInt
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.NativeFunction
 import dev.mooner.neonjs.runtime.NumberConv
@@ -26,7 +27,7 @@ import kotlin.math.abs
 object Direct {
     /**
      * [method] of builtin [id] for calls whose `this` and arguments are of the kinds [params]: `S` a string, `N` a
-     * number, `*` any value, `J` any object, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
+     * number, `*` any value, `B` one expected to be a BigInt (the method leaves for others), `J` any object, a letter of [CLASSES] an object of that class, `-` not looked at (`this` of a function that
      * has none), `F` in its place the function called itself, for its realm. [result]: `S` a string (null: leave), `O` any value (null: leave), `D` a number ([LEAVE], where
      * [leaves]), `I` an int (negative: leave, where [leaves]), `Z` a boolean (of one that [leaves] an int: negative),
      * `U` undefined (false: leave). [writes]: it changes what no other instruction reads in place; [array]: its array;
@@ -41,7 +42,7 @@ object Direct {
             for (c in params) when (c) {
                 'S' -> append("Ljava/lang/String;")
                 'N' -> append('D')
-                '*' -> append("Ljava/lang/Object;")
+                '*', 'B' -> append("Ljava/lang/Object;")
                 '-' -> {}
                 else -> append('L').append(className(c)).append(';')
             }
@@ -170,7 +171,10 @@ object Direct {
     const val ENCODE_URI = 187
     const val DECODE_COMPONENT = 188
     const val DECODE_URI = 189
-    private const val LAST = 189
+    const val BIG_INT = 190
+    const val AS_INT_N = 191
+    const val AS_UINT_N = 192
+    private const val LAST = 192
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -225,7 +229,7 @@ object Direct {
         def(IS_FINITE, "isFinite", "-N:Z")
         def(IS_INTEGER, "isInteger", "-N:Z")
         def(IS_SAFE_INTEGER, "isSafeInteger", "-N:Z")
-        def(NUMBER, "number", "-S:D", "-N:D")
+        def(NUMBER, "number", "-S:D", "-N:D", "-B:D?")
         def(STRING, "string", "-N:S", "-S:S")
         def(TO_FIXED, "toFixed", "NN:S?")
         def(RANDOM, "random", "-:D")
@@ -299,17 +303,20 @@ object Direct {
             def(DATE_GET + k, "get$f", "T:D")
             def(DATE_GET_UTC + k, "getUTC$f", "T:D")
         }
+        def(BIG_INT, "bigInt", "-N:O?", "-*:O?")
+        def(AS_INT_N, "asIntN", "-N*:O?")
+        def(AS_UINT_N, "asUintN", "-N*:O?")
         entries = all.toTypedArray()
     }
 
     /**
-     * The entry for a call of builtin [id] with [argc] arguments, `this` and they known to be of [kinds] (`S`, `N`, or
+     * The entry for a call of builtin [id] with [argc] arguments, `this` and they known to be of [kinds] (`S`, `N`, `B`, or
      * 0 where nothing is known: then any fits); null: there is none.
      */
     fun entry(id: Int, argc: Int, kinds: CharArray): Entry? {
         for (e in byId.getOrNull(id - FIRST) ?: return null) {
             if (e.params.length != argc + 1) continue
-            if (e.params.indices.all { e.params[it] == '-' || e.params[it] == 'F' || e.params[it] == '*' || kinds[it] == 0.toChar() || kinds[it] == e.params[it] }) return e
+            if (e.params.indices.all { e.params[it] == '-' || e.params[it] == 'F' || e.params[it] == '*' || kinds[it] == 0.toChar() && e.params[it] != 'B' || kinds[it] == e.params[it] }) return e
         }
         return null
     }
@@ -532,6 +539,19 @@ object Direct {
     }
     @JvmStatic fun number(s: String): Double = Ops.toNumber(s)
     @JvmStatic fun number(v: Double): Double = v
+    @JvmStatic fun number(v: Any?): Double = if (v is JSBigInt) v.toDouble() else LEAVE
+
+    /** (a string is read, an object's value asked for, by the builtin; so are the lowest bits of a large one) */
+    @JvmStatic fun bigInt(v: Any?): Any? = if (v is JSBigInt) v else if (v is Double) bigInt(v) else null
+    @JvmStatic fun bigInt(v: Double): Any? = if (Ops.isIntegral(v)) JSBigInt.of(v) else null
+    @JvmStatic fun asIntN(bits: Double, v: Any?): Any? {
+        val n = bits.toInt()
+        return if (v !is JSBigInt || v.isLarge || n.toDouble() != bits || n < 1 || n > 4096) null else v.signedLowBits(n)
+    }
+    @JvmStatic fun asUintN(bits: Double, v: Any?): Any? {
+        val n = bits.toInt()
+        return if (v !is JSBigInt || v.isLarge || n.toDouble() != bits || n < 0 || n > 4096) null else v.lowBits(n)
+    }
     @JvmStatic fun isNaN(v: Double): Boolean = v != v
     @JvmStatic fun isFinite(v: Double): Boolean = v - v == 0.0
     @JvmStatic fun isInteger(v: Double): Boolean = v.toInt().toDouble() == v || Ops.isIntegral(v)

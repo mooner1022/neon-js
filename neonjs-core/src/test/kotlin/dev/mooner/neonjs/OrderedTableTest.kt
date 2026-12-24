@@ -5,7 +5,7 @@ import dev.mooner.neonjs.builtins.TableCursor
 import dev.mooner.neonjs.runtime.Undefined
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import java.math.BigInteger
+import dev.mooner.neonjs.runtime.JSBigInt
 import java.util.Random
 
 /** The table of Maps and Sets ([OrderedTable]). */
@@ -30,7 +30,7 @@ class OrderedTableTest {
                 0 -> "k" + rnd.nextInt(range)
                 1 -> rnd.nextInt(range) + 0.5
                 2 -> objects[rnd.nextInt(objects.size)]
-                3 -> BigInteger.valueOf(rnd.nextInt(range).toLong())
+                3 -> JSBigInt.of(rnd.nextInt(range).toLong())
                 else -> rnd.nextInt(range).toDouble()
             }
             repeat(6000) { step ->
@@ -90,9 +90,12 @@ class OrderedTableTest {
         val doubles = Array<Any?>(n) { i -> java.lang.Double.longBitsToDouble((i.toLong() shl 32) or (i.toLong() xor 0x3ff80000L) or (0x3ff80000L shl 32)) }
         val hashes = doubles.map { it.hashCode() }.toSet()
         assertTrue(hashes.size < n / 2, "hashes: ${hashes.size}")
-        val big = Array<Any?>(n) { i -> BigInteger.valueOf((i.toLong() + 1 shl 32) + (0xffffffffL - 31L * (i + 1) and 0xffffffffL)) }
+        val big = Array<Any?>(n) { i -> JSBigInt.of((i.toLong() + 1 shl 32) or (i.toLong() + 1 xor 0x12345L)) }
+        // (of two words and a sign: 31 times the lower and the higher make the hash)
+        val wide = Array<Any?>(n) { i -> JSBigInt.of(java.math.BigInteger.valueOf(-1L - 31L * i and 0xffffffffL).shiftLeft(32).add(java.math.BigInteger.valueOf(i.toLong())).add(java.math.BigInteger.ONE.shiftLeft(64))) }
         assertTrue(big.map { it.hashCode() }.toSet().size < 40, "${big.map { it.hashCode() }.toSet().size}")
-        for (ks in listOf(doubles, big)) {
+        assertTrue(wide.map { it.hashCode() }.toSet().size < 40, "${wide.map { it.hashCode() }.toSet().size}")
+        for (ks in listOf(doubles, big, wide)) {
             val start = System.nanoTime()
             val t = OrderedTable(false)
             for (k in ks) t.add(k)

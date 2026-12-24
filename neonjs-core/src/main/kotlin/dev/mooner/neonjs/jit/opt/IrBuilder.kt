@@ -1602,7 +1602,7 @@ internal class IrBuilder(
                 val ops = Array(argc + 1) { stack[stack.size - argc - 1 + it] }
                 val kinds = CharArray(argc + 1) {
                     val v = ops[it]
-                    if (JsIr.isString(v)) 'S' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const) '?' else 0.toChar()
+                    if (JsIr.isString(v)) 'S' else if (JsIr.likelyBigInt(v)) 'B' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const) '?' else 0.toChar()
                 }
                 val e = Direct.entry(id, argc, kinds) ?: return false
                 val before = state(pc)
@@ -1615,7 +1615,7 @@ internal class IrBuilder(
                         inputs.add(fn)
                         continue
                     }
-                    inputs.add(if (c == '*' || c == 'S' && kinds[k] == 'S') ops[k]
+                    inputs.add(if (c == '*' || c == 'B' || c == 'S' && kinds[k] == 'S') ops[k]
                         else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else if (c == 'N') JsIr.CHECK_NUMBER else JsIr.CHECK_CLASS, arrayOf(ops[k]), if (Direct.isClass(c)) c.code else 0, 0, 0, pc, stmt))
                             .also { it.hasResult = true; it.state = before })
                 }

@@ -871,6 +871,7 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
   the result is made in an array of chars of the length known before.
 - `includes(x)` of an array literal, or `indexOf(x)` whose result is only compared with 0 or -1, is a comparison with each
   element (`ONE_OF`, up to 16 elements): the literal is not made.
+- `BigInt(x)`, `BigInt.asIntN(n, x)` and `asUintN(n, x)` of BigInts and numbers.
 - Objects of `Object.create(null)` share a tree of shapes, so a site that reads their properties sees one shape.
 
 On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
@@ -889,6 +890,11 @@ A list of arguments (`f.apply(t, list)`, `f(...list)`) of a plain or typed array
 (`builtins.ArgumentLists`), and `String.fromCharCode`, `Math.max` and `Math.min` read it where it is, no box made for an
 element. This holds in every tier. A character of `String.fromCharCode.apply(null, bytes)` 9.0 -> 0.7 on HotSpot and 58 -> 3 on ART;
 `Math.min(...five)` 28-37 -> 11 and 180 -> 63; `encodeURI` 98 -> 31 and 837 -> 114; `a.at(-1)` 15.7 -> 1.0 on ART.
+
+BigInts have an implementation of their own (`runtime.JSBigInt`; ARCHITECTURE.md), in every tier. ns a step, HotSpot and ART,
+before -> after: a 64-bit hash with `asUintN` 269 -> 24 and 3335 -> 182, sums and products that fit 64 bits 48 -> 14 and
+1643 -> 89, `modpow` of 64-bit numbers 237 -> 226 and 2323 -> 527, a factorial's steps 39 -> 49 and 1029 -> 183, printing
+153 -> 167 and 136 -> 128, parsing 366 -> 242 and 1067 -> 618, elements of a `BigInt64Array` 25 -> 12 and 839 -> 112.
 
 A block that only tests a value its predecessors give it is passed by those the outcome is known for
 (`GraphBuilder.threadBranches`): by the value (a number is not nullish), or by the same test made before (`a || b`). What

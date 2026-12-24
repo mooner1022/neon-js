@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.runtime.JSBigInt
 import dev.mooner.neonjs.runtime.JSSymbol
 import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.builtins.Direct
@@ -495,6 +496,19 @@ object JsIr {
             CHECK_NUMBER, CHECK_INT32, MATH, CHAR_CODE, LENGTH, TYPED_LENGTH, CELL_LOAD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.BAND, Op.BOR, Op.BXOR,
             Op.SHL, Op.SAR, Op.SHR, Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC -> true
             DIRECT -> Direct.entries[v.a].result.let { it == 'D' || it == 'I' }
+            else -> false
+        }
+    }
+
+    /** Whether [v] is a BigInt as far as its operation says, one of operands of which one is ([depth] deep): a guess, too. */
+    fun likelyBigInt(v: Value, depth: Int = 0): Boolean = when {
+        v is Const -> v.value is JSBigInt
+        v !is Inst || depth > 6 -> false
+        else -> when (v.op) {
+            DIRECT -> Direct.entries[v.a].id.let { it == Direct.BIG_INT || it == Direct.AS_INT_N || it == Direct.AS_UINT_N }
+            Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR -> likelyBigInt(v.inputs[0], depth + 1) || likelyBigInt(v.inputs[1], depth + 1)
+            Op.ADD -> likelyBigInt(v.inputs[0], depth + 1) && likelyBigInt(v.inputs[1], depth + 1)
+            Op.INC, Op.DEC, Op.NEG, Op.BNOT, Op.TO_NUMERIC -> likelyBigInt(v.inputs[0], depth + 1)
             else -> false
         }
     }

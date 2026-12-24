@@ -17,7 +17,7 @@ internal object ZonedDateTimeBuiltins {
         realm.intrinsics[TCreate.P_ZONED] = proto
         val ctor = makeCtor(realm, "ZonedDateTime", 2, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.ZonedDateTime requires 'new'")
-            val ns = Ops.toBigInt(args.arg(0))
+            val ns = Ops.toBigInt(args.arg(0)).toBigInteger()
             if (!TM.isValidEpochNs(ns)) tRangeErr("epoch nanoseconds outside of supported range")
             val tzV = args.arg(1)
             if (tzV !is CharSequence) tTypeErr("time zone must be a string")
@@ -50,7 +50,7 @@ internal object ZonedDateTimeBuiltins {
         proto.getter(realm, "epochMilliseconds") { _, t, _, _ ->
             InstantBuiltins.floorDiv(thisZ(t, "epochMilliseconds").epochNs, TNum.BI_1E6).toDouble()
         }
-        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> thisZ(t, "epochNanoseconds").epochNs }
+        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> JSBigInt.of(thisZ(t, "epochNanoseconds").epochNs) }
         proto.getter(realm, "hoursInDay") { _, t, _, _ ->
             val z = thisZ(t, "hoursInDay")
             val today = dtOf(z).date

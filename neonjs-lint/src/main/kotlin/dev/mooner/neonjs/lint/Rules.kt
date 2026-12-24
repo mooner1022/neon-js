@@ -935,7 +935,7 @@ internal object BuiltinRules {
             is NumberLiteral -> !c.facts.errorAround(src, n.start, n.end) && numberValue(src.substring(n.start, n.end)) == n.value
             is BigIntLiteral -> !c.facts.errorAround(src, n.start, n.end) && src[n.end - 1] == 'n' && src.substring(n.start, n.end - 1).replace("_", "").let { t ->
                 val radix = radixOf(t)
-                (if (radix == 10) t.toBigIntegerOrNull() else integerOf(t, radix)) == n.value
+                (if (radix == 10) t.toBigIntegerOrNull() else integerOf(t, radix)) == n.value.toBigInteger()
             }
             is StringLiteral -> n.raw.length == length && src.regionMatches(n.start, n.raw, 0, length)
             is BooleanLiteral -> (if (n.value) "true" else "false").let { it.length == length && src.startsWith(it, n.start) }

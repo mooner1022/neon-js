@@ -1,7 +1,6 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 
 /** Object created by JSON.rawJSON (`[[IsRawJSON]]`). */
 class RawJSONObject(@JvmField val raw: String) : JSObject(null)
@@ -526,7 +525,7 @@ internal object JSONBuiltins {
             if (sb.length > 65536) st.realm.agent.checkStringLength(sb.length.toLong())
             return true
         }
-        if (value is JSObject || value is BigInteger) {
+        if (value is JSObject || value is JSBigInt) {
             // (cached by the shapes of what is written)
             val toJSON = if (value is JSObject) PropCache.get(value, st.realm.toJSON) else Ops.getV(st.realm, value, "toJSON")
             if (Ops.isCallable(toJSON)) value = (toJSON as JSObject).call(value, arrayOf(PK.toValue(key ?: PK.fromIndex(index))))
@@ -537,7 +536,7 @@ internal object JSONBuiltins {
                 is JSPrimitiveWrapper -> when (value.primitive) {
                     is Double -> value = Ops.toNumber(value)
                     is Boolean -> value = value.primitive
-                    is BigInteger -> value = value.primitive
+                    is JSBigInt -> value = value.primitive
                 }
                 is JSStringObject -> value = Ops.toString(value)
             }
@@ -555,7 +554,7 @@ internal object JSONBuiltins {
                 if (value.isNaN() || value.isInfinite()) sb.append("null") else NumberConv.append(sb, value)
                 return true
             }
-            is BigInteger -> throw JSException.typeError("Do not know how to serialize a BigInt")
+            is JSBigInt -> throw JSException.typeError("Do not know how to serialize a BigInt")
             is JSObject -> {
                 if (value.isCallable) return false
                 // (a level of the call depth, within the 5,000 levels of enter: Agent.nested)

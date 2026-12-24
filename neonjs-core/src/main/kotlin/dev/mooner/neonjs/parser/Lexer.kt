@@ -2,7 +2,6 @@ package dev.mooner.neonjs.parser
 
 import dev.mooner.neonjs.runtime.BigInts
 import dev.mooner.neonjs.runtime.NumberConv
-import java.math.BigInteger
 
 /** Syntax error raised by the lexer/parser. Positions are 0-based offsets, 1-based lines/columns. */
 class JSSyntaxError(message: String, val pos: Int, val line: Int, val column: Int, val sourceName: String? = null) :

@@ -5,7 +5,6 @@ import dev.mooner.neonjs.NeonEngine
 import dev.mooner.neonjs.ext.ConsoleBuiltins
 import dev.mooner.neonjs.ext.WebGlobals
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 
 /**
  * The Kotlin side of the JS libraries: the `binding` argument of their module functions (never a property of
@@ -98,7 +97,7 @@ internal class Binding(private val rt: NodeRuntime) {
             JSArray.of(f.realm.arrayPrototype, arrayOf<Any?>((n / 1_000_000_000).toDouble(), (n % 1_000_000_000).toDouble()))
         }
         fn("hrtimeBigint", 0) { f, _, _, _ ->
-            BigInteger.valueOf(if (f.realm.agent.clock != null) 0L else System.nanoTime() - startNanos)
+            dev.mooner.neonjs.runtime.JSBigInt.of(if (f.realm.agent.clock != null) 0L else System.nanoTime() - startNanos)
         }
         fn("uptime", 0) { f, _, _, _ -> if (f.realm.agent.clock != null) 0.0 else (System.nanoTime() - startNanos) / 1e9 }
         // what the heap may still grow by

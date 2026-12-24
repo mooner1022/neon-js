@@ -1138,12 +1138,12 @@ object JitRt {
     @JvmStatic fun typeofIs(v: Any?, type: Int): Boolean = when (type) {
         JsIrTypes.UNDEFINED -> v === Undefined || v == null || (v is JSObject && v.special and JSObject.HTMLDDA != 0)
         JsIrTypes.OBJECT -> v === Null || (v is JSObject && v.special and (JSObject.HTMLDDA or JSObject.CALLABLE) == 0) ||
-            (v != null && v !is JSObject && v !== Undefined && v !is Boolean && v !is Double && v !is CharSequence && v !is JSSymbol && v !is java.math.BigInteger)
+            (v != null && v !is JSObject && v !== Undefined && v !is Boolean && v !is Double && v !is CharSequence && v !is JSSymbol && v !is JSBigInt)
         JsIrTypes.BOOLEAN -> v is Boolean
         JsIrTypes.NUMBER -> v is Double
         JsIrTypes.STRING -> v is CharSequence
         JsIrTypes.SYMBOL -> v is JSSymbol
-        JsIrTypes.BIGINT -> v is java.math.BigInteger
+        JsIrTypes.BIGINT -> v is JSBigInt
         else -> v is JSObject && v.special and (JSObject.HTMLDDA or JSObject.CALLABLE) == JSObject.CALLABLE
     }
     // the bitwise operators on two doubles, as compiled without INT (-Dneonjs.jit.int32=false)

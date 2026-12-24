@@ -8,7 +8,7 @@ package dev.mooner.neonjs.runtime
  *   number    -> java.lang.Double (never Int/Long/Float; host values are converted at the boundary)
  *   string    -> java.lang.String or [Rope] (both CharSequence); never other CharSequence types
  *   symbol    -> [JSSymbol]
- *   bigint    -> java.math.BigInteger
+ *   bigint    -> JSBigInt
  *   object    -> [JSObject]
  * Internal sentinels ([Uninitialized], [Hole], [NotFound]) never escape to user code.
  */

@@ -15,7 +15,7 @@ internal object Types {
         c("isExternal") { _ -> false },
         c("isDate") { v -> v is JSDate },
         c("isArgumentsObject") { v -> v is JSArgumentsObject },
-        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is java.math.BigInteger },
+        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is dev.mooner.neonjs.runtime.JSBigInt },
         c("isBooleanObject") { v -> v is JSPrimitiveWrapper && v.primitive is Boolean },
         c("isNumberObject") { v -> v is JSPrimitiveWrapper && v.primitive is Double },
         c("isStringObject") { v -> v is JSStringObject },

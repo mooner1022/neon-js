@@ -1,7 +1,6 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -35,7 +34,7 @@ internal object NumberBuiltins {
         val ctor = makeCtor(realm, "Number", 1, proto) { _, _, args, nt ->
             val n = if (args.isEmpty()) 0.0 else {
                 val prim = Ops.toNumeric(args[0])
-                if (prim is BigInteger) prim.toDouble() else prim as Double
+                if (prim is JSBigInt) prim.toDouble() else prim as Double
             }
             if (nt == null) n else JSPrimitiveWrapper(Ops.getPrototypeFromConstructor(nt) { it.numberPrototype }, n)
         }
@@ -302,9 +301,9 @@ internal object SumPrecise {
 }
 
 internal object BigIntBuiltins {
-    fun thisBigInt(t: Any?, m: String): BigInteger = when (t) {
-        is BigInteger -> t
-        is JSPrimitiveWrapper -> t.primitive as? BigInteger ?: typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
+    fun thisBigInt(t: Any?, m: String): JSBigInt = when (t) {
+        is JSBigInt -> t
+        is JSPrimitiveWrapper -> t.primitive as? JSBigInt ?: typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
         else -> typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
     }
 
@@ -319,34 +318,25 @@ internal object BigIntBuiltins {
                 Ops.bigIntFromDouble(prim)
             } else Ops.toBigInt(prim)
         }
+        ctor.intrinsic = Direct.BIG_INT
         realm.global("BigInt", ctor)
         ctor.method(realm, "asIntN", 2) { _, _, args, _ ->
             val bits = Ops.toIndex(args.arg(0))
             val b = Ops.toBigInt(args.arg(1))
-            if (bits == 0L) BigInteger.ZERO
+            if (bits == 0L) JSBigInt.ZERO
             else {
                 if (bits > Ops.MAX_BIGINT_BITS) {
                     if (b.bitLength() < bits) b else rangeErr("Maximum BigInt size exceeded")
-                } else {
-                    val n = bits.toInt()
-                    // fits in n signed bits: as it is (and no mask of n bits made for a small number)
-                    if (b.bitLength() < n) b
-                    else {
-                        val m = BigInts.powerOfTwo(n)
-                        val mod = b.mod(m)
-                        if (mod.testBit(n - 1)) mod.subtract(m) else mod
-                    }
-                }
+                } else BigInts.signedLowBits(b, bits.toInt())
             }
-        }
+        }.intrinsic = Direct.AS_INT_N
         ctor.method(realm, "asUintN", 2) { _, _, args, _ ->
             val bits = Ops.toIndex(args.arg(0))
             val b = Ops.toBigInt(args.arg(1))
             if (bits > Ops.MAX_BIGINT_BITS) {
                 if (b.signum() >= 0 && b.bitLength() <= bits) b else rangeErr("Maximum BigInt size exceeded")
-            } else if (b.signum() >= 0 && b.bitLength() <= bits) b
-            else b.mod(BigInts.powerOfTwo(bits.toInt()))
-        }
+            } else BigInts.lowBits(b, bits.toInt())
+        }.intrinsic = Direct.AS_UINT_N
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> BigInts.toString(thisBigInt(t, "toLocaleString")) }
         proto.method(realm, "toString", 0) { _, t, args, _ ->
             val x = thisBigInt(t, "toString")

@@ -3,7 +3,6 @@ package dev.mooner.neonjs.builtins
 import dev.mooner.neonjs.runtime.*
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.VarHandle
-import java.math.BigInteger
 import java.nio.ByteOrder
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.math.floor
@@ -151,8 +150,6 @@ internal object BufferOps {
 
     /** Largest supported buffer byte length. */
     const val MAX_BYTE_LENGTH = Int.MAX_VALUE - 8
-
-    @JvmField val TWO_64: BigInteger = BigInteger.ONE.shiftLeft(64)
 
     /**
      * Whether multi-byte loads and stores go through byte-array view VarHandles ([ByteViews]): standard JVMs only.
@@ -378,14 +375,11 @@ internal object BufferOps {
     }
 
     /** RawBytesToNumeric for a 64-bit pattern. */
-    fun bigFromBits(bits: Long, unsigned: Boolean): BigInteger {
-        val b = BigInteger.valueOf(bits)
-        return if (unsigned && bits < 0) b.add(TWO_64) else b
-    }
+    fun bigFromBits(bits: Long, unsigned: Boolean): JSBigInt = if (unsigned) JSBigInt.ofUnsigned(bits) else JSBigInt.of(bits)
 
-    /** GetValueFromBuffer: returns a Double or (for BigInt types) a BigInteger. */
+    /** GetValueFromBuffer: returns a Double or (for BigInt types) a JSBigInt. */
     fun load(a: ByteArray, i: Int, t: ElementType, le: Boolean = true): Any = when (t) {
-        ElementType.BIGINT64 -> BigInteger.valueOf(getI64(a, i, le))
+        ElementType.BIGINT64 -> JSBigInt.of(getI64(a, i, le))
         ElementType.BIGUINT64 -> bigFromBits(getI64(a, i, le), true)
         else -> loadNumber(a, i, t, le)
     }
@@ -414,9 +408,9 @@ internal object BufferOps {
         else -> Ops.toInt32(loadNumber(a, i, t))
     }
 
-    /** SetValueInBuffer: [v] must already be a Double (Number types) or BigInteger (BigInt types). */
+    /** SetValueInBuffer: [v] must already be a Double (Number types) or JSBigInt (BigInt types). */
     fun store(a: ByteArray, i: Int, t: ElementType, v: Any, le: Boolean = true) {
-        if (t.isBigInt) setI64(a, i, (v as BigInteger).toLong(), le) else storeNumber(a, i, t, v as Double, le)
+        if (t.isBigInt) setI64(a, i, (v as JSBigInt).toLong(), le) else storeNumber(a, i, t, v as Double, le)
     }
 
     /** SetValueInBuffer of a Number into a Number type. */

@@ -328,7 +328,7 @@ class OrderedTable(private val hasValues: Boolean) {
         /** SameValueZero of two keys ([canon]). */
         fun same(a: Any?, b: Any?): Boolean = when (a) {
             is String -> b is String && a == b
-            is Double, is java.math.BigInteger -> Ops.sameValueZero(a, b)
+            is Double, is JSBigInt -> Ops.sameValueZero(a, b)
             else -> a !== Tomb && Ops.sameValueZero(a, b)
         }
 
@@ -338,7 +338,7 @@ class OrderedTable(private val hasValues: Boolean) {
             when (k) {
                 is String -> for (i in 0 until k.length) h = mix(h, k[i].code)
                 is Double -> { val b = java.lang.Double.doubleToLongBits(k); h = mix(mix(h, b.toInt()), (b ushr 32).toInt()) }
-                is java.math.BigInteger -> for (b in k.toByteArray()) h = mix(h, b.toInt())
+                is JSBigInt -> { h = mix(h, k.signum()); for (v in k.ints()) h = mix(h, v) }
                 null -> {}
                 else -> h = mix(h, k.hashCode())
             }

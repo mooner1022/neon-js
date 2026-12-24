@@ -4,7 +4,6 @@ import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.JSPromise
 import dev.mooner.neonjs.vm.Promises
 import java.lang.ref.WeakReference
-import java.math.BigInteger
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -246,7 +245,7 @@ internal object AtomicsBuiltins {
     private fun toIntegerValue(t: ElementType, v: Any?): Any = if (t.isBigInt) Ops.toBigInt(v) else Ops.toIntegerOrInfinity(v)
 
     /** NumericToRawBytes as a bit pattern in the low bits of a Long. */
-    private fun rawBits(t: ElementType, v: Any): Long = if (t.isBigInt) (v as BigInteger).toLong() else Ops.toInt32(v as Double).toLong()
+    private fun rawBits(t: ElementType, v: Any): Long = if (t.isBigInt) (v as JSBigInt).toLong() else Ops.toInt32(v as Double).toLong()
 
     /** RawBytesToNumeric from a bit pattern. */
     private fun fromBits(t: ElementType, bits: Long): Any = when (t) {
@@ -256,7 +255,7 @@ internal object AtomicsBuiltins {
         ElementType.UINT16 -> (bits and 0xFFFF).toDouble()
         ElementType.INT32 -> bits.toInt().toDouble()
         ElementType.UINT32 -> (bits and 0xFFFFFFFFL).toDouble()
-        ElementType.BIGINT64 -> BigInteger.valueOf(bits)
+        ElementType.BIGINT64 -> JSBigInt.of(bits)
         ElementType.BIGUINT64 -> BufferOps.bigFromBits(bits, true)
         else -> throw IllegalStateException("not an integer element type: $t")
     }
