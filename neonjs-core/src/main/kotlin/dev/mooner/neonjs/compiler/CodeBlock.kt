@@ -119,14 +119,14 @@ class CallFeedback {
     @JvmField var inner: CallFeedback? = null
     /**
      * The number of elements of the array spread there, or given to `apply`, or of the arguments a function was bound
-     * to: -1 none seen, -2 no one number, or no array.
+     * to: -1 none seen, -2 no one number, [NO_ARRAY] where some were no arrays.
      */
     @JvmField var length = -1
 
-    fun recordLength(v: Any?) = recordLength(if (v is dev.mooner.neonjs.runtime.JSArray) v.denseLen else -2)
+    fun recordLength(v: Any?) = recordLength(if (v is dev.mooner.neonjs.runtime.JSArray) v.denseLen else NO_ARRAY)
 
     private fun recordLength(n: Int) {
-        length = if (length == -1 || length == n) n else -2
+        length = if (length == -1 || length == n) n else if (length == NO_ARRAY || n == NO_ARRAY) NO_ARRAY else -2
     }
 
     /** The call of bound function [fn]. */
@@ -199,6 +199,7 @@ class CallFeedback {
 
     companion object {
         const val MAX_TARGETS = 8
+        const val NO_ARRAY = -3
     }
 }
 

@@ -1256,6 +1256,11 @@ A call names its callee in more ways than `f(x)`, and each is built as that call
   stack are then those of a call of `f`, which goes on as any other (in place, directly, or `CHECK_FUNCTION` and a call).
 - `f(...list)`, `f(a, ...list)` and `apply`'s list: where the list always had the same length, up to `MAX_SPREAD`, its
   elements are read after a check of it and of the iteration of arrays. An array literal that only this reads is never made.
+  Where the length differs from call to call (an event emitter's `f.apply(this, args)`), a function that reads its
+  parameters and nothing else gets as many elements as it has parameters, undefined past the last (`ArrayItem` with b = 2),
+  and is built in place all the same. Another one, or one of several, is called with the list (`CallList`): code of this tier
+  through its direct entry, a builtin through its form for so many operands, and only what is left through an array of
+  arguments. What is no array is taken as before (`CallFeedback.NO_ARRAY`).
 - `return f(x)` in strict code (classes and modules: most methods that pass a call on) is a `TAIL_CALL`. In place it is as
   any call; the frame it replaces is gone all the same, in what an error's trace shows (`SITE_TAIL`, `Inlined.tail`,
   `Agent.walkStack`) as in what an exit makes of it. A function's tail call of itself stays a call that replaces the
@@ -1266,8 +1271,10 @@ builtin's call has not begun there. An argument that the callee only ever saw as
 call, where the check may leave a loop, not in the body.
 
 Measured (ns, HotSpot | ART): `return this.h(k)` in a method 38 → 1.0 | 93 → 1.0; `add.call(null, i, 1)` 37 → 1.0 |
-160 → 1.0; `add.apply(null, [i, 1])` 45 → 1.3 | 260 → 74; `sum3(...arr)` 102 → 8 | 296 → 45. The baseline tier does not
-build these in place.
+160 → 1.0; `add.apply(null, [i, 1])` 45 → 1.3 | 260 → 74; `sum3(...arr)` 102 → 8 | 296 → 45. Lists of none to three
+elements in turn: `f.apply(null, args)` 46 → 18 | 225 → 84; `f(...args)` 78 → 24 | 259 → 116; three calls of a function that
+passes its rest parameter on 180 → 13 | 899 → 131; `Math.max(...list)` 52 → 21 | 181 → 94. The baseline tier does not build
+these in place.
 
 A call of a bound function (`fn.bind(o, x)`) is such a call too: of its target, with what it is bound to before the
 arguments. `CHECK_BOUND` sees that the function is one bound to as many arguments as before, and `BOUND_PART` reads the

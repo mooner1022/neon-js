@@ -1,0 +1,543 @@
+none apply 7 7 7 7 7 7 7 7 7 7 7 7 7
+none applySelf 7 7 7 7 7 7 7 7 7 7 7 7 7
+none spread 7 7 7 7 7 7 7 7 7 7 7 7 7
+none spreadOne 7 7 7 7 7 7 7 7 7 7 7 7 7
+none spreadTwo 7 7 7 7 7 7 7 7 7 7 7 7 7
+none spreadThree 7 7 7 7 7 7 7 7 7 7 7 7 7
+none member 7 7 7 7 7 7 7 7 7 7 7 7 7
+none memberOne 7 7 7 7 7 7 7 7 7 7 7 7 7
+none both 7 7 7 7 7 7 7 7 7 7 7 7 7
+none after 7 7 7 7 7 7 7 7 7 7 7 7 7
+one apply [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one applySelf [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one spread [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one spreadOne ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"]
+one spreadTwo ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"] ["p"]
+one spreadThree [1] [1] [1] [1] [1] [1] [1] [1] [1] [1] [1] [1] [1]
+one member [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one memberOne [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one both [1] [3] [u] [1] [3] [u] [1] [4] ["s"] [1.5] [8] [u] [1]
+one after [1] [3] ["z"] [1] [3] ["z"] [1] [4] ["s"] [1.5] [8] [u] [1]
+two apply 3 NaN NaN 3 NaN NaN 3 9 "st" NaN 17 NaN 3
+two applySelf 3 NaN NaN 3 NaN NaN 3 9 "st" NaN 17 NaN 3
+two spread 3 NaN NaN 3 NaN NaN 3 9 "st" NaN 17 NaN 3
+two spreadOne "p1" "p3" "pundefined" "p1" "p3" "pundefined" "p1" "p4" "ps" "p1.5" "p8" "pundefined" "p1"
+two spreadTwo "p2" "p1" "p0" "p2" "p1" "p0" "p3" "p4" "p2" "p1" "p2" "p2" "p10"
+two spreadThree 3 3 3 3 3 3 3 3 3 3 3 3 3
+two member 3 NaN NaN 3 NaN NaN 3 9 "st" NaN 17 NaN 3
+two memberOne 2 6 NaN 2 6 NaN 2 8 "ss" 3 16 NaN 2
+two both 3 6 NaN 3 6 NaN 3 9 "st" 3 17 NaN 3
+two after 3 "3z" "zundefined" 3 "3z" "zundefined" 3 9 "st" "1.5z" 17 NaN 3
+three apply [u,2,1] [u,u,3] [u,u,u] [u,2,1] [u,u,3] [u,u,u] [3,2,1] [6,5,4] [u,"t","s"] [u,u,1.5] [u,9,8] [u,null,u] [3,2,1]
+three applySelf [u,2,1] [u,u,3] [u,u,u] [u,2,1] [u,u,3] [u,u,u] [3,2,1] [6,5,4] [u,"t","s"] [u,u,1.5] [u,9,8] [u,null,u] [3,2,1]
+three spread [u,2,1] [u,u,3] [u,u,u] [u,2,1] [u,u,3] [u,u,u] [3,2,1] [6,5,4] [u,"t","s"] [u,u,1.5] [u,9,8] [u,null,u] [3,2,1]
+three spreadOne [2,1,"p"] [u,3,"p"] [u,u,"p"] [2,1,"p"] [u,3,"p"] [u,u,"p"] [2,1,"p"] [5,4,"p"] ["t","s","p"] [u,1.5,"p"] [9,8,"p"] [null,u,"p"] [2,1,"p"]
+three spreadTwo [1,2,"p"] [3,1,"p"] [u,0,"p"] [1,2,"p"] [3,1,"p"] [u,0,"p"] [1,3,"p"] [4,4,"p"] ["s",2,"p"] [1.5,1,"p"] [8,2,"p"] [u,2,"p"] [1,10,"p"]
+three spreadThree [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1] [3,2,1]
+three member [u,2,1] [u,u,3] [u,u,u] [u,2,1] [u,u,3] [u,u,u] [3,2,1] [6,5,4] [u,"t","s"] [u,u,1.5] [u,9,8] [u,null,u] [3,2,1]
+three memberOne [2,1,1] [u,3,3] [u,u,u] [2,1,1] [u,3,3] [u,u,u] [2,1,1] [5,4,4] ["t","s","s"] [u,1.5,1.5] [9,8,8] [null,u,u] [2,1,1]
+three both [1,2,1] [u,3,3] [u,u,u] [1,2,1] [u,3,3] [u,u,u] [3,2,1] [6,5,4] ["s","t","s"] [u,1.5,1.5] [8,9,8] [u,null,u] [3,2,1]
+three after ["z",2,1] [u,"z",3] [u,u,"z"] ["z",2,1] [u,"z",3] [u,u,"z"] [3,2,1] [6,5,4] ["z","t","s"] [u,"z",1.5] ["z",9,8] ["z",null,u] [3,2,1]
+five apply [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,3,2,1] [u,7,6,5,4] [u,u,u,"t","s"] [u,u,u,u,1.5] [u,u,u,9,8] [u,u,u,null,u] [5,4,3,2,1]
+five applySelf [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,3,2,1] [u,7,6,5,4] [u,u,u,"t","s"] [u,u,u,u,1.5] [u,u,u,9,8] [u,u,u,null,u] [5,4,3,2,1]
+five spread [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,3,2,1] [u,7,6,5,4] [u,u,u,"t","s"] [u,u,u,u,1.5] [u,u,u,9,8] [u,u,u,null,u] [5,4,3,2,1]
+five spreadOne [u,u,2,1,"p"] [u,u,u,3,"p"] [u,u,u,u,"p"] [u,u,2,1,"p"] [u,u,u,3,"p"] [u,u,u,u,"p"] [u,3,2,1,"p"] [7,6,5,4,"p"] [u,u,"t","s","p"] [u,u,u,1.5,"p"] [u,u,9,8,"p"] [u,u,null,u,"p"] [4,3,2,1,"p"]
+five spreadTwo [u,2,1,2,"p"] [u,u,3,1,"p"] [u,u,u,0,"p"] [u,2,1,2,"p"] [u,u,3,1,"p"] [u,u,u,0,"p"] [3,2,1,3,"p"] [6,5,4,4,"p"] [u,"t","s",2,"p"] [u,u,1.5,1,"p"] [u,9,8,2,"p"] [u,null,u,2,"p"] [3,2,1,10,"p"]
+five spreadThree [2,1,3,2,1] [u,3,3,2,1] [u,u,3,2,1] [2,1,3,2,1] [u,3,3,2,1] [u,u,3,2,1] [2,1,3,2,1] [5,4,3,2,1] ["t","s",3,2,1] [u,1.5,3,2,1] [9,8,3,2,1] [null,u,3,2,1] [2,1,3,2,1]
+five member [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,u,2,1] [u,u,u,u,3] [u,u,u,u,u] [u,u,3,2,1] [u,7,6,5,4] [u,u,u,"t","s"] [u,u,u,u,1.5] [u,u,u,9,8] [u,u,u,null,u] [5,4,3,2,1]
+five memberOne [u,u,2,1,1] [u,u,u,3,3] [u,u,u,u,u] [u,u,2,1,1] [u,u,u,3,3] [u,u,u,u,u] [u,3,2,1,1] [7,6,5,4,4] [u,u,"t","s","s"] [u,u,u,1.5,1.5] [u,u,9,8,8] [u,u,null,u,u] [4,3,2,1,1]
+five both [u,2,1,2,1] [u,u,u,3,3] [u,u,u,u,u] [u,2,1,2,1] [u,u,u,3,3] [u,u,u,u,u] [2,1,3,2,1] [4,7,6,5,4] [u,"t","s","t","s"] [u,u,u,1.5,1.5] [u,9,8,9,8] [u,null,u,null,u] [5,4,3,2,1]
+five after [u,u,"z",2,1] [u,u,u,"z",3] [u,u,u,u,"z"] [u,u,"z",2,1] [u,u,u,"z",3] [u,u,u,u,"z"] [u,"z",3,2,1] ["z",7,6,5,4] [u,u,"z","t","s"] [u,u,u,"z",1.5] [u,u,"z",9,8] [u,u,"z",null,u] [5,4,3,2,1]
+args apply "2:1,2" "1:3" "0:" "2:1,2" "1:3" "0:" "3:1,2,3" "4:4,5,6,7" "2:\"s\",\"t\"" "1:1.5" "2:8,9" "2:u,null" "10:1,2,3,4,5,6,7,8,9,10"
+args applySelf "2:1,2" "1:3" "0:" "2:1,2" "1:3" "0:" "3:1,2,3" "4:4,5,6,7" "2:\"s\",\"t\"" "1:1.5" "2:8,9" "2:u,null" "10:1,2,3,4,5,6,7,8,9,10"
+args spread "2:1,2" "1:3" "0:" "2:1,2" "1:3" "0:" "3:1,2,3" "4:4,5,6,7" "2:\"s\",\"t\"" "1:1.5" "2:8,9" "2:u,null" "10:1,2,3,4,5,6,7,8,9,10"
+args spreadOne "3:\"p\",1,2" "2:\"p\",3" "1:\"p\"" "3:\"p\",1,2" "2:\"p\",3" "1:\"p\"" "4:\"p\",1,2,3" "5:\"p\",4,5,6,7" "3:\"p\",\"s\",\"t\"" "2:\"p\",1.5" "3:\"p\",8,9" "3:\"p\",u,null" "11:\"p\",1,2,3,4,5,6,7,8,9,10"
+args spreadTwo "4:\"p\",2,1,2" "3:\"p\",1,3" "2:\"p\",0" "4:\"p\",2,1,2" "3:\"p\",1,3" "2:\"p\",0" "5:\"p\",3,1,2,3" "6:\"p\",4,4,5,6,7" "4:\"p\",2,\"s\",\"t\"" "3:\"p\",1,1.5" "4:\"p\",2,8,9" "4:\"p\",2,u,null" "12:\"p\",10,1,2,3,4,5,6,7,8,9,10"
+args spreadThree "5:1,2,3,1,2" "4:1,2,3,3" "3:1,2,3" "5:1,2,3,1,2" "4:1,2,3,3" "3:1,2,3" "6:1,2,3,1,2,3" "7:1,2,3,4,5,6,7" "5:1,2,3,\"s\",\"t\"" "4:1,2,3,1.5" "5:1,2,3,8,9" "5:1,2,3,u,null" "13:1,2,3,1,2,3,4,5,6,7,8,9,10"
+args member "2:1,2" "1:3" "0:" "2:1,2" "1:3" "0:" "3:1,2,3" "4:4,5,6,7" "2:\"s\",\"t\"" "1:1.5" "2:8,9" "2:u,null" "10:1,2,3,4,5,6,7,8,9,10"
+args memberOne "3:1,1,2" "2:3,3" "1:u" "3:1,1,2" "2:3,3" "1:u" "4:1,1,2,3" "5:4,4,5,6,7" "3:\"s\",\"s\",\"t\"" "2:1.5,1.5" "3:8,8,9" "3:u,u,null" "11:1,1,2,3,4,5,6,7,8,9,10"
+args both "4:1,2,1,2" "2:3,3" "0:" "4:1,2,1,2" "2:3,3" "0:" "6:1,2,3,1,2,3" "8:4,5,6,7,4,5,6,7" "4:\"s\",\"t\",\"s\",\"t\"" "2:1.5,1.5" "4:8,9,8,9" "4:u,null,u,null" "20:1,2,3,4,5,6,7,8,9,10,1,2,3,4,5,6,7,8,9,10"
+args after "3:1,2,\"z\"" "2:3,\"z\"" "1:\"z\"" "3:1,2,\"z\"" "2:3,\"z\"" "1:\"z\"" "4:1,2,3,\"z\"" "5:4,5,6,7,\"z\"" "3:\"s\",\"t\",\"z\"" "2:1.5,\"z\"" "3:8,9,\"z\"" "3:u,null,\"z\"" "11:1,2,3,4,5,6,7,8,9,10,\"z\""
+rest apply [1,1,[2]] [3,0,[]] [u,0,[]] [1,1,[2]] [3,0,[]] [u,0,[]] [1,2,[2,3]] [4,3,[5,6,7]] ["s",1,["t"]] [1.5,0,[]] [8,1,[9]] [u,1,[null]] [1,9,[2,3,4,5,6,7,8,9,10]]
+rest applySelf [1,1,[2]] [3,0,[]] [u,0,[]] [1,1,[2]] [3,0,[]] [u,0,[]] [1,2,[2,3]] [4,3,[5,6,7]] ["s",1,["t"]] [1.5,0,[]] [8,1,[9]] [u,1,[null]] [1,9,[2,3,4,5,6,7,8,9,10]]
+rest spread [1,1,[2]] [3,0,[]] [u,0,[]] [1,1,[2]] [3,0,[]] [u,0,[]] [1,2,[2,3]] [4,3,[5,6,7]] ["s",1,["t"]] [1.5,0,[]] [8,1,[9]] [u,1,[null]] [1,9,[2,3,4,5,6,7,8,9,10]]
+rest spreadOne ["p",2,[1,2]] ["p",1,[3]] ["p",0,[]] ["p",2,[1,2]] ["p",1,[3]] ["p",0,[]] ["p",3,[1,2,3]] ["p",4,[4,5,6,7]] ["p",2,["s","t"]] ["p",1,[1.5]] ["p",2,[8,9]] ["p",2,[u,null]] ["p",10,[1,2,3,4,5,6,7,8,9,10]]
+rest spreadTwo ["p",3,[2,1,2]] ["p",2,[1,3]] ["p",1,[0]] ["p",3,[2,1,2]] ["p",2,[1,3]] ["p",1,[0]] ["p",4,[3,1,2,3]] ["p",5,[4,4,5,6,7]] ["p",3,[2,"s","t"]] ["p",2,[1,1.5]] ["p",3,[2,8,9]] ["p",3,[2,u,null]] ["p",11,[10,1,2,3,4,5,6,7,8,9,10]]
+rest spreadThree [1,4,[2,3,1,2]] [1,3,[2,3,3]] [1,2,[2,3]] [1,4,[2,3,1,2]] [1,3,[2,3,3]] [1,2,[2,3]] [1,5,[2,3,1,2,3]] [1,6,[2,3,4,5,6,7]] [1,4,[2,3,"s","t"]] [1,3,[2,3,1.5]] [1,4,[2,3,8,9]] [1,4,[2,3,u,null]] [1,12,[2,3,1,2,3,4,5,6,7,8,9,10]]
+rest member [1,1,[2]] [3,0,[]] [u,0,[]] [1,1,[2]] [3,0,[]] [u,0,[]] [1,2,[2,3]] [4,3,[5,6,7]] ["s",1,["t"]] [1.5,0,[]] [8,1,[9]] [u,1,[null]] [1,9,[2,3,4,5,6,7,8,9,10]]
+rest memberOne [1,2,[1,2]] [3,1,[3]] [u,0,[]] [1,2,[1,2]] [3,1,[3]] [u,0,[]] [1,3,[1,2,3]] [4,4,[4,5,6,7]] ["s",2,["s","t"]] [1.5,1,[1.5]] [8,2,[8,9]] [u,2,[u,null]] [1,10,[1,2,3,4,5,6,7,8,9,10]]
+rest both [1,3,[2,1,2]] [3,1,[3]] [u,0,[]] [1,3,[2,1,2]] [3,1,[3]] [u,0,[]] [1,5,[2,3,1,2,3]] [4,7,[5,6,7,4,5,6,7]] ["s",3,["t","s","t"]] [1.5,1,[1.5]] [8,3,[9,8,9]] [u,3,[null,u,null]] [1,19,[2,3,4,5,6,7,8,9,10,1,2,3,4,5,6,7,8,9,10]]
+rest after [1,2,[2,"z"]] [3,1,["z"]] ["z",0,[]] [1,2,[2,"z"]] [3,1,["z"]] ["z",0,[]] [1,3,[2,3,"z"]] [4,4,[5,6,7,"z"]] ["s",2,["t","z"]] [1.5,1,["z"]] [8,2,[9,"z"]] [u,2,[null,"z"]] [1,10,[2,3,4,5,6,7,8,9,10,"z"]]
+dflt apply [1,2] [3,4] [1,2] [1,2] [3,4] [1,2] [1,2] [4,5] ["s","t"] [1.5,2.5] [8,9] [1,null] [1,2]
+dflt applySelf [1,2] [3,4] [1,2] [1,2] [3,4] [1,2] [1,2] [4,5] ["s","t"] [1.5,2.5] [8,9] [1,null] [1,2]
+dflt spread [1,2] [3,4] [1,2] [1,2] [3,4] [1,2] [1,2] [4,5] ["s","t"] [1.5,2.5] [8,9] [1,null] [1,2]
+dflt spreadOne ["p",1] ["p",3] ["p","p1"] ["p",1] ["p",3] ["p","p1"] ["p",1] ["p",4] ["p","s"] ["p",1.5] ["p",8] ["p","p1"] ["p",1]
+dflt spreadTwo ["p",2] ["p",1] ["p",0] ["p",2] ["p",1] ["p",0] ["p",3] ["p",4] ["p",2] ["p",1] ["p",2] ["p",2] ["p",10]
+dflt spreadThree [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2]
+dflt member [1,2] [3,4] [1,2] [1,2] [3,4] [1,2] [1,2] [4,5] ["s","t"] [1.5,2.5] [8,9] [1,null] [1,2]
+dflt memberOne [1,1] [3,3] [1,2] [1,1] [3,3] [1,2] [1,1] [4,4] ["s","s"] [1.5,1.5] [8,8] [1,2] [1,1]
+dflt both [1,2] [3,3] [1,2] [1,2] [3,3] [1,2] [1,2] [4,5] ["s","t"] [1.5,1.5] [8,9] [1,null] [1,2]
+dflt after [1,2] [3,"z"] ["z","z1"] [1,2] [3,"z"] ["z","z1"] [1,2] [4,5] ["s","t"] [1.5,"z"] [8,9] [1,null] [1,2]
+pattern apply TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+pattern applySelf TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+pattern spread TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+pattern spreadOne ["p",u] ["p",u] ["p",6] ["p",u] ["p",u] ["p",6] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",6] ["p",u]
+pattern spreadTwo ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u] ["p",u]
+pattern spreadThree TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+pattern member TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+pattern memberOne TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError [5,6] TypeError
+pattern both TypeError TypeError [5,6] TypeError TypeError [5,6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+pattern after TypeError TypeError ["z",6] TypeError TypeError ["z",6] TypeError TypeError ["s",u] TypeError TypeError TypeError TypeError
+arrow apply [2,1] [u,3] [u,u] [2,1] [u,3] [u,u] [2,1] [5,4] ["t","s"] [u,1.5] [9,8] [null,u] [2,1]
+arrow applySelf [2,1] [u,3] [u,u] [2,1] [u,3] [u,u] [2,1] [5,4] ["t","s"] [u,1.5] [9,8] [null,u] [2,1]
+arrow spread [2,1] [u,3] [u,u] [2,1] [u,3] [u,u] [2,1] [5,4] ["t","s"] [u,1.5] [9,8] [null,u] [2,1]
+arrow spreadOne [1,"p"] [3,"p"] [u,"p"] [1,"p"] [3,"p"] [u,"p"] [1,"p"] [4,"p"] ["s","p"] [1.5,"p"] [8,"p"] [u,"p"] [1,"p"]
+arrow spreadTwo [2,"p"] [1,"p"] [0,"p"] [2,"p"] [1,"p"] [0,"p"] [3,"p"] [4,"p"] [2,"p"] [1,"p"] [2,"p"] [2,"p"] [10,"p"]
+arrow spreadThree [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1] [2,1]
+arrow member [2,1] [u,3] [u,u] [2,1] [u,3] [u,u] [2,1] [5,4] ["t","s"] [u,1.5] [9,8] [null,u] [2,1]
+arrow memberOne [1,1] [3,3] [u,u] [1,1] [3,3] [u,u] [1,1] [4,4] ["s","s"] [1.5,1.5] [8,8] [u,u] [1,1]
+arrow both [2,1] [3,3] [u,u] [2,1] [3,3] [u,u] [2,1] [5,4] ["t","s"] [1.5,1.5] [9,8] [null,u] [2,1]
+arrow after [2,1] ["z",3] [u,"z"] [2,1] ["z",3] [u,"z"] [2,1] [5,4] ["t","s"] ["z",1.5] [9,8] [null,u] [2,1]
+self apply ["string",1] ["string",3] ["string",u] ["string",1] ["string",3] ["string",u] ["string",1] ["string",4] ["string","s"] ["string",1.5] ["string",8] ["string",u] ["string",1]
+self applySelf ["none",1] ["none",3] ["none",u] ["none",1] ["none",3] ["none",u] ["none",1] ["none",4] ["none","s"] ["none",1.5] ["none",8] ["none",u] ["none",1]
+self spread ["none",1] ["none",3] ["none",u] ["none",1] ["none",3] ["none",u] ["none",1] ["none",4] ["none","s"] ["none",1.5] ["none",8] ["none",u] ["none",1]
+self spreadOne ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"]
+self spreadTwo ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"] ["none","p"]
+self spreadThree ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1] ["none",1]
+self member ["object",1] ["object",3] ["object",u] ["object",1] ["object",3] ["object",u] ["object",1] ["object",4] ["object","s"] ["object",1.5] ["object",8] ["object",u] ["object",1]
+self memberOne ["object",1] ["object",3] ["object",u] ["object",1] ["object",3] ["object",u] ["object",1] ["object",4] ["object","s"] ["object",1.5] ["object",8] ["object",u] ["object",1]
+self both ["none",1] ["none",3] ["none",u] ["none",1] ["none",3] ["none",u] ["none",1] ["none",4] ["none","s"] ["none",1.5] ["none",8] ["none",u] ["none",1]
+self after ["none",1] ["none",3] ["none","z"] ["none",1] ["none",3] ["none","z"] ["none",1] ["none",4] ["none","s"] ["none",1.5] ["none",8] ["none",u] ["none",1]
+loose apply ["object",2] ["object",u] ["object",u] ["object",2] ["object",u] ["object",u] ["object",2] ["object",5] ["object","t"] ["object",u] ["object",9] ["object",null] ["object",2]
+loose applySelf ["object",2] ["object",u] ["object",u] ["object",2] ["object",u] ["object",u] ["object",2] ["object",5] ["object","t"] ["object",u] ["object",9] ["object",null] ["object",2]
+loose spread ["object",2] ["object",u] ["object",u] ["object",2] ["object",u] ["object",u] ["object",2] ["object",5] ["object","t"] ["object",u] ["object",9] ["object",null] ["object",2]
+loose spreadOne ["object",1] ["object",3] ["object",u] ["object",1] ["object",3] ["object",u] ["object",1] ["object",4] ["object","s"] ["object",1.5] ["object",8] ["object",u] ["object",1]
+loose spreadTwo ["object",2] ["object",1] ["object",0] ["object",2] ["object",1] ["object",0] ["object",3] ["object",4] ["object",2] ["object",1] ["object",2] ["object",2] ["object",10]
+loose spreadThree ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2] ["object",2]
+loose member ["object",2] ["object",u] ["object",u] ["object",2] ["object",u] ["object",u] ["object",2] ["object",5] ["object","t"] ["object",u] ["object",9] ["object",null] ["object",2]
+loose memberOne ["object",1] ["object",3] ["object",u] ["object",1] ["object",3] ["object",u] ["object",1] ["object",4] ["object","s"] ["object",1.5] ["object",8] ["object",u] ["object",1]
+loose both ["object",2] ["object",3] ["object",u] ["object",2] ["object",3] ["object",u] ["object",2] ["object",5] ["object","t"] ["object",1.5] ["object",9] ["object",null] ["object",2]
+loose after ["object",2] ["object","z"] ["object",u] ["object",2] ["object","z"] ["object",u] ["object",2] ["object",5] ["object","t"] ["object","z"] ["object",9] ["object",null] ["object",2]
+closure apply [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,u] [2,8,9] [0,u,null] [1,1,2]
+closure applySelf [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,u] [2,8,9] [0,u,null] [1,1,2]
+closure spread [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,u] [2,8,9] [0,u,null] [1,1,2]
+closure spreadOne [1,"p",1] [2,"p",3] [0,"p",u] [1,"p",1] [2,"p",3] [0,"p",u] [1,"p",1] [2,"p",4] [0,"p","s"] [1,"p",1.5] [2,"p",8] [0,"p",u] [1,"p",1]
+closure spreadTwo [1,"p",2] [2,"p",1] [0,"p",0] [1,"p",2] [2,"p",1] [0,"p",0] [1,"p",3] [2,"p",4] [0,"p",2] [1,"p",1] [2,"p",2] [0,"p",2] [1,"p",10]
+closure spreadThree [1,1,2] [2,1,2] [0,1,2] [1,1,2] [2,1,2] [0,1,2] [1,1,2] [2,1,2] [0,1,2] [1,1,2] [2,1,2] [0,1,2] [1,1,2]
+closure member [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,3,u] [0,u,u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,u] [2,8,9] [0,u,null] [1,1,2]
+closure memberOne [1,1,1] [2,3,3] [0,u,u] [1,1,1] [2,3,3] [0,u,u] [1,1,1] [2,4,4] [0,"s","s"] [1,1.5,1.5] [2,8,8] [0,u,u] [1,1,1]
+closure both [1,1,2] [2,3,3] [0,u,u] [1,1,2] [2,3,3] [0,u,u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,1.5] [2,8,9] [0,u,null] [1,1,2]
+closure after [1,1,2] [2,3,"z"] [0,"z",u] [1,1,2] [2,3,"z"] [0,"z",u] [1,1,2] [2,4,5] [0,"s","t"] [1,1.5,"z"] [2,8,9] [0,u,null] [1,1,2]
+gen apply [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+gen applySelf [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+gen spread [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+gen spreadOne ["p",1] ["p",3] ["p",u] ["p",1] ["p",3] ["p",u] ["p",1] ["p",4] ["p","s"] ["p",1.5] ["p",8] ["p",u] ["p",1]
+gen spreadTwo ["p",2] ["p",1] ["p",0] ["p",2] ["p",1] ["p",0] ["p",3] ["p",4] ["p",2] ["p",1] ["p",2] ["p",2] ["p",10]
+gen spreadThree [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2]
+gen member [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+gen memberOne [1,1] [3,3] [u,u] [1,1] [3,3] [u,u] [1,1] [4,4] ["s","s"] [1.5,1.5] [8,8] [u,u] [1,1]
+gen both [1,2] [3,3] [u,u] [1,2] [3,3] [u,u] [1,2] [4,5] ["s","t"] [1.5,1.5] [8,9] [u,null] [1,2]
+gen after [1,2] [3,"z"] ["z",u] [1,2] [3,"z"] ["z",u] [1,2] [4,5] ["s","t"] [1.5,"z"] [8,9] [u,null] [1,2]
+thrower apply 2 RangeError: no b 3 RangeError: no b undefined 2 RangeError: no b 3 RangeError: no b undefined 2 5 "t" RangeError: no b 1.5 9 null 2
+thrower applySelf 2 RangeError: no b 3 RangeError: no b undefined 2 RangeError: no b 3 RangeError: no b undefined 2 5 "t" RangeError: no b 1.5 9 null 2
+thrower spread 2 RangeError: no b 3 RangeError: no b undefined 2 RangeError: no b 3 RangeError: no b undefined 2 5 "t" RangeError: no b 1.5 9 null 2
+thrower spreadOne 1 3 RangeError: no b p 1 3 RangeError: no b p 1 4 "s" 1.5 8 RangeError: no b p 1
+thrower spreadTwo 2 1 0 2 1 0 3 4 2 1 2 2 10
+thrower spreadThree 2 2 2 2 2 2 2 2 2 2 2 2 2
+thrower member 2 RangeError: no b 3 RangeError: no b undefined 2 RangeError: no b 3 RangeError: no b undefined 2 5 "t" RangeError: no b 1.5 9 null 2
+thrower memberOne 1 3 RangeError: no b undefined 1 3 RangeError: no b undefined 1 4 "s" 1.5 8 RangeError: no b undefined 1
+thrower both 2 3 RangeError: no b undefined 2 3 RangeError: no b undefined 2 5 "t" 1.5 9 null 2
+thrower after 2 "z" RangeError: no b z 2 "z" RangeError: no b z 2 5 "t" "z" 9 null 2
+bound apply [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,u] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+bound applySelf [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,u] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+bound spread [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,u] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+bound spreadOne [1,"x","p",1] [1,"x","p",3] [1,"x","p",u] [1,"x","p",1] [1,"x","p",3] [1,"x","p",u] [1,"x","p",1] [1,"x","p",4] [1,"x","p","s"] [1,"x","p",1.5] [1,"x","p",8] [1,"x","p",u] [1,"x","p",1]
+bound spreadTwo [1,"x","p",2] [1,"x","p",1] [1,"x","p",0] [1,"x","p",2] [1,"x","p",1] [1,"x","p",0] [1,"x","p",3] [1,"x","p",4] [1,"x","p",2] [1,"x","p",1] [1,"x","p",2] [1,"x","p",2] [1,"x","p",10]
+bound spreadThree [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2] [1,"x",1,2]
+bound member [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",3,u] [1,"x",u,u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,u] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+bound memberOne [1,"x",1,1] [1,"x",3,3] [1,"x",u,u] [1,"x",1,1] [1,"x",3,3] [1,"x",u,u] [1,"x",1,1] [1,"x",4,4] [1,"x","s","s"] [1,"x",1.5,1.5] [1,"x",8,8] [1,"x",u,u] [1,"x",1,1]
+bound both [1,"x",1,2] [1,"x",3,3] [1,"x",u,u] [1,"x",1,2] [1,"x",3,3] [1,"x",u,u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,1.5] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+bound after [1,"x",1,2] [1,"x",3,"z"] [1,"x","z",u] [1,"x",1,2] [1,"x",3,"z"] [1,"x","z",u] [1,"x",1,2] [1,"x",4,5] [1,"x","s","t"] [1,"x",1.5,"z"] [1,"x",8,9] [1,"x",u,null] [1,"x",1,2]
+max apply 2 3 -Infinity 2 3 -Infinity 3 7 NaN 1.5 9 NaN 10
+max applySelf 2 3 -Infinity 2 3 -Infinity 3 7 NaN 1.5 9 NaN 10
+max spread 2 3 -Infinity 2 3 -Infinity 3 7 NaN 1.5 9 NaN 10
+max spreadOne NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+max spreadTwo NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+max spreadThree 3 3 3 3 3 3 3 7 NaN 3 9 NaN 10
+max member 2 3 -Infinity 2 3 -Infinity 3 7 NaN 1.5 9 NaN 10
+max memberOne 2 3 NaN 2 3 NaN 3 7 NaN 1.5 9 NaN 10
+max both 2 3 -Infinity 2 3 -Infinity 3 7 NaN 1.5 9 NaN 10
+max after NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+chars apply "\u0001\u0002" "\u0003" "" "\u0001\u0002" "\u0003" "" "\u0001\u0002\u0003" "\u0004\u0005\u0006\u0007" "\u0000\u0000" "\u0001" "\b\t" "\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars applySelf "\u0001\u0002" "\u0003" "" "\u0001\u0002" "\u0003" "" "\u0001\u0002\u0003" "\u0004\u0005\u0006\u0007" "\u0000\u0000" "\u0001" "\b\t" "\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars spread "\u0001\u0002" "\u0003" "" "\u0001\u0002" "\u0003" "" "\u0001\u0002\u0003" "\u0004\u0005\u0006\u0007" "\u0000\u0000" "\u0001" "\b\t" "\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars spreadOne "\u0000\u0001\u0002" "\u0000\u0003" "\u0000" "\u0000\u0001\u0002" "\u0000\u0003" "\u0000" "\u0000\u0001\u0002\u0003" "\u0000\u0004\u0005\u0006\u0007" "\u0000\u0000\u0000" "\u0000\u0001" "\u0000\b\t" "\u0000\u0000\u0000" "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars spreadTwo "\u0000\u0002\u0001\u0002" "\u0000\u0001\u0003" "\u0000\u0000" "\u0000\u0002\u0001\u0002" "\u0000\u0001\u0003" "\u0000\u0000" "\u0000\u0003\u0001\u0002\u0003" "\u0000\u0004\u0004\u0005\u0006\u0007" "\u0000\u0002\u0000\u0000" "\u0000\u0001\u0001" "\u0000\u0002\b\t" "\u0000\u0002\u0000\u0000" "\u0000\n\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars spreadThree "\u0001\u0002\u0003\u0001\u0002" "\u0001\u0002\u0003\u0003" "\u0001\u0002\u0003" "\u0001\u0002\u0003\u0001\u0002" "\u0001\u0002\u0003\u0003" "\u0001\u0002\u0003" "\u0001\u0002\u0003\u0001\u0002\u0003" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007" "\u0001\u0002\u0003\u0000\u0000" "\u0001\u0002\u0003\u0001" "\u0001\u0002\u0003\b\t" "\u0001\u0002\u0003\u0000\u0000" "\u0001\u0002\u0003\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars member "\u0001\u0002" "\u0003" "" "\u0001\u0002" "\u0003" "" "\u0001\u0002\u0003" "\u0004\u0005\u0006\u0007" "\u0000\u0000" "\u0001" "\b\t" "\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars memberOne "\u0001\u0001\u0002" "\u0003\u0003" "\u0000" "\u0001\u0001\u0002" "\u0003\u0003" "\u0000" "\u0001\u0001\u0002\u0003" "\u0004\u0004\u0005\u0006\u0007" "\u0000\u0000\u0000" "\u0001\u0001" "\b\b\t" "\u0000\u0000\u0000" "\u0001\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars both "\u0001\u0002\u0001\u0002" "\u0003\u0003" "" "\u0001\u0002\u0001\u0002" "\u0003\u0003" "" "\u0001\u0002\u0003\u0001\u0002\u0003" "\u0004\u0005\u0006\u0007\u0004\u0005\u0006\u0007" "\u0000\u0000\u0000\u0000" "\u0001\u0001" "\b\t\b\t" "\u0000\u0000\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n"
+chars after "\u0001\u0002\u0000" "\u0003\u0000" "\u0000" "\u0001\u0002\u0000" "\u0003\u0000" "\u0000" "\u0001\u0002\u0003\u0000" "\u0004\u0005\u0006\u0007\u0000" "\u0000\u0000\u0000" "\u0001\u0000" "\b\t\u0000" "\u0000\u0000\u0000" "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u0000"
+push apply [T,1,2] [T,3] [T] [T,1,2] [T,3] [T] [T,1,2,3] [T,4,5,6,7] [T,"s","t"] [T,1.5] [T,8,9] [T,u,null] [T,1,2,3,4,5,6,7,8,9,10]
+push applySelf TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push spread TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push spreadOne TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push spreadTwo TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push spreadThree TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push member [[object Object],1,2] [[object Object],3] [[object Object]] [[object Object],1,2] [[object Object],3] [[object Object]] [[object Object],1,2,3] [[object Object],4,5,6,7] [[object Object],"s","t"] [[object Object],1.5] [[object Object],8,9] [[object Object],u,null] [[object Object],1,2,3,4,5,6,7,8,9,10]
+push memberOne [[object Object],1,1,2] [[object Object],3,3] [[object Object],u] [[object Object],1,1,2] [[object Object],3,3] [[object Object],u] [[object Object],1,1,2,3] [[object Object],4,4,5,6,7] [[object Object],"s","s","t"] [[object Object],1.5,1.5] [[object Object],8,8,9] [[object Object],u,u,null] [[object Object],1,1,2,3,4,5,6,7,8,9,10]
+push both TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+push after TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+made apply [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+made applySelf [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+made spread [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+made spreadOne ["p",1] ["p",3] ["p",u] ["p",1] ["p",3] ["p",u] ["p",1] ["p",4] ["p","s"] ["p",1.5] ["p",8] ["p",u] ["p",1]
+made spreadTwo ["p",2] ["p",1] ["p",0] ["p",2] ["p",1] ["p",0] ["p",3] ["p",4] ["p",2] ["p",1] ["p",2] ["p",2] ["p",10]
+made spreadThree [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2] [1,2]
+made member [1,2] [3,u] [u,u] [1,2] [3,u] [u,u] [1,2] [4,5] ["s","t"] [1.5,u] [8,9] [u,null] [1,2]
+made memberOne [1,1] [3,3] [u,u] [1,1] [3,3] [u,u] [1,1] [4,4] ["s","s"] [1.5,1.5] [8,8] [u,u] [1,1]
+made both [1,2] [3,3] [u,u] [1,2] [3,3] [u,u] [1,2] [4,5] ["s","t"] [1.5,1.5] [8,9] [u,null] [1,2]
+made after [1,2] [3,"z"] ["z",u] [1,2] [3,"z"] ["z",u] [1,2] [4,5] ["s","t"] [1.5,"z"] [8,9] [u,null] [1,2]
+assigned apply [2,1,2] [u,1,1] [u,1,0] [2,1,2] [u,1,1] [u,1,0] [2,1,3] [5,1,4] ["t",1,2] [u,1,1] [9,1,2] [null,1,2] [2,1,10]
+assigned applySelf [2,1,2] [u,1,1] [u,1,0] [2,1,2] [u,1,1] [u,1,0] [2,1,3] [5,1,4] ["t",1,2] [u,1,1] [9,1,2] [null,1,2] [2,1,10]
+assigned spread [2,1,2] [u,1,1] [u,1,0] [2,1,2] [u,1,1] [u,1,0] [2,1,3] [5,1,4] ["t",1,2] [u,1,1] [9,1,2] [null,1,2] [2,1,10]
+assigned spreadOne [1,1,3] [3,1,2] [u,1,1] [1,1,3] [3,1,2] [u,1,1] [1,1,4] [4,1,5] ["s",1,3] [1.5,1,2] [8,1,3] [u,1,3] [1,1,11]
+assigned spreadTwo [2,1,4] [1,1,3] [0,1,2] [2,1,4] [1,1,3] [0,1,2] [3,1,5] [4,1,6] [2,1,4] [1,1,3] [2,1,4] [2,1,4] [10,1,12]
+assigned spreadThree [2,1,5] [2,1,4] [2,1,3] [2,1,5] [2,1,4] [2,1,3] [2,1,6] [2,1,7] [2,1,5] [2,1,4] [2,1,5] [2,1,5] [2,1,13]
+assigned member [2,1,2] [u,1,1] [u,1,0] [2,1,2] [u,1,1] [u,1,0] [2,1,3] [5,1,4] ["t",1,2] [u,1,1] [9,1,2] [null,1,2] [2,1,10]
+assigned memberOne [1,1,3] [3,1,2] [u,1,1] [1,1,3] [3,1,2] [u,1,1] [1,1,4] [4,1,5] ["s",1,3] [1.5,1,2] [8,1,3] [u,1,3] [1,1,11]
+assigned both [2,1,4] [3,1,2] [u,1,0] [2,1,4] [3,1,2] [u,1,0] [2,1,6] [5,1,8] ["t",1,4] [1.5,1,2] [9,1,4] [null,1,4] [2,1,20]
+assigned after [2,1,3] ["z",1,2] [u,1,1] [2,1,3] ["z",1,2] [u,1,1] [2,1,4] [5,1,5] ["t",1,3] ["z",1,2] [9,1,3] [null,1,3] [2,1,11]
+hole apply two NaN 3 NaN
+hole apply args "3:1,u,3" "2:1,2" "3:1,u,3"
+hole apply three [3,u,1] [u,2,1] [3,u,1]
+hole apply max NaN 2 NaN
+hole apply dflt [1,2] [1,2] [1,2]
+hole spread two NaN 3 NaN
+hole spread args "3:1,u,3" "2:1,2" "3:1,u,3"
+hole spread three [3,u,1] [u,2,1] [3,u,1]
+hole spread max NaN 2 NaN
+hole spread dflt [1,2] [1,2] [1,2]
+hole spreadOne two "p1" "p1" "p1"
+hole spreadOne args "4:\"p\",1,u,3" "3:\"p\",1,2" "4:\"p\",1,u,3"
+hole spreadOne three [u,1,"p"] [2,1,"p"] [u,1,"p"]
+hole spreadOne max NaN NaN NaN
+hole spreadOne dflt ["p",1] ["p",1] ["p",1]
+hole member two NaN 3 NaN
+hole member args "3:1,u,3" "2:1,2" "3:1,u,3"
+hole member three [3,u,1] [u,2,1] [3,u,1]
+hole member max NaN 2 NaN
+hole member dflt [1,2] [1,2] [1,2]
+hole2 apply two NaN 3 NaN
+hole2 apply args "2:u,2" "2:1,2" "2:u,2"
+hole2 apply three [u,2,u] [u,2,1] [u,2,u]
+hole2 apply max NaN 2 NaN
+hole2 apply dflt [1,2] [1,2] [1,2]
+hole2 spread two NaN 3 NaN
+hole2 spread args "2:u,2" "2:1,2" "2:u,2"
+hole2 spread three [u,2,u] [u,2,1] [u,2,u]
+hole2 spread max NaN 2 NaN
+hole2 spread dflt [1,2] [1,2] [1,2]
+hole2 spreadOne two "pundefined" "p1" "pundefined"
+hole2 spreadOne args "3:\"p\",u,2" "3:\"p\",1,2" "3:\"p\",u,2"
+hole2 spreadOne three [2,u,"p"] [2,1,"p"] [2,u,"p"]
+hole2 spreadOne max NaN NaN NaN
+hole2 spreadOne dflt ["p","p1"] ["p",1] ["p","p1"]
+hole2 member two NaN 3 NaN
+hole2 member args "2:u,2" "2:1,2" "2:u,2"
+hole2 member three [u,2,u] [u,2,1] [u,2,u]
+hole2 member max NaN 2 NaN
+hole2 member dflt [1,2] [1,2] [1,2]
+sparse apply two NaN 3 NaN
+sparse apply args "6:1,u,u,u,u,6" "2:1,2" "6:1,u,u,u,u,6"
+sparse apply three [u,u,1] [u,2,1] [u,u,1]
+sparse apply max NaN 2 NaN
+sparse apply dflt [1,2] [1,2] [1,2]
+sparse spread two NaN 3 NaN
+sparse spread args "6:1,u,u,u,u,6" "2:1,2" "6:1,u,u,u,u,6"
+sparse spread three [u,u,1] [u,2,1] [u,u,1]
+sparse spread max NaN 2 NaN
+sparse spread dflt [1,2] [1,2] [1,2]
+sparse spreadOne two "p1" "p1" "p1"
+sparse spreadOne args "7:\"p\",1,u,u,u,u,6" "3:\"p\",1,2" "7:\"p\",1,u,u,u,u,6"
+sparse spreadOne three [u,1,"p"] [2,1,"p"] [u,1,"p"]
+sparse spreadOne max NaN NaN NaN
+sparse spreadOne dflt ["p",1] ["p",1] ["p",1]
+sparse member two NaN 3 NaN
+sparse member args "6:1,u,u,u,u,6" "2:1,2" "6:1,u,u,u,u,6"
+sparse member three [u,u,1] [u,2,1] [u,u,1]
+sparse member max NaN 2 NaN
+sparse member dflt [1,2] [1,2] [1,2]
+args apply two 3 3 3
+args apply args "2:1,2" "2:1,2" "2:1,2"
+args apply three [u,2,1] [u,2,1] [u,2,1]
+args apply max 2 2 2
+args apply dflt [1,2] [1,2] [1,2]
+args spread two 3 3 3
+args spread args "2:1,2" "2:1,2" "2:1,2"
+args spread three [u,2,1] [u,2,1] [u,2,1]
+args spread max 2 2 2
+args spread dflt [1,2] [1,2] [1,2]
+args spreadOne two "p1" "p1" "p1"
+args spreadOne args "3:\"p\",1,2" "3:\"p\",1,2" "3:\"p\",1,2"
+args spreadOne three [2,1,"p"] [2,1,"p"] [2,1,"p"]
+args spreadOne max NaN NaN NaN
+args spreadOne dflt ["p",1] ["p",1] ["p",1]
+args member two 3 3 3
+args member args "2:1,2" "2:1,2" "2:1,2"
+args member three [u,2,1] [u,2,1] [u,2,1]
+args member max 2 2 2
+args member dflt [1,2] [1,2] [1,2]
+typed apply two 11 3 11
+typed apply args "2:5,6" "2:1,2" "2:5,6"
+typed apply three [u,6,5] [u,2,1] [u,6,5]
+typed apply max 6 2 6
+typed apply dflt [5,6] [1,2] [5,6]
+typed spread two 11 3 11
+typed spread args "2:5,6" "2:1,2" "2:5,6"
+typed spread three [u,6,5] [u,2,1] [u,6,5]
+typed spread max 6 2 6
+typed spread dflt [5,6] [1,2] [5,6]
+typed spreadOne two "p5" "p1" "p5"
+typed spreadOne args "3:\"p\",5,6" "3:\"p\",1,2" "3:\"p\",5,6"
+typed spreadOne three [6,5,"p"] [2,1,"p"] [6,5,"p"]
+typed spreadOne max NaN NaN NaN
+typed spreadOne dflt ["p",5] ["p",1] ["p",5]
+typed member two 11 3 11
+typed member args "2:5,6" "2:1,2" "2:5,6"
+typed member three [u,6,5] [u,2,1] [u,6,5]
+typed member max 6 2 6
+typed member dflt [5,6] [1,2] [5,6]
+like apply two "ab" 3 "ab"
+like apply args "2:\"a\",\"b\"" "2:1,2" "2:\"a\",\"b\""
+like apply three [u,"b","a"] [u,2,1] [u,"b","a"]
+like apply max NaN 2 NaN
+like apply dflt ["a","b"] [1,2] ["a","b"]
+like spread two TypeError 3 TypeError
+like spread args TypeError "2:1,2" TypeError
+like spread three TypeError [u,2,1] TypeError
+like spread max TypeError 2 TypeError
+like spread dflt TypeError [1,2] TypeError
+like spreadOne two TypeError "p1" TypeError
+like spreadOne args TypeError "3:\"p\",1,2" TypeError
+like spreadOne three TypeError [2,1,"p"] TypeError
+like spreadOne max TypeError NaN TypeError
+like spreadOne dflt TypeError ["p",1] TypeError
+like member two TypeError 3 TypeError
+like member args TypeError "2:1,2" TypeError
+like member three TypeError [u,2,1] TypeError
+like member max TypeError 2 TypeError
+like member dflt TypeError [1,2] TypeError
+string apply two TypeError 3 TypeError
+string apply args TypeError "2:1,2" TypeError
+string apply three TypeError [u,2,1] TypeError
+string apply max TypeError 2 TypeError
+string apply dflt TypeError [1,2] TypeError
+string spread two "xy" 3 "xy"
+string spread args "2:\"x\",\"y\"" "2:1,2" "2:\"x\",\"y\""
+string spread three [u,"y","x"] [u,2,1] [u,"y","x"]
+string spread max NaN 2 NaN
+string spread dflt ["x","y"] [1,2] ["x","y"]
+string spreadOne two "px" "p1" "px"
+string spreadOne args "3:\"p\",\"x\",\"y\"" "3:\"p\",1,2" "3:\"p\",\"x\",\"y\""
+string spreadOne three ["y","x","p"] [2,1,"p"] ["y","x","p"]
+string spreadOne max NaN NaN NaN
+string spreadOne dflt ["p","x"] ["p",1] ["p","x"]
+string member two "xy" 3 "xy"
+string member args "2:\"x\",\"y\"" "2:1,2" "2:\"x\",\"y\""
+string member three [u,"y","x"] [u,2,1] [u,"y","x"]
+string member max NaN 2 NaN
+string member dflt ["x","y"] [1,2] ["x","y"]
+nothing apply two NaN 3 NaN
+nothing apply args "0:" "2:1,2" "0:"
+nothing apply three [u,u,u] [u,2,1] [u,u,u]
+nothing apply max -Infinity 2 -Infinity
+nothing apply dflt [1,2] [1,2] [1,2]
+nothing spread two TypeError 3 TypeError
+nothing spread args TypeError "2:1,2" TypeError
+nothing spread three TypeError [u,2,1] TypeError
+nothing spread max TypeError 2 TypeError
+nothing spread dflt TypeError [1,2] TypeError
+nothing spreadOne two TypeError "p1" TypeError
+nothing spreadOne args TypeError "3:\"p\",1,2" TypeError
+nothing spreadOne three TypeError [2,1,"p"] TypeError
+nothing spreadOne max TypeError NaN TypeError
+nothing spreadOne dflt TypeError ["p",1] TypeError
+nothing member two TypeError 3 TypeError
+nothing member args TypeError "2:1,2" TypeError
+nothing member three TypeError [u,2,1] TypeError
+nothing member max TypeError 2 TypeError
+nothing member dflt TypeError [1,2] TypeError
+nul apply two NaN 3 NaN
+nul apply args "0:" "2:1,2" "0:"
+nul apply three [u,u,u] [u,2,1] [u,u,u]
+nul apply max -Infinity 2 -Infinity
+nul apply dflt [1,2] [1,2] [1,2]
+nul spread two TypeError 3 TypeError
+nul spread args TypeError "2:1,2" TypeError
+nul spread three TypeError [u,2,1] TypeError
+nul spread max TypeError 2 TypeError
+nul spread dflt TypeError [1,2] TypeError
+nul spreadOne two TypeError "p1" TypeError
+nul spreadOne args TypeError "3:\"p\",1,2" TypeError
+nul spreadOne three TypeError [2,1,"p"] TypeError
+nul spreadOne max TypeError NaN TypeError
+nul spreadOne dflt TypeError ["p",1] TypeError
+nul member two TypeError 3 TypeError
+nul member args TypeError "2:1,2" TypeError
+nul member three TypeError [u,2,1] TypeError
+nul member max TypeError 2 TypeError
+nul member dflt TypeError [1,2] TypeError
+number apply two TypeError 3 TypeError
+number apply args TypeError "2:1,2" TypeError
+number apply three TypeError [u,2,1] TypeError
+number apply max TypeError 2 TypeError
+number apply dflt TypeError [1,2] TypeError
+number spread two TypeError 3 TypeError
+number spread args TypeError "2:1,2" TypeError
+number spread three TypeError [u,2,1] TypeError
+number spread max TypeError 2 TypeError
+number spread dflt TypeError [1,2] TypeError
+number spreadOne two TypeError "p1" TypeError
+number spreadOne args TypeError "3:\"p\",1,2" TypeError
+number spreadOne three TypeError [2,1,"p"] TypeError
+number spreadOne max TypeError NaN TypeError
+number spreadOne dflt TypeError ["p",1] TypeError
+number member two TypeError 3 TypeError
+number member args TypeError "2:1,2" TypeError
+number member three TypeError [u,2,1] TypeError
+number member max TypeError 2 TypeError
+number member dflt TypeError [1,2] TypeError
+set apply two NaN 3 NaN
+set apply args "0:" "2:1,2" "0:"
+set apply three [u,u,u] [u,2,1] [u,u,u]
+set apply max -Infinity 2 -Infinity
+set apply dflt [1,2] [1,2] [1,2]
+set spread two 3 3 3
+set spread args "2:1,2" "2:1,2" "2:1,2"
+set spread three [u,2,1] [u,2,1] [u,2,1]
+set spread max 2 2 2
+set spread dflt [1,2] [1,2] [1,2]
+set spreadOne two "p1" "p1" "p1"
+set spreadOne args "3:\"p\",1,2" "3:\"p\",1,2" "3:\"p\",1,2"
+set spreadOne three [2,1,"p"] [2,1,"p"] [2,1,"p"]
+set spreadOne max NaN NaN NaN
+set spreadOne dflt ["p",1] ["p",1] ["p",1]
+set member two 3 3 3
+set member args "2:1,2" "2:1,2" "2:1,2"
+set member three [u,2,1] [u,2,1] [u,2,1]
+set member max 2 2 2
+set member dflt [1,2] [1,2] [1,2]
+sub apply two 7 3 7
+sub apply args "2:3,4" "2:1,2" "2:3,4"
+sub apply three [u,4,3] [u,2,1] [u,4,3]
+sub apply max 4 2 4
+sub apply dflt [3,4] [1,2] [3,4]
+sub spread two 7 3 7
+sub spread args "2:3,4" "2:1,2" "2:3,4"
+sub spread three [u,4,3] [u,2,1] [u,4,3]
+sub spread max 4 2 4
+sub spread dflt [3,4] [1,2] [3,4]
+sub spreadOne two "p3" "p1" "p3"
+sub spreadOne args "3:\"p\",3,4" "3:\"p\",1,2" "3:\"p\",3,4"
+sub spreadOne three [4,3,"p"] [2,1,"p"] [4,3,"p"]
+sub spreadOne max NaN NaN NaN
+sub spreadOne dflt ["p",3] ["p",1] ["p",3]
+sub member two 7 3 7
+sub member args "2:3,4" "2:1,2" "2:3,4"
+sub member three [u,4,3] [u,2,1] [u,4,3]
+sub member max 4 2 4
+sub member dflt [3,4] [1,2] [3,4]
+long apply two 3 3 3
+long apply args "4:1,2,u,u" "2:1,2" "4:1,2,u,u"
+long apply three [u,2,1] [u,2,1] [u,2,1]
+long apply max NaN 2 NaN
+long apply dflt [1,2] [1,2] [1,2]
+long spread two 3 3 3
+long spread args "4:1,2,u,u" "2:1,2" "4:1,2,u,u"
+long spread three [u,2,1] [u,2,1] [u,2,1]
+long spread max NaN 2 NaN
+long spread dflt [1,2] [1,2] [1,2]
+long spreadOne two "p1" "p1" "p1"
+long spreadOne args "5:\"p\",1,2,u,u" "3:\"p\",1,2" "5:\"p\",1,2,u,u"
+long spreadOne three [2,1,"p"] [2,1,"p"] [2,1,"p"]
+long spreadOne max NaN NaN NaN
+long spreadOne dflt ["p",1] ["p",1] ["p",1]
+long member two 3 3 3
+long member args "4:1,2,u,u" "2:1,2" "4:1,2,u,u"
+long member three [u,2,1] [u,2,1] [u,2,1]
+long member max NaN 2 NaN
+long member dflt [1,2] [1,2] [1,2]
+own apply two 3 3 3
+own apply args "2:1,2" "2:1,2" "2:1,2"
+own apply three [u,2,1] [u,2,1] [u,2,1]
+own apply max 2 2 2
+own apply dflt [1,2] [1,2] [1,2]
+own spread two "iundefined" 3 "iundefined"
+own spread args "1:\"i\"" "2:1,2" "1:\"i\""
+own spread three [u,u,"i"] [u,2,1] [u,u,"i"]
+own spread max NaN 2 NaN
+own spread dflt ["i","i1"] [1,2] ["i","i1"]
+own spreadOne two "pi" "p1" "pi"
+own spreadOne args "2:\"p\",\"i\"" "3:\"p\",1,2" "2:\"p\",\"i\""
+own spreadOne three [u,"i","p"] [2,1,"p"] [u,"i","p"]
+own spreadOne max NaN NaN NaN
+own spreadOne dflt ["p","i"] ["p",1] ["p","i"]
+own member two "iundefined" 3 "iundefined"
+own member args "1:\"i\"" "2:1,2" "1:\"i\""
+own member three [u,u,"i"] [u,2,1] [u,u,"i"]
+own member max NaN 2 NaN
+own member dflt ["i","i1"] [1,2] ["i","i1"]
+getter apply two "g2" 3 "g2"
+getter apply args "2:\"g\",2" "2:1,2" "2:\"g\",2"
+getter apply three [u,2,"g"] [u,2,1] [u,2,"g"]
+getter apply max NaN 2 NaN
+getter apply dflt ["g",2] [1,2] ["g",2]
+getter spread two "g2" 3 "g2"
+getter spread args "2:\"g\",2" "2:1,2" "2:\"g\",2"
+getter spread three [u,2,"g"] [u,2,1] [u,2,"g"]
+getter spread max NaN 2 NaN
+getter spread dflt ["g",2] [1,2] ["g",2]
+getter spreadOne two "pg" "p1" "pg"
+getter spreadOne args "3:\"p\",\"g\",2" "3:\"p\",1,2" "3:\"p\",\"g\",2"
+getter spreadOne three [2,"g","p"] [2,1,"p"] [2,"g","p"]
+getter spreadOne max NaN NaN NaN
+getter spreadOne dflt ["p","g"] ["p",1] ["p","g"]
+getter member two "g2" 3 "g2"
+getter member args "2:\"g\",2" "2:1,2" "2:\"g\",2"
+getter member three [u,2,"g"] [u,2,1] [u,2,"g"]
+getter member max NaN 2 NaN
+getter member dflt ["g",2] [1,2] ["g",2]
+of 1 apply 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 2 apply 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 3 apply 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 7 apply 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 1 spread 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 2 spread 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 3 spread 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 7 spread 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 1 spreadTwo "p2" [3,1,"p"] "2:\"p\",0" 7 [6,5,4,4,"p"] ["p",3,[2,"s","t"]] NaN "p2" [u,2,"p"] "12:\"p\",10,1,2,3,4,5,6,7,8,9,10" 7 [u,u,3,1,"p"] ["p",1,[0]] NaN TypeError TypeError TypeError TypeError
+of 2 spreadTwo "p2" [3,1,"p"] "2:\"p\",0" 7 [6,5,4,4,"p"] ["p",3,[2,"s","t"]] NaN "p2" [u,2,"p"] "12:\"p\",10,1,2,3,4,5,6,7,8,9,10" 7 [u,u,3,1,"p"] ["p",1,[0]] NaN TypeError TypeError TypeError TypeError
+of 3 spreadTwo "p2" [3,1,"p"] "2:\"p\",0" 7 [6,5,4,4,"p"] ["p",3,[2,"s","t"]] NaN "p2" [u,2,"p"] "12:\"p\",10,1,2,3,4,5,6,7,8,9,10" 7 [u,u,3,1,"p"] ["p",1,[0]] NaN TypeError TypeError TypeError TypeError
+of 7 spreadTwo "p2" [3,1,"p"] "2:\"p\",0" 7 [6,5,4,4,"p"] ["p",3,[2,"s","t"]] NaN "p2" [u,2,"p"] "12:\"p\",10,1,2,3,4,5,6,7,8,9,10" 7 [u,u,3,1,"p"] ["p",1,[0]] NaN TypeError TypeError TypeError TypeError
+of 1 member 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 2 member 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 3 member 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+of 7 member 3 [u,u,3] "0:" 7 [u,7,6,5,4] ["s",1,["t"]] 1.5 17 [u,null,u] "10:1,2,3,4,5,6,7,8,9,10" 7 [u,u,u,u,3] [u,0,[]] 3 TypeError TypeError TypeError TypeError
+loop [[3,3,3],[[1,2,3],[1,2,3],[1,2,3]],[[2,1],[2,1],[2,1]]]
+loop [[3,3,3],[[1,2,3],[1,2,3],[1,2,3]],[[2,1],[2,1],[2,1]]]
+loop [[4,4,4],[["p",1,2,3],["p",1,2,3],["p",1,2,3]],[[1,"p"],[1,"p"],[1,"p"]]]
+no function true1
+wrap [[299,u],[299,2],[u,u],[1,299],1,3]
+wrap [[299,u],[299,2],[u,u],[1,299],1,3]
+wrap [[299,u],[299,2],[u,u],[1,299],1,3]
+[[1,2,9],[9,1,2],[1,2]]
+[[1,u,u],[1,u,u],[1,"P",3],[1,"P",3]]
+[[1,u,u],[1,u,3]]
+[[1,2,u],["n0","n1","n2"]]
+[[1,2,u],[1,2,u]]
+where<deep<byApply
+where<deep<bySpread
+caught 3
+301
+end

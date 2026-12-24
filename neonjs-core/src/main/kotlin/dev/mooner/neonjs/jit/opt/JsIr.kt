@@ -407,10 +407,16 @@ object JsIr {
      */
     const val CHECK_ABSENT = 2074
     /**
-     * (value) The value, or an exit to [Inst.state] unless it is a plain array of [Inst.a] elements ([Inst.b] 1: that
-     * iterating gives as they are). Its elements follow as ARRAY_ITEMs: a spread argument's, `apply`'s.
+     * (value) The value, or an exit to [Inst.state] unless it is a plain array of [Inst.a] elements (-1: of any number;
+     * [Inst.b] 1: that iterating gives as they are). Its elements follow as ARRAY_ITEMs: a spread argument's, `apply`'s
+     * (their [Inst.b] 2: undefined past its end).
      */
     const val ARRAY_OF = 2075
+    /**
+     * (fn, this, values..., array) The call of fn with [Inst.a] values and the elements of an ARRAY_OF of any number ([Inst.a]
+     * -1), where the function it calls does not say how many it reads: an Op.CALL otherwise, [Inst.b] as there.
+     */
+    const val CALL_LIST = 2118
     /** (fn) Throws what Function.prototype.call ([Inst.a]: MathIntrinsic.FN_CALL) or apply does where fn is no function. */
     const val CHECK_FUNCTION = 2076
     /**
@@ -586,6 +592,7 @@ object JsIr {
         PLAIN_ITERABLE -> "PlainIterable"
         ARRAY_ITEM -> "ArrayItem"
         ARRAY_OF -> "ArrayOf"
+        CALL_LIST -> "CallList"
         CHECK_FUNCTION -> "CheckFunction"
         CHECK_BOUND -> "CheckBound"
         BOUND_PART -> "BoundPart"

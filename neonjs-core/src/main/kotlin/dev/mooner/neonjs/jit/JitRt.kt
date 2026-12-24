@@ -515,6 +515,49 @@ object JitRt {
         return GENERIC
     }
 
+    /**
+     * [fn] called with the first [first] of [x] and [y] and the elements of array [list] (JsIr.CALL_LIST; [first] -1: by
+     * `apply`): code that takes its parameters directly gets them without an array of them all.
+     */
+    @JvmStatic fun callList(fn: Any?, t: Any?, first: Int, x: Any?, y: Any?, list: Any?, f: Frame): Any? {
+        list as JSArray
+        val before = if (first < 0) 0 else first
+        if (fn is JSClosure && fn.realm === f.realm) {
+            val c = fn.code.compiled
+            if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct) {
+                val n = c.params
+                val v0 = if (n > 0) listed(0, before, x, y, list) else null
+                val v1 = if (n > 1) listed(1, before, x, y, list) else null
+                val v2 = if (n > 2) listed(2, before, x, y, list) else null
+                val v3 = if (n > 3) listed(3, before, x, y, list) else null
+                when (n) {
+                    0 -> return c.direct0(f, fn, t)
+                    1 -> if (v0 != null) return c.direct1(f, fn, t, v0)
+                    2 -> if (v0 != null && v1 != null) return c.direct2(f, fn, t, v0, v1)
+                    3 -> if (v0 != null && v1 != null && v2 != null) return c.direct3(f, fn, t, v0, v1, v2)
+                    else -> if (v0 != null && v1 != null && v2 != null && v3 != null) return c.direct4(f, fn, t, v0, v1, v2, v3)
+                }
+            }
+        } else if (before == 0) ofList(fn, list)?.let { return it }
+        var args = if (first < 0) Ops.listOfElements(list, list.length) else Rt.arrayToArgs(list)
+        if (before > 0) {
+            val all = arrayOfNulls<Any?>(before + args.size)
+            all[0] = x
+            if (before > 1) all[1] = y
+            System.arraycopy(args, 0, all, before, args.size)
+            args = all
+        }
+        return if (f.inlined != 0) icall(fn, t, args, f, f.inlinePc) else call(fn, t, args, f, f.pc)
+    }
+
+    /** Argument [k] of [callList]: undefined past the last, null where the array has a hole there. */
+    private fun listed(k: Int, before: Int, x: Any?, y: Any?, list: JSArray): Any? {
+        if (k < before) return if (k == 0) x else y
+        if (k - before >= list.denseLen) return Undefined
+        val v = list.denseAt(k - before)
+        return if (v === Hole) null else v
+    }
+
     /** The direct call of [fn], whose code [c] is, from [f] with [args] (none past the fourth is a parameter). */
     @JvmStatic fun callDirect(c: dev.mooner.neonjs.jit.opt.T2Code, f: Frame, fn: JSClosure, t: Any?, args: Array<Any?>): Any? = when (args.size) {
         0 -> c.direct0(f, fn, t)
@@ -1692,7 +1735,7 @@ object JitRt {
         if (v is JSArray && v.javaClass === JSArray::class.java && v.proto === f.realm.arrayPrototype && (v.props?.find(JSSymbol.iterator) ?: -1) < 0) v else null
     /** ARRAY_OF: [v] where it is a plain array of [n] elements, [spread] 1: that iterating gives; else null. */
     @JvmStatic fun arrayOf(v: Any?, n: Int, spread: Int, f: Frame): Any? =
-        if (v is JSArray && v.javaClass === JSArray::class.java && v.denseLen == n && v.length == n.toLong() &&
+        if (v is JSArray && v.javaClass === JSArray::class.java && (v.denseLen == n || n < 0) && v.length == v.denseLen.toLong() &&
             (spread == 0 || Iteration.plainIterable(f.realm, v) != null)) v else null
     @JvmStatic fun checkFunction(fn: Any?, id: Int) {
         if (fn is JSClosure || Ops.isCallable(fn)) return

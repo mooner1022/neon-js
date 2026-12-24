@@ -24,6 +24,60 @@ class CallsThroughTest {
         assertTrue(ir.lines().filter { "ArrayLiteral" in it }.all { "virtual" in it }, ir)
     }
 
+    private val add = "function add(a, b) { return b === undefined ? a : a + b }"
+
+    /** A list of another number of elements each time: as many are read as the function takes, undefined past the last. */
+    @Test
+    fun listsOfAnyLength() {
+        for (call in arrayOf("add.apply(null, l)", "add(...l)", "add(1, ...l)")) {
+            val ir = Programs.ir("$add function f(l) { return $call }", "f", "f([1, 2]); f([3]); f([])")
+            inPlace(ir)
+            assertTrue("ArrayOf" in ir && "ArrayItem" in ir, ir)
+            assertFalse("CallList" in ir, ir)
+        }
+    }
+
+    /** One that may read them all is called with the list, and so are several of which one may. */
+    @Test
+    fun listsOfFunctionsThatReadThemAll() {
+        val src = "function all() { return arguments.length } $add"
+        for (warm in arrayOf("f(all, [1, 2]); f(all, [3])", "f(w % 2 ? all : add, [1, 2]); f(w % 2 ? all : add, [3])")) {
+            for (call in arrayOf("g.apply(null, l)", "g(...l)", "g(1, 2, ...l)")) {
+                val ir = Programs.ir("$src function f(g, l) { return $call }", "f", warm)
+                inPlace(ir)
+                assertTrue("CallList" in ir, ir)
+            }
+            // (more values than are passed beside the list)
+            assertTrue("CALL_SPREAD" in Programs.ir("$src function f(g, l) { return g(1, 2, 3, ...l) }", "f", warm))
+        }
+    }
+
+    /** What is no array was seen there: read as `apply` reads it. */
+    @Test
+    fun listsThatAreNoArrays() {
+        val ir = Programs.ir("$add function f(l) { return add.apply(null, l) }", "f", "f([1, 2]); f({ length: 1, 0: 2 })")
+        assertTrue("CALL" in ir && "ArrayOf" !in ir, ir)
+    }
+
+    /** The arguments of a wrapper built in place are no array. */
+    @Test
+    fun wrappers() {
+        for (w in arrayOf("function (...a) { return add.apply(this, a) }", "(...a) => add(...a)", "(x, ...a) => add(x, ...a)")) {
+            val ir = Programs.ir("$add var g = $w; function f(k) { return g(k) + g(k, 2) + g(k, 2, 3) }", "f", "f(1)")
+            inPlace(ir)
+            assertTrue(ir.lines().filter { "ArrayLiteral" in it || "NEW_ARRAY" in it }.all { "virtual" in it }, ir)
+        }
+    }
+
+    /** Lists of every length and kind given to functions of every kind, by `apply` and spread; Node.js 24's results. */
+    @Test
+    fun listsAsNode() {
+        val source = javaClass.getResource("/lists.js")!!.readText()
+        val expected = javaClass.getResource("/lists.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() })
+        Programs.assertAsTheInterpreter("lists.js", 540, 6, 110)
+    }
+
     /** A builtin through `call` is the builtin in place. */
     @Test
     fun builtin() = assertTrue("Math" in Programs.ir("function f(a, b) { return Math.max.call(null, a, b) }", "f", "f(1, 2)"))

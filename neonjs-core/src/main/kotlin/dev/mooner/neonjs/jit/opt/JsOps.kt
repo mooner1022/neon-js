@@ -355,7 +355,7 @@ internal object JsOps : OpTable {
         def(Ir.THROW_ERROR, THROWS)
 
         // operations that may do anything and take Objects
-        for (op in intArrayOf(Op.CALL, Op.NEW, Op.STORE_GLOBAL, Op.PUT_PROP, JsIr.HOST_CALL, JsIr.HOST_GET)) def(op, ANYTHING or OBJECT_OPERANDS)
+        for (op in intArrayOf(Op.CALL, Op.NEW, Op.STORE_GLOBAL, Op.PUT_PROP, JsIr.HOST_CALL, JsIr.HOST_GET, JsIr.CALL_LIST)) def(op, ANYTHING or OBJECT_OPERANDS)
         def(Op.GET_PROP, object : OpInfo(JsIr.name(Op.GET_PROP), ANYTHING) {
             override fun readsField(i: Inst, g: Graph): Any? = (ScalarReplacement.codeOf(g, i).constants[i.a] as? PropSite)?.key
         })

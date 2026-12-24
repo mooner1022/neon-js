@@ -142,11 +142,11 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
                     for (d in uses[u].orEmpty()) if (d !is Inst || !finds(d, u, elements.size)) return null else found[d] = oneOf(d, elements)
                 }
                 JsIr.ARRAY_OF -> {
-                    if (u.a != elements.size) return null
+                    if (u.a != elements.size && u.a >= 0) return null
                     found[u] = null
                     for (e in uses[u].orEmpty()) {
                         if (e !is Inst || e.op != JsIr.ARRAY_ITEM || e.inputs[0] !== u) return null
-                        found[e] = elements[e.a]
+                        found[e] = elements.getOrNull(e.a) ?: if (e.b == 2) Const(dev.mooner.neonjs.runtime.Undefined) else return null
                     }
                 }
                 else -> return null

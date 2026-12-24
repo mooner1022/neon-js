@@ -1022,6 +1022,7 @@ internal class JsCodegen(
         }
         // the baseline's code for the instruction, with Object operands
         storePc(i)
+        if (op == JsIr.CALL_LIST) return callList(i)
         if (op == Op.CALL && i.a <= DirectCalls.MAX_ARGS && DirectCalls.ENABLED && !g.baselineCode) return directCall(i)
         if (op == Op.TAIL_CALL && i.a <= DirectCalls.MAX_ARGS && frames != null && curSite == null) {
             // the callee's code called in this call's place (after the method's other code: [end])
@@ -1092,6 +1093,21 @@ internal class JsCodegen(
             rt("either", "(D$OBJ)$OBJ")
             done(i, JT.ANY)
         } else if (i.hasResult) done(i, JT.ANY)
+    }
+
+    /** CALL_LIST: JitRt.callList, with the position where [directCall] has it. */
+    private fun callList(i: Inst) {
+        frame()
+        iconst(curSite.shownPc(calledFrom(i)))
+        mv.visitFieldInsn(PUTFIELD, FRAME, if (curSite.shown() != null) "inlinePc" else "pc", "I")
+        load(i.inputs[0], JT.ANY)
+        load(i.inputs[1], JT.ANY)
+        iconst(if (i.b and JsIr.CALL_THROUGH != 0) -1 else i.a)
+        for (k in 0 until 2) if (k < i.a) load(i.inputs[2 + k], JT.ANY) else mv.visitInsn(ACONST_NULL)
+        load(i.inputs.last(), JT.ANY)
+        frame()
+        rt("callList", "($OBJ${OBJ}I$OBJ$OBJ$OBJ$FRAME_D)$OBJ")
+        done(i, JT.ANY)
     }
 
     /** Pushes [v] as a double; where it is no number, goes to [none]. */
@@ -1544,6 +1560,18 @@ internal class JsCodegen(
             JsIr.ARRAY_ITEM -> {
                 val arr = temp()
                 val got = Label()
+                if (i.b == 2) {
+                    // (past the end of a list of arguments: undefined)
+                    val there = Label()
+                    load(i.inputs[0], JT.ANY)
+                    mv.visitTypeInsn(CHECKCAST, ARRAY)
+                    mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+                    iconst(i.a)
+                    mv.visitJumpInsn(IF_ICMPGT, there)
+                    load(Const(dev.mooner.neonjs.runtime.Undefined), JT.ANY)
+                    mv.visitJumpInsn(GOTO, got)
+                    mv.visitLabel(there)
+                }
                 if (i.b == 1 && i.a < 2) {
                     val array = Label()
                     load(i.inputs[0], JT.ANY)

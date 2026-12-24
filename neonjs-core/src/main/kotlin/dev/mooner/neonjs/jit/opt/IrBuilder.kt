@@ -1257,6 +1257,12 @@ internal class IrBuilder(
         /** The CALL, TAIL_CALL or CALL_SPREAD whose feedback is that of the call made through it (CallFeedback.inner), or -1. */
         private var through = -1
 
+        /** The array whose elements are the last arguments of the call being built, as many as there are (ARRAY_OF of any number), or null. */
+        private var list: Value? = null
+
+        /** Those made for a CALL_SPREAD ([spread]): the arguments before them, and the state before the ARRAY_SPREAD. */
+        private val lists = HashMap<Value, Pair<List<Value>, FrameState>>()
+
         /** What the interpreter saw the call at [pc] call. */
         private fun feedback(pc: Int): CallFeedback? = jcode.callFeedback?.getOrNull(pc)?.let { if (pc == through) it.inner else it }
 
@@ -1297,7 +1303,7 @@ internal class IrBuilder(
          */
         private fun called(at: At) {
             with(at) {
-                val argc: Int
+                var argc: Int
                 if (op == Op.CALL_SPREAD) {
                     argc = spreadCall(at, 3)
                     if (argc < 0) return generic(at)
@@ -1313,6 +1319,12 @@ internal class IrBuilder(
                 val tail = last && site == null
                 val several = inlineTargets(pc, tail)
                 var target = several?.first() ?: inlineTarget(pc)
+                val list = list
+                if (list != null) {
+                    this@JsBody.list = null
+                    argc = listed(at, argc, list, several ?: listOfNotNull(target))
+                    if (argc < 0) return
+                }
                 if (tail && target != null && DirectCalls.tailCalls(target)) target = null
                 val replaces = last && (bc[pc + len] == Op.RETURN || bc[pc + len] == Op.JUMP)
                 if (target == null && (builtin(at, argc) || hostedCall(at, argc) || hostedCallback(at, argc))) {
@@ -1329,10 +1341,46 @@ internal class IrBuilder(
                     stack.add(add(cur, Inst(if (tail) Op.TAIL_CALL else if (host) JsIr.HOST_CALL else Op.CALL, inputs, argc, if (host) 0 else flags, 0, pc, stmt)).also { it.hasResult = true })
                 } else {
                     cur = inline(cur, target, pc, argc, stmt, regs, stack, given = given, shownAt = if (replaces) pc + len else pc,
-                        rest = several?.drop(1) ?: emptyList())
+                        rest = several?.drop(1) ?: emptyList(), listed = list != null)
                 }
                 through = -1
             }
+        }
+
+        /**
+         * A call whose last arguments are [l]'s elements, after [argc] on the stack: where all it may call ([targets]) say how
+         * many they read, that many, undefined for those not there (the number of arguments then); else it is made here
+         * (CALL_LIST), and the result is -1.
+         */
+        private fun listed(at: At, argc: Int, l: Value, targets: List<CodeBlock>): Int {
+            with(at) {
+                val most = targets.maxOfOrNull { if (readsList(it)) Int.MAX_VALUE else maxOf(it.formalCount, it.paramRegs?.size ?: 0) }
+                if (most == null || most > MAX_SPREAD || code.t2FailedAt(pc)) {
+                    val n = argc + 2
+                    if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
+                    val inputs = Array(n + 1) { if (it < n) stack[stack.size - n + it] else l }
+                    repeat(n) { stack.removeAt(stack.size - 1) }
+                    if (pc == through) callable(cur, inputs[0], pc, stmt)
+                    stack.add(add(cur, Inst(JsIr.CALL_LIST, inputs, argc, if (pc == through) JsIr.CALL_THROUGH else 0, 0, pc, stmt)).also { it.hasResult = true })
+                    through = -1
+                    return -1
+                }
+                for (k in 0 until most - argc) stack.add(add(cur, Inst(JsIr.ARRAY_ITEM, arrayOf(l), k, 2, 0, pc, stmt)).also { it.hasResult = true; it.state = given })
+                return maxOf(argc, most)
+            }
+        }
+
+        /** Whether [cb] may read arguments that are no parameters. */
+        private fun readsList(cb: CodeBlock): Boolean {
+            val c = cb.code
+            var pc = 0
+            while (pc < c.size) {
+                when (c[pc]) {
+                    Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.APPLY_ARGS, Op.SPREAD_ARGS, Op.CALL_EVAL, Op.CALL_EVAL_SPREAD, Op.DECLARE_EVAL -> return true
+                }
+                pc += Op.length(c, pc)
+            }
+            return false
         }
 
         /** Function.prototype.call or apply ([through]) called on [fn] in the place of what the call's operands were: a function, or the builtin's error. */
@@ -1354,7 +1402,9 @@ internal class IrBuilder(
                 val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
                 val list = if (fb.intrinsic == MathIntrinsic.FN_APPLY && argc > 1) ops[3] else null
                 val none = list is Const && (list.value === dev.mooner.neonjs.runtime.Undefined || list.value === Null)
-                if (list != null && !none && fb.length !in 0..MAX_SPREAD) return argc
+                // (a list of another number of elements each time, or of many: read where the call is, [listed])
+                val any = LISTS && list != null && !none && (fb.length == -2 || fb.length > MAX_SPREAD)
+                if (list != null && !none && !any && fb.length !in 0..MAX_SPREAD) return argc
                 if (fb.intrinsic == MathIntrinsic.BOUND && fb.length !in 0..MAX_SPREAD) return argc
                 val before = state(pc)
                 val made = ArrayList<Value>()
@@ -1370,6 +1420,7 @@ internal class IrBuilder(
                 made.add(ops[1])
                 made.add(if (argc > 0) ops[2] else dead())
                 if (fb.intrinsic == MathIntrinsic.FN_CALL) for (k in 1 until argc) made.add(ops[2 + k])
+                else if (any) this@JsBody.list = arrayOfAny(at, list!!, 0, pc + 1, before)
                 else if (list != null && !none) items(at, list, fb.length, 0, pc + 1, before, made)
                 give(at, argc + 2, made, before)
                 through = pc
@@ -1455,6 +1506,10 @@ internal class IrBuilder(
             at.given = before
         }
 
+        /** Array [v], of any number of elements ([spread]: iterated). */
+        private fun arrayOfAny(at: At, v: Value, spread: Int, notedAt: Int, before: FrameState): Inst =
+            add(at.cur, Inst(JsIr.ARRAY_OF, arrayOf(v), -1, spread, 0, notedAt, at.stmt)).also { it.hasResult = true; it.state = before }
+
         /** The [n] elements of array [v] added to [out]: ARRAY_OF ([spread]: iterated), then an ARRAY_ITEM each. */
         private fun items(at: At, v: Value, n: Int, spread: Int, notedAt: Int, before: FrameState, out: MutableList<Value>) {
             fun made(i: Inst) = add(at.cur, i).also { it.hasResult = true; it.state = before }
@@ -1467,8 +1522,18 @@ internal class IrBuilder(
             with(at) {
                 if (!speculate || !exits || code.t2FailedAt(pc) || stack.size < 2) return false
                 val n = jcode.callFeedback?.getOrNull(pc)?.length ?: return false
-                if (n !in 0..MAX_SPREAD) return false
                 val values = ArrayList<Value>()
+                if (LISTS && (n == -2 || n > MAX_SPREAD) && bc[pc + 1] == Op.CALL_SPREAD) {
+                    val first = elementsOf(stack[stack.size - 2]) ?: return false
+                    if (first.size > MAX_LIST_FIRST) return false
+                    val before = state(pc)
+                    val l = arrayOfAny(at, stack.last(), 1, pc, before)
+                    lists[l] = Pair(first, before)
+                    repeat(2) { pop() }
+                    stack.add(l)
+                    return true
+                }
+                if (n !in 0..MAX_SPREAD) return false
                 items(at, stack.last(), n, 1, pc, state(pc), values)
                 pop()
                 for (v in values) stack.add(add(cur, Inst(Op.ARRAY_PUSH, arrayOf(pop(), v), 0, 0, 0, pc, stmt)).also { it.hasResult = true })
@@ -1483,20 +1548,30 @@ internal class IrBuilder(
         private fun spreadCall(at: At, n: Int): Int {
             with(at) {
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
-                val values = ArrayList<Value>()
-                var v = stack.last()
-                while (true) {
-                    if (v !is Inst || v.block?.site !== site) return -1
-                    if (v.op == Op.NEW_ARRAY) break
-                    if (v.op != Op.ARRAY_PUSH || values.size == 2 * MAX_SPREAD) return -1
-                    values.add(v.inputs[1])
-                    v = v.inputs[0]
+                lists[stack.last()]?.let { (first, before) ->
+                    list = stack.last()
+                    give(at, 1, first, before)
+                    return first.size
                 }
-                val before = state(pc)
-                values.reverse()
-                give(at, 1, values, before)
+                val values = elementsOf(stack.last()) ?: return -1
+                give(at, 1, values, state(pc))
                 return values.size
             }
+        }
+
+        /** The elements of an array just made, of values known here; else null. */
+        private fun elementsOf(array: Value): List<Value>? {
+            val values = ArrayList<Value>()
+            var v = array
+            while (true) {
+                if (v !is Inst || v.block?.site !== site) return null
+                if (v.op == Op.NEW_ARRAY) break
+                if (v.op != Op.ARRAY_PUSH || values.size == 2 * MAX_SPREAD) return null
+                values.add(v.inputs[1])
+                v = v.inputs[0]
+            }
+            values.reverse()
+            return values
         }
 
         /**
@@ -2941,7 +3016,7 @@ internal class IrBuilder(
          */
         private fun inline(cur: Block, target: CodeBlock, pc: Int, argc: Int, stmt: Int, regs: Array<Value?>, stack: ArrayList<Value>,
                            construct: Boolean = false, hosted: Value? = null, accessor: Value? = null, given: FrameState? = null,
-                           shownAt: Int = pc, rest: List<CodeBlock> = emptyList()): Block {
+                           shownAt: Int = pc, rest: List<CodeBlock> = emptyList(), listed: Boolean = false): Block {
             // (fn, this, args) or (fn, args), or an accessor's (this, args)
             val n = if (construct || accessor != null) argc + 1 else argc + 2
             if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -2957,7 +3032,8 @@ internal class IrBuilder(
             // (or one of [rest], tested for there)
             val known = exits && !code.t2FailedAt(pc)
             val polymorphic = hosted == null && accessor == null && (!known || rest.isNotEmpty())
-            val tentative = !polymorphic && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
+            // (with [listed], the arguments are those the function called reads: no other is called with them)
+            val tentative = !polymorphic && !listed && hosted == null && unswitch && speculate && site == null && unassignedParams.any { regs[it] === fn }
             var start = cur
             var other: Block? = null
             // (the state the guard leaves to, where there is one: what else is checked before the body does too)
@@ -3140,6 +3216,10 @@ internal class IrBuilder(
         const val MAX_RETURNS = 6
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
+        /** Most arguments before a list of any number of them (CALL_LIST). */
+        const val MAX_LIST_FIRST = 2
+        /** `-Dneonjs.jit.lists=false`: calls with lists of no one length are made as the baseline makes them. */
+        private val LISTS = System.getProperty("neonjs.jit.lists") != "false"
         private val NO_REGS = IntArray(0)
         /** How far [readAs] looks. */
         private const val MOST_READS = 6
