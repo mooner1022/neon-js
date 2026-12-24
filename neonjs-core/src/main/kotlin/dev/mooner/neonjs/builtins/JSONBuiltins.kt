@@ -719,7 +719,7 @@ internal object ReflectBuiltins {
             val t = target(args.arg(0))
             val k = Ops.toPropertyKey(args.arg(1))
             t.get(k, if (args.size > 2) args[2] else t)
-        }
+        }.intrinsic = Direct.REFLECT_GET
         r.method(realm, "getOwnPropertyDescriptor", 2) { f, _, args, _ ->
             val t = target(args.arg(0))
             Ops.fromPropertyDescriptor(f.realm, t.getOwnProperty(Ops.toPropertyKey(args.arg(1))))

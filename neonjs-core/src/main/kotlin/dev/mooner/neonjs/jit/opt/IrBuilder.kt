@@ -3045,9 +3045,9 @@ internal class IrBuilder(
             while (e.shape !== shape) e = e.link ?: return null
             return if (e.kind == kind && shape.cacheable) e else null
         }
-        // (a string's or a number's entry: Realm.stringShape, numberShape, for receivers that are no objects)
+        // (a string's, a number's or a symbol's entry: Realm.stringShape, numberShape, symbolShape, for receivers that are no objects)
         if (e.link != null || e.kind != kind || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
-            e.shape.ownerClass === java.lang.Double::class.java) return null
+            e.shape.ownerClass === java.lang.Double::class.java || e.shape.ownerClass === dev.mooner.neonjs.runtime.JSSymbol::class.java) return null
         if (kind == PropCache.STORE && e.chain != null) return null
         return e
     }

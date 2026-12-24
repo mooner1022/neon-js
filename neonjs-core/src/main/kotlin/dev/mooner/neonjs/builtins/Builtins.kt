@@ -785,7 +785,7 @@ internal object SymbolBuiltins {
             is JSPrimitiveWrapper -> t.primitive as? JSSymbol ?: typeErr("not a Symbol")
             else -> typeErr("Symbol.prototype method called on incompatible receiver")
         }
-        proto.getter(realm, "description") { _, t, _, _ -> thisSymbol(t).description ?: Undefined }
+        proto.getter(realm, "description") { _, t, _, _ -> thisSymbol(t).description ?: Undefined }.intrinsic = Direct.DESCRIPTION
         proto.method(realm, "toString", 0) { _, t, _, _ -> thisSymbol(t).toString() }
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisSymbol(t) }
         proto.method(realm, JSSymbol.toPrimitive, 1, Attr.CONFIGURABLE) { _, t, _, _ -> thisSymbol(t) }

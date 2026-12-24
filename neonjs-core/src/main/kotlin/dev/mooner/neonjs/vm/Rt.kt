@@ -112,7 +112,7 @@ object Rt {
 
     @JvmStatic
     fun getPrimitiveProp(realm: Realm, o: Any?, site: PropSite): Any? =
-        if (o is Double) PropCache.getNumber(realm, o, site) else Ops.getV(realm, o, site.key)
+        if (o is Double) PropCache.getNumber(realm, o, site) else if (o is JSSymbol) PropCache.getSymbol(realm, o, site) else Ops.getV(realm, o, site.key)
 
     @JvmStatic
     fun readOnlyError(key: Any, o: Any?): JSException =

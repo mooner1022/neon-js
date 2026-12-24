@@ -700,13 +700,37 @@ object Iteration {
         if (arr.proto !== realm.arrayPrototype) return false
         val pm = arr.props
         if (pm != null && pm.find(JSSymbol.iterator) >= 0) return false
-        val ap = realm.arrayPrototype
-        val app = ap.props ?: return false
-        val i = app.find(JSSymbol.iterator)
-        if (i < 0 || app.at(i) !== realm.arrayProtoValues || app.flags[i] and Attr.ACCESSOR != 0) return false
+        val app = realm.arrayPrototype.props ?: return false
         val aip = realm.arrayIteratorPrototype.props ?: return false
-        val j = aip.find("next")
-        return j >= 0 && aip.at(j) === realm.arrayIteratorNext && arr.protoChainClean()
+        val known = realm.iterationSlots
+        val i: Int
+        val j: Int
+        if (known != null && known.prototype === app.shape && known.iterator === aip.shape) {
+            i = known.valuesSlot
+            j = known.nextSlot
+        } else {
+            i = app.find(JSSymbol.iterator)
+            if (i < 0 || app.flags[i] and Attr.ACCESSOR != 0) return false
+            j = aip.find("next")
+            if (j < 0) return false
+            val s = app.shape!!
+            val t = aip.shape!!
+            if (s.cacheable && t.cacheable) realm.iterationSlots = IterationSlots(s, i, t, j)
+        }
+        return app.at(i) === realm.arrayProtoValues && aip.at(j) === realm.arrayIteratorNext && arr.protoChainClean()
+    }
+
+    /** A new array of what iterating [v] gives, where that runs no code; else null. */
+    fun copyOf(realm: Realm, v: JSArray): JSArray? {
+        val n = v.denseLen
+        if (v.length != n.toLong() || v.sparse || v.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN || n > MOST_AT_ONCE || !isPristineArrayIteration(realm, v)) return null
+        if (n >= 4096) {
+            realm.agent.work(n.toLong())
+            realm.agent.reserveAllocation(n * 8L)
+        }
+        val a = v.part(realm.arrayPrototype, 0, n)
+        a.fillHoles()
+        return a
     }
 
     /** Iterates an iterable into a list (host helper). */
@@ -755,3 +779,6 @@ object Iteration {
         return o
     }
 }
+
+/** With shapes [prototype] of Array.prototype and [iterator] of %ArrayIteratorPrototype%, the slots of its Symbol.iterator, a data property, and of `next`. */
+class IterationSlots(@JvmField val prototype: Shape, @JvmField val valuesSlot: Int, @JvmField val iterator: Shape, @JvmField val nextSlot: Int)

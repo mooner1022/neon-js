@@ -263,6 +263,17 @@ internal object TypedArrayBuiltins {
         return s.proto.at(s.ctorSlot) === s.ctor && (s.base.at(s.speciesSlot) as? Accessor)?.getter === realm.typedSpeciesGetter
     }
 
+    /** The [count] elements of [ta], which has them, from [start] on in a new array of its type, as slice makes one; null where the program may say what it makes. */
+    fun plainSlice(realm: Realm, ta: JSTypedArray, start: Int, count: Int): JSTypedArray? {
+        if (!defaultSpecies(realm, ta)) return null
+        val a = createSameType(realm, ta, count)
+        if (count == 0) return a
+        val from = ta.byteOffset + (start shl ta.type.shift)
+        if (BufferOps.elements(ta.buffer, ta.type) != null && BufferOps.elements(a.buffer, a.type) != null) copyElements(ta.buffer, from, ta.type, a.buffer, a.byteOffset, a.type, count)
+        else System.arraycopy(ta.buffer.data, from, a.buffer.data, a.byteOffset, count shl ta.type.shift)
+        return a
+    }
+
     private fun findSpecies(realm: Realm, t: ElementType): Species? {
         val proto = protoOf(realm, t)
         val ctor = ctorOf(realm, t)
@@ -871,6 +882,8 @@ internal object TypedArrayBuiltins {
             val start = relative(args.arg(0), srcLen)
             var end = relativeEnd(args.arg(1), srcLen)
             var count = maxOf(end - start, 0)
+            // (a conversion of an argument may have made it shorter)
+            if (ta.lengthOrOOB() == srcLen) plainSlice(f.realm, ta, start, count)?.let { return@method it }
             val a = speciesCreate(f.realm, ta, arrayOf(count.toDouble()), true)
             if (count > 0) {
                 val len = ta.lengthOrOOB()
@@ -900,7 +913,7 @@ internal object TypedArrayBuiltins {
                 }
             }
             a
-        }
+        }.intrinsic = Direct.TYPED_SLICE
         proto.method(realm, "sort", 1) { _, t, args, _ ->
             val cmp = args.arg(0)
             if (cmp !== Undefined && !Ops.isCallable(cmp)) typeErr("The comparison function must be either a function or undefined")

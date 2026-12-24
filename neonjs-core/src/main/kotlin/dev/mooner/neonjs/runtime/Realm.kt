@@ -23,6 +23,9 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var numberPrototype: JSObject
     /** As [stringShape], of numbers (PropCache.getNumber): no own property, Number.prototype their prototype. */
     @JvmField val numberShape: Shape = Shape.newRoot(java.lang.Double::class.java)
+
+    /** As [numberShape], of symbols. */
+    @JvmField val symbolShape: Shape = Shape.newRoot(JSSymbol::class.java)
     lateinit var booleanPrototype: JSObject
     lateinit var symbolPrototype: JSObject
     lateinit var bigintPrototype: JSObject
@@ -68,6 +71,11 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var arraySpeciesGetter: Any? = null
     /** (what ArrayBuiltins.defaultSpecies found last) */
     @JvmField var speciesSlots: dev.mooner.neonjs.builtins.SpeciesSlots? = null
+    /** (what Iteration.isPristineArrayIteration found last) */
+    @JvmField var iterationSlots: dev.mooner.neonjs.vm.IterationSlots? = null
+    /** Shapes of Array.prototype and Object.prototype without a Symbol.isConcatSpreadable (ArrayBuiltins.concatDense). */
+    @JvmField var concatArrayShape: Shape? = null
+    @JvmField var concatObjectShape: Shape? = null
     lateinit var throwTypeError: JSObject
     lateinit var evalFunction: JSObject
 

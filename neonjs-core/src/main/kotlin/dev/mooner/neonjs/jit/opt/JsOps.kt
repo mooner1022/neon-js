@@ -303,7 +303,8 @@ internal object JsOps : OpTable {
                 // (unused, what it does of an object it leaves for is not nothing)
                 if (e.id in Direct.KEYS..Direct.ENTRIES) return ALLOCATES or f
                 if (Direct.constructs(e.id)) return REMOVABLE or ALLOCATES
-                if (e.id == Direct.ARRAY_SLICE || e.id == Direct.ARRAY_FROM || e.id == Direct.CREATE) return ALLOCATES or f
+                if (e.id == Direct.ARRAY_SLICE || e.id == Direct.ARRAY_FROM || e.id == Direct.CREATE || e.id == Direct.ARRAY_CONCAT || e.id == Direct.SPLIT ||
+                    e.id == Direct.TYPED_SLICE) return ALLOCATES or f
                 // (a push or a pop has nothing to throw: what is not as it takes it leaves)
                 return if (e.array) (if (e.id == Direct.ARRAY_PUSH || e.id == Direct.ARRAY_POP) 0 else THROWS) or OpInfo.WRITES_ARRAY or f else if (e.writes) WRITES_ELEMENT or f else if (e.id == Direct.RANDOM) f else flags or f
             }

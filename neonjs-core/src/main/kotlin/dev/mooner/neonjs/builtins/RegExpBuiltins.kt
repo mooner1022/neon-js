@@ -151,6 +151,7 @@ internal object RegExpBuiltins {
             val r = t as? JSRegExp ?: typeErr("RegExp.prototype.exec called on incompatible receiver ${Ops.describe(t)}")
             builtinExec(f.realm, r, Ops.toString(args.arg(0)))
         }
+        exec.intrinsic = Direct.EXEC
         realm.intrinsics[EXEC] = exec
         proto.getter(realm, "dotAll") { f, t, _, _ -> flagGetter(f, t, FLAG_DOTALL, "dotAll") }
         proto.getter(realm, "flags") { _, t, _, _ ->
@@ -263,6 +264,19 @@ internal object RegExpBuiltins {
         return (pm.shape === p.keyShape || locate(p, pm)) && pm.at(p.keySlots[EXEC_KEY]) === p.originals[EXEC_KEY]
     }
 
+    /** `exec` of [r], or, with [match], `s.match(r)`, for compiled code: the result, or null where `lastIndex`, or for match anything of [r], is not as it is made. */
+    internal fun plainMatch(realm: Realm, r: JSRegExp, s: String, match: Boolean): Any? {
+        if (!ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return null
+        val v = r.s0
+        if (v !is Double && v !is PropertyMap.NumberCell) return null
+        val flags = r.program?.flags ?: return null
+        if (match) {
+            if (!pristine(realm, r)) return null
+            if (flags and FLAG_GLOBAL != 0) return matches(realm, r, s, flagString(flags))
+        }
+        return builtinExec(realm, r, s)
+    }
+
     /** `test` of [r], for compiled code: 0, 1, or -1 where `exec` or `lastIndex` is not as they are made. */
     internal fun plainTest(realm: Realm, r: JSRegExp, s: String): Int {
         if (!plainExec(realm, r) || !ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return -1
@@ -301,7 +315,10 @@ internal object RegExpBuiltins {
     /** Regexp [rx]'s `flags` (as RegExp.prototype.flags returns them): from its program when that reads the same. */
     fun flagsOf(realm: Realm, rx: JSObject): String {
         if (!pristine(realm, rx)) return Ops.toString(rx.get("flags", rx))
-        val bits = (rx as JSRegExp).program?.flags ?: 0
+        return flagString((rx as JSRegExp).program?.flags ?: 0)
+    }
+
+    private fun flagString(bits: Int): String {
         flagStrings[bits]?.let { return it }
         val sb = StringBuilder()
         if (bits and FLAG_INDICES != 0) sb.append('d')
@@ -710,8 +727,18 @@ internal object RegExpBuiltins {
     fun symbolMatch(realm: Realm, t: Any?, string: Any?): Any? {
         val rx = thisObject(t, "Symbol.match")
         val s = Ops.toString(string)
+        if (rx is JSRegExp && pristine(realm, rx)) {
+            // (each step finds it so again: none runs code)
+            val flags = rx.program?.flags ?: 0
+            return if (flags and FLAG_GLOBAL == 0) builtinExec(realm, rx, s) else matches(realm, rx, s, flagString(flags))
+        }
         val flags = flagsOf(realm, rx)
         if (flags.indexOf('g') < 0) return regExpExec(realm, rx, s)
+        return matches(realm, rx, s, flags)
+    }
+
+    /** The steps of RegExp.prototype[Symbol.match] with a global [rx], whose `flags` are [flags]. */
+    private fun matches(realm: Realm, rx: JSObject, s: String, flags: String): Any? {
         val fullUnicode = hasUnicodeFlag(flags)
         rx.setOrThrow("lastIndex", 0.0)
         val out = ArrayList<Any?>()

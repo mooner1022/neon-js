@@ -865,6 +865,12 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
   species and prototype are as they were); `Object.create`, `getPrototypeOf` and `hasOwn`, `hasOwnProperty`,
   `propertyIsEnumerable` and the `toString` of Object.prototype; `delete` and `size` of Map and Set (`size` is a getter:
   the property cache notes which builtin's); `concat` of strings.
+- `concat` of an array and one more value, `slice` of a typed array, `exec` of a regexp, `match` and `split` of a string,
+  `Reflect.get` of a property that is data, and `description` of a symbol (a getter's builtin is noted as `size`'s is; a
+  symbol's properties are cached as an object's). Whether Array.prototype, its iterator, `Symbol.species` and
+  `Symbol.isConcatSpreadable` are as they were is a few shapes compared (`Realm.iterationSlots`, `concatArrayShape`), what a
+  regexp's methods look up one check for all. Copies are made with `System.arraycopy` into a new array: `Arrays.copyOfRange`
+  takes half as long again on ART.
 - `a.at(k)` of a constant is the element itself, read as `a[k]` or `a[a.length - 1]` is. Where there was none, or a hole, the
   method is called from then on.
 - `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI` of a string: a table says which characters stay, and
@@ -891,9 +897,14 @@ A list of arguments (`f.apply(t, list)`, `f(...list)`) of a plain or typed array
 element. This holds in every tier. A character of `String.fromCharCode.apply(null, bytes)` 9.0 -> 0.7 on HotSpot and 58 -> 3 on ART;
 `Math.min(...five)` 28-37 -> 11 and 180 -> 63; `encodeURI` 98 -> 31 and 837 -> 114; `a.at(-1)` 15.7 -> 1.0 on ART.
 
+HotSpot and ART: `concat` 185 -> 50 and 437 -> 137, `Array.from(array)` 58 -> 21 and 178 -> 99, `split` into three 100 -> 31
+and 482 -> 138, `match` 211 -> 122 and 590 -> 406, `slice` of a typed array 96 -> 55 and 387 -> 238, `Reflect.get` 30 -> 21 and
+115 -> 38, `description` 17 -> 10 and 79 -> 33, `exec` 432 -> 338 on ART. `slice()` of five elements, 20 -> 17 and 126 -> 96,
+is little more there than its two allocations: an array is 72 bytes, and an allocation takes 10 to 40 ns by its size.
+
 BigInts have an implementation of their own (`runtime.JSBigInt`; ARCHITECTURE.md), in every tier. ns a step, HotSpot and ART,
 before -> after: a 64-bit hash with `asUintN` 269 -> 24 and 3335 -> 182, sums and products that fit 64 bits 48 -> 14 and
-1643 -> 89, `modpow` of 64-bit numbers 237 -> 226 and 2323 -> 527, a factorial's steps 39 -> 49 and 1029 -> 183, printing
+1643 -> 89, `modpow` of 127-bit numbers 237 -> 226 and 2323 -> 527, a factorial's steps 39 -> 49 and 1029 -> 183, printing
 153 -> 167 and 136 -> 128, parsing 366 -> 242 and 1067 -> 618, elements of a `BigInt64Array` 25 -> 12 and 839 -> 112.
 
 A block that only tests a value its predecessors give it is passed by those the outcome is known for

@@ -145,16 +145,23 @@ object PropCache {
     @JvmStatic
     fun getNumber(realm: Realm, v: Double, site: PropSite): Any? = getFrom(realm, v, site, realm.numberShape, realm.numberPrototype)
 
+    /** As [getString] for symbol [v]. */
+    @JvmStatic
+    fun getSymbol(realm: Realm, v: JSSymbol, site: PropSite): Any? = getFrom(realm, v, site, realm.symbolShape, realm.symbolPrototype)
+
     /** [[Get]] of [site]'s key on primitive [v] without such an own property, whose entries have shape [sh], from its prototype [proto] on. */
     private fun getFrom(realm: Realm, v: Any, site: PropSite, sh: Shape, proto: JSObject): Any? {
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
-                val h = walkFrom(proto, e.chain!!)
+                val c = e.chain!!
+                val h = if (c.size == 1 && proto.shape === c[0]) proto else walkFrom(proto, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
                     val x = h.at(e.slot)
-                    return if (e.kind == DATA) x else callGetter(x, v)
+                    if (e.kind == DATA) return x
+                    if (v is JSSymbol && (x as? Accessor)?.getter.let { it is NativeFunction && it.intrinsic == dev.mooner.neonjs.builtins.Direct.DESCRIPTION }) return v.description ?: Undefined
+                    return callGetter(x, v)
                 }
             }
             e = e.link

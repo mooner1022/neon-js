@@ -128,6 +128,41 @@ internal object ArrayBuiltins {
         return if (n == 0) JSArray(realm.arrayPrototype) else a.part(realm.arrayPrototype, from.toInt(), to.toInt())
     }
 
+    /** Whether [a], a plain dense array, is spread by concat with nothing looked up that is not known: it and its prototypes have no Symbol.isConcatSpreadable. */
+    private fun plainlySpread(realm: Realm, a: JSArray): Boolean {
+        val p = realm.arrayPrototype
+        val o = realm.objectPrototype
+        if (a.proto !== p || p.proto !== o || o.proto != null) return false
+        val own = a.props
+        if (own != null && own.find(JSSymbol.isConcatSpreadable) >= 0) return false
+        val s = p.shape ?: return false
+        val t = o.shape ?: return false
+        if (s !== realm.concatArrayShape || t !== realm.concatObjectShape) {
+            if (!s.cacheable || !t.cacheable || p.find(JSSymbol.isConcatSpreadable) >= 0 || o.find(JSSymbol.isConcatSpreadable) >= 0) return false
+            realm.concatArrayShape = s
+            realm.concatObjectShape = t
+        }
+        return a.protoChainClean()
+    }
+
+    /** `[a].concat([x])` where [a] is a plain dense array and [x] one too, or no object; else null. */
+    fun concatDense(realm: Realm, a: JSArray, x: Any?): JSArray? {
+        if (plainDense(a) == null || !defaultSpecies(realm, a) || !plainlySpread(realm, a)) return null
+        if (x is JSArray) {
+            if (plainDense(x) == null || !plainlySpread(realm, x) || a.denseLen.toLong() + x.denseLen > 1 shl 24) return null
+            moved(a.denseLen)
+            moved(x.denseLen)
+            return a.joined(realm.arrayPrototype, x)
+        }
+        if (x is JSObject) return null
+        moved(a.denseLen)
+        if (a.denseLen >= 8192) Agent.current.get()?.reserveAllocation(a.denseLen * 8L)
+        val r = JSArray(realm.arrayPrototype)
+        r.appendAll(a)
+        r.pushInit(x)
+        return r
+    }
+
     /** join of a plain dense array of few elements, none an object (whose conversion runs code) or a symbol; else null. */
     fun joinDense(a: JSArray, separator: String): String? {
         val n = a.denseLen
@@ -267,6 +302,7 @@ internal object ArrayBuiltins {
             if (k < 0 || k >= n) Undefined else o.get(key(k.toLong()), o)
         }.intrinsic = Direct.ARRAY_AT
         proto.method(realm, "concat", 1) { f, t, args, _ ->
+            if (t is JSArray && args.size == 1) concatDense(f.realm, t, args[0])?.let { return@method it }
             val o = Ops.toObject(t)
             val a = speciesCreate(f.realm, o, 0)
             // (a new array no code of the program has seen: elements are pushed to it, those of an array all at once)
@@ -300,7 +336,7 @@ internal object ArrayBuiltins {
             if (fresh != null && fresh.length == n) return@method a
             setLen(a, n)
             a
-        }
+        }.intrinsic = Direct.ARRAY_CONCAT
         proto.method(realm, "copyWithin", 2) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)

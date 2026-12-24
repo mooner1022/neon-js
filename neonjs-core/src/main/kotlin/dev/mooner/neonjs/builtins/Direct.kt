@@ -174,7 +174,17 @@ object Direct {
     const val BIG_INT = 190
     const val AS_INT_N = 191
     const val AS_UINT_N = 192
-    private const val LAST = 192
+    const val ARRAY_CONCAT = 193
+    /** RegExp.prototype.exec, and String.prototype.match with a regexp. */
+    const val EXEC = 194
+    const val MATCH = 195
+    /** String.prototype.split with a string. */
+    const val SPLIT = 196
+    const val REFLECT_GET = 197
+    const val TYPED_SLICE = 198
+    /** The getter of Symbol.prototype (PropCache.getFrom's, not called by compiled code). */
+    const val DESCRIPTION = 199
+    private const val LAST = 199
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -286,6 +296,12 @@ object Direct {
         def(CREATE, "create", "F*:O?")
         def(PROTOTYPE_OF, "prototypeOf", "-J:O?")
         def(OBJECT_STRING, "objectString", "*:S?@")
+        def(ARRAY_CONCAT, "arrayConcat", "A*:O?@")
+        def(EXEC, "exec", "RS:O?#@")
+        def(MATCH, "match", "SR:O?#@")
+        def(SPLIT, "split", "SS:O?@")
+        def(REFLECT_GET, "reflectGet", "-J*:O?")
+        def(TYPED_SLICE, "typedSlice", "YN:O?@", "YNN:O?@")
         def(MAP_DELETE, "mapDelete", "M*:Z?=")
         def(SET_DELETE, "setDelete", "M*:Z?=")
         def(MAP_SIZE, "mapSize", "M:I?")
@@ -501,6 +517,17 @@ object Direct {
         return JSTypedArray(a.proto, a.type, a.buffer, a.byteOffset + (start shl a.type.shift), maxOf(relative(to, n) - start, 0))
     }
 
+    @JvmStatic fun typedSlice(a: JSTypedArray, from: Double, f: NativeFunction): Any? = typedSlice(a, from, Double.POSITIVE_INFINITY, f)
+    @JvmStatic fun typedSlice(a: JSTypedArray, from: Double, to: Double, f: NativeFunction): Any? {
+        val n = a.lengthOrOOB()
+        if (n < 0) return null
+        val start = relative(from, n)
+        return TypedArrayBuiltins.plainSlice(f.realm, a, start, maxOf(relative(to, n) - start, 0))
+    }
+
+    @JvmStatic fun split(s: String, separator: String, f: NativeFunction): Any? = if (separator.isEmpty()) null else StringBuiltins.split(f.realm, s, separator, 4294967295L)
+    @JvmStatic fun exec(r: JSRegExp, s: String, f: NativeFunction): Any? = RegExpBuiltins.plainMatch(f.realm, r, s, false)
+    @JvmStatic fun match(s: String, r: JSRegExp, f: NativeFunction): Any? = RegExpBuiltins.plainMatch(f.realm, r, s, true)
     /** (an `exec` or a `lastIndex` that may run code or throw: leave) */
     @JvmStatic fun test(r: JSRegExp, s: String, f: NativeFunction): Int = RegExpBuiltins.plainTest(f.realm, r, s)
     @JvmStatic fun string(s: String): String = s
@@ -690,9 +717,9 @@ object Direct {
     /** Array.from([items]) of Array itself, one that is iterated as an array is. */
     @JvmStatic fun arrayFrom(c: Any?, items: JSArray, f: NativeFunction): Any? {
         if (c !== f.realm.arrayConstructor) return null
-        val a = JSArray(f.realm.arrayPrototype)
-        return if (dev.mooner.neonjs.vm.Iteration.appendArray(f.realm, items, a)) a else null
+        return dev.mooner.neonjs.vm.Iteration.copyOf(f.realm, items)
     }
+    @JvmStatic fun arrayConcat(a: JSArray, x: Any?, f: NativeFunction): Any? = ArrayBuiltins.concatDense(f.realm, a, x)
 
     // ------------------------------------------------------------------ objects
 
@@ -705,6 +732,21 @@ object Direct {
         val p = o.props ?: return 0
         val i = p.find(Ops.toPropertyKey(k))
         return if (i >= 0 && p.flags[i] and dev.mooner.neonjs.runtime.Attr.ENUMERABLE != 0) 1 else 0
+    }
+    /** (of a data property of ordinary objects, or of none: a getter leaves, and an exotic object that may have the key) */
+    @JvmStatic fun reflectGet(o: JSObject, k: Any?): Any? {
+        if (!isKey(k)) return null
+        val key = Ops.toPropertyKey(k)
+        var p = o
+        while (true) {
+            if (p.special and JSObject.SPECIAL_ALL != 0 && !(p is JSArray && p.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && p.icSafeKey(key))) return null
+            val m = p.props
+            if (m != null) {
+                val i = m.find(key)
+                if (i >= 0) return if (m.flags[i] and dev.mooner.neonjs.runtime.Attr.ACCESSOR != 0) null else m.at(i)
+            }
+            p = p.proto ?: return Undefined
+        }
     }
     @JvmStatic fun create(f: NativeFunction, p: Any?): Any? = if (p is JSObject) JSObject(p) else if (p === dev.mooner.neonjs.runtime.Null) f.realm.bareObject() else null
     @JvmStatic fun prototypeOf(o: JSObject): Any? = if (o.special and JSObject.SPECIAL_ALL and JSObject.EXOTIC_OWN.inv() != 0) null else o.proto ?: dev.mooner.neonjs.runtime.Null

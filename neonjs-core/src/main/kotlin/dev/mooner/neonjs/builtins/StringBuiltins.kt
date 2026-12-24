@@ -311,7 +311,7 @@ internal object StringBuiltins {
                 val s = Ops.toString(t)
                 val rx = regexpCreate(f.realm, regexp, Undefined)
                 Ops.invoke(rx, sym, arrayOf(s))
-            }
+            }.also { if (sym === JSSymbol.match) it.intrinsic = Direct.MATCH }
         }
         proto.method(realm, "matchAll", 1) { f, t, args, _ ->
             Ops.requireObjectCoercible(t)
@@ -479,21 +479,8 @@ internal object StringBuiltins {
                 for (i in chars.indices) chars[i] = Ops.charString(s[i])
                 return@method JSArray.of(f.realm.arrayPrototype, chars)
             }
-            var p = 0
-            // (one character: String.indexOf(int), which ART compiles as an intrinsic)
-            val c = if (r.length == 1) r[0].code else -1
-            @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-            val js = s as java.lang.String
-            var q = if (c >= 0) js.indexOf(c, 0) else js.indexOf(r, 0)
-            while (q >= 0) {
-                out.add(s.substring(p, q))
-                if (out.size.toLong() >= lim) return@method Builtins.arrayOf(f.realm, out)
-                p = q + r.length
-                q = if (c >= 0) js.indexOf(c, p) else js.indexOf(r, p)
-            }
-            out.add(s.substring(p))
-            Builtins.arrayOf(f.realm, out)
-        }
+            split(f.realm, s, r, lim)
+        }.intrinsic = Direct.SPLIT
         proto.method(realm, "startsWith", 1) { _, t, args, _ ->
             val s = thisStr(t, "startsWith")
             if (isRegExp(args.arg(0))) typeErr("First argument to String.prototype.startsWith must not be a regular expression")
@@ -606,6 +593,26 @@ internal object StringBuiltins {
 
     private val collator: java.text.Collator = java.text.Collator.getInstance(java.util.Locale.ROOT).also {
         it.decomposition = java.text.Collator.CANONICAL_DECOMPOSITION
+    }
+
+    /** The parts of [s] between the places where [r], not empty, is in it, the first [limit] (not 0) of them. */
+    fun split(realm: Realm, s: String, r: String, limit: Long): JSArray {
+        // (one character: String.indexOf(int), which ART compiles as an intrinsic)
+        val c = if (r.length == 1) r[0].code else -1
+        @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+        val js = s as java.lang.String
+        var parts = arrayOfNulls<Any?>(4)
+        var n = 0
+        var p = 0
+        while (true) {
+            val q = if (n + 1L > limit) -1 else if (c >= 0) js.indexOf(c, p) else js.indexOf(r, p)
+            if (n == parts.size) parts = parts.copyOf(n * 2)
+            val e = if (q < 0) s.length else q
+            parts[n++] = if (e - p == 1) Ops.charString(s[p]) else if (e == p) "" else s.substring(p, e)
+            if (q < 0 || n >= limit) break
+            p = q + r.length
+        }
+        return JSArray.of(realm.arrayPrototype, if (n == parts.size) parts else parts.copyOf(n))
     }
 
     fun clamp(d: Double, len: Int): Int = if (d < 0) 0 else if (d > len) len else d.toInt()

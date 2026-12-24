@@ -86,7 +86,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 
     /** The elements [from] until [to], of the first [denseLen], in a new array. */
     fun boxes(from: Int, to: Int): Array<Any?> {
-        val n = nums ?: return elems.copyOfRange(from, to)
+        val n = nums ?: return copy(elems, from, to)
         val d = arrayOfNulls<Any?>(to - from)
         for (i in d.indices) d[i] = Ops.num(n[from + i])
         return d
@@ -94,13 +94,44 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 
     /** A new array of the elements [from] until [to], of the first [denseLen], with prototype [proto]. */
     fun part(proto: JSObject?, from: Int, to: Int): JSArray {
-        val n = nums ?: return of(proto, if (from == to) EMPTY else elems.copyOfRange(from, to))
+        val n = nums ?: return of(proto, if (from == to) EMPTY else copy(elems, from, to))
         val a = JSArray(proto)
         if (from == to) return a
         a.nums = n.copyOfRange(from, to)
         a.denseLen = to - from
         a.length = (to - from).toLong()
         return a
+    }
+
+    /** (Arrays.copyOfRange makes the array by its class: on ART half as long again) */
+    private fun copy(a: Array<Any?>, from: Int, to: Int): Array<Any?> {
+        val r = arrayOfNulls<Any?>(to - from)
+        System.arraycopy(a, from, r, 0, to - from)
+        return r
+    }
+
+    /** A new array of the elements of this one, then those of [b], all of which are in their stores; holes stay holes. */
+    fun joined(proto: JSObject?, b: JSArray): JSArray {
+        val n = denseLen
+        val m = n + b.denseLen
+        if (m >= 8192) Agent.current.get()?.reserveAllocation(m * 8L)
+        if (nums == null && b.nums == null) {
+            val r = arrayOfNulls<Any?>(m)
+            System.arraycopy(elems, 0, r, 0, n)
+            System.arraycopy(b.elems, 0, r, n, m - n)
+            return of(proto, r)
+        }
+        val r = JSArray(proto)
+        r.appendAll(this)
+        r.appendAll(b)
+        return r
+    }
+
+    /** Makes the holes among the elements of this array, which is new, undefined. */
+    fun fillHoles() {
+        if (nums != null) return
+        val d = elems
+        for (i in 0 until denseLen) if (d[i] === Hole) d[i] = Undefined
     }
 
     /** Whether there is a hole among the elements [from] until [to], of the first [denseLen]. */
@@ -224,7 +255,25 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
      * True if no object on the prototype chain has indexed properties or exotic behaviour. An array there (Array.prototype
      * is one) is exotic only through its elements and `length`: it qualifies without elements.
      */
-    fun protoChainClean(): Boolean {
+    fun protoChainClean(): Boolean = plainPrototypes() || cleanChain()
+
+    /** [protoChainClean] of an array whose prototypes are Array.prototype and Object.prototype, without a call: ART makes each. */
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun plainPrototypes(): Boolean {
+        val p = proto
+        if (p is JSArray && p.special and (SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS or SPARSE) == 0 && p.denseLen == 0) {
+            val q = p.proto
+            if (q != null && q.proto == null && q.special and SPECIAL_ALL == 0) {
+                val s = p.shape
+                val t = q.shape
+                return s != null && t != null && !(if (s.shared) s.hasIndexKeys else s.layout!!.hasIndexKeys) &&
+                    !(if (t.shared) t.hasIndexKeys else t.layout!!.hasIndexKeys)
+            }
+        }
+        return false
+    }
+
+    private fun cleanChain(): Boolean {
         var p = proto
         while (p != null) {
             if (p is JSArray) {
@@ -240,19 +289,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     /** Whether elements may be pushed to it and popped as they lie: writable, extensible, and no prototype has a say in it. */
     fun appendable(): Boolean {
         if (special and (SPECIAL_ALL or LENGTH_FIXED or NOT_EXTENSIBLE or SPARSE) != EXOTIC_OWN) return false
-        // ([protoChainClean] of an array whose prototypes are Array.prototype and Object.prototype, without a call: ART
-        // makes each)
-        val p = proto
-        if (p is JSArray && p.special and (SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS or SPARSE) == 0 && p.denseLen == 0) {
-            val q = p.proto
-            if (q != null && q.proto == null && q.special and SPECIAL_ALL == 0) {
-                val s = p.shape
-                val t = q.shape
-                if (s != null && t != null && !(if (s.shared) s.hasIndexKeys else s.layout!!.hasIndexKeys) &&
-                    !(if (t.shared) t.hasIndexKeys else t.layout!!.hasIndexKeys)) return true
-            }
-        }
-        return protoChainClean()
+        return plainPrototypes() || cleanChain()
     }
 
     fun getIndexFast(i: Int): Any? {
