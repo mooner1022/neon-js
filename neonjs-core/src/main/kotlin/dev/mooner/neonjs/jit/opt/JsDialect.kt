@@ -105,6 +105,9 @@ internal object JsDialect : Dialect {
         return true
     }
 
+    /** A BigInt's low bits (BigWords). */
+    override fun constBits(value: Any): Long = if (value is dev.mooner.neonjs.runtime.JSBigInt) value.toLong() else 0
+
     /** Eval code and module bodies are compiled at neither their calls nor their loops; functions and classic scripts are. */
     override fun compilesAtLoops(cb: CodeUnit): Boolean =
         cb.flags and CodeBlock.TOP_LEVEL == 0 || cb.flags and CodeBlock.SCRIPT != 0

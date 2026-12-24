@@ -135,6 +135,9 @@ interface Dialect {
      * singletons) and returns true; false for the core's way (by index in the constants, by value, by class and text).
      */
     fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean = false
+
+    /** What the code may hold of constant [value], of a sort of the language's own, besides reading it from the constants. */
+    fun constBits(value: Any): Long = 0
 }
 
 /** The dialect of each code block. */

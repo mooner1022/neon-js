@@ -552,9 +552,9 @@ A Java `Map` under map access is a foreign hash map in the same way:
   skipping removed ones.
 
 The buffer a typed array's constructor makes for elements of more than a byte holds them as a `double[]`, `float[]`,
-`int[]` or `short[]` (`JSArrayBuffer.store`): ART has no fast view of a `byte[]`. Whatever needs the bytes (`data`:
+`int[]`, `short[]` or, of BigInts, `long[]` (`JSArrayBuffer.store`): ART has no fast view of a `byte[]`. Whatever needs the bytes (`data`:
 another view, DataView, Atomics, the host, a transfer) turns them into a `byte[]` once, for good. Shared, resizable and
-immutable buffers and those of BigInt arrays are bytes from the start.
+immutable buffers are bytes from the start.
 
 A host `ByteBuffer` under buffer access is a `ForeignBuffer`: the TypedArray and DataView constructors take the
 ArrayBuffer it gives (`ArrayBufferBuiltins.overHostBuffer`). That ArrayBuffer shares a writable heap buffer's array

@@ -129,9 +129,15 @@ internal class JsCodegen(
                 em.iconst(c.k)
                 em.mv.visitInsn(AALOAD)
             }
-            v is Double -> {
-                em.iconst(v.toInt())
+            JitInput.constKind(v) == JitInput.CONST_INT -> {
+                em.iconst((v as Double).toInt())
                 em.mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(I)$OBJ", false)
+            }
+            v is Double || v is dev.mooner.neonjs.runtime.JSBigInt -> {
+                em.mv.visitVarInsn(ALOAD, 0)
+                em.mv.visitFieldInsn(GETFIELD, SUPER, "data", CONSTS_D)
+                em.iconst(g.dataIndex(v))
+                em.mv.visitInsn(AALOAD)
             }
             else -> throw JitBailout("constant $v")
         }
@@ -152,10 +158,16 @@ internal class JsCodegen(
                     iconst(c.k)
                     mv.visitInsn(AALOAD)
                 }
-                v is Double -> {
+                JitInput.constKind(v) == JitInput.CONST_INT -> {
                     // PUSH_INT: an int32, boxed as the baseline boxes it
-                    iconst(v.toInt())
+                    iconst((v as Double).toInt())
                     mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(I)$OBJ", false)
+                }
+                v is Double || v is dev.mooner.neonjs.runtime.JSBigInt -> {
+                    // (a global constant's value: GlobalIC.value)
+                    mv.visitVarInsn(ALOAD, dataLocal)
+                    iconst(g.dataIndex(v))
+                    mv.visitInsn(AALOAD)
                 }
                 else -> throw JitBailout("constant $v")
             }
@@ -274,6 +286,7 @@ internal class JsCodegen(
         if (i.virtual) return // allocated by the exits that need it
         if (i in elemsAsNumbers || i in resultsAsNumbers) return // read by the check after it
         if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH || op == JsIr.DENSE_LEN || op == JsIr.ELEM_NUMS) return elements(i)
+        if (op in JsIr.BIG_BITS..JsIr.BIG_NUMBER) return bigWords(i)
         when (op) {
             JsIr.PARAM -> {
                 if (g.direct >= 0) {
@@ -2434,6 +2447,117 @@ internal class JsCodegen(
         return true
     }
 
+    private fun long(x: Long) = if (x == 0L) mv.visitInsn(LCONST_0) else if (x == 1L) mv.visitInsn(LCONST_1) else mv.visitLdcInsn(x)
+
+    /** The low 64 bits of [v], a BigInt held as an object. */
+    private fun bigBits(v: Value) {
+        if (v is Const) return long((v.value as dev.mooner.neonjs.runtime.JSBigInt).toLong())
+        load(v, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSBigInt")
+        mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/JSBigInt", "toLong", "()J", false)
+    }
+
+    /** BigInts of 64 bits ([BigWords]). */
+    private fun bigWords(i: Inst) {
+        val v = i.inputs[0]
+        // (as they are held)
+        fun bits(k: Int) = load(i.inputs[k], kindOf(i.inputs[k]).also { if (it != JT.S64 && it != JT.U64) throw JitBailout("no BigInt of 64 bits") })
+        when (i.op) {
+            JsIr.BIG_BITS -> {
+                bigBits(v)
+                return done(i, i.kind)
+            }
+            JsIr.BIG_INT -> {
+                if (kindOf(v) != JT.INT) throw JitBailout("no int for a BigInt")
+                load(v, JT.INT)
+                mv.visitInsn(I2L)
+                return done(i, JT.S64)
+            }
+            JsIr.BIG_BOX -> {
+                bits(0)
+                box(kindOf(v))
+                return done(i, JT.ANY)
+            }
+            JsIr.BIG_NUMBER -> {
+                bits(0)
+                if (kindOf(v) == JT.S64) mv.visitInsn(L2D) else rt("unsignedNumber", "(J)D")
+                return done(i, JT.NUM)
+            }
+            JsIr.BIG_COMPARE -> {
+                val order = i.b == 1 && i.a != Op.EQ && i.a != Op.NE && i.a != Op.SEQ && i.a != Op.SNE
+                for (k in 0..1) {
+                    if (k == 1 && i.c == 1) long(0) else bits(k)
+                    if (order) {
+                        long(Long.MIN_VALUE)
+                        mv.visitInsn(LXOR)
+                    }
+                }
+                mv.visitInsn(LCMP)
+                val yes = Label()
+                val end = Label()
+                mv.visitJumpInsn(when (i.a) {
+                    Op.LT -> IFLT
+                    Op.LE -> IFLE
+                    Op.GT -> IFGT
+                    Op.GE -> IFGE
+                    Op.EQ, Op.SEQ -> IFEQ
+                    else -> IFNE
+                }, yes)
+                iconst(0)
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(yes)
+                iconst(1)
+                mv.visitLabel(end)
+                return done(i, JT.BOOL)
+            }
+        }
+        val n = i.c
+        when (i.a) {
+            Op.SHL, Op.SAR, Op.SHR -> if (n >= 64 && i.a != Op.SAR) long(0) else {
+                bits(0)
+                iconst(minOf(n, 63))
+                mv.visitInsn(if (i.a == Op.SHL) LSHL else if (i.a == Op.SAR) LSHR else LUSHR)
+            }
+            JsIr.BIG_UNSIGNED -> {
+                bits(0)
+                if (n < 64) {
+                    long((1L shl n) - 1)
+                    mv.visitInsn(LAND)
+                }
+            }
+            JsIr.BIG_SIGNED -> {
+                bits(0)
+                if (n < 64) for (shift in intArrayOf(LSHL, LSHR)) {
+                    iconst(64 - n)
+                    mv.visitInsn(shift)
+                }
+            }
+            else -> {
+                bits(0)
+                when (i.a) {
+                    JsIr.BIG_COPY -> {}
+                    Op.NEG -> mv.visitInsn(LNEG)
+                    Op.BNOT -> long(-1)
+                    Op.INC, Op.DEC -> long(1)
+                    else -> bits(1)
+                }
+                when (i.a) {
+                    JsIr.BIG_COPY, Op.NEG -> {}
+                    Op.ADD, Op.INC -> mv.visitInsn(LADD)
+                    Op.SUB, Op.DEC -> mv.visitInsn(LSUB)
+                    Op.MUL -> mv.visitInsn(LMUL)
+                    Op.BAND -> mv.visitInsn(LAND)
+                    Op.BOR -> mv.visitInsn(LOR)
+                    Op.BXOR, Op.BNOT -> mv.visitInsn(LXOR)
+                    Op.DIV, Op.MOD -> if (n == 0) mv.visitInsn(if (i.a == Op.DIV) LDIV else LREM)
+                        else rt(if (i.a == Op.DIV) "quotientUnsigned" else "restUnsigned", "(JJ)J")
+                    else -> throw JitBailout("no operator of longs: ${i.a}")
+                }
+            }
+        }
+        done(i, i.kind)
+    }
+
     /** `new` in place: CTOR_PROTO, CHECK_PLAN and NEW_INSTANCE, and DATA. */
     private fun newInstance(i: Inst) {
         fun data(k: Int) {
@@ -3101,6 +3225,7 @@ internal class JsCodegen(
         else -> when (ElemForm.code(form)) {
             ElemForm.FLOAT64 -> "[D"
             ElemForm.FLOAT32 -> "[F"
+            ElemForm.BIGINT64, ElemForm.BIGUINT64 -> "[J"
             ElemForm.INT32, ElemForm.UINT32 -> "[I"
             else -> "[S"
         }
@@ -3489,6 +3614,10 @@ internal class JsCodegen(
                 mv.visitInsn(F2D)
             }
             ElemForm.FLOAT64 -> if (native) mv.visitInsn(DALOAD) else rt("bytesF64", "([BI)D")
+            ElemForm.BIGINT64, ElemForm.BIGUINT64 -> {
+                if (native) mv.visitInsn(LALOAD) else rt("bytesI64", "([BI)J")
+                if (i.kind == JT.ANY) box(if (code == ElemForm.BIGINT64) JT.S64 else JT.U64)
+            }
         }
         if (code == ElemForm.UINT32) {
             mv.visitInsn(I2L)
@@ -3510,7 +3639,13 @@ internal class JsCodegen(
         // the value as a number (a value of another type is converted first, which may run code: an exit)
         var vk = kindOf(value)
         var box = -1
-        if (vk == JT.ANY) {
+        if (ElemForm.isBigInt(form)) {
+            if (vk != JT.S64 && vk != JT.U64) {
+                load(value, JT.ANY)
+                mv.visitTypeInsn(INSTANCEOF, "dev/mooner/neonjs/runtime/JSBigInt")
+                mv.visitJumpInsn(IFEQ, exit)
+            }
+        } else if (vk == JT.ANY) {
             box = tempD()
             load(value, JT.ANY)
             mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
@@ -3523,8 +3658,14 @@ internal class JsCodegen(
         val end = Label()
         elemBounds(form, k, data, if (part) i.inputs[3] else null, end)
         elemAt(form, k, data, off)
-        if (box >= 0) mv.visitVarInsn(DLOAD, box) else load(value, vk)
         val native = ElemForm.isNative(form)
+        if (ElemForm.isBigInt(form)) {
+            if (vk == JT.S64 || vk == JT.U64) load(value, vk) else bigBits(value)
+            if (native) mv.visitInsn(LASTORE) else rt("bytesI64", "([BIJ)V")
+            mv.visitLabel(end)
+            return
+        }
+        if (box >= 0) mv.visitVarInsn(DLOAD, box) else load(value, vk)
         when (ElemForm.code(form)) {
             ElemForm.INT8, ElemForm.UINT8 -> {
                 toInt32(vk)
@@ -4220,6 +4361,11 @@ internal class JsCodegen(
         if (v.op == JsIr.HELD_NUMBER) {
             em.iconst(v.a)
             return em.rt("heldNumber", "(${CONSTS_D}I)$OBJ")
+        }
+        if (v.op == JsIr.HELD_BIG) {
+            em.iconst(v.a)
+            em.iconst(v.c)
+            return em.rt("heldBig", "(${CONSTS_D}II)$OBJ")
         }
         if (v.op == JsIr.ARRAY_LITERAL) {
             em.mv.visitVarInsn(ALOAD, L_FRAME)

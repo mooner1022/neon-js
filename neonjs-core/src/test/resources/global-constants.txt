@@ -1,0 +1,47 @@
+sum 19 41.5
+sum 39 61.5
+sum 59 81.5
+zero 19 [-0,0,-Infinity,-0,-0,9]
+zero 39 [-0,0,-Infinity,-0,-0,9]
+zero 59 [-0,0,-Infinity,-0,-0,9]
+nan 19 [false,NaN,false,19,-Infinity,-Infinity,19]
+nan 39 [false,NaN,false,39,-Infinity,-Infinity,39]
+nan 59 [false,NaN,false,59,-Infinity,-Infinity,59]
+big 19 [4294967296,0,4294967315,0,18446744073709552000,4.423782229423523e-9]
+big 39 [4294967296,0,4294967335,0,18446744073709552000,9.080395102500916e-9]
+big 59 [4294967296,0,4294967355,0,18446744073709552000,1.3737007975578308e-8]
+cond 19 [19,-19,19,19,true,20,false]
+cond 39 [39,-39,39,39,true,40,false]
+cond 59 [59,-59,59,59,true,60,false]
+bits 19 [18446744073709551483n,18446744073709551615n,-7n,18446744073709551608n,1180591620717411303424n,1180591620717411303443n,true]
+bits 39 [18446744073709551343n,18446744073709551615n,-7n,18446744073709551608n,1180591620717411303424n,1180591620717411303463n,true]
+bits 59 [18446744073709551203n,18446744073709551615n,-7n,18446744073709551608n,1180591620717411303424n,1180591620717411303483n,true]
+other 19 [n19,null,undefined,19,true,2,2]
+other 39 [n39,null,undefined,39,true,2,2]
+other 59 [n59,null,undefined,59,true,2,2]
+kept 19 [0.5,10,18446744073709551615n,true,1,[0.5,4294967296,-7n]]
+kept 39 [0.5,10,18446744073709551615n,true,1,[0.5,4294967296,-7n]]
+kept 59 [0.5,10,18446744073709551615n,true,1,[0.5,4294967296,-7n]]
+assign 19 TypeError: Assignment to constant variable.
+assign 39 TypeError: Assignment to constant variable.
+assign 59 TypeError: Assignment to constant variable.
+assigned 19 [0.5,true]
+assigned 39 [0.5,true]
+assigned 59 [0.5,true]
+typeof 19 [number,bigint,boolean,object]
+typeof 39 [number,bigint,boolean,object]
+typeof 59 [number,bigint,boolean,object]
+ReferenceError
+ReferenceError
+late 19 83
+late 39 83
+late 59 83
+shadow 19 38.5
+shadow 39 78.5
+shadow 59 118.5
+exit 19 [0.5,18446744073709551615n,-0,1.5]
+exit 39 [0.5,18446744073709551615n,-0,1.5]
+exit 59 [0.5,18446744073709551615n,-0,x0.5]
+variable 19 15
+variable 39 x10
+variable 59 x10

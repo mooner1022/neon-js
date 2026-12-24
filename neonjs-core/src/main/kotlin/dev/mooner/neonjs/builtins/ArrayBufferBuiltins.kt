@@ -37,7 +37,7 @@ class JSArrayBuffer internal constructor(
     /**
      * The buffer's contents: its bytes (a ByteArray), or, for a buffer a typed array's constructor made and only typed
      * arrays of its element size and class have read since, a primitive array of the elements (DoubleArray of a
-     * Float64Array, FloatArray, IntArray, ShortArray; [BufferOps.allocateElements]). ART reads those with one
+     * Float64Array, FloatArray, IntArray, ShortArray, LongArray of BigInts; [BufferOps.allocateElements]). ART reads those with one
      * instruction, where an element of a byte array is put together from its bytes. Never anything but bytes in a
      * shared, a resizable or an immutable buffer.
      */
@@ -192,10 +192,10 @@ internal object BufferOps {
 
     /**
      * [allocate] for [count] elements of type [t], as the array the elements of that type are held in: a primitive
-     * array of them for the Number types of more than a byte, else bytes.
+     * array of them for the types of more than a byte, else bytes.
      */
     fun allocateElements(t: ElementType, count: Int): Any {
-        if (t.size == 1 || t.isBigInt) return allocate(count.toLong() shl t.shift)
+        if (t.size == 1) return allocate(count.toLong())
         if (count < 0 || count > (MAX_BYTE_LENGTH shr t.shift)) rangeErr("Array buffer allocation failed")
         if (count != 0) Agent.current.get()?.reserveAllocation(count.toLong() shl t.shift)
         try {
@@ -203,6 +203,7 @@ internal object BufferOps {
                 ElementType.FLOAT64 -> DoubleArray(count)
                 ElementType.FLOAT32 -> FloatArray(count)
                 ElementType.INT32, ElementType.UINT32 -> IntArray(count)
+                ElementType.BIGINT64, ElementType.BIGUINT64 -> LongArray(count)
                 else -> ShortArray(count)
             }
         } catch (_: OutOfMemoryError) {
@@ -215,6 +216,7 @@ internal object BufferOps {
         val out = allocate(byteLength.toLong())
         when (s) {
             is DoubleArray -> for (i in s.indices) setI64(out, i shl 3, java.lang.Double.doubleToRawLongBits(s[i]), true)
+            is LongArray -> for (i in s.indices) setI64(out, i shl 3, s[i], true)
             is FloatArray -> for (i in s.indices) setI32(out, i shl 2, java.lang.Float.floatToRawIntBits(s[i]), true)
             is IntArray -> for (i in s.indices) setI32(out, i shl 2, s[i], true)
             is ShortArray -> for (i in s.indices) setI16(out, i shl 1, s[i], true)
@@ -232,6 +234,7 @@ internal object BufferOps {
         ElementType.FLOAT32 -> s is FloatArray
         ElementType.INT32, ElementType.UINT32 -> s is IntArray
         ElementType.INT16, ElementType.UINT16, ElementType.FLOAT16 -> s is ShortArray
+        ElementType.BIGINT64, ElementType.BIGUINT64 -> s is LongArray
         else -> false
     }
 
@@ -247,7 +250,15 @@ internal object BufferOps {
     /** [load] from [b] (byte index [i], a multiple of the element size). */
     fun load(b: JSArrayBuffer, i: Int, t: ElementType): Any {
         val a = b.bytes
-        return if (a != null) load(a, i, t) else if (t.isBigInt) load(b.data, i, t) else loadNumber(b, i, t)
+        return if (a != null) load(a, i, t) else if (t.isBigInt) bigFromBits(loadBits(b, i), t == ElementType.BIGUINT64) else loadNumber(b, i, t)
+    }
+
+    /** The 64 bits of the BigInt element at byte [i] of [b]. */
+    private fun loadBits(b: JSArrayBuffer, i: Int): Long = b.store.let { if (it is LongArray) it[i shr 3] else getI64(b.data, i, true) }
+
+    private fun storeBits(b: JSArrayBuffer, i: Int, v: Long) {
+        val s = b.store
+        if (s is LongArray) s[i shr 3] = v else setI64(b.data, i, v, true)
     }
 
     /** [loadNumber] from [b] (byte index [i], a multiple of the element size). */
@@ -282,7 +293,7 @@ internal object BufferOps {
 
     /** [store] into [b] (byte index [i], a multiple of the element size). */
     fun store(b: JSArrayBuffer, i: Int, t: ElementType, v: Any) {
-        if (t.isBigInt) store(b.data, i, t, v) else storeNumber(b, i, t, v as Double)
+        if (t.isBigInt) storeBits(b, i, (v as JSBigInt).toLong()) else storeNumber(b, i, t, v as Double)
     }
 
     /** [storeNumber] into [b] (byte index [i], a multiple of the element size). */

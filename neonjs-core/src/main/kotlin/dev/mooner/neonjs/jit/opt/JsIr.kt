@@ -4,6 +4,7 @@ import dev.mooner.neonjs.runtime.JSBigInt
 import dev.mooner.neonjs.runtime.JSSymbol
 import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.builtins.Direct
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 
 /**
@@ -178,6 +179,7 @@ object JsIr {
      *   [Inst.b] 1 unboxes those of an array that has only numbers.
      * - EITHER: (data, key, nums, length) ELEM_LOAD, (data, key, value, nums, length) ELEM_STORE, nums being null where they
      *   are boxed. ELEM_LOAD with [Inst.b] 1 gives a number as a double, and exits for another element.
+     * A typed array of BigInts: ELEM_LOAD gives the BigInt, or with [Inst.b] 1 its 64 bits ([BigWords]); ELEM_STORE takes either.
      * [Inst.c] of an ARRAY ELEM_LOAD: [ELEM_USED] where what takes the element exits for anything but an object, [ELEM_OBJECT]
      * where the load itself exits for a number; of an EITHER one: [ELEM_NUMBERS] where only numbers were seen there.
      * [Inst.known] [ELEM_WITHIN]: the key is known to be one of the dense elements', a hole's perhaps.
@@ -286,6 +288,26 @@ object JsIr {
      * WAY_NOT), or an exit to [Inst.state], before the jump: the interpreter goes the other.
      */
     const val CHECK_WAY = 2107
+
+    /**
+     * BigInts of 64 bits as longs ([BigWords]), their kind JT.S64 or JT.U64 ([Inst.b] but where the instruction says it).
+     * - (BigInt) BIG_BITS: its low 64 bits, all of it where the kind has room for it; (int) BIG_INT: `BigInt` of it.
+     * - (bits...) BIG_OP: the low 64 bits of what operator [Inst.a] gives, a shift by [Inst.c], a division of unsigned ones
+     *   where that is 1; or [BIG_COPY], [BIG_UNSIGNED] and [BIG_SIGNED] (asUintN and asIntN of [Inst.c] bits).
+     * - (bits) BIG_BOX: the BigInt; BIG_NUMBER: `Number` of it. (bits, bits) BIG_COMPARE: comparison [Inst.a], of
+     *   unsigned ones where [Inst.b] is 1; (bits) with 0 where [Inst.c] is 1.
+     * - (values) HELD_BIG, virtual: what operator [Inst.a] gives (a shift by [Inst.c]), where the code has its low bits only.
+     */
+    const val BIG_BITS = 2108
+    const val BIG_INT = 2109
+    const val BIG_OP = 2110
+    const val BIG_BOX = 2111
+    const val BIG_COMPARE = 2112
+    const val BIG_NUMBER = 2113
+    const val HELD_BIG = 2114
+    const val BIG_COPY = -1
+    const val BIG_UNSIGNED = -2
+    const val BIG_SIGNED = -3
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -513,6 +535,22 @@ object JsIr {
         }
     }
 
+    /** Whether [v] is a BigInt by what its operation does, whatever sorts its operands are of ([depth] deep; a phi is not asked). */
+    fun isBigInt(v: Value, depth: Int = 0): Boolean = when {
+        v is Const -> v.value is JSBigInt
+        v !is Inst || depth > 6 -> false
+        else -> when (v.op) {
+            BIG_BOX, HELD_BIG -> true
+            ELEM_LOAD -> ElemForm.isBigInt(v.a)
+            DIRECT -> Direct.entries[v.a].id.let { it == Direct.BIG_INT || it == Direct.AS_INT_N || it == Direct.AS_UINT_N }
+            // (with a BigInt: one, or an error)
+            Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR -> isBigInt(v.inputs[0], depth + 1) || isBigInt(v.inputs[1], depth + 1)
+            Op.ADD -> isBigInt(v.inputs[0], depth + 1) && isBigInt(v.inputs[1], depth + 1)
+            Op.INC, Op.DEC, Op.NEG, Op.BNOT, Op.TO_NUMERIC -> isBigInt(v.inputs[0], depth + 1)
+            else -> false
+        }
+    }
+
     /** Whether [v] is an object a construction made. */
     fun constructed(v: Value?): Boolean = v is Inst && (v.op == NEW_THIS || v.op == NEW_INSTANCE || v.op == CONSTRUCT_RESULT)
 
@@ -558,6 +596,13 @@ object JsIr {
         ITER_OBJECT -> "IterObject"
         ARRAY_PROTO -> "ArrayProto"
         ONE_OF -> "OneOf"
+        BIG_BITS -> "BigBits"
+        BIG_INT -> "BigOfInt"
+        BIG_OP -> "BigOp"
+        BIG_BOX -> "BigBox"
+        BIG_COMPARE -> "BigCompare"
+        BIG_NUMBER -> "BigNumber"
+        HELD_BIG -> "HeldBig"
         ARRAY_STEP -> "ArrayStep"
         NEXT_INDEX -> "NextIndex"
         DENSE_LEN -> "DenseLen"

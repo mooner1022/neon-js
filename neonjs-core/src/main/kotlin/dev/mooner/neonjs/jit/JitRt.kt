@@ -669,6 +669,40 @@ object JitRt {
         val b = v[1] as Double
         return if (op == Op.ADD) a + b else if (op == Op.SUB) a - b else a * b
     }
+    /** At an exit: what operator [op] gives of the BigInts [v], or a shift by [n], which the code had the low 64 bits of (JsIr.HELD_BIG). */
+    @JvmStatic fun heldBig(v: Array<Any?>, op: Int, n: Int): Any? {
+        val a = v[0] as JSBigInt
+        return when (op) {
+            Op.NEG -> a.negate()
+            Op.BNOT -> a.not()
+            Op.INC -> a.add(JSBigInt.ONE)
+            Op.DEC -> a.subtract(JSBigInt.ONE)
+            Op.TO_NUMERIC -> a
+            Op.SHL -> a.shiftLeft(n)
+            else -> {
+                val b = v[1] as JSBigInt
+                when (op) {
+                    Op.ADD -> a.add(b)
+                    Op.SUB -> a.subtract(b)
+                    Op.MUL -> a.multiply(b)
+                    Op.BAND -> a.and(b)
+                    Op.BOR -> a.or(b)
+                    Op.BXOR -> a.xor(b)
+                    else -> throw IllegalStateException("operator $op")
+                }
+            }
+        }
+    }
+    /** The quotient and the rest of unsigned [a] and [b] (java.lang.Long's are not in every Android). */
+    @JvmStatic fun quotientUnsigned(a: Long, b: Long): Long {
+        if (b < 0) return if (a xor Long.MIN_VALUE < b xor Long.MIN_VALUE) 0 else 1
+        if (a >= 0) return a / b
+        val q = (a ushr 1) / b shl 1
+        return if ((a - q * b xor Long.MIN_VALUE) >= (b xor Long.MIN_VALUE)) q + 1 else q
+    }
+    @JvmStatic fun restUnsigned(a: Long, b: Long): Long = a - quotientUnsigned(a, b) * b
+    /** The double nearest to unsigned [v]. */
+    @JvmStatic fun unsignedNumber(v: Long): Double = if (v >= 0) v.toDouble() else (v ushr 1 or (v and 1)).toDouble() * 2
     /** At an exit: the character whose code unit is [v]'s one, "" for the NaN of none (JsIr.HELD_CHAR). */
     @JvmStatic fun heldChar(v: Array<Any?>): Any? = (v[0] as Double).let { if (it.isNaN()) "" else Ops.charString(it.toInt().toChar()) }
 
@@ -1176,10 +1210,13 @@ object JitRt {
             val c = kinds[r].code
             if (c < 0x1000) continue
             val v = slots[r]
-            val ok = when (c shr 8 and 3) {
+            val ok = when (c shr 8 and 7) {
                 1 -> v is Double
                 2 -> v is Double && isInt32(v)
                 3 -> v is Boolean
+                4 -> v is JSBigInt && v.isLong()
+                5 -> v is JSBigInt && v.isUnsignedLong()
+                6 -> v is JSBigInt
                 else -> true
             }
             if (!ok || !dev.mooner.neonjs.jit.opt.KnownValues.holds(v, c and 0x7F)) return false
@@ -1191,6 +1228,7 @@ object JitRt {
     @JvmStatic fun slotNum(slots: Array<Any?>, r: Int): Double = slots[r] as? Double ?: 0.0
     @JvmStatic fun slotInt(slots: Array<Any?>, r: Int): Int = (slots[r] as? Double)?.toInt() ?: 0
     @JvmStatic fun slotBool(slots: Array<Any?>, r: Int): Boolean = slots[r] == true
+    @JvmStatic fun slotBits(slots: Array<Any?>, r: Int): Long = (slots[r] as? JSBigInt)?.toLong() ?: 0
 
     @JvmStatic fun exactInt(d: Double): Int {
         val i = d.toInt()
@@ -1282,6 +1320,8 @@ object JitRt {
     @JvmStatic fun bytesF32(a: ByteArray, i: Int, v: Float) = BufferOps.setI32(a, i, java.lang.Float.floatToRawIntBits(v), true)
     @JvmStatic fun bytesF64(a: ByteArray, i: Int): Double = java.lang.Double.longBitsToDouble(BufferOps.getI64(a, i, true))
     @JvmStatic fun bytesF64(a: ByteArray, i: Int, v: Double) = BufferOps.setI64(a, i, java.lang.Double.doubleToRawLongBits(v), true)
+    @JvmStatic fun bytesI64(a: ByteArray, i: Int): Long = BufferOps.getI64(a, i, true)
+    @JvmStatic fun bytesI64(a: ByteArray, i: Int, v: Long) = BufferOps.setI64(a, i, v, true)
 
     /** `o[key]` with a number key; the integer-index fast paths are Rt.getElem's. */
     @JvmStatic fun getElemD(o: Any?, key: Double, f: Frame): Any? {

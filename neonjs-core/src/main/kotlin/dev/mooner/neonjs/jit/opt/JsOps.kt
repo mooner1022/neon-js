@@ -69,6 +69,8 @@ internal object JsOps : OpTable {
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
         i.op == JsIr.ONE_OF -> if (i.a == 0) "" else " index"
+        i.op == JsIr.BIG_OP || i.op == JsIr.BIG_COMPARE || i.op == JsIr.HELD_BIG ->
+            " " + (if (i.a >= 0) info(i.a).name else arrayOf("copy", "unsigned", "signed")[-1 - i.a]) + (if (i.c != 0) " ${i.c}" else "")
         i.op == Op.ADD && i.c == JsIr.APPENDS -> " in place"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}" + if (i.b != 0) ".${i.b}" else ""
@@ -314,7 +316,8 @@ internal object JsOps : OpTable {
             }
         })
         def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
-        for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
+        for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR, JsIr.HELD_BIG)) def(op, REMOVABLE)
+        for (op in JsIr.BIG_BITS..JsIr.BIG_NUMBER) def(op, REMOVABLE, HOIST_ALWAYS)
         // elements in place: the array and its view are for good, what holds the elements changes where code runs
         for (op in intArrayOf(JsIr.ELEM_OBJ, JsIr.ELEM_LEN, JsIr.ELEM_OFF)) def(op, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.ELEM_DATA, REMOVABLE, HOIST_ARRAY_LOAD)

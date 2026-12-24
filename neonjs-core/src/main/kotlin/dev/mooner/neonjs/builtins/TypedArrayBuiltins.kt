@@ -19,12 +19,12 @@ class JSTypedArray internal constructor(
 
     /**
      * How compiled code may read and write the elements in place ([ElemForm]): the element type's code, or 0 where only
-     * the methods here do it (BigInt and Float16 elements; shared, resizable and immutable buffers). Of a view with a
+     * the methods here do it (Float16 elements; shared, resizable and immutable buffers). Of a view with a
      * code, only detaching the buffer, or its bytes being taken ([JSArrayBuffer.data]), changes the array that holds
      * the elements.
      */
     @JvmField internal val elemCode: Int =
-        if (type.isBigInt || type == ElementType.FLOAT16 || fixedLength < 0 || buffer.isShared || !buffer.isFixedLength || buffer.immutable) 0
+        if (type == ElementType.FLOAT16 || fixedLength < 0 || buffer.isShared || !buffer.isFixedLength || buffer.immutable) 0
         else type.ordinal + 1
 
     /** (only its canonical numeric keys are not an ordinary object's) */
@@ -399,11 +399,18 @@ internal object TypedArrayBuiltins {
         val s = BufferOps.elements(src, srcType)
         val d = BufferOps.elements(dst, dstType)
         if (s == null && d == null) return copyElements(src.data, srcIndex, srcType, dst.data, dstIndex, dstType, count)
-        if (srcType == dstType && s != null && d != null) {
+        if ((srcType == dstType || srcType.isBigInt) && s != null && d != null) {
             System.arraycopy(s, srcIndex shr srcType.shift, d, dstIndex shr dstType.shift, count)
             return
         }
-        // (one of them holds its elements as such: both are Number types)
+        if (srcType.isBigInt) {
+            // (one of them holds bytes; between the two BigInt types the bits stay the same)
+            charged(count) { done, n ->
+                if (s != null) for (k in done until done + n) BufferOps.setI64(dst.data, dstIndex + (k shl 3), (s as LongArray)[(srcIndex shr 3) + k], true)
+                else for (k in done until done + n) (d as LongArray)[(dstIndex shr 3) + k] = BufferOps.getI64(src.data, srcIndex + (k shl 3), true)
+            }
+            return
+        }
         val from: Any = s ?: src.data
         val to: Any = d ?: dst.data
         convert(count) { buf, done, n ->
@@ -438,12 +445,17 @@ internal object TypedArrayBuiltins {
      * does, so no instructions are taken from the budget.
      */
     private inline fun convert(count: Int, chunk: (DoubleArray, Int, Int) -> Unit) {
-        val agent = if (count > COPY_CHUNK) Agent.current.get() else null
         val buf = copyScratch.get()
+        charged(count) { done, n -> chunk(buf, done, n) }
+    }
+
+    /** Work on [count] elements, a chunk at a time ([chunk]: the elements done, those to do); that of many is charged ([convert]). */
+    private inline fun charged(count: Int, chunk: (Int, Int) -> Unit) {
+        val agent = if (count > COPY_CHUNK) Agent.current.get() else null
         var done = 0
         while (done < count) {
             val n = minOf(COPY_CHUNK, count - done)
-            chunk(buf, done, n)
+            chunk(done, n)
             done += n
             if (agent != null) repeat(n / VmAgent.WORK_CHUNK) { agent.work(VmAgent.WORK_CHUNK.toLong()) }
         }
@@ -680,12 +692,13 @@ internal object TypedArrayBuiltins {
             val els = if (start < end) BufferOps.elements(ta.buffer, ta.type) else null
             if (els != null) {
                 val off = ta.byteOffset shr ta.type.shift
-                BufferOps.storeNumber(ta.buffer, ta.byteOffset + (start shl ta.type.shift), ta.type, value as Double)
+                BufferOps.store(ta.buffer, ta.byteOffset + (start shl ta.type.shift), ta.type, value)
                 when (els) {
                     is DoubleArray -> els.fill(els[off + start], off + start, off + end)
                     is FloatArray -> els.fill(els[off + start], off + start, off + end)
                     is IntArray -> els.fill(els[off + start], off + start, off + end)
                     is ShortArray -> els.fill(els[off + start], off + start, off + end)
+                    is LongArray -> els.fill(els[off + start], off + start, off + end)
                 }
             } else if (start < end) {
                 val data = ta.buffer.data
@@ -848,6 +861,7 @@ internal object TypedArrayBuiltins {
                     is FloatArray -> els.reverse(from, from + len)
                     is IntArray -> els.reverse(from, from + len)
                     is ShortArray -> els.reverse(from, from + len)
+                    is LongArray -> els.reverse(from, from + len)
                 }
                 return@method ta
             }

@@ -427,7 +427,14 @@ class GlobalSite(@JvmField val name: String) {
  */
 class GlobalIC(@JvmField val token: Any?, @JvmField val index: Int, @JvmField val shape: Shape?, @JvmField val slot: Int, @JvmField val epoch: Int,
     /** A lexical binding that is a constant. */
-    @JvmField val constant: Boolean = false)
+    @JvmField val constant: Boolean = false,
+    /** That constant's value where the optimizing tier compiles it in ([known]), else null: a primitive, which retains nothing. */
+    @JvmField val value: Any? = null) {
+    companion object {
+        /** [v], a constant's value, if compiled code may hold it as one of its own: a number, a boolean, a BigInt of 64 bits. */
+        fun known(v: Any?): Any? = if (v is Double || v is Boolean || v is JSBigInt && (v.isLong() || v.isUnsignedLong())) v else null
+    }
+}
 
 object GlobalCache {
     @JvmStatic
@@ -483,7 +490,7 @@ object GlobalCache {
         val b = ge.lexical[name]
         if (b != null) {
             val i = ge.lexicalList.indexOf(b)
-            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0, !b.mutable)
+            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0, !b.mutable, if (b.mutable) null else GlobalIC.known(b.value))
             return
         }
         val g = ge.global

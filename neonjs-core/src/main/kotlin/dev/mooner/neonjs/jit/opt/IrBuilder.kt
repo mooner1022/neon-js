@@ -191,6 +191,7 @@ internal class IrBuilder(
         if (speculate) cells(kinds)
         if (speculate) unboxedElements(kinds)
         foldChecks(kinds)
+        if (BIG_WORDS && BigWords(g, kinds, Held(g)).run()) kinds.infer(g)
         // (elements that are objects, or the code is left right there: JsIr.ELEM_USED)
         for (b in g.blocks) for (i in b.insts) if (i.op == JsIr.ELEM_OBJ || i.op == JsIr.LOAD_SLOT || i.op == JsIr.LOAD_SLOTS || i.op == JsIr.STORE_SLOT || i.op == JsIr.SLOT_CELL) {
             val e = i.inputs[0]
@@ -534,7 +535,7 @@ internal class IrBuilder(
      */
     private fun intArith(kinds: Kinds) {
         val uses = users()
-        val held by lazy(LazyThreadSafetyMode.NONE) { Held() }
+        val held by lazy(LazyThreadSafetyMode.NONE) { Held(g) }
         val exact = HashMap<Value, Value>()
         fun truncated(v: Inst) = uses[v]?.all {
             it is Inst && (JT.isBitwise(it.op) || (it.op == JsIr.ELEM_STORE && ElemForm.truncates(it.a) && it.inputs[1] !== v))
@@ -573,55 +574,6 @@ internal class IrBuilder(
         return uses
     }
 
-    /**
-     * What is held for the interpreter: by the exits' states and suspensions', the calls compiled inlined (their records
-     * and their callers' states, which only exits read); and the values held where no exit makes them ([fixed]: a loop
-     * header's registers, which on-stack replacement fills).
-     */
-    private inner class Held {
-        private val states = HashSet<FrameState>()
-        private val sites = HashSet<InlineSite>()
-        private val values = HashSet<Value>()
-        val fixed = HashSet<Value>()
-
-        init {
-            fun state(s0: FrameState) {
-                var s = s0
-                while (states.add(s)) {
-                    values.addAll(s.values)
-                    s = (s.site ?: return).callerState
-                }
-            }
-            fun site(s0: InlineSite?) {
-                var s = s0
-                while (s != null && sites.add(s)) {
-                    values.addAll(s.frame)
-                    state(s.callerState)
-                    s = s.parent
-                }
-            }
-            for (b in g.blocks) {
-                b.entryRegs?.let { fixed.addAll(it) }
-                site(b.site)
-                site(b.entrySite)
-                for (i in b.insts) i.state?.let {
-                    state(it)
-                    site(it.site)
-                }
-            }
-        }
-
-        /** Whether a state or a record holds [v]. */
-        fun holds(v: Value) = v in values
-
-        /** What holds a key of [made] for the interpreter holds its value instead. */
-        fun replace(made: Map<out Value, Value>) {
-            if (made.isEmpty()) return
-            for (s in states) for (k in s.values.indices) made[s.values[k]]?.let { s.values[k] = it }
-            for (s in sites) s.mapFrame { made[it] ?: it }
-        }
-    }
-
     /** A virtual instruction [op] (Inst.virtual: made by the exits that hold it) after [i]. */
     private fun virtual(op: Int, a: Int, i: Inst, vararg inputs: Value): Inst {
         val e = Inst(op, arrayOf(*inputs), a, 0, 0, i.pc, i.stmt)
@@ -645,7 +597,7 @@ internal class IrBuilder(
             if (i.op == JsIr.CHAR_AT && JsIr.isString(i.inputs[0]) && (i.a != 1 || i.state != null)) found.add(i)
         if (found.isEmpty()) return false
         val uses = users()
-        val held = Held()
+        val held = Held(g)
         found.removeAll { it in held.fixed }
         fun character(v: Value) = v in found || v is Const && (v.value as? String)?.length == 1
         fun compared(c: Inst) = uses[c]?.all {
@@ -678,7 +630,7 @@ internal class IrBuilder(
             if ((i.op == Op.ADD || i.op == Op.SUB || i.op == Op.MUL) && i.inputs.all { JT.isNum(kinds.of(it)) }) found.add(i)
         if (found.isEmpty()) return false
         val uses = users()
-        val held = Held()
+        val held = Held(g)
         val bounds = HashMap<Value, Double>()
         // the largest magnitude [v] can have, infinite where it may not be an integer
         fun bound(v: Value): Double = bounds.getOrPut(v) {
@@ -1137,6 +1089,7 @@ internal class IrBuilder(
                         // the binding, or the global object's slot, the cache saw; anything else leaves before the
                         // instruction
                         val from = globalHolder(at, ic)
+                        if (globalValue(ic, from)) return false
                         val load = before(
                             if (ic.shape == null) Inst(JsIr.LOAD_GLOBAL_LEX, arrayOf(from), g.dataIndex(ic.token), ic.index, if (ic.constant) 1 else 0, pc, stmt)
                             else Inst(JsIr.LOAD_SLOT, arrayOf(from), g.dataIndex(ic.shape), ic.slot, -1, pc, stmt),
@@ -2630,6 +2583,13 @@ internal class IrBuilder(
             }
         }
 
+        /** A global constant whose value the cache holds: that value, while the environment is the one it saw ([binding], which checks it). */
+        private fun At.globalValue(ic: GlobalIC, binding: Inst): Boolean {
+            stack.add(Const(ic.value ?: return false))
+            binding.relied = true
+            return true
+        }
+
         /** STORE_GLOBAL (v --) of a variable the site's cache saw, which can be written; else as the instruction. */
         private fun storeGlobal(at: At) {
             with(at) {
@@ -3121,6 +3081,8 @@ internal class IrBuilder(
         private val COLD_TIMES = Integer.getInteger("neonjs.jit.t2Cold", 50)
         /** How many instructions are looked at for whether they throw. */
         private const val MOST_THROWING = 100
+        /** `-Dneonjs.jit.bigWords=false`: BigInts are objects always ([BigWords]). */
+        private val BIG_WORDS = System.getProperty("neonjs.jit.bigWords") != "false"
         private val CELLS = dev.mooner.neonjs.runtime.PropertyMap.CELLS && System.getProperty("neonjs.jit.cells") != "false"
 
         /** Calls compiled inlined into one another at most; bytecode ints of one callee and of all of them, at most. */

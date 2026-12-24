@@ -41,6 +41,9 @@ class JSBigInt private constructor(
     /** Whether [toLong] is the value. */
     fun isLong(): Boolean = isSmall
 
+    /** Whether [toLong] is the value taken for unsigned. */
+    fun isUnsignedLong(): Boolean = mag === PLUS || isSmall && small >= 0
+
     fun toBigInteger(): BigInteger {
         if (big != null) return big
         if (mag == null) return BigInteger.valueOf(small)

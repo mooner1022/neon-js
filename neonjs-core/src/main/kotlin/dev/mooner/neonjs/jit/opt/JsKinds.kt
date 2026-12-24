@@ -20,6 +20,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
     override fun rep(kind: Byte): Rep = when (kind) {
         JT.NUM -> Rep.DOUBLE
         JT.INT, JT.BOOL -> Rep.INT
+        JT.S64, JT.U64 -> Rep.LONG
         else -> Rep.OBJECT
     }
 
@@ -70,7 +71,10 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 'Z' -> JT.BOOL
                 else -> JT.ANY
             }
-            JsIr.PREDICATE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF -> JT.BOOL
+            JsIr.PREDICATE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF, JsIr.BIG_COMPARE -> JT.BOOL
+            JsIr.BIG_BITS, JsIr.BIG_OP -> i.b.toByte()
+            JsIr.BIG_INT -> JT.S64
+            JsIr.BIG_NUMBER -> JT.NUM
             JsIr.ONE_OF -> if (i.a == 0) JT.BOOL else intKind
             JsIr.LENGTH, JsIr.ARGS_COUNT -> intKind
             JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF, JsIr.NEXT_INDEX, JsIr.DENSE_LEN -> JT.INT
@@ -79,6 +83,8 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
                 ElemForm.ARRAY -> JT.ANY
                 ElemForm.NUMS -> if (i.a == ElemForm.NUMS || i.b == 1) JT.NUM else JT.ANY
                 ElemForm.UINT32, ElemForm.FLOAT32, ElemForm.FLOAT64 -> JT.NUM
+                ElemForm.BIGINT64 -> if (i.b == 1) JT.S64 else JT.ANY
+                ElemForm.BIGUINT64 -> if (i.b == 1) JT.U64 else JT.ANY
                 else -> intKind
             }
             JsIr.ELEM_KEY -> kinds.of(inp[1]).let { if (JT.isNum(it)) it else JT.NUM }
@@ -112,11 +118,14 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
         JT.NUM -> 'N'
         JT.INT -> 'I'
         JT.BOOL -> 'B'
+        JT.S64 -> 'S'
+        JT.U64 -> 'U'
         else -> '.'
     }
 
     /**
-     * For JitRt.osrKinds: the kind (1 a number, 2 an int32, 3 a boolean, 0 any) and below it what is assumed of the value
+     * For JitRt.osrKinds: the kind (1 a number, 2 an int32, 3 a boolean, 4 a BigInt that is a long, 5 one that is an unsigned
+     * long, 6 one of any size, 0 any) and below it what is assumed of the value
      * ([KnownValues.assumed]), above 0x1000; '.' where nothing is.
      */
     override fun osrCode(v: Value): Char {
@@ -124,7 +133,9 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JT.NUM -> 1
             JT.INT -> 2
             JT.BOOL -> 3
-            else -> 0
+            JT.S64 -> 4
+            JT.U64 -> 5
+            else -> if (JsIr.isBigInt(v)) 6 else 0
         }
         val assumed = KnownValues.assumed(v)
         return if (kind == 0 && assumed == KnownValues.ALL) '.' else (0x1000 or (kind shl 8) or assumed).toChar()
@@ -145,6 +156,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JT.NUM -> em.rt("slotNum", "([Ljava/lang/Object;I)D")
             JT.INT -> em.rt("slotInt", "([Ljava/lang/Object;I)I")
             JT.BOOL -> em.rt("slotBool", "([Ljava/lang/Object;I)Z")
+            JT.S64, JT.U64 -> em.rt("slotBits", "([Ljava/lang/Object;I)J")
             else -> em.mv.visitInsn(org.objectweb.asm.Opcodes.AALOAD)
         }
     }
@@ -176,6 +188,8 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
         JT.NUM -> " :num"
         JT.INT -> " :int"
         JT.BOOL -> " :bool"
+        JT.S64 -> " :s64"
+        JT.U64 -> " :u64"
         else -> ""
     }
 

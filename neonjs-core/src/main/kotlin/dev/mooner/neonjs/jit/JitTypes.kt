@@ -30,6 +30,9 @@ internal object JT {
     /** Registers only: still the initial `undefined`. */
     const val UNDEF: Byte = 3
     const val INT: Byte = 4
+    /** The optimizing tier only: a BigInt from -2^63 to 2^63 - 1, or from 0 to 2^64 - 1, held as a JVM `long` (BigWords). */
+    const val S64: Byte = 5
+    const val U64: Byte = 6
 
     fun isNum(k: Byte) = k == NUM || k == INT
 

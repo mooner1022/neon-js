@@ -970,6 +970,26 @@ matrix product of arrays of arrays 2.85 -> 1.66 and 4.04 -> 3.31. A binary heap 
 program, a value put in and the least taken out, 135 -> 47 and 515 -> 125. A for-of of numbers 1.42 -> 0.99 on ART and as before on
 HotSpot.
 
+## BigInts of 64 bits
+
+Programs that use BigInts for 64-bit arithmetic (hashes, random numbers, ids) say so: `BigInt.asUintN(64, x)`, `x & 0xffff...n`,
+a `BigInt64Array`. `BigWords` follows what a BigInt can be from the operations that make it, as bounds (sums, products, masks,
+shifts by a constant...; those of a loop's variables grow in steps to those of the 64 bits), and holds one that is always a
+signed or an unsigned 64-bit integer as a JVM `long`, of kind S64 or U64. An object is made of it where something takes it as one
+(`BIG_BOX`). There is no speculation and no check.
+
+- One that may be larger is computed too, as its low 64 bits, where nothing else of it is used: the product in
+  `BigInt.asUintN(64, h * p)`. An exit whose state holds it computes the number itself (`HELD_BIG`, of the operands).
+- A loop may be entered from the interpreter with any BigInt in its registers, so of a value in one no more is taken for granted
+  than its kind says, which the entry checks (`JsKinds.osrCode`).
+- Elements of a `BigInt64Array` or a `BigUint64Array` are read and written as the 64 bits. The buffer such an array makes for
+  itself is a `long[]` (`JSArrayBuffer.store`), as a `Float64Array`'s is a `double[]`.
+- A BigInt from elsewhere (a parameter, a property) is an object, but what is made of it by a mask is not.
+
+ns a turn, before -> after (node 24): a 64-bit FNV-1a hash (`h = BigInt.asUintN(64, (h ^ BigInt(c)) * p)`) HotSpot 23 -> 1.0,
+ART 176 -> 1.0 (4.7); a store to and a load from a `BigInt64Array` and an addition that may pass 64 bits 13 -> 10 and
+106 -> 46 (4.7). Sums and products of any size are as they were.
+
 ## Private elements
 
 A private field, method or accessor stands in a slot of the object, keyed by its `PrivateName`, as a property does
@@ -1028,6 +1048,8 @@ cache saw (`GlobalCache`), an exit where that is no longer so:
   an exit where it is not initialized, but once it was read or written it stays so. Numbers are kept as captured
   variables' are (`GlobalBinding.raw`: a cell from the second number written on; everything but compiled code reads
   `value`, which puts the box back). A write to a constant is the interpreter's.
+  A `const` that holds a number, a string, a BigInt or the like is that value in the code (`GlobalIC.value`), as if written
+  there: a mask (`x & MASK`) says as much of the bits, a comparison is decided. An object is not kept by the code.
 - A property of the global object is read and written with `LOAD_SLOT` and `STORE_SLOT`, as any object's of a known
   layout, so all that is known of those holds here too (the values and cells of its slots, what leaves loops, an access
   through `globalThis` being perhaps the same slot). The object is `GLOBAL_OBJECT`; `CHECK_EPOCH` sees that no lexical

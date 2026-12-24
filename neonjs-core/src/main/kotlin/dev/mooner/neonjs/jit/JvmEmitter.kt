@@ -60,6 +60,8 @@ internal interface JsEmit : Emit {
             JT.NUM -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(D)$OBJ", false)
             JT.INT -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(I)$OBJ", false)
             JT.BOOL -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", false)
+            JT.S64 -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/JSBigInt", "of", "(J)Ldev/mooner/neonjs/runtime/JSBigInt;", false)
+            JT.U64 -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/JSBigInt", "ofUnsigned", "(J)Ldev/mooner/neonjs/runtime/JSBigInt;", false)
         }
     }
 

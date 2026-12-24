@@ -234,6 +234,8 @@ internal object ElemForm {
     const val UINT32 = 7
     const val FLOAT32 = 9
     const val FLOAT64 = 10
+    const val BIGINT64 = 11
+    const val BIGUINT64 = 12
 
     fun code(form: Int) = form and CODE
     /** Whether it is of a JSArray's elements: [ARRAY], [NUMS] or [EITHER]. */
@@ -253,9 +255,11 @@ internal object ElemForm {
     fun shift(form: Int) = when (code(form)) {
         INT8, UINT8, UINT8C -> 0
         INT16, UINT16 -> 1
-        FLOAT64 -> 3
+        FLOAT64, BIGINT64, BIGUINT64 -> 3
         else -> 2
     }
+    /** Whether the elements are BigInts (of 64 bits). */
+    fun isBigInt(form: Int) = code(form).let { it == BIGINT64 || it == BIGUINT64 }
     /** Whether a store of an int into such an element keeps the int's low bits (as a bitwise operator would). */
     fun truncates(form: Int) = code(form).let { it == INT8 || it == UINT8 || it in INT16..UINT32 }
     fun isInteger(form: Int) = code(form) in INT8..UINT32
@@ -281,6 +285,7 @@ internal object ElemForm {
         return when (val s = o.buffer.store) {
             is ByteArray -> o.elemCode or (if (s.size == n shl o.type.shift) 0 else PART)
             is DoubleArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
+            is LongArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
             is FloatArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
             is IntArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
             is ShortArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
