@@ -23,7 +23,24 @@ internal object Licm {
     }
 
     /**
-     * Whether loop [h], [body] being the blocks that reach its back edges without passing it, is entered at [h] only.
+     * The blocks of loop [h]: those from which its back edges (from [latches]) are reached without passing it, by jumps or
+     * by an exception. (One that always throws goes on only in its handler: what it does is done in the loop all the same.)
+     */
+    fun body(g: Graph, h: Block, latches: List<Block>): Set<Block> {
+        val body = HashSet<Block>()
+        body.add(h)
+        val work = ArrayDeque(latches)
+        while (work.isNotEmpty()) {
+            val b = work.removeLast()
+            if (!body.add(b)) continue
+            work.addAll(b.preds)
+            if (b.catchEntry) for (x in g.blocks) if (x.raises === b) work.add(x)
+        }
+        return body
+    }
+
+    /**
+     * Whether loop [h], [body] being its blocks ([Licm.body]), is entered at [h] only.
      * A `continue` out of a `try` with a `finally` makes loops that are not: the handler and the `continue` enter the
      * `finally` block, which goes back to the loop's own header, and either is a header to the other. The blocks then go
      * back to the method's entry, or a handler's. What moved before one of the two ways in would not run on the other.
@@ -41,14 +58,7 @@ internal object Licm {
         if (latches.isEmpty() || outside.size != 1) return
         val pre = outside[0]
         if (pre.succs.count { it === h } != 1) return
-        // the loop: the header and the blocks that reach a back edge without passing it
-        val body = HashSet<Block>()
-        body.add(h)
-        val work = ArrayDeque(latches)
-        while (work.isNotEmpty()) {
-            val b = work.removeLast()
-            if (body.add(b)) work.addAll(b.preds)
-        }
+        val body = body(g, h, latches)
         if (!natural(h, body)) return
         var opaque = false
         var arrays = false

@@ -1263,6 +1263,25 @@ array 19 → 0.7 and 63 → 4 (2.5), of a literal 27 → 0.9 and 131 → 1.0 (0.
 27 → 5.1 (1.7); `try { o.v = i; return o.v } finally { counter++ }` 19 → 2.7 and 63 → 7.7 (2.5).
 `-Dneonjs.jit.inlineHandlers=false` calls such functions, to compare.
 
+### Loops with handlers
+
+The function's own handlers have ways in as well (`GraphBuilder.tryEdges`): every edge into the range of a handler, from
+the code before it or from a loop's back edge, ends with `TRY`. A handler's entry used to hang from the method's entry, as
+code only exceptions reach; what it goes on to, the next round of the loop around the `try` most often, then had a way in
+past the loop's header, and nothing was moved out of such a loop, whether its handler was still there or not. Code that
+suspends keeps entries without a way in, for it resumes past those blocks.
+
+- A loop's blocks are those its back edges are reached from, by jumps or by an exception (`Licm.body`). A block that always
+  throws, its handler going on in the loop, is one of them: what it changes the loop finds changed the next time around.
+  Moving loads and guards, what holds at a header (`Facts`) and the entry blocks an on-stack replacement makes again all
+  go by that.
+- So `CATCH_VALUE`, `LOAD_HOME` and `THROW` are no barriers themselves: they change nothing a script sees.
+- `IrVerifier` checks that what dominates a handler's entry dominates every block it covers.
+
+HotSpot moves most of this itself. On ART, which optimizes no loop of a method with a handler left in it, a loop over
+`try { s += a[i % 1000].v } catch { … }` went from 10.8 to 6.0 ns a round, and in a function called once, which on-stack
+replacement enters, from 51 to 20 ns; with `finally` and a `continue` in the block that was 72 → 31 ns.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's

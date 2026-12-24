@@ -589,14 +589,7 @@ abstract class IrCodegen(
         for ((k, b) in g.blocks.withIndex()) index[b] = k
         val bodies = HashMap<Block, Set<Block>>()
         for (h in g.blocks) if (h.loopHeader && h.loopEntry != null) {
-            val body = HashSet<Block>()
-            body.add(h)
-            val work = ArrayDeque(h.preds.filter { index[it]!! >= index[h]!! })
-            while (work.isNotEmpty()) {
-                val b = work.removeLast()
-                if (body.add(b)) work.addAll(b.preds)
-            }
-            bodies[h] = body
+            bodies[h] = Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! })
         }
         /** The entry blocks of the loops around [b], outermost first. */
         fun around(b: Block): List<Block> = g.blocks.filter { h -> h !== b && bodies[h]?.contains(b) == true }.map { it.loopEntry!! }
@@ -860,10 +853,15 @@ abstract class IrCodegen(
                 if (s.phis.isEmpty()) out.or(l) else out.or((l.clone() as BitSet).also { for (p in s.phis) it.clear(p.id) })
             }
             out.andNot(assigns[k])
+            // (an exception leaves a block anywhere in it)
+            blocks[k].raises?.let { out.or(live[at[it]!!]) }
             val l = live[k]
             val had = l.cardinality()
             l.or(out)
-            if (l.cardinality() != had) for (p in blocks[k].preds) at[p]?.let { if (!queued.get(it)) { queued.set(it); work.add(it) } }
+            if (l.cardinality() != had) {
+                for (p in blocks[k].preds) at[p]?.let { if (!queued.get(it)) { queued.set(it); work.add(it) } }
+                if (blocks[k].catchEntry) for ((p, b) in blocks.withIndex()) if (b.raises === blocks[k] && !queued.get(p)) { queued.set(p); work.add(p) }
+            }
         }
         val sets = HashMap<Block, Set<Value>>()
         for ((k, b) in blocks.withIndex()) if (b.entryRegs != null || b.resumeEntry) {

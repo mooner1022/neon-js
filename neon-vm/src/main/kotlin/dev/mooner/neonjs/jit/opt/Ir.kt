@@ -144,9 +144,10 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
     @JvmField var handler: Block? = null
     @JvmField var catchEntry = false
     /**
-     * [handler] where it is one of a call compiled inlined: its code goes on into the caller's, and with it reads values
-     * from before the call. It has a way in ([Ir.TRY], never taken) from the block that enters the call, so that those
-     * dominate it; what is live there is live all through this block too, which this says.
+     * [handler] where it has a way in ([Ir.TRY], never taken) from the blocks that enter its range, so that what they and
+     * those before them compute dominates it: a call compiled inlined has the caller's values there, a loop around a `try`
+     * what was moved out of it. What is live at the handler's entry is live all through this block too, which this says.
+     * (Code that suspends has none: it resumes past those blocks.)
      */
     val raises: Block? get() = handler?.takeIf { it.preds.isNotEmpty() }
     /**
@@ -358,8 +359,8 @@ object Ir {
     /** SWITCH(index) the finally dispatch (JUMP_TABLE): to target k for index k, else to the last. */
     const val SWITCH = 1105
     /**
-     * Into the body of a call compiled inlined that has exception handlers: a jump to the first target. The others are
-     * the handlers' entries ([Block.catchEntry]), which only exceptions reach ([Block.raises]).
+     * Into the range of exception handlers: a jump to the first target. The others are the handlers' entries
+     * ([Block.catchEntry]), which only exceptions reach ([Block.raises]).
      */
     const val TRY = 1107
 

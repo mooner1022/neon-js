@@ -32,17 +32,10 @@ internal object Unswitch {
         if (branches.isEmpty()) return false
         val index = HashMap<Block, Int>()
         for ((k, b) in g.blocks.withIndex()) index[b] = k
-        // each loop: its header and the blocks that reach a back edge without passing it
+        // each loop's blocks
         val loops = HashMap<Block, Set<Block>>()
         for (h in g.blocks) if (h.loopHeader) {
-            val body = HashSet<Block>()
-            body.add(h)
-            val work = ArrayDeque(h.preds.filter { index[it]!! >= index[h]!! })
-            while (work.isNotEmpty()) {
-                val b = work.removeLast()
-                if (body.add(b)) work.addAll(b.preds)
-            }
-            loops[h] = body
+            loops[h] = Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! })
         }
         val copiedLoops = HashSet<Block>()
         for (br in branches) {

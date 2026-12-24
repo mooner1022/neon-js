@@ -34,7 +34,8 @@ object IrPrinter {
 /**
  * Checks the invariants the passes and the code generator rely on: every block ends with its one terminator, its
  * predecessors are the blocks whose terminators target it (as often as they do), every phi has an input per
- * predecessor, and every value is defined before its uses on every path (SSA dominance).
+ * predecessor, and every value is defined before its uses on every path (SSA dominance), those an exception takes into a
+ * handler included.
  */
 object IrVerifier {
     class Error(msg: String) : IllegalStateException(msg)
@@ -70,6 +71,10 @@ object IrVerifier {
                 x = if (d === x || d == null) null else d
             }
             return false
+        }
+        for (b in g.blocks) b.raises?.let { h ->
+            val d = idom[h]
+            if (d == null || d === b || !dominates(d, b)) fail("an exception in $b goes to $h, which $d dominates but not $b")
         }
         for (b in g.blocks) {
             for (p in b.phis) for ((k, v) in p.inputs.withIndex()) {

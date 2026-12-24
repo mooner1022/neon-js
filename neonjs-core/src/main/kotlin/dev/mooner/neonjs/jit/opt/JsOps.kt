@@ -210,8 +210,10 @@ internal object JsOps : OpTable {
 
         // the builder's own: parameters, exception handlers' registers, guards, inlined calls
         def(JsIr.PARAM, LICM_BARRIER)
-        def(Ir.CATCH_VALUE, LICM_BARRIER)
-        def(Ir.LOAD_HOME, LICM_BARRIER)
+        // (what was thrown becomes a value: at most an error is made, or given its trace, which is no property. What the code
+        // that threw did is that code's, which is in the loop the handler is in: Licm.body)
+        def(Ir.CATCH_VALUE, 0)
+        def(Ir.LOAD_HOME, 0)
         def(Ir.SET_HOME, 0)
         def(Ir.STRESS_EXIT, 0)
         for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or SPECULATES or UNBOXES, HOIST_ALWAYS)
@@ -302,8 +304,8 @@ internal object JsOps : OpTable {
         // terminators
         for (op in intArrayOf(Ir.GOTO, Ir.BRANCH, Ir.SWITCH, Ir.TRY)) def(op, 0)
         def(Ir.RETURN, OBJECT_OPERANDS)
-        def(Ir.THROW, THROWS or LICM_BARRIER or OBJECT_OPERANDS)
-        def(Ir.THROW_ERROR, THROWS or LICM_BARRIER)
+        def(Ir.THROW, THROWS or OBJECT_OPERANDS)
+        def(Ir.THROW_ERROR, THROWS)
 
         // operations that may do anything and take Objects
         for (op in intArrayOf(Op.CALL, Op.NEW, Op.STORE_GLOBAL, Op.PUT_PROP, JsIr.HOST_CALL, JsIr.HOST_GET)) def(op, ANYTHING or OBJECT_OPERANDS)

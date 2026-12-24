@@ -45,7 +45,7 @@ object Facts {
             b.dispatch?.let { again.add(it) }
         }
         for (b in g.blocks) {
-            val f = if (b in again) HashMap() else entry(b, out, rules, ctx)
+            val f = if (b in again) HashMap() else entry(g, b, out, rules, ctx)
             val it = b.insts.iterator()
             while (it.hasNext()) {
                 val i = it.next()
@@ -62,7 +62,7 @@ object Facts {
         return sub.isNotEmpty()
     }
 
-    private fun entry(b: Block, out: Map<Block, HashMap<Any, Any>>, rules: FactRules, ctx: Ctx): HashMap<Any, Any> {
+    private fun entry(g: Graph, b: Block, out: Map<Block, HashMap<Any, Any>>, rules: FactRules, ctx: Ctx): HashMap<Any, Any> {
         // (what was known before a suspension may have changed while the activation was suspended)
         if (b.catchEntry || b.resumeEntry || b.preds.isEmpty()) return HashMap()
         val (ins, latches) = b.preds.partition { it in out }
@@ -70,13 +70,7 @@ object Facts {
         if (ins.isEmpty() || !b.loopHeader || (b.site == null && b.loopEntry == null)) return HashMap()
         val f = meet(ins, out)
         if (f.isEmpty()) return f
-        val body = HashSet<Block>()
-        body.add(b)
-        val work = ArrayDeque(latches)
-        while (work.isNotEmpty()) {
-            val x = work.removeLast()
-            if (body.add(x)) work.addAll(x.preds)
-        }
+        val body = Licm.body(g, b, latches)
         // (a second way in, or one from a block walked already: not this loop's alone)
         if (!Licm.natural(b, body) || body.any { it !== b && it in out }) return HashMap()
         val inside = { v: Value -> v is Inst && v.block in body || v is Phi && v.block in body }

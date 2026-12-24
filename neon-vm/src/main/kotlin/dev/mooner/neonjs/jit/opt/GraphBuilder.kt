@@ -255,6 +255,7 @@ abstract class GraphBuilder(
 
         /** Builds the body entered from [from] (which jumps to its first block) with registers [regs]. */
         fun build(from: Block, regs: Array<Value>) {
+            entering = from
             scan()
             val h = code.handlers
             if (h.isNotEmpty()) {
@@ -275,13 +276,6 @@ abstract class GraphBuilder(
             // register may hold a value from long ago here, an iterator that nothing else would keep: ArrayPatterns)
             for ((pc, e) in catchEntries) homeRegs[e] = (0 until nregs).filter { liveIn[pc][it] }.toIntArray()
             goto(from, first)
-            if (site != null && catchEntries.isNotEmpty()) {
-                // (the values of the caller are there for the handlers' code)
-                val entries = catchEntries.keys.sorted().map { catchEntries[it]!! }
-                from.term.op = Ir.TRY
-                from.term.targets = listOf(first) + entries
-                for (e in entries) e.preds.add(from)
-            }
             stateOut[from] = regs
             depthOut[from] = 0
             for ((pc, e) in catchEntries) buildCatchEntry(e, pc)
@@ -291,8 +285,54 @@ abstract class GraphBuilder(
                 else for (s in successors(b.pc)) blockAt[s]!!.preds.remove(b)
             }
             for (b in order) fillPhis(b)
+            val tries = if (catchEntries.isEmpty() || !entersTries) emptyList() else tryEdges()
             // the edges out of a bytecode block leave from its last block
             for (b in order) for (k in b.preds.indices) b.preds[k].let { p -> b.preds[k] = edgeFrom[p]?.takeIf { it.first === b }?.second ?: tail[p] ?: p }
+            for ((to, k, entries) in tries) enterTry(to, k, entries)
+        }
+
+        /** Whether the handlers' entries have ways in ([Ir.TRY]): not in code that suspends, which resumes past them. */
+        private val entersTries = site != null || !g.startsInterpreted
+
+        /**
+         * The edges into the ranges of the handlers, each by the block it goes to and the number of that block's predecessor
+         * it comes from, with the entries of those handlers. (A predecessor is a bytecode block here, a handler's entry, or
+         * the block entering the body. A handler's entry is in no range, whatever its pc: what raised the exception may not
+         * have been in that of the handler around it.)
+         */
+        private fun tryEdges(): List<Triple<Block, Int, List<Block>>> {
+            val h = code.handlers
+            val out = ArrayList<Triple<Block, Int, List<Block>>>()
+            fun inRange(b: Block, handler: Int) = b !== entering && !b.catchEntry && h.indices.any { k ->
+                k % 4 == 0 && h[k + 2] == handler && b.pc >= h[k] && b.pc < h[k + 1]
+            }
+            for (b in order) for ((k, p) in b.preds.withIndex()) {
+                val entered = catchEntries.keys.sorted().filter { inRange(b, it) && !inRange(p, it) }
+                if (entered.isNotEmpty()) out.add(Triple(b, k, entered.map { catchEntries[it]!! }))
+            }
+            return out
+        }
+
+        /** The block the body is entered from. */
+        private var entering: Block? = null
+
+        /** The edge from [to]'s predecessor [k] enters the ranges of the handlers with [entries]: the end of that block, or of one between. */
+        private fun enterTry(to: Block, k: Int, entries: List<Block>) {
+            var p = to.preds[k]
+            if (p.term.op != Ir.GOTO) {
+                val e = newBlock(to.pc, site)
+                e.handler = p.handler
+                goto(e, to)
+                // (the one of the ways from there that this edge is)
+                var n = (0 until k).count { to.preds[it] === p }
+                p.term.targets = p.term.targets.map { t -> if (t === to && n-- == 0) e else t }
+                e.preds.add(p)
+                to.preds[k] = e
+                p = e
+            }
+            p.term.op = Ir.TRY
+            p.term.targets = listOf(to) + entries
+            for (e in entries) e.preds.add(p)
         }
 
         /** The exception entry of the innermost handler whose range covers [pc] (handlers list inner ones first). */
@@ -456,7 +496,9 @@ abstract class GraphBuilder(
             val post = ArrayList<Block>()
             val state = HashMap<Block, Int>() // 1 on the DFS stack, 2 done
             val stack = ArrayDeque<Pair<Block, Iterator<Int>>>()
-            for (first in roots.asReversed()) {
+            // (from the start first, where a handler is entered from the code it covers: a loop around a `try` is then one
+            // that starts at its header, not at what the handler goes on to)
+            for (first in if (entersTries) roots else roots.asReversed()) {
             if (state.containsKey(first)) continue
             state[first] = 1
             stack.addLast(first to successors(first.pc).iterator())
@@ -701,7 +743,7 @@ abstract class GraphBuilder(
         }
     }
 
-    /** The ways into handlers of calls compiled inlined that no code reached is in the range of any more go. */
+    /** The ways into handlers that no code reached is in the range of any more go. */
     private fun dropEntries(live: Set<Block>) {
         for (b in made) if (b.insts.isNotEmpty() && b.term.op == Ir.TRY) {
             val t = b.term
@@ -725,7 +767,7 @@ abstract class GraphBuilder(
         // from the start, and from each exception entry (which only exceptions reach) of code that is reached
         val live = caught(start)
         dropEntries(live)
-        // (one of a call compiled inlined is reached from the start: Ir.TRY)
+        // (one with a way in is reached from the start: Ir.TRY)
         for (root in (listOf(start) + made.filter { it.catchEntry && it.preds.isEmpty() && it in live }).asReversed()) {
         if (state.containsKey(root)) continue
         state[root] = 1

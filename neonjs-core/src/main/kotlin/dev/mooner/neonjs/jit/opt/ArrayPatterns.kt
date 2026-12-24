@@ -367,7 +367,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
                 if (!state(i.state, k)) return false
                 if (i.isTerminator) {
                     if (i.targets.isEmpty()) return false
-                    for (t in i.targets) {
+                    // (only exceptions go to the handlers' entries, and nothing here throws)
+                    for (t in if (i.op == Ir.TRY) i.targets.take(1) else i.targets) {
                         val was = entered[t]
                         if (was == null) {
                             entered[t] = k
