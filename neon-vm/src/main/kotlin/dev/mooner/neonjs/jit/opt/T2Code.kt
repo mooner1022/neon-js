@@ -28,6 +28,28 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
     /** The loop headers the code can be entered at by on-stack replacement, sorted. */
     @JvmField var osrPcs: IntArray = IntArray(0)
 
+    /** The headers of the loops the code does not have, for no activation had been in them or got to them ([Graph.unseen]). */
+    @JvmField var unseen: IntArray = IntArray(0)
+    /** Whether the block is being compiled again as one of them ran ([seen]). */
+    @JvmField @Volatile var remaking = false
+
+    fun leavesOut(pc: Int): Boolean = java.util.Arrays.binarySearch(unseen, pc) >= 0
+
+    /** An activation has been in a loop the code leaves out for a while, in the interpreter, which noted what it saw: once more, with it. */
+    fun seen(f: VmFrame) {
+        if (remaking || reverted) return
+        remaking = true
+        block.t2Loops++
+        if (T2.TRACE) T2.trace(block, "${javaClass.simpleName.substringBefore('/')} has no loop ${f.pc}")
+        T2.submitSeen(this, definer ?: return, f.agent.config.backgroundJit)
+    }
+
+    /** New activations run the block's baseline again. */
+    fun giveWay() {
+        reverted = true
+        Jit.revert(block, this)
+    }
+
     /**
      * Whether the code has loops it cannot be entered at because what is live there is not made (GraphBuilder.forgetEntries);
      * how often a loop looked for an entry in vain, since.
@@ -45,6 +67,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
         private val resumer = code.resumer
         private val whole = code.whole
         private val osrPcs = code.osrPcs
+        private val unseen = code.unseen
         private val closed = code.closed
         private val params = code.params
         private val numbers = code.numbers
@@ -57,6 +80,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
             code.resumer = resumer
             code.whole = whole
             code.osrPcs = osrPcs
+            code.unseen = unseen
             code.closed = closed
             code.params = params
             code.numbers = numbers
@@ -141,6 +165,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
      * overflowed in the interpreter, say): that entry is not offered again (Jit.osr goes to the baseline there).
      */
     fun declined(pc: Int) {
+        if (T2.TRACE) T2.trace(block, "${javaClass.simpleName.substringBefore('/')} declined at $pc")
         osrPcs = osrPcs.filter { it != pc }.toIntArray()
     }
 
@@ -148,9 +173,13 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
      * A loop of [f], in the baseline, found no entry in the code, which is [closed]. One that goes on ([MISSES] looks, a few
      * thousand iterations each) is worth more than what the calls save: the block is compiled again, to be entered there.
      */
-    fun missed(f: VmFrame) {
-        if (block.enteredAtLoops || atLoops?.reverted == false || ++misses < MISSES) return
+    fun missed(f: VmFrame, pc: Int) {
+        val l = atLoops
+        // (the version for loops has it, or cannot; but one made before the loop first ran)
+        val before = l != null && !l.reverted && l.leavesOut(pc)
+        if (block.enteredAtLoops || l != null && !l.reverted && !before || ++misses < MISSES) return
         block.enteredAtLoops = true
+        if (before) block.t2Loops++
         definer?.let { T2.submit(block, it, f.agent.config.backgroundJit) }
     }
 
@@ -170,6 +199,8 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
         const val RECOMPILES = 3
         /** How many times a block is compiled again for ways taken at last, before its code has every way. */
         @JvmField val MOST_COLD = Integer.getInteger("neonjs.jit.t2MostCold", 4)
+        /** How many times a block is compiled again for loops reached at last, before its code has every loop. */
+        @JvmField val MOST_LOOPS = Integer.getInteger("neonjs.jit.t2MostLoops", 8)
 
         /**
          * An exit of [code] running [f] (its resumer) where the speculation [data] names (a [Speculation]) failed: it is
@@ -196,19 +227,21 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
 
         private fun failed(code: T2Code, f: VmFrame, spec: Int) {
             val s = code.data[spec] as Speculation
-            synchronized(s.code) {
+            if (!s.loop) synchronized(s.code) {
                 (s.code.t2Failed ?: java.util.BitSet().also { s.code.t2Failed = it }).set(s.pc)
             }
             val counts = code.specExits ?: IntArray(code.data.size).also { code.specExits = it }
             val n = ++counts[spec]
-            if ((++code.deopts >= DEOPT_LIMIT || n >= SPEC_LIMIT) && !code.reverted) {
+            if (T2.TRACE) T2.trace(code.block, "exit $n of ${code.javaClass.simpleName.substringBefore('/')} at ${s.code.name}:${s.pc}${if (s.loop) " (loop)" else if (s.cold) " (way)" else ""}")
+            if ((++code.deopts >= DEOPT_LIMIT || n >= SPEC_LIMIT && !code.remaking) && !code.reverted) {
                 code.reverted = true
                 Jit.revert(code.block, code)
                 T2.reverted.incrementAndGet()
                 val b = code.block
                 val cold = s.cold && b.t2Cold < MOST_COLD
                 if (cold) b.t2Cold++
-                if (!cold && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
+                if (s.loop) b.t2Loops++
+                if (!cold && !s.loop && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
                 else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit, code.atLoops) }
             }
         }
@@ -232,6 +265,12 @@ fun interface Resumer {
 
 /**
  * A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters; the one after: what
- * suspended activations resume with, [Graph.resumeKinds]). [cold]: that the program goes on the way it always went there.
+ * suspended activations resume with, [Graph.resumeKinds]). [cold]: that the program goes on the way it always went there;
+ * [loop]: that it does not get to a loop there, which the code leaves out ([Ir.LEAVE]).
  */
-class Speculation(@JvmField val code: dev.mooner.neonjs.compiler.CodeUnit, @JvmField val pc: Int, @JvmField val cold: Boolean = false)
+class Speculation(
+    @JvmField val code: dev.mooner.neonjs.compiler.CodeUnit,
+    @JvmField val pc: Int,
+    @JvmField val cold: Boolean = false,
+    @JvmField val loop: Boolean = false
+)

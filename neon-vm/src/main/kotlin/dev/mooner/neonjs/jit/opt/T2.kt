@@ -27,6 +27,9 @@ object T2 {
 
     /** Debugging: `-Dneonjs.jit.t2Print=name` prints the IR of every block compiled whose name contains `name`. */
     private val PRINT: String? = System.getProperty("neonjs.jit.t2Print")
+    /** Debugging: `-Dneonjs.jit.t2Trace` tells of every version made, given up, left and entered. */
+    @JvmField val TRACE = System.getProperty("neonjs.jit.t2Trace") != null
+    fun trace(cb: CodeUnit, what: String) = System.err.println("T2 ${System.nanoTime() / 1000000 % 1000000} ${cb.name}: $what")
     /** Testing: `-Dneonjs.jit.t2Verify` checks every graph (IrVerifier) before its code is generated. */
     private val VERIFY = System.getProperty("neonjs.jit.t2Verify") != null
 
@@ -175,7 +178,7 @@ object T2 {
         // Debugging: `-Dneonjs.jit.t2Stats` prints the counters when the process exits
         if (System.getProperty("neonjs.jit.t2Stats") != null) Runtime.getRuntime().addShutdownHook(Thread {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
-                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} for calls=$forCalls reasons=$failureReasons")
+                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} for calls=$forCalls for loops=$forLoops reasons=$failureReasons")
             System.err.println("T2 baselines=$baselines the only code=$baselinesWhole (not, for an entry: $baselinesNotWhole)" +
                 " shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
@@ -195,6 +198,7 @@ object T2 {
                 throw defineFailed(c.name, e)
             }
             compiledCount.incrementAndGet()
+            if (TRACE) trace(cb, "made ${code.javaClass.simpleName.substringBefore('/')}, entries ${code.osrPcs.asList()}, without ${code.unseen.asList()}${if (code.closed) ", closed" else ""}")
             return code
         } catch (e: Throwable) {
             failedCount.incrementAndGet()
@@ -489,6 +493,7 @@ object T2 {
     private fun instantiate(cls: Class<*>, g: Graph, cb: CodeUnit, definer: CodeDefiner): T2Code {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
+        code.unseen = g.unseen
         code.closed = g.closed
         code.params = g.direct
         code.numbers = g.numbers
@@ -547,6 +552,22 @@ object T2 {
         }
         if (background) queue.execute { run() } else run()
     }
+
+    /** Compiles the block of [code] once more, a loop [code] left out having run now ([T2Code.seen]), and installs that over it. */
+    fun submitSeen(code: T2Code, definer: CodeDefiner, background: Boolean) {
+        val cb = code.block
+        fun run() {
+            if (cb.compiled !== code) return
+            val c = compile(cb, definer) as T2Code?
+            if (c == null) return code.giveWay()
+            code.atLoops?.let { if (!it.reverted) c.atLoops = it }
+            if (Jit.replace(cb, code, c)) forLoops.incrementAndGet()
+        }
+        if (background) queue.execute { run() } else run()
+    }
+
+    /** Versions made because a loop was reached that the one before had left out ([submitSeen]). */
+    @JvmField val forLoops = AtomicLong()
 
     /** Versions made for calls after one made for loops ([submitForCalls]). */
     @JvmField val forCalls = AtomicLong()

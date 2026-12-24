@@ -52,7 +52,9 @@ object VmRt {
         val c = f.unit.compiled
         if (c === code || c !is dev.mooner.neonjs.jit.opt.T2Code) return false
         if (c.enteredAt(pc).let { it != null && it !== code }) return true
-        if (c.closed) c.missed(f)
+        // (a loop the code leaves out: the interpreter has a look at it first)
+        if (c.leavesOut(pc)) return !c.remaking && !c.reverted
+        if (c.closed) c.missed(f, pc)
         return false
     }
 }

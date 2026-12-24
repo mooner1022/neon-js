@@ -35,6 +35,8 @@ class Graph(
      * an entry at each.
      */
     @JvmField var osrDeclined = 0
+    /** The headers of the loops that are not in the code, as no activation has been in them (Ir.LEAVE) or got to them, sorted. */
+    @JvmField var unseen = IntArray(0)
     /** Whether loops have no entry because an allocation that is not made is live there (GraphBuilder.forgetEntries). */
     @JvmField var closed = false
     /**
@@ -372,6 +374,8 @@ object Ir {
      * the block where the activation resumes ([Block.resumeEntry]), which the code's entry dispatch enters.
      */
     const val SUSPEND = 1106
+    /** Leaves for the interpreter, at [Inst.state]: a loop no activation has been in yet is there (GraphBuilder.unseen). */
+    const val LEAVE = 1108
     /**
      * (no inputs) slot [Inst.a] of the frame (a register, or the operand stack past them), where it resumes; with
      * [Inst.b] 1 the language's own register [Inst.a] ([Graph.hidden]).
@@ -400,6 +404,7 @@ object Ir {
         SWITCH -> "Switch"
         TRY -> "Try"
         SUSPEND -> "Suspend"
+        LEAVE -> "Leave"
         RESUME_SLOT -> "ResumeSlot"
         else -> "op$op"
     }

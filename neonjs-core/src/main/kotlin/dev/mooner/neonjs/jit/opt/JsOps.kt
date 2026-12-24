@@ -246,6 +246,7 @@ internal object JsOps : OpTable {
         def(Ir.LOAD_HOME, 0)
         def(Ir.SET_HOME, 0)
         def(Ir.STRESS_EXIT, 0)
+        def(Ir.LEAVE, 0)
         for (op in intArrayOf(JsIr.CHECK_NUMBER, JsIr.CHECK_INT32)) def(op, REMOVABLE or SPECULATES or UNBOXES, HOIST_ALWAYS)
         for (op in intArrayOf(JsIr.CLOSURE_ENV, JsIr.ITER_FUNCTION, JsIr.ITER_OBJECT)) def(op, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.CLOSURE_HOME, REMOVABLE, HOIST_ALWAYS)

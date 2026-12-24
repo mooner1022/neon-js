@@ -1318,15 +1318,22 @@ internal class IrBuilder(
             return if (jcode.enteredAtLoops && leavesLoop(pc, never) && !throws(never)) -1 else never
         }
 
-        /** The loops, by the jumps back: from where to where. */
-        private val back by lazy(LazyThreadSafetyMode.NONE) {
-            val out = ArrayList<IntRange>()
-            var pc = 0
-            while (pc < bc.size) {
-                targets(pc)?.forEach { if (it <= pc) out.add(it..pc) }
-                pc += Op.length(bc, pc)
+        /** (A loop that suspends is none: where it resumes would have no code.) */
+        override fun unseen(pc: Int, end: Int): Boolean {
+            val p = jcode.profile ?: return false
+            if (!exits || g.code.t2Loops >= T2Code.MOST_LOOPS) return false
+            val elems = p.elems
+            var notes = false
+            var at = pc
+            while (at <= end) {
+                if (p.values[at].toInt() != 0 || elems != null && elems[at].toInt() != 0) return false
+                when (bc[at]) {
+                    in Op.JUMP_IF_TRUE..Op.JUMP_IF_NOT_UNDEFINED, Op.GET_ELEM, Op.PUT_ELEM, Op.CALL, Op.GET_PROP -> notes = true
+                    Op.YIELD, Op.YIELD_RAW, Op.AWAIT, Op.AWAIT_IGNORE, Op.AWAIT_CATCH, Op.DISPOSE_AWAITED -> return false
+                }
+                at += Op.length(bc, at)
             }
-            out
+            return notes
         }
 
         /** Whether [to] is outside the innermost loop around [pc] (or there is none). */

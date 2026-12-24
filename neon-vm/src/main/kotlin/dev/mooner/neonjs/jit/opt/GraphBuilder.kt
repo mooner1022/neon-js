@@ -273,6 +273,10 @@ abstract class GraphBuilder(
             for (k in h.indices step 4) catchEntries.getOrPut(h[k + 2]) { newBlock(h[k + 2], site).also { it.catchEntry = true } }
             // the code reached from the start, then the handlers (reached by exceptions only)
             order = reversePostOrder(listOf(blockAt[0]!!) + catchEntries.keys.sorted().map { blockAt[it]!! })
+            if (site == null && speculate && code.t2Loops < T2Code.MOST_LOOPS) {
+                val made = order.toHashSet()
+                g.unseen = back.map { it.first }.filter { blockAt[it] !in made || leavesAt(it) }.distinct().sorted().toIntArray()
+            }
             val first = blockAt[0]!!
             // every predecessor, before any block is built: a block with more than one gets phis
             first.preds.add(from)
@@ -495,12 +499,41 @@ abstract class GraphBuilder(
          */
         protected open fun neverTaken(pc: Int): Int = -1
 
+        private val leftOut = HashMap<Int, Boolean>()
+
+        /**
+         * Whether the block at [pc] is the header of a loop to leave out ([unseen]): the code leaves for the interpreter there
+         * ([Ir.LEAVE]), and is made again once an activation was in the loop (T2Code.seen).
+         */
+        private fun leavesAt(pc: Int): Boolean = leftOut.getOrPut(pc) {
+            val end = if (speculate) back.maxOfOrNull { if (it.first == pc) it.last else -1 } ?: -1 else -1
+            end >= 0 && unseen(pc, end)
+        }
+
+        /**
+         * Whether no activation has been in the loop from [pc] to [end] so far, by the profile: code made for it now would
+         * know nothing of what it works on. A function whose first loop is long is compiled while that runs.
+         */
+        protected open fun unseen(pc: Int, end: Int): Boolean = false
+
+        /** The loops, by the jumps back: from where to where. */
+        protected val back: List<IntRange> by lazy(LazyThreadSafetyMode.NONE) {
+            val out = ArrayList<IntRange>()
+            var pc = 0
+            while (pc < bc.size) {
+                targets(pc)?.forEach { if (it <= pc) out.add(it..pc) }
+                pc += length(pc)
+            }
+            out
+        }
+
         /**
          * The successors of the block starting at [start], from its last instruction: a conditional jump's target, then
          * the next instruction. A conditional jump to the next instruction is one edge (built as a GOTO: ToBoolean and
          * the nullish tests have no effect). A way [neverTaken] is none: it is not built, but for an exit.
          */
         fun successors(start: Int): List<Int> {
+            if (leavesAt(start)) return emptyList()
             var pc = start
             while (true) {
                 targets(pc)?.let { t -> return coldAt(pc).let { never -> if (never < 0) t.toList() else t.filter { it != never } } }
@@ -574,6 +607,11 @@ abstract class GraphBuilder(
                 add(at.cur, Inst(Ir.STRESS_EXIT, NO_VALUES, 0, 0, 0, b.pc, stmtOf[b.pc])).state = at.state(b.pc)
             }
             at.pc = b.pc
+            if (leavesAt(b.pc)) {
+                at.end()
+                add(at.cur, Inst(Ir.LEAVE, NO_VALUES, 0, 0, 0, b.pc, stmtOf[b.pc])).state = at.state(b.pc)
+                return
+            }
             while (true) {
                 at.decode()
                 if (buildOp(at)) return

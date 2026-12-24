@@ -408,9 +408,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     at or below T1 (literal in a loop 372 -> 8.5 ms, method using `this` 244 -> 2 ms, nested calls 600 -> 3.8 ms);
     basic.js and the classes/closures/objects cases at or below T1.
   - Next:
-    - T2 compiles once, right after T1 is installed: code that had not run then (a function's second loop) gets no
-      feedback, so no inlining or checks there, and nothing recompiles it. Compile later, or again when such code turns
-      hot (P5).
+    - T2 compiles once, right after T1 is installed: code that had not run then (a function's second loop) got no
+      feedback, so no inlining or checks there, and nothing recompiled it. Done since: "Loops not run yet".
     - calls: fib(30) is most of the StarLight benchmark. simpleperf on ART showed allocation and its collection as
       the cost (36% of samples in the GC thread); frames are now reused on ART (ARCHITECTURE "Every call allocates a
       Frame": fib 120 -> 67 ms, the benchmark 130 -> 82 ms per loop). Left per call: the arguments array and the
@@ -1445,6 +1444,31 @@ optimizes no loop of; a value the way changes was another after it, and what the
 
 ns an element, a sum over an array whose loop has a `try` with a `throw` never reached: 4.8 → 0.46 on HotSpot, 5.5–7.4 →
 1.4 on ART; the loop in the block of such a `try` 2.4 → 0.40 and 2.3 → 1.2–1.6.
+
+### Loops not run yet
+
+A function whose first loop is long is compiled while that runs, and nothing is known of the loops after it. They were built
+for any value, boxed, and stayed so: a benchmark that fills an array and then works on it, a script that is one loop after
+another. Which loops were known depended on how soon the code was ready, so the same program ran at either speed (`matmul` of
+bench/compare.js one time in fifteen at 1/30 of the other on ART).
+
+- A loop in which the profile has nothing (`IrBuilder.unseen`) is left out: `Ir.LEAVE` at its header is an exit, always taken.
+  The interpreter goes on, and notes what it sees.
+- `Graph.unseen` (`T2Code.unseen`) names the loop headers the code does not have, those only a loop left out leads to among
+  them. When the interpreter has been in one for a while (`Jit.osr`, after 4,096 turns or so) the function is compiled again
+  (`T2Code.seen`), and the baseline runs until that is ready.
+- An activation in the baseline that finds the code has no such loop goes back to the interpreter first (`VmRt.canTierUp`,
+  `VmDeopt.tierUp`): the baseline notes nothing.
+- A loop around one left out is none in that code, which holds what was in the registers in its first turn for constant: it
+  declines the next turn's activation, and is made again as well.
+- A loop of a few turns is found by the exits, four of them, as a way never taken is. These recompilations are counted by
+  themselves too (`CodeUnit.t2Loops`), and after eight (`-Dneonjs.jit.t2MostLoops=N`) every loop is built.
+- A loop that suspends (`yield`, `await`) is built: an activation that resumes in it needs the code.
+- `-Dneonjs.jit.t2Trace=1` prints every version made, and each exit and tier-up between them.
+
+ns a turn, loops one after another in a function called the second time: a sum over an array 36 → 5 on ART, fields of objects
+100 → 17, a `Float64Array` 103 → 2.7, characters of a string 78 → 4.7, `for-of` 53 → 3; on HotSpot, at the eighth call, the
+`Float64Array` 25 → 0.7, characters 24 → 2.8.
 
 ## Testing
 

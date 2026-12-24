@@ -123,4 +123,4 @@ docs/LINT.md.
 
 The JIT's own switches are JVM properties, given in `JAVA_OPTS`: `-Dneonjs.jit.t2Stress`, `-Dneonjs.jit.deoptStress[=N]`,
 `-Dneonjs.jit.osrStress`, `-Dneonjs.jit.t2Speculate=false`, `-Dneonjs.jit.dump=DIR`, `-Dneonjs.jit.t2Print=name`,
-`-Dneonjs.jit.t2Verify`, `-Dneonjs.jit.t2Stats` (docs/OPTIMIZING_TIER.md, "Testing").
+`-Dneonjs.jit.t2Verify`, `-Dneonjs.jit.t2Stats`, `-Dneonjs.jit.t2Trace` (docs/OPTIMIZING_TIER.md, "Testing").

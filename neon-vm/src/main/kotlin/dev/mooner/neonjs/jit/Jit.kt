@@ -106,6 +106,8 @@ object Jit {
     @JvmStatic
     fun osr(f: VmFrame): Any? {
         val unit = f.unit
+        // (a loop the code leaves out has run now: made again with it, which may be done at once)
+        (unit.compiled as? dev.mooner.neonjs.jit.opt.T2Code)?.let { if (it.leavesOut(f.pc) && it.enteredAt(f.pc) == null) it.seen(f) }
         val c = unit.compiled as CompiledCode
         val at = if (c is dev.mooner.neonjs.jit.opt.T2Code) c.enteredAt(f.pc) else c
         var r = if (at == null) VmRt.NO_OSR else enter(at, f)
@@ -113,6 +115,8 @@ object Jit {
         // nothing then): the baseline, which takes any, continues the loop, and the tier's code is not tried there again
         if (r === VmRt.NO_OSR && c is dev.mooner.neonjs.jit.opt.T2Code) {
             ((at ?: c) as dev.mooner.neonjs.jit.opt.T2Code).declined(f.pc)
+            // (a loop around one the code leaves out is none in it: it takes only the first turn's values)
+            if (at != null && c.unseen.isNotEmpty()) c.seen(f)
             val b = unit.baseline as CompiledCode?
             if (b != null && b !== c) r = enter(b, f)
         }

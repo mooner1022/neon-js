@@ -30,7 +30,10 @@ object VmDeopt {
         dialect.dropInlined(f)
         write(f, values)
         f.pc = pc
-        val r = Jit.osr(f)
+        if (dev.mooner.neonjs.jit.opt.T2.TRACE) dev.mooner.neonjs.jit.opt.T2.trace(f.unit, "tier-up at $pc")
+        // (a loop that code leaves out goes on in the interpreter, which notes what it sees: VmRt.canTierUp)
+        val later = f.unit.compiled
+        val r = if (later is dev.mooner.neonjs.jit.opt.T2Code && later.leavesOut(pc) && later.enteredAt(pc) == null) VmRt.NO_OSR else Jit.osr(f)
         if (r !== VmRt.NO_OSR && r !== VmRt.DEOPTED) return r
         return if (entered) VmRt.DEOPTED else dialect.interpret(f)
     }

@@ -60,6 +60,8 @@ open class CodeUnit(@JvmField val name: String) {
      * [t2Recompiles], for each is found once; past [jit.opt.T2Code.MOST_COLD] every way is built.
      */
     @JvmField var t2Cold = 0
+    /** How many times because a loop was reached that had been left out ([jit.opt.T2Code.seen]). */
+    @JvmField var t2Loops = 0
 
     /** Whether a speculation of the optimizing tier at [pc] failed before ([t2Failed]). */
     fun t2FailedAt(pc: Int): Boolean = t2Failed?.get(pc) ?: false
