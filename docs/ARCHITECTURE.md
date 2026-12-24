@@ -493,6 +493,15 @@ of the set, or cannot fail (`RegExpJit.exclusive`): each would fail at once, or 
 the platform's JIT would not compile stay interpreted, and so does everything in the interpreter's execution mode.
 `-Dneonjs.regexp.jitThreshold=0` compiles each program before its first match (tests), `-Dneonjs.regexp.jit=false` none.
 
+Whether the arrays of a realm do as they were made to is asked at each `for...of`, destructuring, spread, `slice`,
+`concat` and push past the end: Array.prototype's `Symbol.iterator` and `constructor`, the iterator's `next`, `return`
+nowhere among its prototypes, Array's species, no `Symbol.isConcatSpreadable`, no element in a prototype. The answer is one
+bit of Array.prototype (`PlainArrays`, `JSObject.INTACT`), found out once. The five objects it depends on are watched
+(`PropertyMap.watch`): they have shapes of their own, no cache holds a write of theirs, and any change of their properties
+takes the bit back, a getter's change in place too; the next question finds out again. Elements of Array.prototype
+itself are looked at each time. Before, each question compared the shapes and values of up to five objects, a fifth of the
+time of a program that joins small arrays on ART.
+
 The species of a typed array is found in the same way (`TypedArrayBuiltins.defaultSpecies`): with the shapes of its type's
 prototype and constructor and of %TypedArray% as they were, the values of `constructor` and the getter of
 `Symbol.species` are compared each time, and `subarray`, `slice` and the others make their result without a call.

@@ -272,6 +272,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     @Suppress("NOTHING_TO_INLINE")
     private inline fun plainPrototypes(): Boolean {
         val p = proto
+        if (p != null && p.special and (JSObject.INTACT or SPARSE) == JSObject.INTACT) return p.cast<JSArray>().denseLen == 0
         if (p is JSArray && p.special and (SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS or SPARSE) == 0 && p.denseLen == 0) {
             val q = p.proto
             if (q != null && q.proto == null && q.special and SPECIAL_ALL == 0) {

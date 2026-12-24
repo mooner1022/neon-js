@@ -58,6 +58,9 @@ class Shape private constructor(
     /** Whether it is that of the results iterators give, `value` and `done` alone (Iteration.createIterResult; a program's literal, too). */
     @JvmField var iterResult = false
 
+    /** The Array.prototype to be told of changes of the object that has this (unique) shape ([PropertyMap.watch]); weak, since code holds shapes. */
+    @JvmField var watch: java.lang.ref.WeakReference<JSObject>? = null
+
     /**
      * Single transition (Shape) or a map of them (ConcurrentHashMap<TransitionKey, Shape>: [appended] reads it on any
      * thread).

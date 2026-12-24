@@ -47,6 +47,12 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         const val REBOXED = 131072
         /** A slot ever held a [PropertyMap.NumberCell] ([cells]). */
         const val CELLS = 8192
+        /** Of a realm's Array.prototype: its arrays do as they were made to ([PlainArrays]). */
+        const val INTACT = 1 shl 19
+        /** Of a realm's Array.prototype: they were seen not to, and nothing changed since. */
+        const val BROKEN = 1 shl 20
+        /** One of the objects that says so: every change of its properties is noticed ([PropertyMap.watch]). */
+        const val WATCHED = 1 shl 21
         const val SPECIAL_ALL = EXOTIC_OWN or SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS
     }
 
@@ -206,6 +212,8 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
             val a = p.at(i).cast<Accessor>()
             if (desc.hasGet) a.getter = desc.getter
             if (desc.hasSet) a.setter = desc.setter
+            // (a watched map is told: PropertyMap.watch)
+            p.put(i, a)
             p.setFlags(i, Attr.ACCESSOR or ce)
         } else {
             if (desc.hasValue) p.put(i, desc.value)

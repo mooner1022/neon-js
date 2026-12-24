@@ -1535,9 +1535,18 @@ internal class JsCodegen(
                 return done(i, JT.ANY)
             }
             JsIr.PLAIN_ITERATION -> {
+                val known = Label()
+                frame()
+                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "arrayPrototype", "L$JSOBJECT;")
+                mv.visitFieldInsn(GETFIELD, PMAP, "special", "I")
+                iconst(dev.mooner.neonjs.runtime.JSObject.INTACT)
+                mv.visitInsn(IAND)
+                mv.visitJumpInsn(IFNE, known)
                 frame()
                 rt("plainIteration", "($FRAME_D)Z")
                 mv.visitJumpInsn(IFEQ, l)
+                mv.visitLabel(known)
             }
             JsIr.PLAIN_ITERABLE, JsIr.ARRAY_REST, JsIr.ARRAY_OF -> {
                 load(i.inputs[0], JT.ANY)

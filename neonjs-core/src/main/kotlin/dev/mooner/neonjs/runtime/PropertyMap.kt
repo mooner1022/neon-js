@@ -87,6 +87,7 @@ abstract class PropertyMap {
 
     /** Writes the value of entry [i]. */
     fun put(i: Int, v: Any?) {
+        if (special and JSObject.WATCHED != 0) changed()
         if (i >= INLINE) {
             if (i == INLINE && more === LAZY_MORE) more = arrayOfNulls(1)
             more!![i - INLINE] = v
@@ -236,7 +237,28 @@ abstract class PropertyMap {
 
     /** After a change to the map's structure, now [l]'s: no cache of the shape before holds of it. */
     private fun restructured(l: Layout) {
-        if (shape!!.cacheable) shape = Shape.unique(l)
+        val s = shape!!
+        if (s.cacheable) shape = fresh(l)
+        if (s.watch != null) changed()
+    }
+
+    /** A shape of this map's own, of layout [l]. */
+    private fun fresh(l: Layout): Shape = Shape.unique(l).also { it.watch = shape!!.watch }
+
+    /**
+     * From here on [array], a realm's Array.prototype, is told of every change of this object's properties: it loses what
+     * was found out of its arrays ([PlainArrays]). A map watched has a shape of its own, and caches have no writes of it
+     * (PropCache.buildPut): each comes by [put], [restructured] or [reroot].
+     */
+    fun watch(array: java.lang.ref.WeakReference<JSObject>) {
+        if (special and JSObject.WATCHED != 0) return
+        shape = Shape.unique(own()).also { it.watch = array }
+        special = special or JSObject.WATCHED
+    }
+
+    private fun changed() {
+        val a = shape!!.watch?.get() ?: return
+        a.special = a.special and (JSObject.INTACT or JSObject.BROKEN).inv()
     }
 
     /** Changes the attribute flags of entry [i]. */
@@ -283,6 +305,7 @@ abstract class PropertyMap {
     fun reroot(newRoot: Shape?) {
         val s = shape!!
         if (!s.cacheable) return
+        if (s.watch != null) changed()
         if (newRoot != null && !newRoot.cacheable) {
             shape = Shape.uncacheable(own())
             return
@@ -296,7 +319,7 @@ abstract class PropertyMap {
                 return
             }
         }
-        shape = Shape.unique(own())
+        shape = fresh(own())
     }
 
     private fun compact(l: Layout) {

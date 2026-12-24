@@ -179,7 +179,7 @@ object Iteration {
         // an array of this realm iterated by the original iterator: made directly (no lookup of @@iterator and next, no
         // call), as destructuring (`const [a, b] = arr`), spread and for-of start
         if (!async && obj is JSArray && obj.javaClass === JSArray::class.java && obj.proto === realm.arrayPrototype &&
-            (obj.props?.find(JSSymbol.iterator) ?: -1) < 0 && arrayIterationIntact(realm)) {
+            (obj.props?.find(JSSymbol.iterator) ?: -1) < 0 && (PlainArrays.known(realm) || arrayIterationIntact(realm))) {
             return IteratorRecord(realm, obj, 0)
         }
         if (async) {
@@ -489,7 +489,7 @@ object Iteration {
     }
 
     /** Whether Array.prototype[@@iterator] and %ArrayIteratorPrototype%.next of [realm] are the original functions. */
-    private fun arrayIterationIntact(realm: Realm): Boolean {
+    internal fun arrayIterationIntact(realm: Realm): Boolean {
         val ap = realm.arrayPrototype.props ?: return false
         val aip = realm.arrayIteratorPrototype.props ?: return false
         val values = realm.arrayValues ?: return false
@@ -514,7 +514,7 @@ object Iteration {
      */
     private fun closesQuietly(rec: IteratorRecord): Boolean {
         val nm = rec.nextMethod as? NativeFunction ?: return false
-        if (rec.direct) return closesQuietly(nm.realm)
+        if (rec.direct) return PlainArrays.known(nm.realm) || closesQuietly(nm.realm)
         val it = rec.iterator
         if (it !is ArrayIteratorObject || it.props != null) return false
         val realm = nm.realm
@@ -522,7 +522,7 @@ object Iteration {
     }
 
     /** Whether no prototype of array iterators of [realm] has a `return` property. */
-    private fun closesQuietly(realm: Realm): Boolean {
+    internal fun closesQuietly(realm: Realm): Boolean {
         val aip = realm.arrayIteratorPrototype
         val ip = realm.iteratorPrototype
         val op = realm.objectPrototype
@@ -551,7 +551,7 @@ object Iteration {
 
     /** [plainIterable] for an array the code just made. */
     @JvmStatic
-    fun plainIteration(realm: Realm): Boolean = arrayIterationIntact(realm) && closesQuietly(realm)
+    fun plainIteration(realm: Realm): Boolean = PlainArrays.known(realm) || arrayIterationIntact(realm) && closesQuietly(realm)
 
     /** IteratorClose with a normal completion. */
     @JvmStatic
@@ -700,6 +700,7 @@ object Iteration {
         if (arr.proto !== realm.arrayPrototype) return false
         val pm = arr.props
         if (pm != null && pm.find(JSSymbol.iterator) >= 0) return false
+        if (PlainArrays.known(realm)) return arr.protoChainClean()
         val app = realm.arrayPrototype.props ?: return false
         val aip = realm.arrayIteratorPrototype.props ?: return false
         val known = realm.iterationSlots

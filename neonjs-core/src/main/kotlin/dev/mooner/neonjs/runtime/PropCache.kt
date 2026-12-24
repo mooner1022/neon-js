@@ -379,6 +379,7 @@ object PropCache {
                 return if (setter is JSObject) PropIC(sh, EMPTY_CHAIN, i, SETTER, null, null, codeOf(setter)) else null
             }
             if (f and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return null
+            if (o.special and JSObject.WATCHED != 0) return null
             return PropIC(sh, null, i, STORE, null, null)
         }
         if (!o.extensible || !sh.shared) return null

@@ -59,6 +59,11 @@ internal object ArrayBuiltins {
         if (a.proto !== realm.arrayPrototype || a.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN) return false
         val own = a.props
         if (own != null && own.find("constructor") >= 0) return false
+        return PlainArrays.known(realm) || speciesIntact(realm)
+    }
+
+    /** The part of [defaultSpecies] that is of [realm] alone. */
+    internal fun speciesIntact(realm: Realm): Boolean {
         val app = realm.arrayPrototype.props ?: return false
         val cp = realm.arrayConstructor.props ?: return false
         val known = realm.speciesSlots
@@ -135,6 +140,7 @@ internal object ArrayBuiltins {
         if (a.proto !== p || p.proto !== o || o.proto != null) return false
         val own = a.props
         if (own != null && own.find(JSSymbol.isConcatSpreadable) >= 0) return false
+        if (PlainArrays.known(realm)) return a.protoChainClean()
         val s = p.shape ?: return false
         val t = o.shape ?: return false
         if (s !== realm.concatArrayShape || t !== realm.concatObjectShape) {
