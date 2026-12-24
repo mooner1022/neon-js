@@ -176,9 +176,9 @@ the optimizations below (V8's Maglev and Turboshaft, JavaScriptCore's DFG and B3
   exits with the same state. The builder has the register and stack values at every instruction already.
 
 The builder walks the bytecode as `TypeAnalysis` does, keeping an abstract stack and registers of SSA values; it
-creates phis at merges and FrameStates at every instruction that may exit. Initially T2 compiles functions without
-exception handlers, scope instructions (`PUSH_SCOPE` and friends), `eval`, `with` or `arguments`; anything else stays
-T1. Each later phase widens the set.
+creates phis at merges and FrameStates at every instruction that may exit. In its first phase T2 compiled functions
+without exception handlers, scope instructions (`PUSH_SCOPE` and friends), `eval`, `with` or `arguments`, and anything
+else stayed T1; each later phase widened the set.
 
 Operations (initial set): constants and parameters; the generic form of every supported instruction (a `JitRt` call,
 effects "anything", exactly T1's code); typed forms (`Int32Add` with an overflow exit, `Float64Mul`, int and double
@@ -290,8 +290,9 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   would merge the inlined result with the call's, boxing it again, so a failed guard exits instead.
   - FrameStates on the instructions that can exit; each exit is a private method of the class that boxes the state
     and calls Deopt.resume (the `run` method only passes the values). The class extends T2Code: the objects the code
-    needs (`data`), and a deoptimization count; past 64 (`-Dneonjs.jit.t2DeoptLimit`) the block's baseline runs again
-    and the block is not compiled by the tier again (`CodeBlock.t2Off`). `deoptStress` gives T2 code exits at the start
+    needs (`data`), and a deoptimization count; past 16 (`-Dneonjs.jit.t2DeoptLimit`), or 4 of one speculation
+    (`t2SpecLimit`), the block's baseline runs again while the block is compiled again without the speculations that
+    failed, three times at most, then not at all (`CodeBlock.t2Off`). `deoptStress` gives T2 code exits at the start
     and loop headers of each body, as it does T1's.
   - Inlining in the builder: calls named by feedback or static targets that `Inlining.eligible` accepts (400 bytecode
     ints at most, 2000 per function, three levels deep, or six for callees of 60 ints at most, recursion once as in T1), behind a guard (a closure of that

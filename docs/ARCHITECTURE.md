@@ -340,11 +340,14 @@ at the loop header. Blocks with exception handlers or instructions the IR does n
 Calls that feedback or static targets name, and `Inlining.eligible` accepts, have the callee's body built in place,
 up to three levels deep (small ones six), behind a guard (the closure's code block and realm) that exits before the `CALL` when it
 fails. An exit (`FrameState` on the instruction) is a private method of the generated class (a `T2Code`) that boxes
-the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 64 exits
-the block's baseline runs again for good (`CodeBlock.t2Off`). The inlined calls the code is in are one
-number in the frame (`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. Nothing uses the tier yet but
-`-Dneonjs.jit.t2Stress`, which compiles every block right after its baseline is installed and installs the result
-over it (`Jit.install`); Test262 passes that way in every mode, with `-Dneonjs.jit.deoptStress` too.
+the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 16 exits,
+or 4 of one speculation, the block's baseline runs again while the block is compiled again without the speculations that
+failed, three times at most (`CodeBlock.t2Off` then). The inlined calls the code is in are one number in the frame
+(`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is off by
+default (`optimizingTier(true)` of the engine's builder, `-Dneonjs.jit.tier2=true`); without it, it still makes the
+compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is
+installed and installs the result over it (`Jit.install`); Test262 passes that way in every mode, with
+`-Dneonjs.jit.deoptStress` too.
 
 Contracts for other code generators (an optimizing tier with its own IR, or front ends other than JS bytecode). The
 present generator follows them, and so must anything added next to it:
