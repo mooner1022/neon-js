@@ -230,14 +230,14 @@ internal object ObjectBuiltins {
             }
             to
         }
-        ctor.method(realm, "create", 2) { _, _, args, _ ->
+        ctor.method(realm, "create", 2) { f, _, args, _ ->
             val p = args.arg(0)
             if (p !is JSObject && p !== Null) typeErr("Object prototype may only be an Object or null: ${Ops.toDisplayString(p)}")
-            val o = JSObject(p as? JSObject)
+            val o = if (p is JSObject) JSObject(p) else f.realm.bareObject()
             val props = args.arg(1)
             if (props !== Undefined) defineProperties(o, props)
             o
-        }
+        }.intrinsic = Direct.CREATE
         ctor.method(realm, "defineProperties", 2) { _, _, args, _ ->
             val o = args.arg(0) as? JSObject ?: typeErr("Object.defineProperties called on non-object")
             defineProperties(o, args.arg(1))
@@ -296,7 +296,7 @@ internal object ObjectBuiltins {
             val o = Ops.toObject(args.arg(0))
             Builtins.arrayOf(f.realm, o.ownPropertyKeys().filterIsInstance<JSSymbol>())
         }
-        ctor.method(realm, "getPrototypeOf", 1) { _, _, args, _ -> Ops.toObject(args.arg(0)).getPrototypeOf() ?: Null }
+        ctor.method(realm, "getPrototypeOf", 1) { _, _, args, _ -> Ops.toObject(args.arg(0)).getPrototypeOf() ?: Null }.intrinsic = Direct.PROTOTYPE_OF
         ctor.method(realm, "groupBy", 2) { f, _, args, _ ->
             val groups = groupBy(f.realm, args.arg(0), args.arg(1), true)
             val o = JSObject(null)
@@ -306,7 +306,7 @@ internal object ObjectBuiltins {
         ctor.method(realm, "hasOwn", 2) { _, _, args, _ ->
             val o = Ops.toObject(args.arg(0))
             o.hasOwnProperty(Ops.toPropertyKey(args.arg(1)))
-        }
+        }.intrinsic = Direct.HAS_OWN
         ctor.method(realm, "is", 2) { _, _, args, _ -> Ops.sameValue(args.arg(0), args.arg(1)) }.intrinsic = MathIntrinsic.OBJECT_IS
         ctor.method(realm, "isExtensible", 1) { _, _, args, _ -> val o = args.arg(0); o is JSObject && o.isExtensible() }
         ctor.method(realm, "isFrozen", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, true) }
@@ -335,7 +335,7 @@ internal object ObjectBuiltins {
         proto.method(realm, "hasOwnProperty", 1) { _, t, args, _ ->
             val key = Ops.toPropertyKey(args.arg(0))
             Ops.toObject(t).hasOwnProperty(key)
-        }
+        }.intrinsic = Direct.HAS_OWN_PROPERTY
         proto.method(realm, "isPrototypeOf", 1) { _, t, args, _ ->
             val v = args.arg(0)
             if (v !is JSObject) false
@@ -354,9 +354,10 @@ internal object ObjectBuiltins {
             val key = Ops.toPropertyKey(args.arg(0))
             val d = Ops.toObject(t).getOwnProperty(key)
             d != null && d.enumerable
-        }
+        }.intrinsic = Direct.IS_ENUMERABLE
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> Ops.invoke(t, "toString", EMPTY_ARGS) }
         val toStr = proto.method(realm, "toString", 0) { _, t, _, _ -> objectToString(t) }
+        toStr.intrinsic = Direct.OBJECT_STRING
         realm.intrinsics["%Object.prototype.toString%"] = toStr
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> Ops.toObject(t) }
         proto.accessor(realm, "__proto__", { _, t, _, _ ->
@@ -433,6 +434,44 @@ internal object ObjectBuiltins {
         }
         val tag = o.get(JSSymbol.toStringTag, o)
         return "[object ${if (tag is CharSequence) tag.toString() else builtinTag}]"
+    }
+
+    private const val ARRAY = "[object Array]"
+    private const val OBJECT = "[object Object]"
+    private const val FUNCTION = "[object Function]"
+
+    /** [objectToString] of [v] where no code of the program runs, else null: a proxy, a host object, a getter. */
+    fun plainString(realm: Realm, v: Any?): String? {
+        var tag: String
+        var p: JSObject?
+        when (v) {
+            is JSObject -> {
+                if (v.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_HAS) != 0) return null
+                tag = if (v is JSArray) ARRAY else if (v.isCallable) FUNCTION else when (val c = v.className) {
+                    "Arguments", "Error", "Boolean", "Number", "String", "Date", "RegExp" -> "[object $c]"
+                    else -> OBJECT
+                }
+                p = v
+            }
+            Undefined -> return "[object Undefined]"
+            Null -> return "[object Null]"
+            is Double -> { tag = "[object Number]"; p = realm.numberPrototype }
+            is CharSequence -> { tag = "[object String]"; p = realm.stringPrototype }
+            is Boolean -> { tag = "[object Boolean]"; p = realm.booleanPrototype }
+            else -> return null
+        }
+        while (p != null) {
+            if (p.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_HAS) != 0) return null
+            val m = p.props
+            val i = m?.find(JSSymbol.toStringTag) ?: -1
+            if (i >= 0) {
+                if (m!!.flags[i] and Attr.ACCESSOR != 0) return null
+                val t = m.at(i)
+                return if (t is CharSequence) "[object $t]" else tag
+            }
+            p = p.proto
+        }
+        return tag
     }
 
     fun defineProperties(o: JSObject, props: Any?) {

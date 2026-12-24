@@ -993,7 +993,7 @@ internal class IrBuilder(
                 }
                 Op.GET_PROP -> {
                     val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA, stack.last())
-                    if (ic == null && (getter(at) || absent(at))) return false
+                    if (ic == null && (getter(at) || builtinGetter(at) || absent(at))) return false
                     if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && stringMethod(at, code.constants[a])) return false
                     if (ic == null && ints && speculate && !code.t2FailedAt(pc) && (code.constants[a] as? PropSite)?.key == "length" &&
@@ -1706,7 +1706,23 @@ internal class IrBuilder(
             }
         }
 
-        /** An instruction built as it is: its operands from the stack, its result pushed. */
+        /** GET_PROP where the cache saw one builtin's getter that [Direct] has (a Map's size): called as such a function is (false: not so). */
+        private fun builtinGetter(at: At): Boolean {
+            with(at) {
+                if (!exits || code.t2FailedAt(pc)) return false
+                val e = monomorphic(code.constants[a], PropCache.GETTER, stack.last()) ?: return false
+                val method = (if (Direct.gets(e.builtin)) Direct.entry(e.builtin, 0, CharArray(1)) else null) ?: return false
+                val load = add(cur, loadSlot(at, stack.last(), e)).also { it.hasResult = true }
+                val fn = add(cur, Inst(JsIr.ACCESSOR, arrayOf(load), 0, 0, 0, pc, stmt)).also { it.hasResult = true }
+                add(cur, before(Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), e.builtin, 0, 0, pc, stmt)))
+                val receiver = add(cur, before(Inst(JsIr.CHECK_CLASS, arrayOf(stack.last()), method.params[0].code, 0, 0, pc, stmt))).also { it.hasResult = true }
+                val r = add(cur, before(Inst(JsIr.DIRECT, arrayOf(receiver), method.index, 0, 0, pc, stmt))).also { it.hasResult = true }
+                pop()
+                stack.add(r)
+                return true
+            }
+        }
+
         /** GET_ELEM (obj key -- value) of the key a for-in loop is at: with the loop's iterator, which knows its slot. */
         private fun forInValue(at: At): Boolean {
             with(at) {
@@ -1718,6 +1734,7 @@ internal class IrBuilder(
             }
         }
 
+        /** An instruction built as it is: its operands from the stack, its result pushed. */
         private fun generic(at: At) {
             with(at) {
                 val n = arity(bc, op, pc)

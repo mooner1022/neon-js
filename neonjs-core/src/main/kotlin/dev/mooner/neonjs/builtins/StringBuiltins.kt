@@ -261,7 +261,7 @@ internal object StringBuiltins {
             var r: CharSequence = thisStr(t, "concat")
             for (a in args) r = Rope.concat(r, Ops.toString(a))
             r
-        }
+        }.intrinsic = Direct.STRING_CONCAT
         proto.method(realm, "endsWith", 1) { _, t, args, _ ->
             val s = thisStr(t, "endsWith")
             if (isRegExp(args.arg(0))) typeErr("First argument to String.prototype.endsWith must not be a regular expression")

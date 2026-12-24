@@ -209,7 +209,10 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         } else if (x is String) {
             for (i in from until to) {
                 val e = d[i]
-                if (e === x || (if (e is String) x == e else e is CharSequence && Ops.contentEquals(x, e))) return i
+                if (e === x) return i
+                if (e is String) {
+                    if (e.length == x.length && e == x) return i
+                } else if (e !is Double && e is CharSequence && Ops.contentEquals(x, e)) return i
             }
         } else if (x is JSObject || x === Undefined || x === Null || x is JSSymbol) {
             for (i in from until to) { val e = d[i]; if (e === x) return i }

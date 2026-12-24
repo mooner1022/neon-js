@@ -125,6 +125,11 @@ abstract class PropertyMap {
         }
     }
 
+    /** Gives an object without a map an empty one of shape [root], no property in it. */
+    internal fun startEmpty(root: Shape) {
+        shape = root
+    }
+
     /** Gives an object without a map all the properties of shared shape [s] (of its root's tree), with [values]. */
     fun start(s: Shape, values: Array<Any?>) = start(s, values, 0)
 

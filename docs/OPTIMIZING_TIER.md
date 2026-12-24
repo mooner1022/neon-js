@@ -838,7 +838,7 @@ fast.
 A builtin called through its function object costs 70 to 150 ns on ART before it does anything: an array of arguments, a
 box for each number, a call through an interface, a box for the result. `DIRECT` calls a static method of
 `builtins.Direct` instead, one per builtin and kinds of arguments (`slice` of a string and one or two numbers, `isNaN` of
-a number...), about 45 builtins of String, Number, Math, Date and the global object.
+a number...), about 60 builtins of String, Number, Math, Date, Object, Array and the global object.
 
 - `CHECK_INTRINSIC` guards the function (`NativeFunction.intrinsic`), a check the kind of each value; each leaves before
   the call. Which form a site takes is by its number of arguments and the kinds known.
@@ -859,6 +859,13 @@ a number...), about 45 builtins of String, Number, Math, Date and the global obj
   interpreter notes the builtin at a `NEW` as at a call, and the method gets the function (`F`), whose realm's prototype
   the object has: a builtin's `prototype` cannot be changed. The first element written to an array made with a length of
   up to 1,024 makes room for all of them.
+- Of arrays also `includes`, `indexOf`, `lastIndexOf`, `at`, `slice`, `join` and `Array.from` (dense ones, whose iterator,
+  species and prototype are as they were); `Object.create`, `getPrototypeOf` and `hasOwn`, `hasOwnProperty`,
+  `propertyIsEnumerable` and the `toString` of Object.prototype; `delete` and `size` of Map and Set (`size` is a getter:
+  the property cache notes which builtin's); `concat` of strings.
+- `includes(x)` of an array literal, or `indexOf(x)` whose result is only compared with 0 or -1, is a comparison with each
+  element (`ONE_OF`, up to 16 elements): the literal is not made.
+- Objects of `Object.create(null)` share a tree of shapes, so a site that reads their properties sees one shape.
 
 On ART (redroid, API 30, ns a call, before -> after): `slice` 633 -> 100, `indexOf` 504 -> 47, `codePointAt` 505 -> 15,
 `startsWith` 164 -> 27, `parseInt` 228 -> 22, `isNaN` 73 -> 3, `Math.max` of three 173 -> 3, `Math.random` 82 -> 16,
@@ -867,7 +874,10 @@ takes up to 250 ns on ART; the states of the threads running an agent are now al
 HotSpot and ART: `new Array(8)` 15.6 -> 0.7 and 102 -> 38, `new Date(t)` 29 -> 6 and 176 -> 63. Of objects:
 `Object.keys` 36 -> 26 and 184 -> 64, `values` 69 -> 25 and 199 -> 73, `entries` 59 -> 40 and 473 -> 218, `freeze` 81 -> 13
 and 520 -> 75, `subarray` 106 -> 32 and 495 -> 116, `localeCompare` 40 -> 18 and 180 -> 35, `test` 72 -> 52 and 298 -> 201;
-an entry of `for (const [k, v] of map)` 29 -> 9 and 176 -> 53.
+an entry of `for (const [k, v] of map)` 29 -> 9 and 176 -> 53. `includes` 29 -> 19 and 133 -> 37,
+of a literal of three 46 -> 7 and 181 -> 18, `slice(1, 3)` 55 -> 35 and 240 -> 146, `at` 21 -> 0.7 and 91 -> 14,
+`Array.from(array)` 108 -> 56 and 322 -> 151, `hasOwnProperty` 31 -> 22 and 91 -> 42, `Object.create(null)` 61 -> 4 and
+380 -> 54, `getPrototypeOf` 19 -> 2.5 and 57 -> 7, `map.size` 17 -> 0.7 and 58 -> 3, `concat` 33 -> 19 and 160 -> 59.
 
 A block that only tests a value its predecessors give it is passed by those the outcome is known for
 (`GraphBuilder.threadBranches`): by the value (a number is not nullish), or by the same test made before (`a || b`). What

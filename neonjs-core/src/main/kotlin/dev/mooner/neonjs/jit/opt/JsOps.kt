@@ -65,6 +65,7 @@ internal object JsOps : OpTable {
         i.op == JsIr.NEW_ENV -> " ${i.a}"
         i.op == JsIr.ENV_LOAD -> " ${i.a} ${i.b}" + (if (i.c and JsIr.ENV_CONSTANT != 0) " constant" else "")
         i.op == JsIr.DIRECT -> " ${Direct.entries[i.a]}"
+        i.op == JsIr.ONE_OF -> if (i.a == 0) "" else " index"
         i.op == Op.ADD && i.c == JsIr.APPENDS -> " in place"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
         i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
@@ -103,6 +104,8 @@ internal object JsOps : OpTable {
             override fun flagsOf(i: Inst) = if (i.a == dev.mooner.neonjs.runtime.MathIntrinsic.IS_ARRAY) THROWS else flags
         })
 
+        def(JsIr.ARRAY_PROTO, REMOVABLE, HOIST_LOAD)
+        def(JsIr.ONE_OF, REMOVABLE or OBJECT_OPERANDS)
         for (op in intArrayOf(Op.SEQ, Op.SNE, Op.NOT, Op.TYPEOF, JsIr.TYPEOF_IS)) def(op, REMOVABLE)
         // `this`, the function and new.target are the activation's for good (but the `this` of a derived constructor's frame,
         // a == 1: set by super())
@@ -272,6 +275,7 @@ internal object JsOps : OpTable {
                 // (unused, what it does of an object it leaves for is not nothing)
                 if (e.id in Direct.KEYS..Direct.ENTRIES) return ALLOCATES or f
                 if (Direct.constructs(e.id)) return REMOVABLE or ALLOCATES
+                if (e.id == Direct.ARRAY_SLICE || e.id == Direct.ARRAY_FROM || e.id == Direct.CREATE) return ALLOCATES or f
                 return if (e.array) THROWS or OpInfo.WRITES_ARRAY or f else if (e.writes || e.id == Direct.RANDOM) f else flags or f
             }
         })

@@ -144,7 +144,28 @@ object Direct {
     const val TEST = 165
     /** String.prototype.localeCompare of the Intl module (its own: [LOCALE_COMPARE]). */
     const val INTL_COMPARE = 166
-    private const val LAST = 166
+    const val ARRAY_INCLUDES = 167
+    const val ARRAY_INDEX_OF = 168
+    const val ARRAY_LAST_INDEX_OF = 169
+    const val ARRAY_AT = 170
+    const val ARRAY_SLICE = 171
+    const val ARRAY_JOIN = 172
+    const val ARRAY_FROM = 173
+    /** Object.prototype.hasOwnProperty and propertyIsEnumerable, Object.hasOwn. */
+    const val HAS_OWN_PROPERTY = 174
+    const val IS_ENUMERABLE = 175
+    const val HAS_OWN = 176
+    const val CREATE = 177
+    const val PROTOTYPE_OF = 178
+    /** Object.prototype.toString. */
+    const val OBJECT_STRING = 179
+    const val MAP_DELETE = 180
+    const val SET_DELETE = 181
+    /** The getters of Map.prototype and Set.prototype ([gets]). */
+    const val MAP_SIZE = 182
+    const val SET_SIZE = 183
+    const val STRING_CONCAT = 184
+    private const val LAST = 184
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -152,6 +173,8 @@ object Direct {
      */
     fun constructs(id: Int): Boolean = id in NEW_ARRAY..NEW_DATE
     fun calls(id: Int): Boolean = id <= NEW_ARRAY || id > NEW_DATE
+    /** Whether [id] is a getter: called where the property is read. */
+    fun gets(id: Int): Boolean = id == MAP_SIZE || id == SET_SIZE
 
     @JvmField val VIEW_TYPES = arrayOf("Int8", "Uint8", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64")
     @JvmField val DATE_FIELDS = arrayOf("Date", "Day", "FullYear", "Hours", "Milliseconds", "Minutes", "Month", "Seconds")
@@ -240,6 +263,24 @@ object Direct {
         def(SUBARRAY, "subarray", "YN:O?#@", "YNN:O?#@")
         def(TEST, "test", "RS:Z?#@")
         def(INTL_COMPARE, "intlCompare", "SS:D@")
+        def(ARRAY_INCLUDES, "arrayIncludes", "A*:Z?", "A*N:Z?")
+        def(ARRAY_INDEX_OF, "arrayIndexOf", "A*:D?", "A*N:D?")
+        def(ARRAY_LAST_INDEX_OF, "arrayLastIndexOf", "A*:D?")
+        def(ARRAY_AT, "arrayAt", "AN:O?")
+        def(ARRAY_SLICE, "arraySlice", "A:O?@", "AN:O?@", "ANN:O?@")
+        def(ARRAY_JOIN, "arrayJoin", "A:S?", "AS:S?")
+        def(ARRAY_FROM, "arrayFrom", "*A:O?@")
+        def(HAS_OWN_PROPERTY, "hasOwn", "J*:Z?")
+        def(IS_ENUMERABLE, "isEnumerable", "J*:Z?")
+        def(HAS_OWN, "hasOwn", "-J*:Z?")
+        def(CREATE, "create", "F*:O?")
+        def(PROTOTYPE_OF, "prototypeOf", "-J:O?")
+        def(OBJECT_STRING, "objectString", "*:S?@")
+        def(MAP_DELETE, "mapDelete", "M*:Z?=")
+        def(SET_DELETE, "setDelete", "M*:Z?=")
+        def(MAP_SIZE, "mapSize", "M:I?")
+        def(SET_SIZE, "setSize", "M:I?")
+        def(STRING_CONCAT, "concat", "SS:S?")
         for ((k, t) in VIEW_TYPES.withIndex()) {
             def(VIEW_GET + k, "get$t", "VN:D?", "VN*:D?")
             def(VIEW_SET + k, "set$t", "VNN:U?=", "VNN*:U?=")
@@ -568,6 +609,47 @@ object Direct {
         return a.denseLen.toDouble()
     }
     @JvmStatic fun arrayPop(a: JSArray): Any? = ArrayBuiltins.popDense(a)
+    @JvmStatic fun arrayIncludes(a: JSArray, x: Any?): Int = ArrayBuiltins.indexInDense(a, x, 0, true).let { if (it == -1) 0 else if (it < 0) -1 else 1 }
+    @JvmStatic fun arrayIncludes(a: JSArray, x: Any?, from: Double): Int = ArrayBuiltins.indexInDense(a, x, relative(from, a.denseLen), true).let { if (it == -1) 0 else if (it < 0) -1 else 1 }
+    @JvmStatic fun arrayIndexOf(a: JSArray, x: Any?): Double = ArrayBuiltins.indexInDense(a, x, 0, false).let { if (it < -1) LEAVE else it.toDouble() }
+    @JvmStatic fun arrayIndexOf(a: JSArray, x: Any?, from: Double): Double = ArrayBuiltins.indexInDense(a, x, relative(from, a.denseLen), false).let { if (it < -1) LEAVE else it.toDouble() }
+    @JvmStatic fun arrayLastIndexOf(a: JSArray, x: Any?): Double = ArrayBuiltins.lastIndexInDense(a, x).let { if (it < -1) LEAVE else it.toDouble() }
+    @JvmStatic fun arrayAt(a: JSArray, k: Double): Any? = ArrayBuiltins.atDense(a, k)
+    @JvmStatic fun arraySlice(a: JSArray, f: NativeFunction): Any? = ArrayBuiltins.sliceDense(f.realm, a, 0, a.length)
+    @JvmStatic fun arraySlice(a: JSArray, from: Double, f: NativeFunction): Any? = ArrayBuiltins.sliceDense(f.realm, a, relIndex(from, a.length, 0), a.length)
+    @JvmStatic fun arraySlice(a: JSArray, from: Double, to: Double, f: NativeFunction): Any? =
+        ArrayBuiltins.sliceDense(f.realm, a, relIndex(from, a.length, 0), relIndex(to, a.length, a.length))
+    @JvmStatic fun arrayJoin(a: JSArray): String? = ArrayBuiltins.joinDense(a, ",")
+    @JvmStatic fun arrayJoin(a: JSArray, separator: String): String? = ArrayBuiltins.joinDense(a, separator)
+    /** Array.from([items]) of Array itself, one that is iterated as an array is. */
+    @JvmStatic fun arrayFrom(c: Any?, items: JSArray, f: NativeFunction): Any? {
+        if (c !== f.realm.arrayConstructor) return null
+        val a = JSArray(f.realm.arrayPrototype)
+        return if (dev.mooner.neonjs.vm.Iteration.appendArray(f.realm, items, a)) a else null
+    }
+
+    // ------------------------------------------------------------------ objects
+
+    /** Whether [v] is a key as it is: no object, whose conversion runs code. */
+    private fun isKey(v: Any?) = v is String || v is Double || v is dev.mooner.neonjs.runtime.JSSymbol
+    private fun ordinary(o: JSObject) = o.special and JSObject.SPECIAL_ALL == 0 || o is JSArray && o.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN
+    @JvmStatic fun hasOwn(o: JSObject, k: Any?): Int = if (!isKey(k) || !ordinary(o)) -1 else if (o.hasOwnProperty(Ops.toPropertyKey(k))) 1 else 0
+    @JvmStatic fun isEnumerable(o: JSObject, k: Any?): Int {
+        if (!isKey(k) || o.special and JSObject.SPECIAL_ALL != 0) return -1
+        val p = o.props ?: return 0
+        val i = p.find(Ops.toPropertyKey(k))
+        return if (i >= 0 && p.flags[i] and dev.mooner.neonjs.runtime.Attr.ENUMERABLE != 0) 1 else 0
+    }
+    @JvmStatic fun create(f: NativeFunction, p: Any?): Any? = if (p is JSObject) JSObject(p) else if (p === dev.mooner.neonjs.runtime.Null) f.realm.bareObject() else null
+    @JvmStatic fun prototypeOf(o: JSObject): Any? = if (o.special and JSObject.SPECIAL_ALL and JSObject.EXOTIC_OWN.inv() != 0) null else o.proto ?: dev.mooner.neonjs.runtime.Null
+    @JvmStatic fun objectString(v: Any?, f: NativeFunction): String? = ObjectBuiltins.plainString(f.realm, v)
+
+    @JvmStatic fun mapDelete(m: JSMapObject, k: Any?): Int = if (m.isSet) -1 else if (m.table.delete(k)) 1 else 0
+    @JvmStatic fun setDelete(m: JSMapObject, k: Any?): Int = if (!m.isSet) -1 else if (m.table.delete(k)) 1 else 0
+    @JvmStatic fun mapSize(m: JSMapObject): Int = if (m.isSet) -1 else m.table.size
+    @JvmStatic fun setSize(m: JSMapObject): Int = if (!m.isSet) -1 else m.table.size
+
+    @JvmStatic fun concat(a: String, b: String): String? = if (b.isEmpty()) a else if (a.length.toLong() + b.length > AT_ONCE) null else a + b
     @JvmStatic fun arrayShift(a: JSArray): Any? = ArrayBuiltins.shiftDense(a)
 
     // ------------------------------------------------------------------ DataView

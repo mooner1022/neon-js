@@ -241,6 +241,10 @@ object JsIr {
      */
     const val ITER_FUNCTION = 2097
     const val ITER_OBJECT = 2098
+    /** The realm's Array.prototype, whose arrays start with shape [Inst.a], else an exit to [Inst.state]. */
+    const val ARRAY_PROTO = 2099
+    /** (v e1..en) What the array of e1..en, not made, has v at: whether includes finds it ([Inst.a] 0), the index of indexOf (1). */
+    const val ONE_OF = 2100
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -489,6 +493,8 @@ object JsIr {
         CLOSE_STRING -> "CloseString"
         ITER_FUNCTION -> "IterFunction"
         ITER_OBJECT -> "IterObject"
+        ARRAY_PROTO -> "ArrayProto"
+        ONE_OF -> "OneOf"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

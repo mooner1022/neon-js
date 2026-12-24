@@ -60,11 +60,23 @@ internal object ArrayBuiltins {
         val own = a.props
         if (own != null && own.find("constructor") >= 0) return false
         val app = realm.arrayPrototype.props ?: return false
-        val i = app.find("constructor")
-        if (i < 0 || app.at(i) !== realm.arrayConstructor || app.flags[i] and Attr.ACCESSOR != 0) return false
         val cp = realm.arrayConstructor.props ?: return false
-        val j = cp.find(JSSymbol.species)
-        if (j < 0) return false
+        val known = realm.speciesSlots
+        val i: Int
+        val j: Int
+        if (known != null && known.prototype === app.shape && known.constructor === cp.shape) {
+            i = known.constructorSlot
+            j = known.speciesSlot
+        } else {
+            i = app.find("constructor")
+            if (i < 0 || app.flags[i] and Attr.ACCESSOR != 0) return false
+            j = cp.find(JSSymbol.species)
+            if (j < 0 || cp.flags[j] and Attr.ACCESSOR == 0) return false
+            val s = app.shape!!
+            val c = cp.shape!!
+            if (s.cacheable && c.cacheable) realm.speciesSlots = SpeciesSlots(s, i, c, j)
+        }
+        if (app.at(i) !== realm.arrayConstructor) return false
         val acc = cp.at(j) as? Accessor ?: return false
         return realm.arraySpeciesGetter != null && acc.getter === realm.arraySpeciesGetter
     }
@@ -76,6 +88,65 @@ internal object ArrayBuiltins {
      */
     private fun plainDense(o: JSObject): JSArray? =
         if (o is JSArray && o.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !o.sparse && o.length == o.denseLen.toLong()) o else null
+
+    /**
+     * Where [x] is among the elements of [a] from [from] on (not negative), a hole being undefined for
+     * includes ([zero]); -1: nowhere; -2: not a plain dense array, whose elements are read one by one.
+     */
+    fun indexInDense(a: JSArray, x: Any?, from: Int, zero: Boolean): Int {
+        val n = a.denseLen
+        if (a.length != n.toLong() || !a.onlyDense()) return -2
+        if (from >= n) return -1
+        moved(n - from)
+        return a.denseIndexOf(x, from, n, zero)
+    }
+
+    /** [indexInDense] for lastIndexOf of all of [a]. */
+    fun lastIndexInDense(a: JSArray, x: Any?): Int {
+        if (a.length != a.denseLen.toLong() || !a.onlyDense()) return -2
+        moved(a.denseLen)
+        val d = a.dense
+        for (i in a.denseLen - 1 downTo 0) if (d[i] !== Hole && Ops.strictEquals(d[i], x)) return i
+        return -1
+    }
+
+    /** Array.prototype.at of a plain dense array; null: of another, or of a hole. */
+    fun atDense(a: JSArray, at: Double): Any? {
+        val n = a.denseLen
+        if (a.length != n.toLong() || a.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN || a.sparse) return null
+        val i = Ops.integerPart(at)
+        val k = if (i >= 0) i else n + i
+        if (k < 0 || k >= n) return Undefined
+        return a.dense[k.toInt()].let { if (it === Hole) null else it }
+    }
+
+    /** A new array of the elements of [a] from [from] until [to], as slice makes one; null: not of a plain dense array. */
+    fun sliceDense(realm: Realm, a: JSArray, from: Long, to: Long): JSArray? {
+        if (plainDense(a) == null || to > a.denseLen || !defaultSpecies(realm, a) || !a.protoChainClean()) return null
+        val n = maxOf(to - from, 0).toInt()
+        moved(n)
+        if (n >= 8192) Agent.current.get()?.reserveAllocation(n * 8L)
+        val elements = arrayOfNulls<Any?>(n)
+        if (n > 0) System.arraycopy(a.dense, from.toInt(), elements, 0, n)
+        return JSArray.of(realm.arrayPrototype, elements)
+    }
+
+    /** join of a plain dense array of few elements, none an object (whose conversion runs code) or a symbol; else null. */
+    fun joinDense(a: JSArray, separator: String): String? {
+        val n = a.denseLen
+        if (n > 1024 || a.length != n.toLong() || !a.onlyDense()) return null
+        if (n == 0) return ""
+        val d = a.dense
+        val sb = StringBuilder()
+        for (i in 0 until n) {
+            val e = d[i]
+            if (e is JSObject || e is JSSymbol) return null
+            if (i > 0) sb.append(separator)
+            if (e is String) sb.append(e) else if (e !== Undefined && e !== Null && e !== Hole) sb.append(Ops.toString(e))
+            if (sb.length > 65536) return null
+        }
+        return sb.toString()
+    }
 
     private fun noHoles(a: JSArray, from: Int, to: Int): Boolean {
         val d = a.dense
@@ -160,6 +231,7 @@ internal object ArrayBuiltins {
     fun install(realm: Realm) {
         val proto = JSArray(realm.objectPrototype)
         realm.arrayPrototype = proto
+        realm.arrayShape = Shape.emptyShapeOf(JSArray(proto))
         val ctor = makeCtor(realm, "Array", 1, proto) { f, _, args, nt ->
             val p = Ops.getPrototypeFromConstructor(nt ?: f) { it.arrayPrototype }
             when (args.size) {
@@ -195,7 +267,7 @@ internal object ArrayBuiltins {
             setLen(a, args.size.toLong())
             a
         }
-        ctor.method(realm, "from", 1) { f, t, args, _ -> from(f.realm, t, args.arg(0), args.arg(1), args.arg(2)) }
+        ctor.method(realm, "from", 1) { f, t, args, _ -> from(f.realm, t, args.arg(0), args.arg(1), args.arg(2)) }.intrinsic = Direct.ARRAY_FROM
         ctor.method(realm, "fromAsync", 1) { f, t, args, _ -> ArrayFromAsync.start(f.realm, t, args.arg(0), args.arg(1), args.arg(2)) }
 
         // ---------------- prototype
@@ -205,7 +277,7 @@ internal object ArrayBuiltins {
             val rel = Ops.toIntegerOrInfinity(args.arg(0))
             val k = if (rel >= 0) rel else n + rel
             if (k < 0 || k >= n) Undefined else o.get(key(k.toLong()), o)
-        }
+        }.intrinsic = Direct.ARRAY_AT
         proto.method(realm, "concat", 1) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val a = speciesCreate(f.realm, o, 0)
@@ -355,7 +427,7 @@ internal object ArrayBuiltins {
                 }
                 r
             }
-        }
+        }.intrinsic = Direct.ARRAY_INCLUDES
         proto.method(realm, "indexOf", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -376,7 +448,7 @@ internal object ArrayBuiltins {
                 }
                 r
             }
-        }
+        }.intrinsic = Direct.ARRAY_INDEX_OF
         /** [s] appended to [sb] [n] times, the length checked before. */
         fun appendRepeated(agent: Agent, sb: StringBuilder, s: String, n: Long) {
             if (s.isEmpty() || n <= 0) return
@@ -413,7 +485,7 @@ internal object ArrayBuiltins {
                 k++
             }
             sb.toString()
-        }
+        }.intrinsic = Direct.ARRAY_JOIN
         proto.method(realm, "keys", 0) { f, t, _, _ -> ArrayIteratorObject(f.realm.arrayIteratorPrototype, Ops.toObject(t), 0) }
         proto.method(realm, "lastIndexOf", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
@@ -432,7 +504,7 @@ internal object ArrayBuiltins {
                 }
                 r
             }
-        }
+        }.intrinsic = Direct.ARRAY_LAST_INDEX_OF
         proto.method(realm, "map", 1) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -578,7 +650,7 @@ internal object ArrayBuiltins {
             }
             setLen(a, i)
             a
-        }
+        }.intrinsic = Direct.ARRAY_SLICE
         proto.method(realm, "some", 1) { _, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -1049,6 +1121,9 @@ internal object ArrayBuiltins {
         return a
     }
 }
+
+/** Where Array.prototype has its `constructor`, a data property, and Array its Symbol.species, an accessor, while they have these shapes. */
+class SpeciesSlots(@JvmField val prototype: Shape, @JvmField val constructorSlot: Int, @JvmField val constructor: Shape, @JvmField val speciesSlot: Int)
 
 /** Implemented by typed arrays so the array iterator can query their length. */
 interface TypedArrayLike {

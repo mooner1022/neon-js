@@ -46,9 +46,11 @@ class PropIC(
     /** In a shape's own table of what was found ([Shape.found]): the key, and where the key's sites look ([PropSite.hash]). */
     @JvmField val key: Any? = null,
     @JvmField val hash: Int = 0,
+    /** For [PropCache.GETTER]: the builtin the function there then was (NativeFunction.intrinsic, a hint), or 0. */
+    @JvmField val builtin: Int = 0,
 ) {
-    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l, target)
-    fun of(site: PropSite) = PropIC(shape, chain, slot, kind, next, null, target, site.key, site.hash)
+    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l, target, null, 0, builtin)
+    fun of(site: PropSite) = PropIC(shape, chain, slot, kind, next, null, target, site.key, site.hash, builtin)
 }
 
 object PropCache {
@@ -262,7 +264,8 @@ object PropCache {
             val i = pm?.find(key) ?: -1
             if (i >= 0) {
                 if (pm!!.flags[i] and Attr.ACCESSOR == 0) return PropIC(sh, chain?.toTypedArray(), i, DATA, null, null)
-                return PropIC(sh, chain?.toTypedArray(), i, GETTER, null, null, codeOf((pm.at(i) as Accessor).getter))
+                val getter = (pm.at(i) as Accessor).getter
+                return PropIC(sh, chain?.toTypedArray(), i, GETTER, null, null, codeOf(getter), builtin = (getter as? NativeFunction)?.intrinsic ?: 0)
             }
             val p = h.proto ?: return PropIC(sh, chain?.toTypedArray() ?: EMPTY_CHAIN, -1, ABSENT, null, null)
             if (chain == null) chain = ArrayList(4)

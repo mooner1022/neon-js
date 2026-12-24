@@ -25,6 +25,34 @@ class DirectObjectsTest {
         direct("function f(a, i) { a.push(i); a.push(i); return a.shift() + a.pop() }", "f([], 3)", "arrayPush", "arrayShift", "arrayPop")
     }
 
+    /** Those of arrays, objects and collections, on receivers and arguments of every kind; the results are Node.js 24's. */
+    @Test
+    fun moreAsTheInterpreter() {
+        Programs.assertAsTheInterpreter("direct-more.js", 130, 40)
+        val expected = javaClass.getResource("/direct-more.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(javaClass.getResource("/direct-more.js")!!.readText()).asString() })
+    }
+
+    @Test
+    fun moreCalledAsStaticMethods() {
+        direct("function f(a, x) { return a.includes(x) + a.indexOf(x) + a.lastIndexOf(x) + a.at(-1) }", "f([1, 2], 2)", "arrayIncludes", "arrayIndexOf", "arrayLastIndexOf", "arrayAt")
+        direct("function f(a) { return Array.from(a.slice(1)).join('-') + a.slice(0, 1).join() }", "f([1, 2])", "arraySlice", "arrayFrom", "arrayJoin")
+        direct("var h = Object.prototype.hasOwnProperty; function f(o, k) { return h.call(o, k) + o.hasOwnProperty(k) + Object.hasOwn(o, k) + o.propertyIsEnumerable(k) }", "f({ a: 1 }, 'a')", "hasOwn", "isEnumerable")
+        direct("var t = Object.prototype.toString; function f(o) { return Object.getPrototypeOf(Object.create(o)) === o && t.call(o) }", "f({ a: 1 })", "prototypeOf", "create", "objectString")
+        direct("function f(m, s) { m.delete(1); s.delete(1); return m.size + s.size }", "f(new Map, new Set)", "mapDelete", "setDelete", "mapSize", "setSize")
+        direct("function f(a, b) { var s = 'x' + a; return s.concat(b + '') }", "f(1, 2)", "concat")
+    }
+
+    /** An array literal only looked into is not made: its elements are compared one by one. */
+    @Test
+    fun literalsLookedInto() {
+        for (call in listOf("includes(x)", "indexOf(x) >= 0")) {
+            val ir = Programs.ir("function f(x, n) { var s = 0; for (var i = 0; i < n; i++) if (['get', 'post', x].$call) s++; return s }", "f", "f('post', 9)")
+            assertTrue("OneOf" in ir, ir)
+            assertFalse(Regex("ArrayLiteral (?!.*virtual)").containsMatchIn(ir) || "CALL " in ir || "Direct" in ir, ir)
+        }
+    }
+
     /** An array's own methods change no object's shape: the methods of the pushes in a loop are read once, its length each time. */
     @Test
     fun aLoopThatPushesReadsTheMethodOnce() {

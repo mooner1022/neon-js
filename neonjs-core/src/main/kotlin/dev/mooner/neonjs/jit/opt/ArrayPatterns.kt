@@ -1,7 +1,10 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.runtime.JSArray
+import dev.mooner.neonjs.runtime.Shape
 
 /**
  * Array literals and array patterns (`[a, b] = [b, a]`, `const [k, v] = entry`, `const [q, r] = divmod(x, y)`) without
@@ -128,6 +131,11 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
                         }
                     }
                 }
+                JsIr.CHECK_CLASS -> {
+                    if (u.a != 'A'.code) return null
+                    found[u] = null
+                    for (d in uses[u].orEmpty()) if (d !is Inst || !finds(d, u, elements.size)) return null else found[d] = oneOf(d, elements)
+                }
                 JsIr.ARRAY_OF -> {
                     if (u.a != elements.size) return null
                     found[u] = null
@@ -142,11 +150,51 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         return found
     }
 
+    /** Whether [i] looks for a value among the elements of [array], and does no more with it. */
+    private fun finds(i: Inst, array: Inst, size: Int): Boolean {
+        if (i.op != JsIr.DIRECT || size > MOST_COMPARED || i.inputs.size != 2 || i.inputs[0] !== array || i.inputs[1] === array) return false
+        val id = Direct.entries[i.a].id
+        return id == Direct.ARRAY_INCLUDES || id == Direct.ARRAY_INDEX_OF
+    }
+
+    /** What [finds] gives, of the elements themselves. */
+    private fun oneOf(i: Inst, elements: Array<Value>): Value =
+        if (elements.isEmpty()) Const(if (Direct.entries[i.a].id == Direct.ARRAY_INCLUDES) false else -1.0)
+        else Inst(JsIr.ONE_OF, arrayOf(i.inputs[1], *elements), if (Direct.entries[i.a].id == Direct.ARRAY_INCLUDES) 0 else 1, 0, 0, i.pc, i.stmt).also { it.hasResult = true }
+
+    /** What is read of literal [l] through its prototype (a method, no property of its own) is read of the realm's Array.prototype. */
+    private fun throughPrototype(l: Inst) {
+        for (u in uses[l].orEmpty().toList()) {
+            if (u !is Inst || u.op != JsIr.LOAD_SLOT || u.c < 0 || u in gone || u.state == null) continue
+            val chain = g.data[u.c] as Array<*>
+            if (chain.isEmpty() || (g.data[u.a] as Shape).ownerClass !== JSArray::class.java) continue
+            val proto = Inst(JsIr.ARRAY_PROTO, NO_VALUES, u.a, 0, 0, u.pc, u.stmt)
+            proto.hasResult = true
+            proto.state = u.state
+            insertBefore(u, proto)
+            val load = Inst(JsIr.LOAD_SLOT, arrayOf(proto), g.dataIndex(chain[0]!!), u.b, if (chain.size == 1) -1 else g.dataIndex(chain.copyOfRange(1, chain.size)), u.pc, u.stmt)
+            load.hasResult = u.hasResult
+            load.state = u.state
+            insertBefore(u, load)
+            gone.add(u)
+            replace(u, load)
+            resolved[u] = load
+            uses[proto] = arrayListOf(load)
+            uses[u]?.let { uses[load] = it }
+            changed = true
+        }
+    }
+
     /** Literal [l] not made, where all that takes it only reads it. */
     private fun reads(l: Inst) {
         if (l.op != JsIr.ARRAY_LITERAL || l.virtual) return
+        throughPrototype(l)
         val found = readings(l, l.inputs) ?: return
         for ((i, x) in found) {
+            if (x is Inst && x.op == JsIr.ONE_OF && x.block == null) {
+                insertBefore(i, x)
+                for (v in x.inputs) if (v is Inst) uses.getOrPut(v) { ArrayList(2) }.add(x)
+            }
             if (i.op == JsIr.ARRAY_OF && i.b == 1) {
                 insertBefore(i, Inst(JsIr.PLAIN_ITERATION, NO_VALUES, 0, 0, 0, i.pc, i.stmt).also { it.state = i.state })
             }
@@ -343,6 +391,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
     companion object {
         /** The most elements of a literal made at once: each is a value held until then, and in the exits before. */
         const val MAX_ELEMENTS = 16
+        /** Elements of a literal a value is compared with in place, at most. */
+        const val MOST_COMPARED = 16
         private val OTHER = Any()
         private val NO_VALUES = arrayOf<Value>()
     }

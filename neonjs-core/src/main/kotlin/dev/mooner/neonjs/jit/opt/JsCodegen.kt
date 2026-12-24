@@ -318,6 +318,8 @@ internal class JsCodegen(
                 return
             }
             JsIr.INSTANCE_OF -> return instanceOf(i)
+            JsIr.ONE_OF -> return oneOf(i)
+            JsIr.ARRAY_PROTO -> return arrayProto(i)
             JsIr.CHECK_BOUND, JsIr.BOUND_PART -> return bound(i)
             JsIr.CHECK_CLASS -> {
                 val l = Label()
@@ -1925,6 +1927,88 @@ internal class JsCodegen(
         done(i, if (code) JT.NUM else JT.ANY)
     }
 
+    /** Whether [v] is the string [text], a constant: 0 or 1 on the stack. */
+    private fun equalsText(v: Value, text: Value) {
+        // (a switch's cases: a string that is the constant itself, or another, by String.equals, an intrinsic)
+        val yes = Label()
+        val slow = Label()
+        val end = Label()
+        load(v, JT.ANY)
+        load(text, JT.ANY)
+        mv.visitJumpInsn(IF_ACMPEQ, yes)
+        load(v, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, "java/lang/String")
+        mv.visitJumpInsn(IFEQ, slow)
+        load(text, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+        load(v, JT.ANY)
+        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "equals", "($OBJ)Z", false)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(yes)
+        iconst(1)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(slow)
+        load(v, JT.ANY)
+        load(text, JT.ANY)
+        rt("strictEq", "($OBJ$OBJ)Z")
+        mv.visitLabel(end)
+    }
+
+    /** JsIr.ONE_OF: the elements one after the other. */
+    private fun oneOf(i: Inst) {
+        val v = i.inputs[0]
+        val end = Label()
+        val found = Label()
+        for (k in 1 until i.inputs.size) {
+            val e = i.inputs[k]
+            val c = (e as? Const)?.value
+            if (c is String && kindOf(v) == JT.ANY && v !is Const) equalsText(v, e)
+            else if (c is Double && JT.isNum(kindOf(v))) {
+                load(v, JT.NUM)
+                load(e, JT.NUM)
+                rt(if (i.a == 0) "sameNumber" else "equalNumbers", "(DD)Z")
+            } else {
+                load(v, JT.ANY)
+                load(e, JT.ANY)
+                rt(if (i.a == 0) "sameValueZero" else "strictEq", "($OBJ$OBJ)Z")
+            }
+            if (i.a == 0) mv.visitJumpInsn(IFNE, found)
+            else {
+                val next = Label()
+                mv.visitJumpInsn(IFEQ, next)
+                iconst(k - 1)
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(next)
+            }
+        }
+        if (i.a == 0) {
+            mv.visitInsn(ICONST_0)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(found)
+            mv.visitInsn(ICONST_1)
+        } else iconst(-1)
+        mv.visitLabel(end)
+        if (i.a != 0 && intKind != JT.INT) mv.visitInsn(I2D)
+        done(i, if (i.a == 0) JT.BOOL else intKind)
+    }
+
+    /** JsIr.ARRAY_PROTO: the realm's, where its arrays start with the shape the property was found with. */
+    private fun arrayProto(i: Inst) {
+        val l = Label()
+        mv.visitVarInsn(ALOAD, L_FRAME)
+        mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+        mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "arrayShape", SHAPE_D)
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.a)
+        mv.visitInsn(AALOAD)
+        mv.visitJumpInsn(IF_ACMPNE, l)
+        mv.visitVarInsn(ALOAD, L_FRAME)
+        mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+        mv.visitMethodInsn(INVOKEVIRTUAL, "dev/mooner/neonjs/runtime/Realm", "getArrayPrototype", "()L$JSOBJECT;", false)
+        done(i, JT.ANY)
+        exits.add(specExit(l, i))
+    }
+
     /** A comparison of values that are not both numbers, nor one a number and the relation's helper its own: a boolean. */
     private fun compareAny(i: Inst) {
         val l = i.inputs[0]
@@ -1948,30 +2032,7 @@ internal class JsCodegen(
         }
         val text = if (!strict) null else if (l is Const && l.value is String) l else if (r is Const && r.value is String) r else null
         if (text != null && !(l is Const && r is Const)) {
-            // (a switch's cases: a string that is the constant itself, or another, by String.equals, an intrinsic)
-            val v = if (text === l) r else l
-            val yes = Label()
-            val slow = Label()
-            val end = Label()
-            load(v, JT.ANY)
-            load(text, JT.ANY)
-            mv.visitJumpInsn(IF_ACMPEQ, yes)
-            load(v, JT.ANY)
-            mv.visitTypeInsn(INSTANCEOF, "java/lang/String")
-            mv.visitJumpInsn(IFEQ, slow)
-            load(text, JT.ANY)
-            mv.visitTypeInsn(CHECKCAST, "java/lang/String")
-            load(v, JT.ANY)
-            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "equals", "($OBJ)Z", false)
-            mv.visitJumpInsn(GOTO, end)
-            mv.visitLabel(yes)
-            iconst(1)
-            mv.visitJumpInsn(GOTO, end)
-            mv.visitLabel(slow)
-            load(v, JT.ANY)
-            load(text, JT.ANY)
-            rt("strictEq", "($OBJ$OBJ)Z")
-            mv.visitLabel(end)
+            equalsText(if (text === l) r else l, text)
             if (negated) {
                 iconst(1)
                 mv.visitInsn(IXOR)

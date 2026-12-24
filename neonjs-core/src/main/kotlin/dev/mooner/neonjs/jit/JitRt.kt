@@ -639,6 +639,10 @@ object JitRt {
 
     /** `===`, and `==` with null or undefined, of values of any kind, as the optimizing tier branches on them. */
     @JvmStatic fun strictEq(a: Any?, b: Any?): Boolean = a === b && a !is Double || Ops.strictEquals(a, b)
+    /** As includes compares them. */
+    @JvmStatic fun sameValueZero(a: Any?, b: Any?): Boolean = a === b || Ops.sameValueZero(a, b)
+    @JvmStatic fun sameNumber(a: Double, b: Double): Boolean = a == b || a != a && b != b
+    @JvmStatic fun equalNumbers(a: Double, b: Double): Boolean = a == b
     @JvmStatic fun looseNull(a: Any?): Boolean = a === Undefined || a === Null || a is JSObject && a.special and JSObject.HTMLDDA != 0
 
     /** At an exit: the number [op] gives of [v]'s two, which the code had the low bits of (JsIr.HELD_NUMBER). */

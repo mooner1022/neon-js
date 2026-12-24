@@ -462,7 +462,8 @@ internal object CollectionBuiltins {
             if (fm != null) fm.mapClear() else thisMap(t, "clear").table.clear()
             Undefined
         }
-        proto.method(realm, "delete", 1) { _, t, args, _ -> foreign(t)?.mapDelete(args.arg(0)) ?: thisMap(t, "delete").table.delete(args.arg(0)) }
+        proto.method(realm, "delete", 1) { _, t, args, _ -> foreign(t)?.mapDelete(args.arg(0)) ?: thisMap(t, "delete").table.delete(args.arg(0)) }.intrinsic =
+            if (isSet) Direct.SET_DELETE else Direct.MAP_DELETE
         proto.method(realm, "has", 1) { _, t, args, _ -> foreign(t)?.mapHas(args.arg(0)) ?: thisMap(t, "has").table.has(args.arg(0)) }.intrinsic =
             if (isSet) dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS else dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS
         proto.method(realm, "forEach", 1) { _, t, args, _ ->
@@ -481,7 +482,7 @@ internal object CollectionBuiltins {
             }
             Undefined
         }
-        proto.getter(realm, "size") { _, t, _, _ -> (foreign(t)?.mapSize() ?: thisMap(t, "size").table.size).toDouble() }
+        proto.getter(realm, "size") { _, t, _, _ -> (foreign(t)?.mapSize() ?: thisMap(t, "size").table.size).toDouble() }.intrinsic = if (isSet) Direct.SET_SIZE else Direct.MAP_SIZE
         val iterProto = JSObject(realm.iteratorPrototype)
         iterProto.method(realm, "next", 0) { f, t, _, _ ->
             if (t is ForeignMapIterator) {

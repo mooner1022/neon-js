@@ -10,6 +10,10 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var mapPrototype: JSObject
     lateinit var setPrototype: JSObject
     lateinit var datePrototype: JSObject
+    /** The shape objects without a prototype start with that are made by Object.create (others have a shape of their own each). */
+    private val bareShape: Shape = Shape.newRoot(JSObject::class.java)
+    /** A new object without a prototype, as Object.create(null) makes it. */
+    fun bareObject(): JSObject = JSObject(null).also { it.startEmpty(bareShape) }
     lateinit var stringPrototype: JSObject
     /**
      * The receiver shape of string primitives in property caches (PropCache.getString): no own named property, this
@@ -50,6 +54,8 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var objectConstructor: JSObject
     lateinit var functionConstructor: JSObject
     lateinit var arrayConstructor: JSObject
+    /** The shape this realm's arrays start with (JsIr.ARRAY_PROTO). */
+    @JvmField var arrayShape: Shape? = null
     /** The shapes closures are made with (Rt.closureSite), by prototype (4) and own properties (8). */
     @JvmField val closureShapes = arrayOfNulls<Shape>(32)
     /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
@@ -60,6 +66,8 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var prototypeShape: Shape? = null
     /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
     @JvmField var arraySpeciesGetter: Any? = null
+    /** (what ArrayBuiltins.defaultSpecies found last) */
+    @JvmField var speciesSlots: dev.mooner.neonjs.builtins.SpeciesSlots? = null
     lateinit var throwTypeError: JSObject
     lateinit var evalFunction: JSObject
 
