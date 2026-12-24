@@ -92,6 +92,24 @@ of them (`JSGenerator.advance`): a value passes the others without their frames 
 are all "executing" meanwhile and below the running frame for an error's stack; an end or a throw resumes the next one out,
 at its `yield*`. A walk of a tree of 1,000 nodes by `yield*`: 1,669 -> 588 ns a value in the baseline tier on HotSpot.
 
+Promises, and the async functions on them, make no object a program cannot see where it left the builtins involved alone
+(`vm/Promises.kt`); the turns of the job queue are the specification's either way, which `AsyncStepsTest` holds against
+Node.js, with the builtins changed as well:
+
+- A reaction (`PromiseReaction`) is itself the job queued when its promise settles. A promise has none, one or a list of
+  them, whichever way it settles. An activation of an async function has one for all its AWAITs, and awaiting a value that
+  is no thenable queues it without a promise.
+- Resolving with a promise whose `then` is the original one looks nothing up twice and hands out no resolving functions
+  (`Adoption`); `then`, `catch`, the combinators and `await` do the same after checking the constructor and
+  `Symbol.species` (`Promises.plain`). `new Promise(resolve => ...)` makes `reject` only where the executor's code can see
+  a second argument (`CodeBlock.seesSecondArgument`).
+- Each resumption counts as a call to the JIT: a function called once whose loop awaits is never seen running long.
+
+ns an operation, before and after, HotSpot with the baseline tier | ART with the optimizing tier: `await` of a value in a
+loop 131 -> 40 | 559 -> 168, a call of an async function 162 -> 51 | 496 -> 171, awaiting one 248 -> 116 | 810 -> 376,
+`new Promise` awaited 432 -> 163 | 1,435 -> 622, a chain of `then` 274 -> 83 | 872 -> 348, `Promise.all` of ten, each
+518 -> 172 | 1,556 -> 441, a step of `for await` over an async generator 509 -> 225 | 1,554 -> 589.
+
 Every call allocates a `Frame`, so it is kept small (64 bytes on ART, where each allocation costs: going from 96 made
 calls 10-17% faster). The state only generators, async functions, pending tail calls and eval code use (resume mode,
 awaited value, generator object, tail-call target, an eval's home object) lives in a `Frame.FrameExt` made on first
@@ -102,16 +120,20 @@ inline functions): ART's ahead-of-time code does not inline across the three, an
 Together with the smaller frame this made calls 15-30% faster on HotSpot; each change alone gained little.
 
 On ART, calls and constructions of compiled code also reuse frames: the agent keeps up to 64 frames of such calls
-that returned
-(`Agent.framePool`, without extra state and while no debugger hook may hold one), and `Frame.reuse` makes one the next
-call's. Allocating and collecting frames took about 45% of a recursive call there (the StarLight benchmark: 330 -> 290 ms
-per loop in T1, 130 -> 82 ms with the optimizing tier), and so do the arrays of 1 to 4 arguments compiled code passes
-to JS functions (`Agent.argsPool`: 82 -> 76 ms; not where the callee's frame lives on, a generator's or an async
-function's). Nothing else holds a frame or its arguments once its call returned: stack traces
-are strings, arguments objects hold the arguments and the environment, and an error object holds the frame it was made
-in weakly, with that frame's activation (`Frame.activation`, bumped on reuse). HotSpot's compilers remove the
-allocation of a frame that does not escape, which the pool would defeat (calls of closures 40% slower), so it is off
-there; `-Dneonjs.framePool=true|false` decides instead.
+that returned (`Agent.framePool`, without extra state and while no debugger hook may hold one), and `Frame.reuse` makes
+one the next call's. Allocating and collecting frames took about 45% of a recursive call there (the StarLight benchmark:
+330 -> 290 ms per loop in T1, 130 -> 82 ms with the optimizing tier), and so do the arrays of 1 to 4 arguments compiled
+code passes to JS functions (`Agent.argsPool`: 82 -> 76 ms; not where the callee's frame lives on, a generator's or an
+async function's). The frames of async functions that returned are kept the same way, with their slots
+(`Agent.asyncPool`). Nothing else holds a frame or its arguments once its call returned: stack traces are strings,
+arguments objects hold the arguments and the environment, and an error object holds the frame it was made in weakly, with
+that frame's activation (`Frame.activation`, bumped on reuse). HotSpot's compilers remove the allocation of a frame that
+does not escape, which the pool would defeat (calls of closures 40% slower), so it is off there;
+`-Dneonjs.framePool=true|false` decides instead.
+
+The code of the texts last given to `new Function` and to indirect `eval` is kept by the realm (`vm/CodeCache.kt`, from a
+text's second time on, 64 of them, softly): a function made of the same text in a loop and called 1,559 -> 73 ns on
+HotSpot, 7,975 -> 362 ns on ART.
 
 Proper tail calls: `TAIL_CALL` to a plain closure stores the callee in the frame and returns `TAIL`; `callClosure`
 loops (a trampoline), so tail-recursive code runs in constant JS and JVM stack. Other callees (natives, proxies,
