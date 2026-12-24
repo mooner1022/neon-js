@@ -291,8 +291,8 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         }
         gone.addAll(r.closes)
         if (literal) (source as Inst).virtual = true
-        // (the handler's copy: not reached from here)
-        for (u in uses[it].orEmpty()) if (u is Inst && u.op == Ir.SET_HOME) u.inputs[0] = undefined
+        // (the handler's copy, or the handler's own use of it: not reached from here)
+        for (u in uses[it].orEmpty()) if (u is Inst && inHandler(u)) u.inputs[0] = undefined
         changed = true
     }
 
@@ -306,6 +306,9 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         if (!uses[source].orEmpty().all { u -> u === it || u is Inst && u.op == Ir.BRANCH && u.block === source.block }) return false
         return inside(source, setOf(it.state!!))
     }
+
+    /** Whether [u], which uses an iterator, does so for its handler or in it: that closes the iterator. */
+    private fun inHandler(u: Inst) = u.op == Ir.SET_HOME || u.op == Op.ITER_CLOSE_THROW
 
     /** Whether no state but [states] holds [v]. */
     private fun inside(v: Value, states: Set<FrameState>): Boolean {
@@ -390,7 +393,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         }
         if (r.closes.isEmpty()) return null
         // nothing outside uses the iterator, a state least of all
-        for (u in uses[it].orEmpty()) if (u !is Inst || !(u in r.steps || u in r.closes || u.op == Ir.SET_HOME)) return null
+        for (u in uses[it].orEmpty()) if (u !is Inst || !(u in r.steps || u in r.closes || inHandler(u))) return null
         return if (inside(it, r.states.keys)) r else null
     }
 

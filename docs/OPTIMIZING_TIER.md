@@ -1258,9 +1258,11 @@ Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 la
   the element (`ArrayLoops.steps`), which other passes know as those of any loop: length and elements are read again only
   where the loop may write an array. At the end `ARRAY_END` looks whether the array has more than the dense elements, and
   exits where it does; so does a hole, before the step. Exits hold the record
-  (`HELD_ITERATOR` of the array and the index). The loop's handler, which closes the iterator, finds the array in the
-  register's home and the index in one of its own, and makes the record only then. A loop of the function's own that
-  activations enter from the interpreter (`enteredAtLoops`) keeps its iterator, whose record they bring.
+  (`HELD_ITERATOR` of the array and the index). A handler, the loop's own, which closes the iterator, or that of a `try` in
+  the loop, has the array as any value (below: "Loops with handlers") and the index from a home of its own, and the record
+  is made only where one is closed. So loops in each other take none either: the inner one's handler had the outer one's
+  iterator among its registers. A loop of the function's own that activations enter from the interpreter
+  (`enteredAtLoops`) keeps its iterator, whose record they bring.
 - That iterating is what it was (`PLAIN_ITERATION`, `PLAIN_ITERABLE`) is a fact (`KnownShapes`), asked once and moved out of
   loops, until code runs or something writes a property it depends on: `next`, `return` or `Symbol.iterator`
   (`JsIr.iterationSlot`), of any object.
@@ -1309,10 +1311,18 @@ suspends keeps entries without a way in, for it resumes past those blocks.
   go by that.
 - So `CATCH_VALUE`, `LOAD_HOME` and `THROW` are no barriers themselves: they change nothing a script sees.
 - `IrVerifier` checks that what dominates a handler's entry dominates every block it covers.
+- What a handler reads of a register is not taken from the register's home where the register has one value all through the
+  handler's range and that value is there on every way in (`GraphBuilder.resolveHomes`): it is the value. Registers the
+  `try` does not change are then the same all through the loop around it, their phis are gone, and nothing is stored for the
+  handler at each round but what changes.
 
 HotSpot moves most of this itself. On ART, which optimizes no loop of a method with a handler left in it, a loop over
 `try { s += a[i % 1000].v } catch { … }` went from 10.8 to 6.0 ns a round, and in a function called once, which on-stack
 replacement enters, from 51 to 20 ns; with `finally` and a `continue` in the block that was 72 → 31 ns.
+
+ns an element, HotSpot and ART, `for (r of rows) for (x of r)` with rows of three went from 3.2 to 2.4 and from 12.4 to
+2.4, over objects with a list of two each from 4.0 to 3.2 and from 17.8 to 4.2, and `for ([a, b] of pairs)` from 4.9 to 2.2
+and from 27.3 to 8.9.
 
 ## Testing
 

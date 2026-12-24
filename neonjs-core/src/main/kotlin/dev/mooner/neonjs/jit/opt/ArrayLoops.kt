@@ -14,8 +14,9 @@ import dev.mooner.neonjs.compiler.Op
  * and elements are read at each step, as the iterator reads them: the loop may change them. Whether iterating is what it
  * was is asked once, as the program would: the iterator's `next` is read as the loop starts.
  *
- * A handler (that of the loop's body, which closes the iterator) finds the array in the register's home and the index in
- * one of its own.
+ * A handler (that of the loop's body, which closes the iterator; one of a `try` in the loop, whose code goes on in it) has
+ * the array as any value, and the index from a home of its own ([Index]), unless it turns out to be one value too
+ * (GraphBuilder.resolveHomes). In code that suspends the array comes from the register's home ([aliases]).
  */
 internal class ArrayLoops(
     private val g: Graph,
@@ -29,6 +30,8 @@ internal class ArrayLoops(
         val steps = ArrayList<Inst>()
         val closes = ArrayList<Inst>()
         val homes = ArrayList<Inst>()
+        /** Where a handler closes it. */
+        val throws = ArrayList<Inst>()
         /** The instructions whose exits hold it (or the calls' records they are in). */
         val exits = ArrayList<Inst>()
         /** The loop headers whose registers hold it. */
@@ -39,6 +42,8 @@ internal class ArrayLoops(
     }
 
     private val uses = HashMap<Value, Uses>()
+    /** What the entries of handlers read of a register's home that held one iterator all through the handler's range: which. */
+    private val aliases = HashMap<Value, Inst>()
 
     fun run(): Boolean {
         val found = ArrayList<Inst>()
@@ -46,6 +51,7 @@ internal class ArrayLoops(
         var changed = false
         if (found.isNotEmpty()) {
             for (i in found) uses[i] = Uses()
+            findAliases()
             findUses()
             for (i in found) if (loop(i, uses[i]!!)) changed = true
         }
@@ -107,29 +113,48 @@ internal class ArrayLoops(
         }
     }
 
+    private fun findAliases() {
+        val entries = g.blocks.filter { b -> b.catchEntry && b.insts.any { it.op == Ir.LOAD_HOME } }
+        if (entries.isEmpty()) return
+        // by handler and home, what its range stores there
+        val stored = HashMap<Pair<Block, Int>, HashSet<Value>>()
+        for (b in g.blocks) for (i in b.insts) if (i.op == Ir.SET_HOME) stored.getOrPut((b.handler ?: continue) to i.a) { HashSet() }.add(i.inputs[0])
+        // (a handler inside another's range hands on what it read)
+        do {
+            var more = false
+            for (e in entries) for (l in e.insts) if (l.op == Ir.LOAD_HOME && l !in aliases) {
+                val of = stored[e to l.a]?.map { v -> if (v in uses) v as Inst else aliases[v] }?.distinct()?.singleOrNull() ?: continue
+                aliases[l] = of
+                more = true
+            }
+        } while (more)
+    }
+
     private fun findUses() {
         fun other(v: Value) {
-            uses[v]?.other = true
+            uses[aliases[v] ?: v]?.other = true
         }
         fun exit(i: Inst) {
             var s = i.state
             while (s != null) {
-                for (v in s.values) uses[v]?.exits?.let { if (it.lastOrNull() !== i) it.add(i) }
+                for (v in s.values) if (v in aliases) other(v) else uses[v]?.exits?.let { if (it.lastOrNull() !== i) it.add(i) }
                 s = s.site?.callerState
             }
         }
         val sites = HashSet<InlineSite>()
         for (b in g.blocks) {
             for (p in b.phis) p.inputs.forEach(::other)
-            b.entryRegs?.let { e -> for (v in e) uses[v]?.headers?.let { if (it.lastOrNull() !== b) it.add(b) } }
+            b.entryRegs?.let { e -> for (v in e) if (v in aliases) other(v) else uses[v]?.headers?.let { if (it.lastOrNull() !== b) it.add(b) } }
             for (i in b.insts) {
                 for ((k, v) in i.inputs.withIndex()) {
-                    val u = uses[v] ?: continue
+                    val u = uses[aliases[v] ?: v] ?: continue
                     when {
                         k > 0 -> u.other = true
+                        i.op == Ir.SET_HOME -> u.homes.add(i)
+                        i.op == Op.ITER_CLOSE_THROW && i.inputs.size == 1 -> u.throws.add(i)
+                        v in aliases -> u.other = true
                         i.op == Op.ITER_STEP && i.c == 0 && i.state != null -> u.steps.add(i)
                         i.op == Op.ITER_CLOSE && i.state != null -> u.closes.add(i)
-                        i.op == Ir.SET_HOME -> u.homes.add(i)
                         else -> u.other = true
                     }
                 }
@@ -139,14 +164,11 @@ internal class ArrayLoops(
             while (s != null && sites.add(s)) {
                 s.frame.forEach(::other)
                 val c = s.callerState
-                for (v in c.values) uses[v]?.calls?.let { if (it.lastOrNull()?.first !== c) it.add(c to b) }
+                for (v in c.values) if (v in aliases) other(v) else uses[v]?.calls?.let { if (it.lastOrNull()?.first !== c) it.add(c to b) }
                 s = s.parent
             }
         }
     }
-
-    /** What a handler takes of the iterator: its home read, and the closing. */
-    private class Handler(val load: Inst, val closes: List<Inst>)
 
     private fun loop(it: Inst, u: Uses): Boolean {
         if (u.other || u.steps.isEmpty()) return false
@@ -157,12 +179,11 @@ internal class ArrayLoops(
                 return false
             }
         }
-        val handlers = HashMap<Block, Handler?>()
-        for (s in u.homes) {
-            val h = s.block!!.handler ?: return false
-            if (h !in handlers) handlers[h] = handler(h, s.a, it, u) ?: if (h.insts.any { x -> x.op == Ir.LOAD_HOME && x.a == s.a }) return false else null
-        }
+        // a handler that reads a home it is kept in, for this one or another
+        fun loads(s: Inst) = s.block!!.handler!!.insts.filter { x -> x.op == Ir.LOAD_HOME && x.a == s.a }
+        for (s in u.homes) if (s.block!!.handler == null || loads(s).any { l -> aliases[l] !== it }) return false
         val index = Index(it, u)
+        if (!index.find()) return false
         val at = it.block!!
         fun insert(b: Block, k: Int, i: Inst): Inst {
             i.block = b
@@ -208,54 +229,14 @@ internal class ArrayLoops(
             s.op = JsIr.ARRAY_STEP
             s.inputs = arrayOf(array, index.before(s))
         }
-        val homes = HashMap<Block, Int>()
-        for (s in u.homes) {
-            val h = handlers[s.block!!.handler!!]
-            if (h == null) {
-                s.inputs[0] = undefined
-                continue
-            }
-            val home = homes.getOrPut(s.block!!.handler!!) {
-                val load = Inst(Ir.LOAD_HOME, NO_VALUES, newHome(), 0, 0, h.load.pc, -1)
-                load.hasResult = true
-                insert(h.load.block!!, h.load.block!!.insts.indexOf(h.load) + 1, load)
-                for (c in h.closes) c.inputs = arrayOf(h.load, load)
-                load.a
-            }
-            s.inputs[0] = array
-            s.block!!.let { b -> insert(b, b.insts.indexOf(s) + 1, Inst(Ir.SET_HOME, arrayOf(index.before(s)), home, 0, 0, -1, -1)) }
-        }
+        for (c in u.throws) c.inputs = arrayOf(c.inputs[0], index.before(c))
+        for (s in u.homes) if (loads(s).isEmpty()) s.inputs[0] = undefined
         return true
-    }
-
-    /** What entry [h] and the code after do with home [r], where that is only to close the iterator [it]; null: more. */
-    private fun handler(h: Block, r: Int, it: Inst, u: Uses): Handler? {
-        val load = h.insts.singleOrNull { x -> x.op == Ir.LOAD_HOME && x.a == r } ?: return null
-        // (every block it covers keeps this iterator there)
-        for (b in g.blocks) if (b.handler === h) for (i in b.insts) if (i.op == Ir.SET_HOME && i.a == r && i !in u.homes) return null
-        val closes = ArrayList<Inst>()
-        for (b in g.blocks) {
-            if (b.phis.any { p -> p.inputs.any { it === load } } || b.entryRegs?.any { it === load } == true) return null
-            for (i in b.insts) {
-                if (i.inputs.any { it === load }) if (i.op == Op.ITER_CLOSE_THROW) closes.add(i) else return null
-                var s = i.state
-                while (s != null) {
-                    if (s.values.any { it === load }) return null
-                    s = s.site?.callerState
-                }
-            }
-            var s = b.site
-            while (s != null) {
-                if (s.callerState.values.any { it === load } || s.frame.any { it === load }) return null
-                s = s.parent
-            }
-        }
-        return Handler(load, closes)
     }
 
     /**
      * The index the iterator is at, wherever it is used: 0 where it is made, one more after each step; where ways meet with
-     * several, a phi.
+     * several, a phi; in a handler, what the code it covers stored last in a home for it.
      */
     private inner class Index(private val it: Inst, private val u: Uses) {
         private val home = it.block!!
@@ -263,24 +244,39 @@ internal class ArrayLoops(
         private val starts = HashMap<Block, Value>()
         /** The index before each instruction that needs it. */
         private val known = HashMap<Inst, Value>()
+        private val users = HashSet<Inst>()
+        private val needed = LinkedHashSet<Block>()
 
-        fun build() {
-            val users = HashSet<Inst>()
+        /** Finds the blocks it is needed in; false where it is not known in one. */
+        fun find(): Boolean {
             users.addAll(u.steps)
             users.addAll(u.exits)
-            users.addAll(u.homes)
-            val needed = LinkedHashSet<Block>()
+            users.addAll(u.throws)
             val work = ArrayDeque<Block>()
             for (i in users) work.add(i.block!!)
             work.addAll(u.headers)
             for ((_, b) in u.calls) work.add(b)
             while (work.isNotEmpty()) {
                 val b = work.removeLast()
-                if (b !== home && needed.add(b)) work.addAll(b.preds)
+                if (b === home || !needed.add(b)) continue
+                val from = if (b.catchEntry) g.blocks.filter { x -> x.handler === b } else b.preds
+                if (from.isEmpty() || b.catchEntry && home in from) return false
+                work.addAll(from)
             }
+            return true
+        }
+
+        fun build() {
             val ends = HashMap<Block, Value>()
+            val homes = HashMap<Block, Int>()
+            for (b in needed) if (b.catchEntry) homes[b] = newHome()
             fun through(b: Block, from: Value) {
                 var n = from
+                val kept = homes[b.handler]
+                fun keep(at: Int) {
+                    if (kept != null) b.insts.add(at, Inst(Ir.SET_HOME, arrayOf(n), kept, 0, 0, -1, -1).also { x -> x.block = b })
+                }
+                keep(0)
                 for (i in b.insts.toList()) {
                     if (i in users) known[i] = n
                     if (i in u.steps) {
@@ -289,13 +285,18 @@ internal class ArrayLoops(
                             x.block = b
                             b.insts.add(b.insts.indexOf(i) + 1, x)
                         }
+                        keep(b.insts.indexOf(n) + 1)
                     }
                 }
                 ends[b] = n
             }
             through(home, zero)
             for (b in g.blocks) if (b in needed) {
-                val from = if (b.preds.size == 1 && !b.loopHeader) ends[b.preds[0]] else null
+                val from = if (b.catchEntry) Inst(Ir.LOAD_HOME, NO_VALUES, homes[b]!!, 0, 0, b.pc, -1).also { l ->
+                    l.hasResult = true
+                    l.block = b
+                    b.insts.add(b.insts.indexOfFirst { x -> x.op == Ir.CATCH_VALUE } + 1, l)
+                } else if (b.preds.size == 1 && !b.loopHeader) ends[b.preds[0]] else null
                 starts[b] = from ?: Phi(b).also { b.phis.add(it) }
                 through(b, starts[b]!!)
             }

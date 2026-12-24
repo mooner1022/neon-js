@@ -82,6 +82,7 @@ abstract class GraphBuilder(
         removeDeadPhis()
         foldBranches(start)
         threadBranches(start)
+        if (speculate) resolveHomes()
         if (!suspends && Unswitch.run(g, made)) {
             // (blocks no longer reached, a version's other side, go)
             g.blocks.clear()
@@ -910,6 +911,71 @@ abstract class GraphBuilder(
             site(b.entrySite)
         }
         return kept
+    }
+
+    /**
+     * What a handler reads of a register is the register's value, not one kept in its home ([Ir.LOAD_HOME]), where it has
+     * the same one all through the handler's range, one that is there on every way into it ([Ir.TRY]): the registers a loop
+     * around a `try` does not change are then the same in all of it, and those of a `try` in a loop are not stored for each
+     * round. Homes no handler reads go.
+     */
+    protected fun resolveHomes() {
+        if (g.blocks.none { it.catchEntry }) return
+        while (g.blocks.any { it.catchEntry && it.preds.isNotEmpty() }) {
+            // by handler, what its range stores in each home: the one value, or none that is the same
+            val kept = HashMap<Block, HashMap<Int, Value?>>()
+            for (b in g.blocks) {
+                val of = kept.getOrPut(b.raises ?: continue) { HashMap() }
+                for (i in b.insts) if (i.op == Ir.SET_HOME) {
+                    val v = i.inputs[0]
+                    if (i.a !in of) of[i.a] = v
+                    else if (of[i.a].let { it !== v && !(it is Const && v is Const && it.value == v.value) }) of[i.a] = null
+                }
+            }
+            val idom by lazy(LazyThreadSafetyMode.NONE) { IrVerifier.dominators(g, g.blocks.withIndex().associate { it.value to it.index }) }
+            fun dominates(a: Block, b: Block): Boolean {
+                var x: Block? = b
+                while (x != null) {
+                    if (x === a) return true
+                    x = idom[x]?.takeIf { it !== x }
+                }
+                return false
+            }
+            var any = false
+            for ((e, of) in kept) for (i in e.insts) if (i.op == Ir.LOAD_HOME) {
+                val v = of[i.a] ?: continue
+                if (v !is Const && !dominates((if (v is Phi) v.block else (v as Inst).block!!), e)) continue
+                replaced[i] = v
+                any = true
+            }
+            if (!any) break
+            removeTrivialPhis()
+        }
+        val used = HashSet<Value>()
+        for (b in g.blocks) {
+            for (p in b.phis) used.addAll(p.inputs)
+            b.entryRegs?.let { used.addAll(it) }
+            var s = b.site
+            while (s != null) {
+                used.addAll(s.values())
+                s = s.parent
+            }
+            for (i in b.insts) {
+                used.addAll(i.inputs)
+                i.state?.let { s0 ->
+                    used.addAll(s0.values)
+                    s0.site?.let { used.addAll(it.values()) }
+                }
+            }
+        }
+        val read = HashSet<Int>()
+        for (b in g.blocks) if (b.catchEntry) b.insts.removeAll { i ->
+            val gone = i.op == Ir.LOAD_HOME && i !in used
+            if (i.op == Ir.LOAD_HOME && !gone) read.add(i.a)
+            gone
+        }
+        for (b in g.blocks) b.insts.removeAll { it.op == Ir.SET_HOME && it.a !in read }
+        removeDeadPhis()
     }
 
     /** Phis replaced by the one value they merge. */

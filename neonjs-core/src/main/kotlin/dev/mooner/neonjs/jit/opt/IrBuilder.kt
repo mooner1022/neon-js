@@ -101,6 +101,8 @@ internal class IrBuilder(
         if (ints && ArrayLoops(g, cb.enteredAtLoops, dead(), ::newHome) { i, v -> replaced[i] = v }.run()) {
             resolveAll()
             removeTrivialPhis()
+            // (the index a handler finds, for one)
+            resolveHomes()
             removeDeadPhis()
         }
         if (ArrayPatterns(g, dead()) { i, v -> replaced[i] = v }.run()) resolveAll()

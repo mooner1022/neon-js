@@ -311,8 +311,9 @@ class T2Test {
                     val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
                     if (n == "quiet" || n == "thrown") {
                         val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
-                        // i and k come back from their homes as numbers; the comparison of the loop is of numbers
-                        if (n == "thrown") assertTrue(Regex("LoadHome :(int|num)").findAll(ir).count() >= 2, ir)
+                        // k comes back from its home as a number (i is the same all through the try: the handler needs no home
+                        // for it); the comparison of the loop is of numbers
+                        if (n == "thrown") assertEquals(1, Regex("LoadHome :(int|num)").findAll(ir).count(), ir)
                         // (nothing it covers throws: no handler)
                         else assertFalse("LoadHome" in ir || "CatchValue" in ir, ir)
                         assertTrue(Regex("= LT v\\d+, v\\d+ :bool").containsMatchIn(ir), ir)
