@@ -354,6 +354,12 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - quiet inlined calls (`QuietInlines`): a body (with the calls inlined in it) that neither throws, calls nor catches
     is entered and left without the frame's record of inlined calls (InlineEnter/InlineExit generate nothing): no
     stack trace, depth limit or handler can look for it. Its exits still give it a frame. Back edges keep their own interrupt checks, which throw only what ends the evaluation.
+  - tests made in place: a branch on a value of any kind compares it with `true` and `false`, then an object is true
+    (but for `document.all`'s like); only strings, numbers and BigInts call `JitRt.truthy`. `??`, `?.` and default
+    values compare with undefined and null. A slot read as an int32 right away gives its number, out of the slot's
+    cell or box, without a box of its own, as one read as a double does. ART builds no call in place in a method past
+    about 1,000 of its own instructions, as most of the tier's are, so each of these was a call there: richards takes
+    940 us instead of 1,360 on ART.
   - LICM (`Licm`): closure guards, number checks, closure environments, `this` bound without allocating (strict
     code, arrows), and shape-guarded slot and global loads whose inputs come from outside a loop move into a block
     before its header ([Block.loopEntry]), from the blocks every iteration runs. Loads move only out of loops whose

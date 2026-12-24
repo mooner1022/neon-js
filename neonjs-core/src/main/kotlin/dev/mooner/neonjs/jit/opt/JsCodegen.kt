@@ -3883,11 +3883,74 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
+    /** The jump that is made where [jump], one of a pair of tests, is not. */
+    private fun opposite(jump: Int) = if (jump >= IFNULL) jump xor 1 else (jump + 1 xor 1) - 1
+
     private fun checkWay(i: Inst) {
         val l = Label()
         val taken = branch(i)
-        mv.visitJumpInsn(if (i.b == ValueProfile.WAY_NOT) taken else if (taken == IFNE) IFEQ else IFNE, l)
+        mv.visitJumpInsn(if (i.b == ValueProfile.WAY_NOT) taken else opposite(taken), l)
         exits.add(specExit(l, i, cold = true))
+    }
+
+    /** 1 or 0 on the stack: [tests] jump to either in place (a call for each would cost more than the test on ART), what is left is [slow]'s, or 0. */
+    private fun choice(slow: ((Label) -> Unit)?, tests: (Label, Label) -> Unit) {
+        val yes = Label()
+        val no = Label()
+        val end = Label()
+        tests(yes, no)
+        slow?.invoke(end)
+        if (slow == null) mv.visitJumpInsn(GOTO, no)
+        mv.visitLabel(yes)
+        mv.visitInsn(ICONST_1)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(no)
+        mv.visitInsn(ICONST_0)
+        mv.visitLabel(end)
+    }
+
+    /** [truth] of a value of any kind: `true`, `false` and objects in place, the rest by JitRt.truthy. */
+    private fun truthOf(v: Value) {
+        val t = temp()
+        load(v, JT.ANY)
+        mv.visitVarInsn(ASTORE, t)
+        choice({ end ->
+            mv.visitVarInsn(ALOAD, t)
+            rt("truthy", "($OBJ)Z")
+            mv.visitJumpInsn(GOTO, end)
+        }) { yes, no ->
+            val other = Label()
+            for ((name, to) in arrayOf("TRUE" to yes, "FALSE" to no)) {
+                mv.visitVarInsn(ALOAD, t)
+                mv.visitFieldInsn(GETSTATIC, "java/lang/Boolean", name, "Ljava/lang/Boolean;")
+                mv.visitJumpInsn(IF_ACMPEQ, to)
+            }
+            mv.visitVarInsn(ALOAD, t)
+            mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
+            mv.visitJumpInsn(IFEQ, other)
+            mv.visitVarInsn(ALOAD, t)
+            mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+            mv.visitFieldInsn(GETFIELD, JSOBJECT, "special", "I")
+            iconst(JSObject.HTMLDDA)
+            mv.visitInsn(IAND)
+            mv.visitJumpInsn(IFEQ, yes)
+            mv.visitLabel(other)
+        }
+    }
+
+    /** Whether [v] is undefined or null, as an int. */
+    private fun nullishOf(v: Value) {
+        val t = temp()
+        load(v, JT.ANY)
+        mv.visitVarInsn(ASTORE, t)
+        choice(null) { yes, _ ->
+            mv.visitVarInsn(ALOAD, t)
+            pushUndefined()
+            mv.visitJumpInsn(IF_ACMPEQ, yes)
+            mv.visitVarInsn(ALOAD, t)
+            mv.visitFieldInsn(GETSTATIC, "dev/mooner/neonjs/runtime/Null", "INSTANCE", "Ldev/mooner/neonjs/runtime/Null;")
+            mv.visitJumpInsn(IF_ACMPEQ, yes)
+        }
     }
 
     override fun branch(i: Inst): Int {
@@ -3905,19 +3968,20 @@ internal class JsCodegen(
             }
             Op.JUMP_IF_TRUE, Op.JUMP_IF_FALSE -> {
                 val k = kindOf(cond)
-                load(cond, k)
-                truth(k)
+                if (k == JT.ANY) truthOf(cond) else {
+                    load(cond, k)
+                    truth(k)
+                }
                 if (i.a == Op.JUMP_IF_TRUE) IFNE else IFEQ
             }
             Op.JUMP_IF_NULLISH, Op.JUMP_IF_NOT_NULLISH -> {
-                load(cond, JT.ANY)
-                rt("isNullish", "($OBJ)Z")
+                nullishOf(cond)
                 if (i.a == Op.JUMP_IF_NULLISH) IFNE else IFEQ
             }
             else -> {
                 load(cond, JT.ANY)
-                rt("isUndefined", "($OBJ)Z")
-                if (i.a == Op.JUMP_IF_UNDEFINED) IFNE else IFEQ
+                pushUndefined()
+                if (i.a == Op.JUMP_IF_UNDEFINED) IF_ACMPEQ else IF_ACMPNE
             }
         }
     }
@@ -4277,15 +4341,15 @@ internal class JsCodegen(
     }
 
     /**
-     * The LOAD_SLOTs and ENV_LOADs whose only use is the CHECK_NUMBER right after them (and its exit), or an ENV_LOAD's
-     * or LOAD_GLOBAL_LEX's the CHECK_INT32: their local holds what the slot
+     * The LOAD_SLOTs, ENV_LOADs and LOAD_GLOBAL_LEXs whose only use is the CHECK_NUMBER or CHECK_INT32 right after them
+     * (and its exit): their local holds what the slot
      * does, a cell or a box, and the check takes either ([slotNumber]). A cell changes with the next write of the slot,
      * so no other instruction may see it.
      */
     private val slotsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
         readByNextOnly { e, c ->
-            c.state != null && (c.op == JsIr.CHECK_NUMBER && e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) ||
-                (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && (e.op == JsIr.ENV_LOAD && e.c and JsIr.ENV_CONSTANT == 0 || e.op == JsIr.LOAD_GLOBAL_LEX && e.c == 0))
+            c.state != null && (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) &&
+                (e.op == JsIr.LOAD_SLOT && !JsIr.lazySlot(g, e) || e.op == JsIr.ENV_LOAD && e.c and JsIr.ENV_CONSTANT == 0 || e.op == JsIr.LOAD_GLOBAL_LEX && e.c == 0)
         }
     }
 

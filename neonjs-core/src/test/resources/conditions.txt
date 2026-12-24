@@ -1,0 +1,61 @@
+if (v) return 1; return 2 : 1,2,2,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
+if (!v) return 1; return 2 : 2,1,1,1,1,1,1,2,2,1,2,2,1,2,2,2,2,2,2,2,2,2,2 = = = = = = = = = = = =
+return v ? 1 : 2 : 1,2,2,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
+return String(v && 7) : 7,false,undefined,null,0,0,NaN,7,7,,7,7,0,7,7,7,7,7,7,7,7,7,7 = = = = = = = = = = = =
+return String(v || 7) : true,7,7,7,7,7,7,1,0.5,7,a,ababab0,7,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+return String(v ?? 7) : true,false,7,7,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+return !!v : true,false,false,false,false,false,false,true,true,false,true,true,false,true,true,true,true,true,true,true,true,true,true = = = = = = = = = = = =
+var n = 0; while (v) { if (++n > 2) break } return n : 3,0,0,0,0,0,0,3,3,0,3,3,0,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
+var n = 0; do { n++ } while (v && n < 3); return n : 3,1,1,1,1,1,1,3,3,1,3,3,1,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
+return v === undefined ? 1 : 2 : 2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2 = = = = = = = = = = = =
+return v === null ? 1 : 2 : 2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2 = = = = = = = = = = = =
+return v == null ? 1 : 2 : 2,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2 = = = = = = = = = = = =
+return v != null ? 1 : 2 : 1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
+return String(v?.length) : undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,0,1,7,undefined,undefined,undefined,undefined,0,0,undefined,undefined,undefined,undefined,undefined = = = = = = = = = = = =
+return String(v?.x?.y) : undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined = = = = = = = = = = = =
+var [x = 5] = [v]; return String(x) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+var { p = 5 } = { p: v }; return String(p) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+return (v && w) ? 1 : 2 : 2,2,2,2,2,2,2,2,1,2,2,1,2,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
+return (v || w) ? 1 : 2 : 1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
+return (v ?? w) ? 1 : 2 : 1,2,1,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
+return v ? (w ? 1 : 2) : (w ? 3 : 4) : 2,3,3,4,3,3,3,2,1,3,2,1,3,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
+v ||= 3; return String(v) : true,3,3,3,3,3,3,1,0.5,3,a,ababab0,3,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+v &&= 3; return String(v) : 3,false,undefined,null,0,0,NaN,3,3,,3,3,0,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
+v ??= 3; return String(v) : true,false,3,3,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+return (function (a = 9) { return String(a) })(v) : true,false,9,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+for (; v;) { if (w) return 1; return 2 } return 3 : 2,3,3,3,3,3,3,2,1,3,2,1,3,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
+loop true 780 720
+loop false -4 -64
+loop undefined -4 -64
+loop null -4 -64
+loop zero -4 -64
+loop minusZero -4 -64
+loop nan -4 -64
+loop one 780 720
+loop half 780 720
+loop empty -4 -64
+loop text 780 720
+loop rope 780 720
+loop big0 -4 -64
+loop big1 780 720
+loop sym 780 720
+loop object 780 720
+loop array 780 720
+loop fn 780 720
+loop boxedFalse 780 720
+loop boxed0 780 720
+loop regexp 780 720
+loop date 780 720
+loop proxy 780 720
+return (o.n | 0) + a[o.n & 3] : 5/2.5 7 1/0 7 1/NaN 7 1410065409/10000000000 7 -2147483647/2147483648 7 2147483651/-2147483649 7 7/3 7 1/ 7 1/o 7 1/undefined 7 3/true 7 1/o 7 5/o 7 TypeError/o 7 TypeError/5 7 3/o 7 7/3 7
+var s = 0; for (var i = 0; i < 5; i++) s = s + o.n + i | 0; return s : 20/2.5 25 10/0 25 0/NaN 25 -1539607542/10000000000 25 -2147483638/2147483648 25 -2147483643/-2147483649 25 -1263643962/3 25 1234/ 25 10/o 25 0/undefined 25 15/true 25 0/o 25 20/o 25 TypeError/o 25 TypeError/5 25 1011121314/o 25 25/3 25
+return a[o.n] : undefined/2.5 4 1/0 4 undefined/NaN 4 undefined/10000000000 4 undefined/2147483648 4 undefined/-2147483649 4 4/3 4 undefined/ 4 undefined/o 4 undefined/undefined 4 undefined/true 4 undefined/o 4 undefined/o 4 undefined/o 4 undefined/5 4 2/o 4 4/3 4
+return o.n << 2 ^ o.n : 10/2.5 15 0/0 15 0/NaN 15 69497856/10000000000 15 -2147483648/2147483648 15 -2147483645/-2147483649 15 15/3 15 0/ 15 0/o 15 0/undefined 15 5/true 15 0/o 15 10/o 15 TypeError/o 15 TypeError/5 15 5/o 15 15/3 15
+var s = 0; for (var i = 0; i < 4; i++) { a[i] = (a[i] + i + o.n) % 26; s += a[i] } return s : 26/2.5 28 16/0 28 NaN/NaN 28 80/10000000000 28 34/2147483648 28 -84/-2147483649 28 42/3 28 16/ 28 16/o 28 NaN/undefined 28 20/true 28 NaN/o 28 24/o 28 TypeError/o 28 TypeError/5 28 60/o 28 28/3 28
+var x = o.n; o.n = x + 1; return a[x & 1] + (o.n & 7) : 4/3.5 6 2/1 6 1/NaN 6 2/10000000001 6 2/2147483649 6 2/-2147483648 6 9/31 6 2/1 6 2/1 6 1/NaN 6 4/2 6 1/[object Object]1 6 4/3 6 TypeError/o 6 TypeError/5 6 5/11 6 6/4 6
+return o.n % 4 === 0 ? a[o.n % 4] : -1 : -1/2.5 -1 1/0 -1 -1/NaN -1 1/10000000000 -1 1/2147483648 -1 -1/-2147483649 -1 -1/3 -1 1/ -1 1/o -1 -1/undefined -1 -1/true -1 -1/o -1 -1/o -1 TypeError/o -1 TypeError/5 -1 -1/o -1 -1/3 -1
+return o.n >>> 1 : 1/2.5 1 0/0 1 0/NaN 1 705032704/10000000000 1 1073741824/2147483648 1 1073741823/-2147483649 1 1/3 1 0/ 1 0/o 1 0/undefined 1 0/true 1 0/o 1 1/o 1 TypeError/o 1 TypeError/5 1 0/o 1 1/3 1
+var q = o.m; return a[o.n] + q : NaN/2.5 5 2/0 5 NaN/NaN 5 NaN/10000000000 5 NaN/2147483648 5 NaN/-2147483649 5 5/3 5 NaN/ 5 NaN/o 5 NaN/undefined 5 NaN/true 5 NaN/o 5 NaN/o 5 NaN/o 5 NaN/5 5 3/o 5 5/3 5
+var q = o.m, x = o.n; return (x + q) % 7 + a[x & 1] : 4.5/2.5 6 2/0 6 NaN/NaN 6 6/10000000000 6 4/2147483648 6 0/-2147483649 6 5/3 6 2/ 6 2/o 6 NaN/undefined 6 4/true 6 NaN/o 6 4/o 6 TypeError/o 6 TypeError/5 6 6/o 6 6/3 6
+var x = o.n; return [x, x | 0].join() : 2.5,2/2.5 3,3 0,0/0 3,3 NaN,0/NaN 3,3 10000000000,1410065408/10000000000 3,3 2147483648,-2147483648/2147483648 3,3 -2147483649,2147483647/-2147483649 3,3 3,3/3 3,3 ,0/ 3,3 ,0/o 3,3 ,0/undefined 3,3 true,1/true 3,3 [object Object],0/o 3,3 [object Object],2/o 3,3 TypeError/o 3,3 TypeError/5 3,3 1,1/o 3,3 3,3/3 3,3
+prototype [object Object]1 5
