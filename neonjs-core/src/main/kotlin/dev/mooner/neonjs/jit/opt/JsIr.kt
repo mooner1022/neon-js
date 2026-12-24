@@ -417,6 +417,13 @@ object JsIr {
      * -1), where the function it calls does not say how many it reads: an Op.CALL otherwise, [Inst.b] as there.
      */
     const val CALL_LIST = 2118
+    /**
+     * A regexp literal that only its `test` sees (IrBuilder.literalTests): () REGEXP_PROTO, the prototype the realm's
+     * literals have, an exit to [Inst.state] where none was made yet; () HELD_REGEXP, virtual: the literal of the site
+     * [Inst.a] of the code's data.
+     */
+    const val REGEXP_PROTO = 2119
+    const val HELD_REGEXP = 2120
     /** (fn) Throws what Function.prototype.call ([Inst.a]: MathIntrinsic.FN_CALL) or apply does where fn is no function. */
     const val CHECK_FUNCTION = 2076
     /**
@@ -618,6 +625,8 @@ object JsIr {
         ARRAY_PROTO -> "ArrayProto"
         ONE_OF -> "OneOf"
         BIG_BITS -> "BigBits"
+        REGEXP_PROTO -> "RegExpProto"
+        HELD_REGEXP -> "HeldRegExp"
         BIG_INT -> "BigOfInt"
         BIG_OP -> "BigOp"
         BIG_BOX -> "BigBox"

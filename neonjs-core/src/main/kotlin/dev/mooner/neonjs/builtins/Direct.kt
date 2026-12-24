@@ -184,7 +184,9 @@ object Direct {
     const val TYPED_SLICE = 198
     /** The getter of Symbol.prototype (PropCache.getFrom's, not called by compiled code). */
     const val DESCRIPTION = 199
-    private const val LAST = 199
+    /** `test` of a regexp literal that nothing else sees (IrBuilder.literalTests): no builtin has this id. */
+    const val TEST_LITERAL = 200
+    private const val LAST = 200
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -281,6 +283,7 @@ object Direct {
         def(FREEZE, "freeze", "-J:O?#")
         def(SUBARRAY, "subarray", "YN:O?#@", "YNN:O?#@")
         def(TEST, "test", "RS:Z?#@")
+        def(TEST_LITERAL, "testLiteral", "**S:Z?#@")
         def(INTL_COMPARE, "intlCompare", "SS:D@")
         def(ARRAY_FILL, "arrayFill", "AN:U?!")
         def(ARRAY_INCLUDES, "arrayIncludes", "A*:Z?", "A*N:Z?")
@@ -329,6 +332,9 @@ object Direct {
      * The entry for a call of builtin [id] with [argc] arguments, `this` and they known to be of [kinds] (`S`, `N`, `B`, or
      * 0 where nothing is known: then any fits); null: there is none.
      */
+    /** The entry of [TEST_LITERAL]. */
+    val testLiteral: Entry get() = byId[TEST_LITERAL - FIRST]!![0]
+
     fun entry(id: Int, argc: Int, kinds: CharArray): Entry? {
         for (e in byId.getOrNull(id - FIRST) ?: return null) {
             if (e.params.length != argc + 1) continue
@@ -530,6 +536,8 @@ object Direct {
     @JvmStatic fun match(s: String, r: JSRegExp, f: NativeFunction): Any? = RegExpBuiltins.plainMatch(f.realm, r, s, true)
     /** (an `exec` or a `lastIndex` that may run code or throw: leave) */
     @JvmStatic fun test(r: JSRegExp, s: String, f: NativeFunction): Int = RegExpBuiltins.plainTest(f.realm, r, s)
+    @JvmStatic fun testLiteral(site: Any?, proto: Any?, s: String, f: NativeFunction): Int =
+        RegExpBuiltins.testLiteral(f.realm, proto, site as dev.mooner.neonjs.compiler.RegExpSite, s)
     @JvmStatic fun string(s: String): String = s
     @JvmStatic fun string(v: Double): String = NumberConv.toString(v)
     @JvmStatic fun fromCharCode(v: Double): String = Ops.charString(Ops.toInt32(v).toChar())

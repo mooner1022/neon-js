@@ -96,6 +96,11 @@ class RegExpProgram internal constructor(
     @JvmField internal var startLow = 0L
     @JvmField internal var startHigh = 0L
     @JvmField internal var startOther = false
+    /**
+     * Whether what the pattern matches is one character, of those START_SET's fields have (`[A-Za-z_]`, `\\d`), without
+     * captures or anything around it: [findOne] finds it.
+     */
+    @JvmField internal val single: Boolean
 
     init {
         // find the first instruction that consumes input or asserts, skipping capture/register bookkeeping
@@ -134,6 +139,37 @@ class RegExpProgram internal constructor(
         }
         startKind = kind
         startArg = arg
+        single = captureCount == 1 && isSingle()
+        if (single) FirstSet().also { addFirstOf(it, singleAt()) }.let {
+            startLow = it.low
+            startHigh = it.high
+            startOther = it.other
+        }
+    }
+
+    /** Where the instruction is that matches the first character, past the start of the whole match. */
+    private fun singleAt(): Int = if (code[0] == Op.SAVE_START) Op.size(code, 0) else 0
+
+    private fun isSingle(): Boolean {
+        val at = singleAt()
+        when (code[at]) {
+            Op.CHAR, Op.CHAR_I, Op.DOT, Op.ANY, Op.SPACE, Op.NOT_SPACE, Op.RANGE, Op.RANGE_I -> {}
+            else -> return false
+        }
+        var pc = at + Op.size(code, at)
+        if (code[pc] == Op.SAVE_END) pc += Op.size(code, pc)
+        return code[pc] == Op.MATCH
+    }
+
+    /** Of a [single] program: where the first match in [s] is, -1 for none, or -2 where it is to be matched as any program. */
+    internal fun findOne(s: String): Int {
+        for (i in 0 until s.length) {
+            val c = s[i].code
+            if (c < 128) {
+                if ((if (c < 64) startLow else startHigh) ushr c and 1L != 0L) return i
+            } else if (startOther) return -2
+        }
+        return -1
     }
 
     /**

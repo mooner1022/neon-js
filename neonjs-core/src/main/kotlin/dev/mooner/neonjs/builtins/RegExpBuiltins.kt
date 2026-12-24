@@ -80,6 +80,17 @@ internal class LegacyRegExpStatics {
         pos[21] = if (captures > 0) m.end(captures) else -1
     }
 
+    /** UpdateLegacyRegExpStaticProperties for a match of the character at [at], without captures. */
+    fun update(s: String, at: Int) {
+        input = s
+        subject = s
+        pos[0] = at
+        pos[1] = at + 1
+        captures = 0
+        pos[20] = -1
+        pos[21] = -1
+    }
+
     /** UpdateLegacyRegExpStaticProperties from the positions at [at] of [caps], as RegExpBuiltins.capturePositions leaves them. */
     fun update(s: String, caps: IntArray, at: Int, captures: Int) {
         input = s
@@ -282,8 +293,38 @@ internal object RegExpBuiltins {
         if (!plainExec(realm, r) || !ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return -1
         val v = r.s0
         if (v !is Double && v !is PropertyMap.NumberCell) return -1
+        val prog = programOf(r)
+        if (prog.single && prog.flags and (FLAG_GLOBAL or FLAG_STICKY) == 0 && s.length < MANY) {
+            val at = prog.findOne(s)
+            if (at >= 0) legacyTarget(realm, r)?.update(s, at)
+            if (at > -2) return if (at < 0) 0 else 1
+        }
         return if (builtinExec(realm, r, s, false) === Null) 0 else 1
     }
+
+    /**
+     * [plainTest] of the literal of [site], neither global nor sticky, that nothing but the call sees, in [realm], whose
+     * RegExp.prototype [proto] is to be: without the object.
+     */
+    internal fun testLiteral(realm: Realm, proto: Any?, site: RegExpSite, s: String): Int {
+        val p = proto as? RegExpPrototype ?: return -1
+        val pm = p.props ?: return -1
+        if (p.realm !== realm || !(pm.shape === p.keyShape || locate(p, pm)) || pm.at(p.keySlots[EXEC_KEY]) !== p.originals[EXEC_KEY]) return -1
+        val prog = site.compiled as? RegExpProgram ?: compiled(realm, site)
+        if (prog.single && s.length < MANY) {
+            val at = prog.findOne(s)
+            if (at >= 0) statics(realm).update(s, at)
+            if (at > -2) return if (at < 0) 0 else 1
+        }
+        val m = newMatcher(realm, prog, s)
+        val found = guardStack { m.match(0) }
+        if (found) statics(realm).update(s, startOf(m, 0), m.end(0), m, prog.captureCount - 1)
+        release(realm, m)
+        return if (found) 1 else 0
+    }
+
+    /** Characters a search makes without a look at the limits. */
+    private const val MANY = 256
 
     /**
      * True if SpeciesConstructor of a [pristine] regexp of [p] is %RegExp%, found by reading intrinsics only (its
@@ -463,17 +504,19 @@ internal object RegExpBuiltins {
         return o
     }
 
+    private fun compiled(realm: Realm, site: RegExpSite): RegExpProgram {
+        val prog = try {
+            realm.agent.uncounted { RegExpEngine.compile(site.pattern, site.flags) }
+        } catch (e: RegExpSyntaxError) {
+            throw JSException.syntaxError("Invalid regular expression: /${site.pattern}/${site.flags}: ${e.message}")
+        }
+        site.compiled = prog
+        return prog
+    }
+
     /** Creates the object for a regular expression literal (the program is compiled once per site). */
     private fun literal(realm: Realm, site: RegExpSite): JSObject {
-        var prog = site.compiled as? RegExpProgram
-        if (prog == null) {
-            prog = try {
-                realm.agent.uncounted { RegExpEngine.compile(site.pattern, site.flags) }
-            } catch (e: RegExpSyntaxError) {
-                throw JSException.syntaxError("Invalid regular expression: /${site.pattern}/${site.flags}: ${e.message}")
-            }
-            site.compiled = prog
-        }
+        val prog = site.compiled as? RegExpProgram ?: compiled(realm, site)
         val proto = realm.regExpLiteralProto ?: realm.intrinsic(PROTO).also { realm.regExpLiteralProto = it }
         val o = JSRegExp(proto)
         o.realm = realm

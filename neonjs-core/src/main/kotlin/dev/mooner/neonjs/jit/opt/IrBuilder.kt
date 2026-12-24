@@ -188,6 +188,7 @@ internal class IrBuilder(
     }
 
     override fun refineKinds(kinds: Kinds) {
+        if (speculate) literalTests()
         if (speculate && compareCharacters()) kinds.infer(g)
         if (ints && lowBits(kinds)) kinds.infer(g)
         if (demandInts()) kinds.infer(g)
@@ -580,6 +581,66 @@ internal class IrBuilder(
         }
         if (exact.isNotEmpty()) held.replace(exact)
         boundedSteps(kinds)
+    }
+
+    /**
+     * `/[a-z]/.test(s)`, where nothing but the call sees the object of the literal: `test` is read of the prototype the
+     * realm's literals have, and asked without the object ([Direct.testLiteral]); an exit in between makes it.
+     */
+    private fun literalTests() {
+        val literals = ArrayList<Inst>()
+        for (b in g.blocks) for (i in b.insts) if (i.op == Op.NEW_REGEXP) literals.add(i)
+        if (literals.isEmpty()) return
+        val uses = users()
+        val held = Held(g)
+        val made = HashMap<Value, Value>()
+        for (r in literals) {
+            val site = (ScalarReplacement.codeOf(g, r) as CodeBlock).constants[r.a] as? dev.mooner.neonjs.compiler.RegExpSite ?: continue
+            if ('g' in site.flags || 'y' in site.flags || r in held.fixed) continue
+            val us = uses[r] ?: continue
+            val load = us.singleOrNull { it is Inst && it.op == JsIr.LOAD_SLOT } as Inst? ?: continue
+            val check = us.singleOrNull { it !== load } as? Inst ?: continue
+            val chain = if (load.c < 0) null else g.data[load.c] as Array<*>
+            if (chain == null || chain.size != 1 || load.state == null || check.op != JsIr.CHECK_CLASS || held.holds(check)) continue
+            val test = uses[check]?.singleOrNull() as? Inst ?: continue
+            if (test.op != JsIr.DIRECT || dev.mooner.neonjs.builtins.Direct.entries[test.a].id != dev.mooner.neonjs.builtins.Direct.TEST || test.inputs[0] !== check) continue
+            val b = load.block!!
+            val proto = Inst(JsIr.REGEXP_PROTO, NO_VALUES, 0, 0, 0, load.pc, load.stmt)
+            proto.hasResult = true
+            proto.state = load.state
+            proto.origin = load.origin
+            proto.block = b
+            b.insts.add(b.insts.indexOf(load), proto)
+            instead(load, Inst(JsIr.LOAD_SLOT, arrayOf(proto), g.dataIndex(chain[0]!!), load.b, -1, load.pc, load.stmt), uses, made)
+            val at = g.dataIndex(site)
+            val of = Inst(JsIr.DATA, NO_VALUES, at, 0, 0, test.pc, test.stmt)
+            of.hasResult = true
+            val t = test.block!!
+            of.block = t
+            t.insts.add(t.insts.indexOf(test), of)
+            instead(test, Inst(JsIr.DIRECT, arrayOf(of, proto, *test.inputs.copyOfRange(1, test.inputs.size)), dev.mooner.neonjs.builtins.Direct.testLiteral.index, test.b, test.c, test.pc, test.stmt), uses, made)
+            made[r] = virtual(JsIr.HELD_REGEXP, at, r)
+            check.block!!.insts.remove(check)
+            r.block!!.insts.remove(r)
+        }
+        held.replace(made)
+    }
+
+    /** [new] in the place of [old], whose [uses] read it from here on; what is held of it is replaced as [made] says. */
+    private fun instead(old: Inst, new: Inst, uses: Map<Value, List<Any>>, made: HashMap<Value, Value>) {
+        new.hasResult = old.hasResult
+        new.state = old.state
+        new.origin = old.origin
+        new.kind = old.kind
+        new.known = old.known
+        val b = old.block!!
+        new.block = b
+        b.insts[b.insts.indexOf(old)] = new
+        for (u in uses[old].orEmpty()) {
+            if (u is Phi) for (k in u.inputs.indices) if (u.inputs[k] === old) u.inputs[k] = new
+            if (u is Inst) for (k in u.inputs.indices) if (u.inputs[k] === old) u.inputs[k] = new
+        }
+        made[old] = new
     }
 
     /** The instructions that read each value (phis too); not the states of exits. */

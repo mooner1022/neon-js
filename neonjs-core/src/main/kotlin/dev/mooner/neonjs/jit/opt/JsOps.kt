@@ -223,6 +223,8 @@ internal object JsOps : OpTable {
         def(JsIr.OBJECT_PROTO, REMOVABLE, HOIST_LOAD)
         def(JsIr.NEW_INSTANCE, ALLOCATES or MAKES_NEW or REMOVABLE or OBJECT_OPERANDS)
         def(JsIr.DATA, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.REGEXP_PROTO, REMOVABLE, HOIST_ALWAYS)
+        def(JsIr.HELD_REGEXP, REMOVABLE)
         def(JsIr.HELD_OBJECT, REMOVABLE or OBJECT_OPERANDS)
         // (an object's prototype changes only where code runs)
         def(JsIr.INSTANCE_OF, REMOVABLE, HOIST_LOAD)

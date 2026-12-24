@@ -1802,6 +1802,7 @@ object JitRt {
 
     @JvmStatic fun debugger(f: Frame) = f.realm.agent.onDebugger(f)
     @JvmStatic fun templateObject(f: Frame, consts: Array<Any?>, k: Int): Any? = Rt.templateObject(f.realm, consts[k].cast<TemplateSite>())
+    @JvmStatic fun heldRegExp(none: Array<Any?>, site: Any?, f: Frame): Any? = Rt.newRegExp(f.realm, site.cast<RegExpSite>())
     @JvmStatic fun newRegExp(f: Frame, consts: Array<Any?>, k: Int): Any? = Rt.newRegExp(f.realm, consts[k].cast<RegExpSite>())
     @JvmStatic fun importMeta(f: Frame): Any? = Rt.importMeta(f)
     @JvmStatic fun dynamicImport(spec: Any?, opts: Any?, f: Frame): Any? = Rt.dynamicImport(f, spec, opts)

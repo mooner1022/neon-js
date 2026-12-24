@@ -531,6 +531,17 @@ internal class JsCodegen(
                 return done(i, JT.ANY)
             }
             JsIr.DIRECT -> return direct(i)
+            JsIr.REGEXP_PROTO -> {
+                val l = Label()
+                frame()
+                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+                mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "regExpLiteralProto", "L$JSOBJECT;")
+                mv.visitInsn(DUP)
+                done(i, JT.ANY)
+                mv.visitJumpInsn(IFNULL, l)
+                exits.add(specExit(l, i))
+                return
+            }
             JsIr.CELL_LOAD, JsIr.CELL_STORE -> {
                 load(i.inputs[0], JT.ANY)
                 mv.visitTypeInsn(CHECKCAST, NUMBER_CELL)
@@ -4511,6 +4522,11 @@ internal class JsCodegen(
             dataOf(em, v.a)
             em.mv.visitVarInsn(ALOAD, L_FRAME)
             return em.rt("heldClosure", "($CONSTS_D$OBJ$FRAME_D)$OBJ")
+        }
+        if (v.op == JsIr.HELD_REGEXP) {
+            dataOf(em, v.a)
+            em.mv.visitVarInsn(ALOAD, L_FRAME)
+            return em.rt("heldRegExp", "($CONSTS_D$OBJ$FRAME_D)$OBJ")
         }
         if (v.op == JsIr.HELD_ENTRY) {
             em.iconst(0)

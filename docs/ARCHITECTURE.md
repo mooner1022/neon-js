@@ -493,6 +493,12 @@ of the set, or cannot fail (`RegExpJit.exclusive`): each would fail at once, or 
 the platform's JIT would not compile stay interpreted, and so does everything in the interpreter's execution mode.
 `-Dneonjs.regexp.jitThreshold=0` compiles each program before its first match (tests), `-Dneonjs.regexp.jit=false` none.
 
+A pattern that matches one character of a set and captures nothing (`/[A-Za-z_]/`, `/\d/`: `RegExpProgram.single`) is
+looked for by `test` without a matcher. The optimizing tier calls `test` of a literal that nothing else sees, neither
+global nor sticky, without its object (`IrBuilder.literalTests`, `HeldRegExp`): `test` is read of the prototype the realm's
+literals have, `exec` is compared as above, and an exit in between makes the object. `/[A-Za-z0-9_]/.test(s[i])` took 51 ns on
+HotSpot and 209 on ART, 15 and 44 now; `/^[a-z]+$/.test(word)` 47 and 196, 25 and 79 now.
+
 Whether the arrays of a realm do as they were made to is asked at each `for...of`, destructuring, spread, `slice`,
 `concat` and push past the end: Array.prototype's `Symbol.iterator` and `constructor`, the iterator's `next`, `return`
 nowhere among its prototypes, Array's species, no `Symbol.isConcatSpreadable`, no element in a prototype. The answer is one
