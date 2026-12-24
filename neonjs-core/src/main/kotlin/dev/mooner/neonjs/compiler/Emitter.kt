@@ -367,6 +367,8 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
                 is ScopeCtl -> if (toFinally) emit(Op.POP_SCOPE)
                 is FinallyCtl -> {
                     emit(Op.STORE_REG, c.valueReg)
+                    // (a yield in the middle of an expression, resumed by return(): statements start with nothing on the stack)
+                    while (currentDepth > 0) emit(Op.POP)
                     val k = finallyKinds++
                     c.pending.add(PendingJump(k, null, null, false))
                     pushInt(k)

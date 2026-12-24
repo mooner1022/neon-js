@@ -428,4 +428,18 @@ class LanguageTest {
             r.join(' | ')""",
             "5 | 7 | 3 | 1 | out3in1,in2 | in110 | 7,6 | 1 | 8 | 106")
     }
+
+    /** A generator returned to in the middle of an expression drops what the expression had on the stack before finally. */
+    @Test
+    fun returnFromTheMiddleOfAnExpressionRunsFinally() {
+        both("""var r = [];
+            function drive(it) { var x = it.next(), c = 0; while (!x.done && c++ < 100) x = it.return(5); r.push(c + ':' + x.value); }
+            drive((function* (n) { var s = 1; for (var k = 0; k < n; k++) { try { s += yield k } finally { s += 0.5; continue } } return s })(50));
+            drive((function* (n) { var s = 1; for (var k = 0; k < n; k++) { try { s += [1, 2, k, yield k].length } finally { s += 0.5; if (k < n - 1) continue } } return s })(50));
+            function* inner(n) { try { yield n } finally { r.push(n) } }
+            drive((function* (n) { while (n-- > 0) try { [n, yield* inner(n)].length } finally { continue } return 'end' })(3));
+            drive((function* () { try { return Math.max(1, yield 1) } finally { r.push('f') } })());
+            r.join(' | ')""",
+            "50:26 | 50:5 | 2 | 1 | 0 | 3:end | f | 1:5")
+    }
 }
