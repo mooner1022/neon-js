@@ -120,11 +120,18 @@ object Jit {
         return r
     }
 
-    private fun enter(c: CompiledCode, f: VmFrame): Any? = try {
-        c.run(f)
-    } catch (e: Throwable) {
-        osrEntered.incrementAndGet()
-        throw dev.mooner.neonjs.jit.opt.Dialects.of(f.unit).leaveCompiled(e, f)
+    private fun enter(c: CompiledCode, f: VmFrame): Any? {
+        val first = f.pc == 0 && f.unit.flags and (CodeUnit.GENERATOR or CodeUnit.ASYNC) != 0
+        if (first) f.pc = VmRt.LOOP_AT_START
+        try {
+            val r = c.run(f)
+            if (first && r === VmRt.NO_OSR) f.pc = 0
+            return r
+        } catch (e: Throwable) {
+            if (f.pc == VmRt.LOOP_AT_START) f.pc = 0
+            osrEntered.incrementAndGet()
+            throw dev.mooner.neonjs.jit.opt.Dialects.of(f.unit).leaveCompiled(e, f)
+        }
     }
 
     /** Loops continued in compiled code ([osr]), and attempts at a pc the code has no entry at. */

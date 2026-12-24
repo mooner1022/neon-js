@@ -70,6 +70,25 @@ class SuspendableJitTest {
         }
     }
 
+    /** A loop at pc 0 the interpreter runs long goes on in the code compiled, where it is and not from the function's start. */
+    @Test
+    fun loopsAtTheStartGoOnWhereTheyAre() {
+        val src = """
+            var s = 0, log = [];
+            async function count(n) { while (n--) s++; return s }
+            async function waits(n) { while (n--) { s++; if (n % 5000 === 0) await n } return s }
+            async function mixed(n, o) { while (--n) { o.x += n & 1; if (n === 7000) o = { x: o.x } } return o.x }
+            (async () => {
+                for (var r = 0; r < 3; r++) for (var f of [count, waits]) { s = 0; log.push(await f(20000)) }
+                log.push(await mixed(20001, { x: 0 }), await mixed(20001, { x: 0.5 }));
+            })()"""
+        for (t2 in listOf(false, true)) for (threshold in intArrayOf(2, 200)) Programs.context(ExecutionMode.ADAPTIVE, threshold, t2).use { c ->
+            c.eval(src)
+            c.runJobs()
+            assertEquals("20000 20000 20000 20000 20000 20000 10000 10000.5", c.eval("log.join(' ')").asString(), "t2=$t2, threshold $threshold")
+        }
+    }
+
     @Test
     fun functionsThatDifferInTheirConstantsHaveTheirOwnCode() {
         // the class of a baseline is shared by the identity of its graph (GraphIdentity), which named a constant by its

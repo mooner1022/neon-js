@@ -13,6 +13,13 @@ object VmRt {
     @JvmField val NO_OSR = Any()
 
     /**
+     * The [dev.mooner.neonjs.vm.VmFrame.pc] a loop at pc 0 is entered with in the code of a generator or an async function
+     * (Jit.osr), whose frames are interpreted ones from the start: pc 0 is the start of the activation there, which takes
+     * its parameters from the arguments.
+     */
+    const val LOOP_AT_START = -1
+
+    /**
      * Returned by [CompiledCode.run] given an interpreted frame, when the code left for the interpreter (an exit): the
      * frame holds the interpreter state to continue with.
      */

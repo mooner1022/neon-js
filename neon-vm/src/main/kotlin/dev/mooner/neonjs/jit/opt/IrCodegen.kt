@@ -645,9 +645,8 @@ abstract class IrCodegen(
             val regs = b.entryRegs
             val tw = b.twin
             if (b.site != null || regs == null || b.entryDepth != 0 || b.twinOf != null || java.util.Arrays.binarySearch(targets, b.pc) < 0) return@filter false
-            // (a pc where an activation resumes is that entry, with the stack it resumes with; pc 0 of code whose frames
-            // start interpreted is the start)
-            if (resumes.any { it.pc == b.pc } || (start && b.pc == 0)) return@filter false
+            // (a pc where an activation resumes is that entry, with the stack it resumes with)
+            if (resumes.any { it.pc == b.pc }) return@filter false
             val out = around(b)
             val can = if (tw == null) enterable(b, regs, out + listOfNotNull(b.loopEntry)) else {
                 val test = b.dispatch!!
@@ -673,7 +672,8 @@ abstract class IrCodegen(
             if (resumes.isEmpty() && !start) mv.visitLookupSwitchInsn(none, IntArray(entries.size) { entries[it].pc }, starts)
             else {
                 val keys = java.util.TreeMap<Int, Label>()
-                for ((k, b) in entries.withIndex()) keys[b.pc] = starts[k]
+                // (pc 0 is the start of an activation; a loop there is entered with a pc of its own, by Jit.osr)
+                for ((k, b) in entries.withIndex()) keys[if (b.pc == 0) VmRt.LOOP_AT_START else b.pc] = starts[k]
                 for (r in resumes) keys[r.pc] = if (kept[r].isNullOrEmpty()) label[r]!! else Label().also { resumeAt[r] = it }
                 keys[0] = normal
                 mv.visitLookupSwitchInsn(none, keys.keys.toIntArray(), keys.values.toTypedArray())
