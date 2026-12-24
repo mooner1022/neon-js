@@ -312,7 +312,9 @@ class T2Test {
                     if (n == "quiet" || n == "thrown") {
                         val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
                         // i and k come back from their homes as numbers; the comparison of the loop is of numbers
-                        assertTrue(Regex("LoadHome :(int|num)").findAll(ir).count() >= 2, ir)
+                        if (n == "thrown") assertTrue(Regex("LoadHome :(int|num)").findAll(ir).count() >= 2, ir)
+                        // (nothing it covers throws: no handler)
+                        else assertFalse("LoadHome" in ir || "CatchValue" in ir, ir)
                         assertTrue(Regex("= LT v\\d+, v\\d+ :bool").containsMatchIn(ir), ir)
                         assertFalse(Regex("= phi [^\\n:]*\\n").containsMatchIn(ir.substringAfter("loop")), ir)
                     }

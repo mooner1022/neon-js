@@ -374,6 +374,14 @@ object JitRt {
         return v
     }
 
+    /** [catchValue] for a handler of a call compiled inlined, the [records]-th of those [f] is running: that one goes on. */
+    @JvmStatic fun catchValueIn(t: Throwable, f: Frame, records: Int): Any? {
+        val v = Rt.catchValue(t, f.realm, f, f.pc)
+        while ((f.ext?.inlineCount ?: 0) >= records) inlineExitNested(f)
+        f.realm.agent.tick()
+        return v
+    }
+
     /**
      * Ends the calls compiled inlined that [f] is running (an exception leaves them, or the frame deoptimizes): the call
      * depth they count is given back.
@@ -1691,7 +1699,7 @@ object JitRt {
     }
     /** HELD_ITERATOR: the record of iterating the array [v] holds, after [k] steps; [done] 1: past its end. */
     @JvmStatic fun heldIterator(v: Array<Any?>, k: Int, done: Int, f: Frame): Any? =
-        IteratorRecord(f.realm, heldEntry(v[0], f) as JSArray, k).also {
+        IteratorRecord(f.realm, heldEntry(v[0], f) as JSArray, if (v.size > 1) (v[1] as Number).toInt() else k).also {
             if (done == 1) {
                 it.done = true
                 it.array = null
@@ -1709,6 +1717,8 @@ object JitRt {
     @JvmStatic fun iterClose(rec: Any?) = Iteration.closeNormal(rec.cast<IteratorRecord>())
     /** (no record: that of a pattern that throws nothing, ArrayPatterns, in the handler no exception reaches) */
     @JvmStatic fun iterCloseThrow(rec: Any?) { if (rec is IteratorRecord) Iteration.closeOnThrow(rec) }
+    /** [iterCloseThrow] of the iterator of array [a] at [index], which was not made (ArrayLoops). */
+    @JvmStatic fun iterCloseThrowAt(a: Any?, index: Int, f: Frame) { if (a is JSArray) Iteration.closeOnThrow(IteratorRecord(f.realm, a, index)) }
     @JvmStatic fun forInStart(v: Any?, f: Frame): Any? = ForInIterator.of(v, f.realm)
     /** Next for-in key or null when done. */
     @JvmStatic fun forInNext(it: Any?): Any? = (it.cast<ForInIterator>()).next()

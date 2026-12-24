@@ -44,6 +44,19 @@ internal object Environments {
         return true
     }
 
+    /** Whether [code] ever has another environment than the one it starts with (SET_ENV puts one back that it had). */
+    fun changes(code: CodeBlock): Boolean {
+        val bc = code.code
+        var pc = 0
+        while (pc < bc.size) {
+            when (bc[pc]) {
+                Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.PUSH_WITH, Op.DECLARE_EVAL -> return true
+            }
+            pc += Op.length(bc, pc)
+        }
+        return code.flags and CodeBlock.HAS_EVAL != 0
+    }
+
     /** Whether instruction [op] takes the environment ([explicit] bodies). */
     fun reads(op: Int): Boolean = when (op) {
         Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.GET_ENV, Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.STORE_ENV, Op.LOAD_IMPORT,

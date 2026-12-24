@@ -124,6 +124,7 @@ internal object JsOps : OpTable {
             }
         })
         // (scopes: an environment made, none written)
+        def(Op.GET_ENV, REMOVABLE)
         for (op in intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.SET_ENV, Op.PUSH_WITH)) def(op, ALLOCATES or THROWS or LICM_BARRIER or CHANGES_ENV)
         // (as values: the activation's at its start for good, the one around another too)
         def(JsIr.FRAME_ENV, REMOVABLE)
@@ -151,7 +152,7 @@ internal object JsOps : OpTable {
                 (ScalarReplacement.codeOf(g, i).constants[i.a] as? ObjectLiteralSite)?.keys
         })
         def(Op.NEW_OBJECT, ALLOCATES or THROWS or LICM_BARRIER)
-        def(Op.NEW_ARRAY, ALLOCATES or THROWS or LICM_BARRIER)
+        def(Op.NEW_ARRAY, REMOVABLE or ALLOCATES)
         def(Op.NEW_ARRAY_OF, ALLOCATES or THROWS or LICM_BARRIER)
         def(Op.HOSTED_COPY, ALLOCATES or THROWS or LICM_BARRIER)
         // (entering a builtin's bytecode: reads the array and the builtin, no code runs)
@@ -160,9 +161,12 @@ internal object JsOps : OpTable {
         def(Op.ARRAY_HOLE, ALLOCATES or THROWS or LICM_BARRIER)
         // (array patterns: what iteration is is read of objects' shapes, which code that runs may change)
         def(JsIr.ARRAY_LITERAL, REMOVABLE or ALLOCATES or OBJECT_OPERANDS)
-        def(JsIr.PLAIN_ITERATION, 0, HOIST_OBJECT_LOAD)
-        def(JsIr.PLAIN_ITERABLE, 0, HOIST_OBJECT_LOAD)
+        for (op in intArrayOf(JsIr.PLAIN_ITERATION, JsIr.PLAIN_ITERABLE)) def(op, object : OpInfo(JsIr.name(op), 0, HOIST_OBJECT_LOAD) {
+            override fun outlives(at: Pair<Any?, Int>) = !JsIr.iterationSlot(at.first, at.second)
+        })
         def(JsIr.ARRAY_ITEM, 0)
+        def(JsIr.ARRAY_STEP, 0)
+        def(JsIr.NEXT_INDEX, REMOVABLE)
         def(JsIr.ARRAY_OF, 0)
         def(JsIr.CHECK_FUNCTION, THROWS)
         def(JsIr.CHECK_BOUND, REMOVABLE or SPECULATES, HOIST_ALWAYS)
@@ -296,7 +300,7 @@ internal object JsOps : OpTable {
         for (op in intArrayOf(JsIr.YSTAR_DONE, JsIr.YSTAR_VALUE, JsIr.YSTAR_MODE)) def(op, REMOVABLE)
 
         // terminators
-        for (op in intArrayOf(Ir.GOTO, Ir.BRANCH, Ir.SWITCH)) def(op, 0)
+        for (op in intArrayOf(Ir.GOTO, Ir.BRANCH, Ir.SWITCH, Ir.TRY)) def(op, 0)
         def(Ir.RETURN, OBJECT_OPERANDS)
         def(Ir.THROW, THROWS or LICM_BARRIER or OBJECT_OPERANDS)
         def(Ir.THROW_ERROR, THROWS or LICM_BARRIER)

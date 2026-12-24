@@ -21,7 +21,10 @@ import dev.mooner.neonjs.runtime.Shape
  *   on by a spread argument or `apply`.
  */
 internal class ArrayPatterns(private val g: Graph, private val undefined: Value, private val replace: (Value, Value) -> Unit) {
-    /** What reads each value: instructions, and [OTHER] for a phi, an inlined call's record, an on-stack replacement entry. */
+    /**
+     * What reads each value: instructions, [OTHER] for a phi or an on-stack replacement entry, and [FRAME] for the frame of
+     * a call compiled inlined (its arguments, which only an exit makes, as its states' values).
+     */
     private val uses = HashMap<Value, ArrayList<Any>>()
     private val gone = HashSet<Inst>()
     private var changed = false
@@ -59,7 +62,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
             for (i in b.insts) for (v in i.inputs) use(v, i)
             var s = b.site
             while (s != null && sites.add(s)) {
-                for (v in s.frame) use(v, OTHER)
+                for (v in s.frame) use(v, FRAME)
                 s = s.parent
             }
         }
@@ -112,6 +115,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
     private fun readings(made: Inst, elements: Array<Value>): Map<Inst, Value?>? {
         val found = LinkedHashMap<Inst, Value?>()
         for (u in uses[made].orEmpty()) {
+            if (u === FRAME) continue
             if (u !is Inst) return null
             if (u.virtual || u in gone) continue
             when (u.op) {
@@ -236,7 +240,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         if (it.state == null) return
         val r = region(it) ?: return
         val source = it.inputs[0].let { v -> resolved[v] ?: v }
-        val literal = source is Inst && source.op == JsIr.ARRAY_LITERAL && !source.virtual && uses[source]?.all { u -> u === it } == true
+        val literal = source is Inst && source.op == JsIr.ARRAY_LITERAL && !source.virtual && uses[source]?.all { u -> u === it || u === FRAME } == true
         val entry = !literal && entryOnly(source, it, r)
         val check = Inst(if (literal) JsIr.PLAIN_ITERATION else JsIr.PLAIN_ITERABLE, if (literal) NO_VALUES else arrayOf(source), if (entry) 1 else 2, 0, 0, it.pc, it.stmt)
         check.state = it.state
@@ -394,6 +398,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         /** Elements of a literal a value is compared with in place, at most. */
         const val MOST_COMPARED = 16
         private val OTHER = Any()
+        private val FRAME = Any()
         private val NO_VALUES = arrayOf<Value>()
     }
 }

@@ -25,6 +25,9 @@ internal class MadeObjects(
     /** The blocks an activation entering at a loop runs again (Facts): nothing is made there. */
     private val again = HashSet<Block>()
 
+    /** By the entry of a handler of a call compiled inlined: the blocks whose exceptions it takes. */
+    private val covered: Map<Block, List<Block>> = g.blocks.filter { it.raises != null }.groupBy { it.raises!! }
+
     init {
         for ((k, b) in g.blocks.withIndex()) index[b] = k
         idom = IrVerifier.dominators(g, index)
@@ -161,10 +164,15 @@ internal class MadeObjects(
 
         private fun reachedFrom(b: Block): Set<Block> {
             val out = HashSet<Block>()
-            val work = ArrayDeque(b.succs)
+            val work = ArrayDeque<Block>()
+            fun after(x: Block) {
+                work.addAll(x.succs)
+                x.raises?.let { work.add(it) }
+            }
+            after(b)
             while (work.isNotEmpty()) {
                 val x = work.removeLast()
-                if (x !== home && out.add(x)) work.addAll(x.succs)
+                if (x !== home && out.add(x)) after(x)
             }
             return out
         }
@@ -180,15 +188,17 @@ internal class MadeObjects(
             seen.clear()
             fields.clear()
             val out = HashMap<Block, Any?>()
+            val last = HashMap<Block, Inst>()
             fun entering(b: Block): Any? {
                 var v: Any? = null
-                for (p in b.preds) {
-                    val x = out[p] ?: continue
-                    v = if (v == null || v === x) x else SEVERAL
+                fun from(x: Any?) {
+                    if (x != null) v = if (v == null || v === x) x else SEVERAL
                 }
+                for (p in b.preds) from(out[p])
+                // (an exception leaves a block anywhere: before a write of it or after)
+                covered[b]?.forEach { from(if (last[it] != null) SEVERAL else out[it]) }
                 return v
             }
-            val last = HashMap<Block, Inst>()
             val from = g.blocks.associateWith { madeFrom(it) }
             for (b in g.blocks) for ((k, i) in b.insts.withIndex()) if (i === o || writes(i) && k < from[b]!!) last[b] = i
             do {

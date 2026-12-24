@@ -994,7 +994,7 @@ abstract class IrCodegen(
 
     private fun terminator(b: Block, i: Inst) {
         when (i.op) {
-            Ir.GOTO -> edge(b, i.targets[0])
+            Ir.GOTO, Ir.TRY -> edge(b, i.targets[0])
             Ir.SWITCH -> {
                 switchIndex(i)
                 val stubs = Array(i.targets.size) { Label() }

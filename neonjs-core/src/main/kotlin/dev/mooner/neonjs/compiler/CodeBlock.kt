@@ -306,6 +306,13 @@ class ValueProfile(codeSize: Int, params: Int) {
         if (old and k != k) values[pc] = (old or k).toByte()
     }
 
+    /** GET_ITERATOR at [pc] made [rec]: whether it was only of arrays iterated by the original iterator ([ARRAY]). */
+    fun iterated(pc: Int, rec: dev.mooner.neonjs.vm.IteratorRecord) {
+        val k = if (rec.array != null) ARRAY else OTHER
+        val old = values[pc].toInt()
+        if (old and k != k) values[pc] = (old or k).toByte()
+    }
+
     /** What each GET_ELEM and PUT_ELEM reads and writes ([ElemForm]), 0 where none ran; null before the first. */
     @JvmField var elems: ByteArray? = null
 
@@ -353,6 +360,8 @@ class ValueProfile(codeSize: Int, params: Int) {
     companion object {
         /** A number that is an int32 (not -0). */
         const val INT = 1
+        /** Of a GET_ITERATOR ([iterated]); [OTHER]: something else. */
+        const val ARRAY = 1
         /** Any other number. */
         const val DOUBLE = 2
         const val STRING = 4

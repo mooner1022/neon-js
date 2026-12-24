@@ -67,6 +67,9 @@ internal object KnownShapes {
     /** Variable [slot] of the environment [hops] out of [env], an inlined body's, or the activation's (null). */
     private data class Env(val env: Value?, val hops: Int, val slot: Int, val constant: Boolean)
 
+    /** That iterating an array only reads it (null: PLAIN_ITERATION), or that [v] is such an array (PLAIN_ITERABLE). */
+    private data class Iterated(val v: Value?)
+
     /** An object made here that no value but [v] is, nor any object or environment holds: no code but this reaches it. */
     private data class Fresh(val v: Value)
 
@@ -90,7 +93,21 @@ internal object KnownShapes {
         override fun transfer(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx) {
             fun objs(v: Value) = facts[Obj(v)] as Fact?
             escapes(i, facts, ctx, false)
+            if (changesIteration(i)) facts.keys.removeIf { it is Iterated }
             when (i.op) {
+                JsIr.PLAIN_ITERATION -> {
+                    val held = facts[Iterated(null)]
+                    if (held != null) ctx.drop(held as Value) else facts[Iterated(null)] = i
+                }
+                // (a Map's entry, [Inst.a] 1, is another at each step)
+                JsIr.PLAIN_ITERABLE -> if (i.a != 1) {
+                    val k = Iterated(ctx.r(i.inputs[0]))
+                    val both = i.a == 2 || i.c == 2 || Iterated(null) in facts
+                    val held = facts[k]
+                    if (held != null && both) return ctx.drop(held as Value)
+                    facts[k] = i
+                    if (!both) facts[Iterated(null)] = i
+                }
                 JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING -> {
                     val k = Check(i.op, ctx.r(i.inputs[0]))
                     val held = facts[k]
@@ -269,8 +286,21 @@ internal object KnownShapes {
             if (g.ops.runsCode(i, kinds)) facts.keys.removeIf { it is Env && !it.constant }
         }
 
+        /**
+         * Whether [i] may change what iterating an array is: it runs code, or writes a property that has to do with that
+         * (a value written into a slot, or a property added, is no other's).
+         */
+        private fun changesIteration(i: Inst): Boolean = when (i.op) {
+            JsIr.STORE_SLOT, JsIr.CELL_STORE -> JsIr.iterationSlot(g.data[i.a], i.b)
+            JsIr.STORE_SLOTS -> i.b == 1 || (g.data[i.a] as JsIr.SlotCases).let { c -> c.shapes.indices.any { JsIr.iterationSlot(g.data[c.shapes[it]], c.slots[it]) } }
+            JsIr.ADD_SLOT -> (g.data[i.b] as Shape).let { JsIr.iterationSlot(it, it.size - 1) }
+            JsIr.STORE_GLOBAL_LEX -> false
+            else -> !g.ops.keepsObjects(i, kinds)
+        }
+
         override fun loop(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx, inside: (Value) -> Boolean) {
             escapes(i, facts, ctx, true)
+            if (changesIteration(i)) facts.keys.removeIf { it is Iterated }
             // (an object the loop makes: no value from before it is that one)
             if ((i.op == JsIr.STORE_SLOT || i.op == JsIr.ADD_SLOT) && i.inputs[0].let { it is Inst && it.op == JsIr.NEW_INSTANCE && inside(it) }) return
             when (i.op) {

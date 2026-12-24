@@ -144,6 +144,12 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
     @JvmField var handler: Block? = null
     @JvmField var catchEntry = false
     /**
+     * [handler] where it is one of a call compiled inlined: its code goes on into the caller's, and with it reads values
+     * from before the call. It has a way in ([Ir.TRY], never taken) from the block that enters the call, so that those
+     * dominate it; what is live there is live all through this block too, which this says.
+     */
+    val raises: Block? get() = handler?.takeIf { it.preds.isNotEmpty() }
+    /**
      * Where a suspended activation (a generator's, an async function's) resumes, at its [pc]: entered only by the code's
      * entry dispatch, its registers and operand stack read from the frame (Ir.RESUME_SLOT); its one predecessor ends
      * with the SUSPEND that leaves the code.
@@ -154,6 +160,13 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
 
     /** The successors: the terminator's targets. */
     val succs: List<Block> get() = if (insts.isEmpty()) emptyList() else term.targets
+
+    /** One way from [from] here goes, and what it gave the phis. */
+    fun dropPred(from: Block) {
+        val k = preds.indexOf(from)
+        preds.removeAt(k)
+        for (p in phis) p.inputs.removeAt(k)
+    }
 
     override fun toString() = "B$id"
 }
@@ -249,9 +262,7 @@ class Inst(
         op = Ir.GOTO
         inputs = arrayOf()
         targets = listOf(keep)
-        val k = drop.preds.indexOf(block)
-        drop.preds.removeAt(k)
-        for (p in drop.phis) p.inputs.removeAt(k)
+        drop.dropPred(block!!)
     }
 
     override fun toString() = "v$id"
@@ -346,6 +357,11 @@ object Ir {
     const val THROW_ERROR = 1104
     /** SWITCH(index) the finally dispatch (JUMP_TABLE): to target k for index k, else to the last. */
     const val SWITCH = 1105
+    /**
+     * Into the body of a call compiled inlined that has exception handlers: a jump to the first target. The others are
+     * the handlers' entries ([Block.catchEntry]), which only exceptions reach ([Block.raises]).
+     */
+    const val TRY = 1107
 
     /** The core's operations are from 1000 to 1999. */
     /**
@@ -381,6 +397,7 @@ object Ir {
         THROW -> "Throw"
         THROW_ERROR -> "ThrowError"
         SWITCH -> "Switch"
+        TRY -> "Try"
         SUSPEND -> "Suspend"
         RESUME_SLOT -> "ResumeSlot"
         else -> "op$op"

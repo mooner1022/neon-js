@@ -27,6 +27,12 @@ abstract class GraphBuilder(
     /** Every block made, in the order made; the graph keeps those reachable, in reverse post order. */
     protected val made = ArrayList<Block>()
 
+    /** The homes given to the registers of bodies with exception handlers. */
+    private var homes = 0
+
+    /** A home more, for a value a pass gives a handler. */
+    protected fun newHome(): Int = homes++
+
     /** Why [cb] cannot be built, or null (generators and async functions: not yet). */
     protected abstract fun unbuildable(): String?
 
@@ -91,6 +97,7 @@ abstract class GraphBuilder(
         val kinds = Kinds(g.kindSystem)
         kinds.infer(g)
         refineKinds(kinds)
+        if (speculate && dropHandlers(start, kinds)) kinds.infer(g)
         removeDeadCode(kinds)
         if (speculate && !suspends) Licm.run(g, kinds)
         if (speculate) forgetEntries()
@@ -243,12 +250,17 @@ abstract class GraphBuilder(
         /** The exception entry of each handler, by its pc; the registers each may read (kept in homes where its range is). */
         val catchEntries = HashMap<Int, Block>()
         val homeRegs = HashMap<Block, IntArray>()
+        /** The number of register 0's home: each body with handlers has homes of its own. */
+        private var firstHome = 0
 
         /** Builds the body entered from [from] (which jumps to its first block) with registers [regs]. */
         fun build(from: Block, regs: Array<Value>) {
-            if (site != null && code.handlers.isNotEmpty()) throw JitBailout("exception handlers in an inlined body")
             scan()
             val h = code.handlers
+            if (h.isNotEmpty()) {
+                firstHome = homes
+                homes += nregs
+            }
             for (k in h.indices step 4) catchEntries.getOrPut(h[k + 2]) { newBlock(h[k + 2], site).also { it.catchEntry = true } }
             // the code reached from the start, then the handlers (reached by exceptions only)
             order = reversePostOrder(listOf(blockAt[0]!!) + catchEntries.keys.sorted().map { blockAt[it]!! })
@@ -263,6 +275,13 @@ abstract class GraphBuilder(
             // register may hold a value from long ago here, an iterator that nothing else would keep: ArrayPatterns)
             for ((pc, e) in catchEntries) homeRegs[e] = (0 until nregs).filter { liveIn[pc][it] }.toIntArray()
             goto(from, first)
+            if (site != null && catchEntries.isNotEmpty()) {
+                // (the values of the caller are there for the handlers' code)
+                val entries = catchEntries.keys.sorted().map { catchEntries[it]!! }
+                from.term.op = Ir.TRY
+                from.term.targets = listOf(first) + entries
+                for (e in entries) e.preds.add(from)
+            }
             stateOut[from] = regs
             depthOut[from] = 0
             for ((pc, e) in catchEntries) buildCatchEntry(e, pc)
@@ -291,7 +310,7 @@ abstract class GraphBuilder(
             val caught = add(e, Inst(Ir.CATCH_VALUE, NO_VALUES, 0, 0, 0, pc, stmtOf[pc]).also { it.hasResult = true })
             val live = liveIn[pc]
             val regs = Array<Value>(nregs) { r ->
-                if (live[r]) add(e, Inst(Ir.LOAD_HOME, NO_VALUES, r, 0, 0, pc, -1).also { it.hasResult = true }) else dead()
+                if (live[r]) add(e, Inst(Ir.LOAD_HOME, NO_VALUES, firstHome + r, 0, 0, pc, -1).also { it.hasResult = true }) else dead()
             }
             goto(e, blockAt[pc]!!)
             stateOut[e] = arrayOf(*regs, caught)
@@ -488,7 +507,7 @@ abstract class GraphBuilder(
                 b.entryDepth = stack.size
             }
             // in a handler's range: the registers it may read where it finds them
-            val at = At(b, regs, stack, if (site == null) homeRegs[b.handler] ?: NO_REGISTERS else NO_REGISTERS)
+            val at = At(b, regs, stack, homeRegs[b.handler] ?: NO_REGISTERS)
             at.homeAll()
             if (stressExits && (b.pc == 0 || b.loopHeader)) {
                 add(at.cur, Inst(Ir.STRESS_EXIT, NO_VALUES, 0, 0, 0, b.pc, stmtOf[b.pc])).state = at.state(b.pc)
@@ -545,7 +564,7 @@ abstract class GraphBuilder(
 
             /** Register [r] changed: its home too, where a handler may read it. */
             fun home(r: Int) {
-                if (r in homed) add(cur, Inst(Ir.SET_HOME, arrayOf(regs[r]!!), r, 0, 0, -1, -1))
+                if (r in homed) add(cur, Inst(Ir.SET_HOME, arrayOf(regs[r]!!), firstHome + r, 0, 0, -1, -1))
             }
 
             internal fun homeAll() {
@@ -646,10 +665,52 @@ abstract class GraphBuilder(
         reach(start)
         while (work.isNotEmpty()) {
             val b = work.removeLast()
-            b.succs.forEach(::reach)
+            if (b.insts.isNotEmpty() && b.term.op == Ir.TRY) reach(b.succs[0]) else b.succs.forEach(::reach)
             b.handler?.let { found.add(it); reach(it) }
         }
         return found
+    }
+
+    /**
+     * A block none of whose instructions throws or runs code needs no handler (a pattern's reads of an array's elements),
+     * and a handler no block needs goes: without one, ART optimizes the loops of the code, a call compiled inlined may
+     * leave no record ([QuietInlines]), and the registers its handlers may read are not kept for them. Returns whether one
+     * went.
+     */
+    private fun dropHandlers(start: Block, kinds: Kinds): Boolean {
+        var dropped = false
+        while (true) {
+            // (a call inlined in the block may throw at its start unless it is quiet)
+            QuietInlines.run(g, kinds)
+            var any = false
+            for (b in g.blocks) if (b.handler != null && b.insts.all { i -> i.callee?.quiet ?: (g.ops.quiet(i, kinds) && i.op != Ir.SUSPEND) }) {
+                b.handler = null
+                any = true
+            }
+            if (!any) return dropped
+            dropped = true
+            g.blocks.clear()
+            order(start)
+            val read = HashSet<Int>()
+            for (b in g.blocks) for (i in b.insts) if (i.op == Ir.LOAD_HOME) read.add(i.a)
+            for (b in g.blocks) b.insts.removeAll { it.op == Ir.SET_HOME && it.a !in read }
+            removeTrivialPhis()
+            removeDeadPhis()
+            // (a finally block that only one way reaches now)
+            foldBranches(start)
+        }
+    }
+
+    /** The ways into handlers of calls compiled inlined that no code reached is in the range of any more go. */
+    private fun dropEntries(live: Set<Block>) {
+        for (b in made) if (b.insts.isNotEmpty() && b.term.op == Ir.TRY) {
+            val t = b.term
+            val gone = t.targets.drop(1).filter { it !in live }
+            if (gone.isEmpty()) continue
+            for (e in gone) e.preds.clear()
+            t.targets = t.targets.filter { it !in gone }
+            if (t.targets.size == 1) t.op = Ir.GOTO
+        }
     }
 
     /**
@@ -663,7 +724,9 @@ abstract class GraphBuilder(
         for (b in made) b.loopHeader = false
         // from the start, and from each exception entry (which only exceptions reach) of code that is reached
         val live = caught(start)
-        for (root in (listOf(start) + made.filter { it.catchEntry && it in live }).asReversed()) {
+        dropEntries(live)
+        // (one of a call compiled inlined is reached from the start: Ir.TRY)
+        for (root in (listOf(start) + made.filter { it.catchEntry && it.preds.isEmpty() && it in live }).asReversed()) {
         if (state.containsKey(root)) continue
         state[root] = 1
         stack.addLast(root to root.succs.iterator())
@@ -709,6 +772,17 @@ abstract class GraphBuilder(
             var folded = false
             for (b in g.blocks) {
                 val br = b.term
+                if (br.op == Ir.SWITCH) {
+                    // (a finally block reached in one way only: it goes on in one)
+                    val k = ((br.inputs[0] as? Const)?.value as? Number)?.toInt() ?: continue
+                    val n = if (k in 0 until br.targets.size - 1) k else br.targets.size - 1
+                    val to = br.targets[n]
+                    val gone = br.targets.filterIndexed { at, _ -> at != n }
+                    br.jump(to, gone[0])
+                    for (t in gone.drop(1)) t.dropPred(b)
+                    folded = true
+                    continue
+                }
                 if (br.op != Ir.BRANCH || br.targets.size != 2 || br.targets[0] === br.targets[1]) continue
                 val to = decided(br) ?: continue
                 br.jump(to, br.targets[if (br.targets[0] === to) 1 else 0])
@@ -885,7 +959,7 @@ abstract class GraphBuilder(
         }
     }
 
-    private fun removeDeadPhis() {
+    protected fun removeDeadPhis() {
         val live = HashSet<Phi>()
         val work = ArrayDeque<Phi>()
         val virtual = HashSet<Inst>()

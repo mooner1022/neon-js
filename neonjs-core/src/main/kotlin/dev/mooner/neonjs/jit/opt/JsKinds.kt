@@ -73,7 +73,7 @@ internal class JsKinds private constructor(@JvmField val ints: Boolean, private 
             JsIr.PREDICATE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF -> JT.BOOL
             JsIr.ONE_OF -> if (i.a == 0) JT.BOOL else intKind
             JsIr.LENGTH, JsIr.ARGS_COUNT -> intKind
-            JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF -> JT.INT
+            JsIr.CHECK_INT32, JsIr.ELEM_LEN, JsIr.ELEM_OFF, JsIr.NEXT_INDEX -> JT.INT
             JsIr.TYPED_LENGTH -> intKind
             JsIr.ELEM_LOAD -> when (ElemForm.code(i.a)) {
                 ElemForm.ARRAY -> JT.ANY

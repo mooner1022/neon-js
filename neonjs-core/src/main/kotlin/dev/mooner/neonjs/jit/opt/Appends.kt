@@ -103,6 +103,8 @@ internal class Appends(private val g: Graph, private val kinds: Kinds) {
             for (k in g.blocks.indices.reversed()) {
                 val b = g.blocks[k]
                 val out = outs[k]
+                // (what a handler of a call compiled inlined reads of before the call: wherever an exception leaves the block)
+                b.raises?.let { h -> out.addAll(ins[at[h]!!]) }
                 for (s in b.succs) {
                     for (v in ins[at[s]!!]) if (v !is Phi || v.block !== s) out.add(v)
                     val e = s.preds.indexOf(b)

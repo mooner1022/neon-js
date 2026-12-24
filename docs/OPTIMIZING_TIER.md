@@ -347,10 +347,10 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
   - global variables (P3's global cells): a LOAD_GLOBAL whose site's cache holds an entry is read inline through
     it (the realm's token, then the binding's value and a TDZ check; or the lexical epoch and the global object's
     shape, then the slot), exiting before the read otherwise; writes too ("Global variables" below).
-  - quiet inlined calls (`QuietInlines`): a body (with the calls inlined in it) that neither throws, calls, loops nor
-    catches is entered and left without the frame's record of inlined calls (InlineEnter/InlineExit generate
-    nothing): no stack trace, depth limit or handler can look for it. Its exits still give it a frame; only the calls
-    recorded give back depth there. Back edges keep their own interrupt checks.
+  - quiet inlined calls (`QuietInlines`): a body (with the calls inlined in it) that neither throws, calls nor catches
+    is entered and left without the frame's record of inlined calls (InlineEnter/InlineExit generate nothing): no
+    stack trace, depth limit or handler can look for it. Its exits still give it a frame; only the calls recorded give
+    back depth there. Back edges keep their own interrupt checks, which throw only what ends the evaluation.
   - LICM (`Licm`): closure guards, number checks, closure environments, `this` bound without allocating (strict
     code, arrows), and shape-guarded slot and global loads whose inputs come from outside a loop move into a block
     before its header ([Block.loopEntry]), from the blocks every iteration runs. Loads move only out of loops whose
@@ -1215,14 +1215,53 @@ Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 la
 - Nor is a literal made of which only the length and the elements it has are read, by constant index, by a spread argument
   or by `apply`: a rest parameter of an inlined call (the survey's `restArgs` went from 66 to 1.2 ns on ART), a pair a
   function returns.
-- The check moves out of a loop that writes no object: a write to a slot may replace the iterator's `next`.
+- The check moves out of a loop unless the loop runs code or writes a property the check depends on (below).
 - `[k, v]` of what a loop over a Map gives, where only the pattern takes it: the step gives the table's cursor
   (`Iteration.stepEntry`) and the items are read from it, with no array made for the entry. An exit makes the array
   (`HELD_ENTRY`). A handler's homes keep the registers live at that handler only: with all of them, the loop before kept
   its iterator in a home and the pattern was never taken apart.
 
+- A for-of of an array takes no iterator (`jit.opt.ArrayLoops`): where the interpreter saw only arrays iterated by the
+  original iterator at the `GET_ITERATOR` (`ValueProfile.iterated`), that is `PLAIN_ITERATION` and `PLAIN_ITERABLE`, each
+  `ITER_STEP` an `ARRAY_STEP` of the array and an index of the graph (an int; `NEXT_INDEX` after each step), and the
+  `ITER_CLOSE` of a `break` or `return` a `PLAIN_ITERATION`. The array's length and elements are read at each step, as the
+  iterator reads them; a hole, or an element past the dense ones, exits before the step. Exits hold the record
+  (`HELD_ITERATOR` of the array and the index). The loop's handler, which closes the iterator, finds the array in the
+  register's home and the index in one of its own, and makes the record only then. A loop of the function's own that
+  activations enter from the interpreter (`enteredAtLoops`) keeps its iterator, whose record they bring.
+- That iterating is what it was (`PLAIN_ITERATION`, `PLAIN_ITERABLE`) is a fact (`KnownShapes`), asked once and moved out of
+  loops, until code runs or something writes a property it depends on: `next`, `return` or `Symbol.iterator`
+  (`JsIr.iterationSlot`), of any object.
+
 In every tier the iterator object of an array is made only when something asks for it (`IteratorRecord.iterator`): a
 `return` method found on its prototypes.
+
+## Exception handlers of inlined calls
+
+A function with `try`, a for-of or an array pattern has exception handlers, and was called for that. A body with up to
+six (`Inlining.handled`) is built in place as any other:
+
+- Its handlers' entries are the graph's: the block that enters the body ends with `TRY`, a jump to the body whose other
+  targets are those entries, never taken, so that the caller's values from before the call dominate the handlers' code,
+  which goes on into the caller's. `Block.raises` names that handler: what is live at its entry is live all through the
+  blocks it covers (`Coalesce`, `Appends`), and what they write to an object not made (`MadeObjects`) is what the entry
+  finds, merged. An environment such a handler reaches is made.
+- Each body has homes of its own (`firstHome`) for the registers its handlers read.
+- A handler drops the records of the calls inlined below its body only (`JitRt.catchValueIn`); its own call goes on.
+- One entered with operands of its body on the stack is not built in place, unless it only closes an iterator and throws
+  on (that of a for-of or a pattern).
+- The environment a `try` keeps for its handler (`GET_ENV`, `SET_ENV`) is the body's own where it enters no scope.
+
+Once the kinds are known, a block none of whose instructions throws or runs code loses its handler, one no block needs
+goes with its homes (`GraphBuilder.dropHandlers`), and a `finally` then reached in one way goes on in that one. So
+`try { return o.v } catch { … }` of a known shape is the read, and leaves no record of the call.
+
+What it gave (ns a call, HotSpot and ART, before → after; Node.js 24 in parentheses): an emitter's
+`for (var f of this.h[e] || []) f(...a)` with two listeners 88 → 11 and 385 → 37 (12); the sum of an array of four 26 → 9
+and 94 → 13 (4.2); `for (const o of a) if (o.v === v) return o` 24 → 9.3 and 132 → 17 (4.5); `function len([x, y])` of an
+array 19 → 0.7 and 63 → 4 (2.5), of a literal 27 → 0.9 and 131 → 1.0 (0.8); `try { return x.v + 1 } catch` 14 → 2.2 and
+27 → 5.1 (1.7); `try { o.v = i; return o.v } finally { counter++ }` 19 → 2.7 and 63 → 7.7 (2.5).
+`-Dneonjs.jit.inlineHandlers=false` calls such functions, to compare.
 
 ## Testing
 

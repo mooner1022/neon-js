@@ -38,6 +38,8 @@ internal class Coalesce(private val g: Graph, private val used: Set<Value>, priv
         }
         start[g.blocks.size] = at
         for ((k, b) in g.blocks.withIndex()) preds[k] = IntArray(b.preds.size) { index[b.preds[it]]!! }
+        // (what a handler of a call compiled inlined reads of before the call is held all through what it covers)
+        for ((k, b) in g.blocks.withIndex()) b.raises?.let { h -> index[h]!!.let { preds[it] = preds[it] + k } }
         val phis = ArrayList<Phi>()
         for (b in g.blocks) for (p in b.phis) if (p in used) phis.add(p)
         if (phis.isEmpty()) return emptyList()

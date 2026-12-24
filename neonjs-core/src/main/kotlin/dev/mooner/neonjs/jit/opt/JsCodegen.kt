@@ -319,6 +319,7 @@ internal class JsCodegen(
             }
             JsIr.INSTANCE_OF -> return instanceOf(i)
             JsIr.ONE_OF -> return oneOf(i)
+            JsIr.ARRAY_STEP, JsIr.NEXT_INDEX -> return arrayStep(i)
             JsIr.ARRAY_PROTO -> return arrayProto(i)
             JsIr.CHECK_BOUND, JsIr.BOUND_PART -> return bound(i)
             JsIr.CHECK_CLASS -> {
@@ -533,7 +534,11 @@ internal class JsCodegen(
                 mv.visitLabel(landing(i.block!!))
                 mv.visitVarInsn(ALOAD, caughtLocal())
                 frame()
-                rt("catchValue", "(Ljava/lang/Throwable;$FRAME_D)$OBJ")
+                val records = i.block!!.site.records()
+                if (records == 0) rt("catchValue", "(Ljava/lang/Throwable;$FRAME_D)$OBJ") else {
+                    iconst(records)
+                    rt("catchValueIn", "(Ljava/lang/Throwable;${FRAME_D}I)$OBJ")
+                }
                 done(i, JT.ANY)
                 return
             }
@@ -607,7 +612,11 @@ internal class JsCodegen(
             Op.ITER_CLOSE, Op.ITER_CLOSE_THROW -> {
                 storePc(i)
                 load(i.inputs[0], JT.ANY)
-                rt(if (op == Op.ITER_CLOSE) "iterClose" else "iterCloseThrow", "($OBJ)V")
+                if (i.inputs.size == 2) {
+                    load(i.inputs[1], JT.INT)
+                    frame()
+                    rt("iterCloseThrowAt", "(${OBJ}I$FRAME_D)V")
+                } else rt(if (op == Op.ITER_CLOSE) "iterClose" else "iterCloseThrow", "($OBJ)V")
                 return
             }
             Ir.STRESS_EXIT -> {
@@ -1241,6 +1250,47 @@ internal class JsCodegen(
         done(i, JT.ANY)
     }
 
+    /** JsIr.ARRAY_STEP and NEXT_INDEX. */
+    private fun arrayStep(i: Inst) {
+        if (i.op == JsIr.NEXT_INDEX) {
+            load(i.inputs[0], JT.INT)
+            mv.visitInsn(ICONST_1)
+            mv.visitInsn(IADD)
+            return done(i, JT.INT)
+        }
+        val arr = temp()
+        val exit = Label()
+        val past = Label()
+        val end = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        mv.visitInsn(DUP)
+        mv.visitVarInsn(ASTORE, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+        load(i.inputs[1], JT.INT)
+        mv.visitJumpInsn(IF_ICMPLE, past)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+        load(i.inputs[1], JT.INT)
+        mv.visitInsn(AALOAD)
+        mv.visitInsn(DUP)
+        mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+        mv.visitJumpInsn(IF_ACMPNE, end)
+        mv.visitInsn(POP)
+        mv.visitJumpInsn(GOTO, exit)
+        mv.visitLabel(past)
+        load(i.inputs[1], JT.INT)
+        mv.visitInsn(I2L)
+        mv.visitVarInsn(ALOAD, arr)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "length", "J")
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFLT, exit)
+        mv.visitFieldInsn(GETSTATIC, NOT_FOUND, "INSTANCE", "L$NOT_FOUND;")
+        mv.visitLabel(end)
+        done(i, JT.ANY)
+        exits.add(specExit(exit, i))
+    }
+
     /** Strings and builtins in place (JsIr.CHECK_STRING..BUILTIN, CHAR_CODE). */
     private fun inPlace(i: Inst) {
         when (i.op) {
@@ -1487,7 +1537,7 @@ internal class JsCodegen(
                 when (i.op) {
                     JsIr.ARRAY_REST -> rt("arrayRest", "(${OBJ}I$FRAME_D)$OBJ")
                     JsIr.ARRAY_OF -> rt("arrayOf", "(${OBJ}II$FRAME_D)$OBJ")
-                    else -> rt(when (i.a) { 1 -> "plainEntry"; 2 -> "plainArray"; else -> "plainIterable" }, "($OBJ$FRAME_D)$OBJ")
+                    else -> rt(when (maxOf(i.a, i.c)) { 1 -> "plainEntry"; 2 -> "plainArray"; else -> "plainIterable" }, "($OBJ$FRAME_D)$OBJ")
                 }
                 mv.visitInsn(DUP)
                 val ok = Label()
@@ -3326,7 +3376,9 @@ internal class JsCodegen(
 
     override fun switchIndex(i: Inst) {
         // the finally dispatch's register: an int as a number
-        load(i.inputs[0], JT.ANY)
+        val v = i.inputs[0]
+        if (v.kind == JT.INT) return load(v, JT.INT)
+        load(v, JT.ANY)
         rt("toIntIndex", "($OBJ)I")
     }
 

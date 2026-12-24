@@ -30,6 +30,17 @@ internal fun InlineSite?.shown(): InlineSite? {
     while (s != null && s.hosted) s = s.parent
     return s
 }
+
+/** How many calls the frame records in code of this one (Frame.inlineFn and those before it). */
+internal fun InlineSite?.records(): Int {
+    var n = 0
+    var s = shown()
+    while (s != null) {
+        n++
+        s = s.parent.shown()
+    }
+    return n
+}
 /** The pc, in the code of [shown], of what is at [pc] in this site's: where a stack trace has it. */
 internal fun InlineSite?.shownPc(pc: Int): Int {
     var s = this

@@ -36,14 +36,20 @@ class ArrayPatternsTest {
         assertTrue("GET_ITERATOR" in ir && "ArrayItem" !in ir, ir)
     }
 
-    /** A loop that writes objects checks the iteration in each turn: a write may change the iterator's method. */
+    /**
+     * A loop that writes what iterating an array depends on (a `next` of any object, a Symbol.iterator, a `return`), or that
+     * runs code, checks the iteration in each turn; writes of other properties leave it as it is.
+     */
     @Test
-    fun theCheckStaysInALoopThatWritesObjects() {
+    fun theCheckStaysInALoopThatMayChangeIteration() {
         fun loop(ir: String) = ir.substringAfter(" loop\n").substringBefore("Goto")
         val src = "function f(a, b, o) { for (var i = 0; i < 9; i++) { %s[a, b] = [b, a] } return a }"
         assertFalse("PlainIteration" in loop(ir(src.format(""), "f", "f(1, 2)")))
-        val writes = ir(src.format("o.n = a; "), "f", "f(1, 2, { n: 1 })")
-        assertTrue("PlainIteration" in writes.substringAfter(" loop\n"), writes)
+        fun inLoop(statement: String, o: String) = ir(src.format(statement), "f", "f(1, 2, $o)").let { "PlainIteration" in it.substringAfter(" loop\n") }
+        assertFalse(inLoop("o.n = a; ", "{ n: 1 }"))
+        for (key in listOf("next", "return", "[Symbol.iterator]"))
+            assertTrue(inLoop(if (key[0] == '[') "o$key = a; " else "o.$key = a; ", "{ $key: 1 }"), key)
+        assertTrue(inLoop("o(); ", "() => Math.random().toFixed()"))
     }
 
     /** Iterables that are no arrays: the code leaves once, then uses the iterator. */

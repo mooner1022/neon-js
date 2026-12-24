@@ -420,6 +420,9 @@ object Interpreter {
         else if (!PropCache.put(o as JSObject, site, v) && strict) throw Rt.readOnlyError(site.key, o)
     }
 
+    private fun iterator(cb: CodeBlock, pc: Int, realm: Realm, v: Any?): IteratorRecord =
+        Iteration.getIterator(realm, v, false).also { cb.profile?.iterated(pc, it) }
+
     /** Whether [cb] is run with a profile, for the optimizing tier. */
     private fun profiled(cb: CodeBlock) = cb.profile != null && dev.mooner.neonjs.jit.Inlining.ENABLED
 
@@ -1370,7 +1373,7 @@ object Interpreter {
                     f.pc = opStart
                     Rt.defineField(obj, FieldRecord(key!!, fnv))
                 }
-                Op.GET_ITERATOR -> s[sp - 1] = Iteration.getIterator(realm, s[sp - 1], false)
+                Op.GET_ITERATOR -> s[sp - 1] = iterator(cb, opStart, realm, s[sp - 1])
                 Op.GET_ASYNC_ITERATOR -> s[sp - 1] = Iteration.getIterator(realm, s[sp - 1], true)
                 Op.ITER_STEP_U -> {
                     val rec = s[code[pc++]] as IteratorRecord

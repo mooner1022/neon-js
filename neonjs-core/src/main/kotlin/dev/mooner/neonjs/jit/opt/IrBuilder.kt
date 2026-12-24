@@ -98,6 +98,10 @@ internal class IrBuilder(
         frameHasIt()
         checkedAlready()
         throughPrototypes()
+        if (ints && ArrayLoops(g, cb.enteredAtLoops, dead(), ::newHome).run()) {
+            removeTrivialPhis()
+            removeDeadPhis()
+        }
         if (ArrayPatterns(g, dead()) { i, v -> replaced[i] = v }.run()) resolveAll()
         if (VIRTUAL && VirtualEnvironments(g, cb.enteredAtLoops, { br, v -> KnownValues.goes(br.a, v)?.let { br.targets[if (it) 0 else 1] } }, ::dead) { i, v -> replaced[i] = v }.run()) {
             removeTrivialPhis()
@@ -734,6 +738,9 @@ internal class IrBuilder(
         /** The register of the environment ([Body.hidden]), or -1: the same all through the body. */
         private val envReg = if (hidden > 0) nregs - 1 else -1
 
+        /** Whether the code enters scopes or changes the frame's environment otherwise than by putting it back. */
+        private val changesEnv = Environments.changes(jcode)
+
         /** The environment where [at] is: a value, or null where it is the frame's. */
         private fun env(at: At): Value? = if (envReg >= 0) at.regs[envReg] else site?.env
 
@@ -869,7 +876,9 @@ internal class IrBuilder(
                 Op.ITER_STEP, Op.FOR_IN_NEXT -> {
                     if (op == Op.ITER_STEP && iterNext(at)) return true
                     // the next value (ITER_STEP: NotFound when done; FOR_IN_NEXT: null), pushed where it goes on
+                    val before = if (op == Op.ITER_STEP && patternAt(pc)) state(pc) else null
                     val v = add(cur, Inst(op, arrayOf(regs[a]!!), a, bb, 0, pc, stmt).also { it.hasResult = true })
+                    v.state = before
                     val done = blockAt[bb]!!
                     edgeOut[b] = done to Array(nregs + stack.size) { if (it < nregs) regs[it]!! else stack[it - nregs] }
                     stack.add(v)
@@ -895,9 +904,14 @@ internal class IrBuilder(
                 }
                 Op.GET_ITERATOR -> {
                     val before = if (patternAt(pc)) state(pc) else null
-                    inst(op, arrayOf(pop()), result = true).state = before
+                    val i = inst(op, arrayOf(pop()), result = true)
+                    i.state = before
+                    if (before != null && (jcode.profile?.values?.get(pc)?.toInt() ?: 0) == ValueProfile.ARRAY) i.c = 1
                 }
-                Op.ITER_CLOSE, Op.ITER_CLOSE_THROW -> inst(op, arrayOf(regs[a]!!), result = false)
+                Op.ITER_CLOSE, Op.ITER_CLOSE_THROW -> {
+                    val before = if (op == Op.ITER_CLOSE && patternAt(pc)) state(pc) else null
+                    inst(op, arrayOf(regs[a]!!), result = false).state = before
+                }
                 // suspensions: the generator's start, a yield, an await (its promise made first, in the code)
                 Op.GENERATOR_INIT -> suspend(op, null, received = false)
                 Op.YIELD, Op.YIELD_RAW -> suspend(op, pop(), received = true)
@@ -2505,6 +2519,17 @@ internal class IrBuilder(
                     Op.SET_ENV -> {
                         regs[envReg] = pop()
                         return home(envReg)
+                    }
+                }
+                // (a `try` keeps the environment for its handler: with no scope entered, that is the one there all along)
+                if (envReg < 0 && !changesEnv) {
+                    if (op == Op.SET_ENV) {
+                        pop()
+                        return
+                    }
+                    if (op == Op.GET_ENV && e != null) {
+                        stack.add(e)
+                        return
                     }
                 }
                 when (op) {

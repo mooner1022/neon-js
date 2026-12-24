@@ -34,6 +34,9 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
     /** For a read of a field of the object that is [i]'s first input: the field's key; null for anything else. */
     open fun readsField(i: Inst, g: Graph): Any? = null
 
+    /** For a load moved as [HOIST_OBJECT_LOAD]: whether a store to location [at] (of [locations]) leaves what it reads. */
+    open fun outlives(at: Pair<Any?, Int>): Boolean = false
+
     override fun toString() = name
 
     companion object {
@@ -113,7 +116,7 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_ENV_CONSTANT = 9
         /** A load of the container at a [location]: out of a loop whose writes there are all [IN_PLACE]. */
         const val HOIST_CONTAINER = 7
-        /** A load of objects no location names: out of a loop that writes no object at all. */
+        /** A load of objects no location names: out of a loop that writes no object at all, or only what it [outlives]. */
         const val HOIST_OBJECT_LOAD = 8
         /** A load of an array's length or of what holds its elements: as [HOIST_LOAD], and out of a loop that writes no array. */
         const val HOIST_ARRAY_LOAD = 10

@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.runtime.JSSymbol
 import dev.mooner.neonjs.runtime.Shape
 import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.Op
@@ -245,6 +246,14 @@ object JsIr {
     const val ARRAY_PROTO = 2099
     /** (v e1..en) What the array of e1..en, not made, has v at: whether includes finds it ([Inst.a] 0), the index of indexOf (1). */
     const val ONE_OF = 2100
+    /**
+     * A for-of of an array without its iterator ([ArrayLoops]): (array, index) ARRAY_STEP, the element there, NotFound past
+     * the array's end; exits to [Inst.state], before the ITER_STEP, at a hole or past the dense elements. (index)
+     * NEXT_INDEX: one more. A HELD_ITERATOR of an array and an index is the iterator there, an ITER_CLOSE_THROW of both
+     * closes it.
+     */
+    const val ARRAY_STEP = 2101
+    const val NEXT_INDEX = 2102
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -277,6 +286,15 @@ object JsIr {
      * the layout's entries into a larger array since, for shapes that go on from this one, and nothing orders that.
      */
     fun slotKey(shape: Shape, slot: Int): Any? = shape.layout!!.keys.getOrNull(slot)
+
+    /**
+     * Whether a write of [slot] of an object of shape [shape] may change what iterating an array is (Iteration.plainIteration):
+     * that is what its prototypes have as Symbol.iterator, `next` and `return`.
+     */
+    fun iterationSlot(shape: Any?, slot: Int): Boolean {
+        val key = slotKey(shape as? Shape ?: return true, slot)
+        return key == null || key === JSSymbol.iterator || key == "next" || key == "return"
+    }
 
     /** (accessor -- fn) the getter, or (a = 1) the setter, of an accessor property's slot. */
     const val ACCESSOR = 2063
@@ -495,6 +513,8 @@ object JsIr {
         ITER_OBJECT -> "IterObject"
         ARRAY_PROTO -> "ArrayProto"
         ONE_OF -> "OneOf"
+        ARRAY_STEP -> "ArrayStep"
+        NEXT_INDEX -> "NextIndex"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

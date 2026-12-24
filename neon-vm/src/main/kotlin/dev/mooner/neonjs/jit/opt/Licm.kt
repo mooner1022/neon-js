@@ -97,7 +97,7 @@ internal object Licm {
             OpInfo.HOIST_NUMERIC_ARITH -> ops.numeric(i, kinds)
             OpInfo.HOIST_LOAD -> !opaque
             OpInfo.HOIST_ARRAY_LOAD -> !opaque && !arrays
-            OpInfo.HOIST_OBJECT_LOAD -> !opaque && stores.isEmpty()
+            OpInfo.HOIST_OBJECT_LOAD -> !opaque && stores.all { ops.info(i.op).outlives(it) }
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
             OpInfo.HOIST_CONTAINER -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> replaced.none { it.first === token && it.second == slot } }
             // its environment: the header's body's, the same where no instruction of the loop changes the frame's; or its input
