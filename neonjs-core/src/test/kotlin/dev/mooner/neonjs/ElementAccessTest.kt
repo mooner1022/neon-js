@@ -68,7 +68,14 @@ class ElementAccessTest {
         assertEquals(ElemForm.INT16 or ElemForm.NATIVE or ElemForm.PART, form("[[new Int16Array(4).subarray(1), 1], [new Int16Array(4), 1]]"))
         assertEquals(ElemForm.ARRAY, form("[[[1, 2], 1], [['x'], 0]]"))
         assertEquals(ElemForm.STRING, form("[['xy', 1], ['x', 0]]"))
-        for (other in listOf("[[[1], 1]]", "[[[, 1], 0]]", "[[new Int8Array(1), 1]]", "[['x', 1]]", "[['x', 0], [['x'], 0]]", "[[[1], 0], [new Int8Array(1), 0]]", "[[[1], 'length']]",
+        // where there is no element: past the end, before the start, a hole
+        assertEquals(ElemForm.ARRAY or ElemForm.OPEN, form("[[[1], 1]]"))
+        assertEquals(ElemForm.ARRAY or ElemForm.HOLES, form("[[[, 1], 1], [[, 1], 0]]"))
+        assertEquals(ElemForm.ARRAY or ElemForm.HOLES or ElemForm.OPEN, form("[[[, 1], 0], [[1], -1], [[1], 0]]"))
+        assertEquals(ElemForm.INT8 or ElemForm.OPEN, form("[[new Int8Array(1), 1], [new Int8Array(1), 0]]"))
+        assertEquals(ElemForm.INT16 or ElemForm.NATIVE or ElemForm.PART or ElemForm.OPEN, form("[[new Int16Array(4), 9], [new Int16Array(4).subarray(1), 1]]"))
+        assertEquals(ElemForm.STRING or ElemForm.OPEN, form("[['x', 1], ['x', 0]]"))
+        for (other in listOf("[[[1], 1.5]]", "[[[1], 1], ['x', 1]]", "[[new Int8Array(1), 1], [new Uint8Array(1), 0]]", "[[Object.assign([1], { 9999999: 1 }), 1]]", "[['x', 0], [['x'], 0]]", "[[[1], 0], [new Int8Array(1), 0]]", "[[[1], 'length']]",
             "[[new Float16Array(1), 0]]", "[[new Int8Array(new SharedArrayBuffer(1)), 0]]",
             "[[new Int8Array(new ArrayBuffer(1, { maxByteLength: 2 })), 0]]")) assertEquals(ElemForm.NONE, form(other), other)
     }

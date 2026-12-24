@@ -94,6 +94,11 @@ internal class IrBuilder(
     override fun decided(br: Inst, v: Value, last: Inst?, held: Boolean): Block? =
         (last?.let { KnownValues.goesAfter(br.a, it.a, held) } ?: KnownValues.goes(br.a, v))?.let { br.targets[if (it) 0 else 1] }
 
+    override fun compares(i: Inst): Boolean = JT.isCompare(i.op) || i.op == Op.NOT
+
+    override fun decidedOn(br: Inst, i: Inst, inputs: Array<Value>): Block? =
+        KnownValues.goes(br.a, Inst(i.op, inputs, i.a, i.b, i.c, i.pc, i.stmt))?.let { br.targets[if (it) 0 else 1] }
+
     override fun simplify() {
         frameHasIt()
         checkedAlready()
@@ -207,7 +212,7 @@ internal class IrBuilder(
      */
     private fun unboxedElements(kinds: Kinds) {
         // (a for-of's take boxed elements until the kinds say more: ArrayLoops)
-        fun numbers(i: Inst) = i.op == JsIr.ELEM_LOAD && i.b == 0 && (i.a == ElemForm.EITHER || i.a == ElemForm.ARRAY && i.known == JsIr.ELEM_WITHIN)
+        fun numbers(i: Inst) = i.op == JsIr.ELEM_LOAD && i.b == 0 && i.c != JsIr.ELEM_HOLES && (i.a == ElemForm.EITHER || i.a == ElemForm.ARRAY && i.known == JsIr.ELEM_WITHIN)
         val loads = HashMap<Inst, Boolean>()
         val stores = ArrayList<Inst>()
         for (b in g.blocks) for (i in b.insts) {
@@ -465,6 +470,7 @@ internal class IrBuilder(
                 JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) compares.add(i)
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
                 i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> asInt.add(i.inputs[1])
+                i.op == JsIr.ELEM_IN -> asInt.add(i.inputs[0])
                 i.op == JsIr.ELEM_STORE -> {
                     asInt.add(i.inputs[1])
                     if (ElemForm.isInteger(i.a)) asInt.add(i.inputs[2])
@@ -505,6 +511,7 @@ internal class IrBuilder(
         for (b in g.blocks) for (i in b.insts) when {
             JT.isBitwise(i.op) || i.op == Op.BNOT -> i.inputs.forEach { demand(it) }
             i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> demand(i.inputs[1])
+            i.op == JsIr.ELEM_IN -> demand(i.inputs[0])
             i.op == JsIr.ELEM_STORE -> {
                 demand(i.inputs[1])
                 if (ElemForm.isInteger(i.a)) demand(i.inputs[2])
@@ -588,14 +595,15 @@ internal class IrBuilder(
 
     /**
      * Characters (`s[i]`, `s.charAt(i)`) only compared with characters, constant ones or others such: as code units
-     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any). Two of
-     * charAt are not compared so: where there is neither they are equal, the NaNs of their code units are not.
+     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any) or none
+     * (undefined is neither, nor equal to one: as NaN). Two that may both be none, "" or undefined, are not compared for
+     * equality so: they are equal then.
      * An exit whose state holds one makes the string. Returns whether there were any (the kinds are inferred again then).
      */
     private fun compareCharacters(): Boolean {
         val found = LinkedHashSet<Inst>()
         for (b in g.blocks) for (i in b.insts)
-            if (i.op == JsIr.CHAR_AT && JsIr.isString(i.inputs[0]) && (i.a != 1 || i.state != null)) found.add(i)
+            if (i.op == JsIr.CHAR_AT && JsIr.isString(i.inputs[0]) && (i.a == 0 || i.state != null)) found.add(i)
         if (found.isEmpty()) return false
         val uses = users()
         val held = Held(g)
@@ -604,7 +612,7 @@ internal class IrBuilder(
         fun compared(c: Inst) = uses[c]?.all {
             it is Inst && JT.isCompare(it.op) && character(it.inputs[0]) && character(it.inputs[1]) &&
                 if (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE) it.inputs.any { v -> v is Const || (v as Inst).a == 1 }
-                else it.inputs.all { v -> v is Const || (v as Inst).a == 1 }
+                else it.inputs.all { v -> v is Const || (v as Inst).a != 0 }
         } == true
         while (found.removeAll { !compared(it) }) Unit
         val strings = HashMap<Value, Value>()
@@ -613,7 +621,7 @@ internal class IrBuilder(
             for (u in uses[c]!!) (u as Inst).inputs.let { inputs ->
                 for (k in inputs.indices) ((inputs[k] as? Const)?.value as? String)?.let { inputs[k] = Const(it[0].code.toDouble()) }
             }
-            if (held.holds(c)) strings[c] = virtual(JsIr.HELD_CHAR, 0, c, c)
+            if (held.holds(c)) strings[c] = virtual(JsIr.HELD_CHAR, c.a, c, c)
         }
         held.replace(strings)
         return found.isNotEmpty()
@@ -1129,6 +1137,9 @@ internal class IrBuilder(
                     val form = elemForm(pc, pc)
                     if (form == 0) {
                         if (!keyed(at) && !forInValue(at)) generic(at)
+                    } else if (form and (ElemForm.OPEN or ElemForm.HOLES) != 0) {
+                        openElement(at, form)
+                        return false
                     } else {
                         element(at, form)
                         // (a typed array's element is a number as it is)
@@ -1715,12 +1726,15 @@ internal class IrBuilder(
 
         /**
          * The form ([ElemForm]) of the elements the GET_ELEM or PUT_ELEM at [pc] reads or writes, where the interpreter
-         * saw one only and the code may rely on it (no such speculation failed at [at] before); 0 otherwise.
+         * saw one only and the code may rely on it (no such speculation failed at [at] before); 0 otherwise. One that is
+         * [ElemForm.OPEN], or has [ElemForm.HOLES], relies on less, whatever failed at [at] ([openElement]).
          */
         private fun elemForm(pc: Int, at: Int): Int {
-            if (!speculate || !exits || code.t2FailedAt(at)) return 0
+            if (!speculate || !exits) return 0
             val f = (jcode.profile?.elems ?: return 0)[pc].toInt() and 0xFF
-            return if (f == ElemForm.NONE) 0 else f
+            if (f == ElemForm.NONE) return 0
+            if (f and (ElemForm.OPEN or ElemForm.HOLES) != 0) return if (site?.hosted == true || code.t2FailedAt(ElemForm.opened(code, pc))) 0 else f
+            return if (code.t2FailedAt(at)) 0 else f
         }
 
         /**
@@ -1783,11 +1797,81 @@ internal class IrBuilder(
             }
         }
 
+        /**
+         * GET_ELEM where the interpreter saw indices without an element too, or holes ([ElemForm.OPEN], [ElemForm.HOLES]): the
+         * element where the index is one of them, else undefined, once nothing else is known to be read there; what becomes
+         * of undefined goes its own way ([threadBranches]: `a[i] || 0`, `a[i] === undefined`), and an element is what it is
+         * without it. Its exits are noted by [ElemForm.opened].
+         */
+        private fun openElement(at: At, form: Int) {
+            with(at) {
+                if (stack.size < 2) throw JitBailout("operand stack underflow at $pc")
+                val (o, key) = stack.subList(stack.size - 2, stack.size).toList()
+                val place = ElemForm.opened(code, pc)
+                val before = state(pc)
+                fun Inst.exits() = also { it.state = before }
+                fun made(b: Block, op: Int, a: Int, vararg inputs: Value): Inst = add(b, Inst(op, arrayOf(*inputs), a, 0, 0, place, stmt)).also { it.hasResult = op != JsIr.ELEM_ABSENT }
+                if (ElemForm.code(form) == ElemForm.STRING) {
+                    val s = made(cur, JsIr.CHECK_STRING, 0, o).exits()
+                    val c = made(cur, JsIr.CHAR_AT, JsIr.CHAR_OPEN, s, key).exits()
+                    repeat(2) { pop() }
+                    stack.add(c)
+                    return
+                }
+                val array = ElemForm.isArray(form)
+                val part = ElemForm.isPart(form)
+                val kinds = (jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0) and ValueProfile.NULLISH.inv()
+                val number = if (array && form and ElemForm.HOLES == 0) numberCheck(kinds) else null
+                val was = form and (ElemForm.OPEN or ElemForm.HOLES).inv()
+                val f = if (array && (code.t2FailedAt(ElemForm.noted(code, place)) || was == ElemForm.ARRAY && number != null)) ElemForm.EITHER else was
+                val obj = made(cur, JsIr.ELEM_OBJ, ElemForm.of(f), o).exits()
+                val k = made(cur, JsIr.ELEM_KEY, f, obj, key).exits()
+                val data = made(cur, JsIr.ELEM_DATA, f, obj)
+                if (f != ElemForm.EITHER) data.exits()
+                val count = if (array) made(cur, JsIr.DENSE_LEN, 0, obj) else made(cur, JsIr.ELEM_LEN, f, obj)
+                val more: Array<Value> = when {
+                    !array -> if (part) arrayOf(count, made(cur, JsIr.ELEM_OFF, f, obj)) else NO_VALUES
+                    f == ElemForm.ARRAY -> NO_VALUES
+                    f == ElemForm.NUMS -> arrayOf(count)
+                    else -> arrayOf(made(cur, JsIr.ELEM_NUMS, 0, obj), count)
+                }
+                val within = made(cur, JsIr.ELEM_IN, 0, k, count)
+                val (yes, no, end) = List(3) { newBlock(pc, site).also { it.handler = cur.handler } }
+                add(cur, Inst(Ir.BRANCH, arrayOf(within), Op.JUMP_IF_TRUE, 0, 0, pc, stmt)).targets = listOf(yes, no)
+                yes.preds.add(cur)
+                no.preds.add(cur)
+                var e = made(yes, JsIr.ELEM_LOAD, f, data, k, *more).exits()
+                if (array) e.known = JsIr.ELEM_WITHIN
+                if (form and ElemForm.HOLES != 0) {
+                    e.c = JsIr.ELEM_HOLES
+                    e = made(yes, JsIr.ELEM_PRESENT, 0, e, obj, k).exits()
+                }
+                if (array) made(no, JsIr.ELEM_ABSENT, 0, obj, k).exits()
+                repeat(2) { pop() }
+                if (number != null) {
+                    if (f == ElemForm.EITHER) e.c = JsIr.ELEM_NUMBERS
+                    stack.add(e)
+                    e = made(yes, if (code.t2FailedAt(ElemForm.noted(code, place))) JsIr.CHECK_NUMBER else number, 0, e).also { it.state = state(pc + len) }
+                    pop()
+                }
+                goto(yes, end)
+                goto(no, end)
+                end.preds.add(yes)
+                end.preds.add(no)
+                stack.add(Phi(end).also { p ->
+                    end.phis.add(p)
+                    p.inputs.add(e)
+                    p.inputs.add(Const(Undefined))
+                })
+                cur = end
+            }
+        }
+
         /** TO_KEY_FOR_BASE of the key of the array the GET_ELEM after it reads in place (JsIr.ELEM_KEY); false: not so. */
         private fun elemKey(at: At): Boolean {
             with(at) {
-                val form = if (bc.size > pc + 2 && bc[pc + 1] == Op.DUP2 && bc[pc + 2] == Op.GET_ELEM) elemForm(pc + 2, pc) else 0
-                if (form == 0 || form == ElemForm.STRING || stack.size < 2) return false
+                val form = (if (bc.size > pc + 2 && bc[pc + 1] == Op.DUP2 && bc[pc + 2] == Op.GET_ELEM) elemForm(pc + 2, pc) else 0) and (ElemForm.OPEN or ElemForm.HOLES).inv()
+                if (form == 0 || code.t2FailedAt(pc) || form == ElemForm.STRING || stack.size < 2) return false
                 val o = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(stack[stack.size - 2]), ElemForm.of(form), 0, 0, pc, stmt)))
                 o.hasResult = true
                 val k = add(cur, before(Inst(JsIr.ELEM_KEY, arrayOf(o, stack.last()), form, 0, 0, pc, stmt)))

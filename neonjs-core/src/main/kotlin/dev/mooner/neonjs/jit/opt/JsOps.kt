@@ -55,9 +55,9 @@ internal object JsOps : OpTable {
         return table[k] ?: OpInfo(JsIr.name(op), ANYTHING).also { table[k] = it }
     }
 
-    /** (of a string and an index, the index only: they compute too; `s[i]` exits for any other index) */
+    /** (of a string and an index, the index only: they compute too; `s[i]` exits for any other index, or reads prototypes past the end) */
     override fun numeric(i: Inst, kinds: Kinds): Boolean =
-        if (i.op == JsIr.CHAR_CODE || i.op == JsIr.CHAR_AT) JsIr.isString(i.inputs[0]) &&
+        if (i.op == JsIr.CHAR_CODE || i.op == JsIr.CHAR_AT) i.a != JsIr.CHAR_OPEN && JsIr.isString(i.inputs[0]) &&
             (i.a == 1 || kinds.system.isNumeric(kinds.of(i.inputs[1])))
         else super.numeric(i, kinds)
 
@@ -298,7 +298,12 @@ internal object JsOps : OpTable {
         // (a string never changes)
         def(JsIr.CHECK_STRING, REMOVABLE or SPECULATES, HOIST_ALWAYS)
         def(JsIr.STRING_SLOT, SlotOp(JsIr.STRING_SLOT, REMOVABLE, HOIST_SLOT_LOAD))
-        for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, ANYTHING or NUMERIC_PURE)
+        for (op in intArrayOf(JsIr.CHAR_CODE, JsIr.CHAR_AT)) def(op, object : OpInfo(JsIr.name(op), ANYTHING or NUMERIC_PURE) {
+            override fun flagsOf(i: Inst): Int = if (i.a == JsIr.CHAR_OPEN) 0 else flags
+        })
+        def(JsIr.ELEM_ABSENT, 0)
+        def(JsIr.ELEM_PRESENT, 0)
+        def(JsIr.ELEM_IN, REMOVABLE)
         def(JsIr.NUMBER_STRING, REMOVABLE)
         // (a random number not used is one of the sequence all the same)
         def(JsIr.DIRECT, object : OpInfo(JsIr.name(JsIr.DIRECT), REMOVABLE) {

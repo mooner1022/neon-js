@@ -212,7 +212,8 @@ internal object KnownShapes {
                     facts.keys.removeIf { k -> k is Key && k.slot == i.b }
                     facts[Key(obj, propOf(g.data[i.a], i.b), i.b, null)] = ctx.r(i.inputs[1])
                 }
-                JsIr.ELEM_LOAD -> {
+                // (a hole as it is stands for no value)
+                JsIr.ELEM_LOAD -> if (i.c != JsIr.ELEM_HOLES) {
                     val k = element(i, ctx)
                     val held = facts[k] as Value?
                     val kind = kinds.of(i)

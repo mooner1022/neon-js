@@ -222,6 +222,10 @@ internal object ElemForm {
     const val NATIVE = 16
     /** The view starts past its buffer's start, or ends before its end. */
     const val PART = 32
+    /** Loads: at an index that is none of an element too, past the end mostly. */
+    const val OPEN = 64
+    /** Loads of an array: a hole too. */
+    const val HOLES = 128
     /** Anything else, or more than one. */
     const val NONE = 0xFF
 
@@ -249,6 +253,8 @@ internal object ElemForm {
      * only what that leaves for is noted at [pc].
      */
     fun noted(code: CodeUnit, pc: Int) = code.code.size + 2 + pc
+    /** The place of a load at [pc] that takes an index without an element too ([OPEN], [HOLES]): what failed there is noted by it. */
+    fun opened(code: CodeUnit, pc: Int) = 2 * (code.code.size + 2) + pc
     fun isNative(form: Int) = form and NATIVE != 0
     fun isPart(form: Int) = form and PART != 0
     /** The element size's shift of a typed array's form. */
@@ -264,7 +270,7 @@ internal object ElemForm {
     fun truncates(form: Int) = code(form).let { it == INT8 || it == UINT8 || it in INT16..UINT32 }
     fun isInteger(form: Int) = code(form) in INT8..UINT32
 
-    /** The form of an access of [o] at [key]; a typed array's store past its end counts (it does nothing), a [load] does not. */
+    /** The form of an access of [o] at [key]; a typed array's store past its end counts (it does nothing), a [load] is [OPEN]. */
     fun of(o: Any?, key: Any?, load: Boolean): Int {
         val i = when (key) {
             is Double -> key.toInt().also { if (it.toDouble() != key) return NONE }
@@ -272,17 +278,15 @@ internal object ElemForm {
             else -> return NONE
         }
         if (o is dev.mooner.neonjs.runtime.JSArray) {
-            if (o.nums != null) return if (i in 0 until o.denseLen) NUMS else NONE
-            val d = o.elems
-            if (i < 0 || i >= d.size) return NONE
-            val v = d[i]
-            return if (v == null || v === dev.mooner.neonjs.runtime.Hole) NONE else ARRAY
+            val form = if (o.nums != null) NUMS else ARRAY
+            if (i !in 0 until o.denseLen) return if (load && !o.sparse) form or OPEN else NONE
+            return if (form == NUMS || o.elems[i] !== dev.mooner.neonjs.runtime.Hole) form else if (load) ARRAY or HOLES else NONE
         }
-        if (o is CharSequence) return if (load && i >= 0 && i < o.length) STRING else NONE
+        if (o is CharSequence) return if (!load) NONE else if (i >= 0 && i < o.length) STRING else STRING or OPEN
         if (o !is dev.mooner.neonjs.builtins.JSTypedArray || o.elemCode == 0) return NONE
         val n = o.fixedLength
-        if (load && (i < 0 || i >= n)) return NONE
-        return when (val s = o.buffer.store) {
+        val at = if (load && (i < 0 || i >= n)) OPEN else 0
+        return at or when (val s = o.buffer.store) {
             is ByteArray -> o.elemCode or (if (s.size == n shl o.type.shift) 0 else PART)
             is DoubleArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
             is LongArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
@@ -293,8 +297,15 @@ internal object ElemForm {
         }
     }
 
-    /** The form of accesses of forms [a] and [b], neither [NONE]: [NONE] but where only [PART] differs, or both are of arrays. */
-    fun join(a: Int, b: Int): Int = if (b == NONE) NONE else if (isArray(a) && isArray(b)) EITHER else if (a or PART == b or PART) a or PART else NONE
+    /**
+     * The form of accesses of forms [a] and [b], [a] not [NONE]: [NONE] but where only [PART] and what a load found none at
+     * ([OPEN], [HOLES]) differ, or both are of arrays.
+     */
+    fun join(a: Int, b: Int): Int {
+        if (b == NONE) return NONE
+        if (isArray(a) && isArray(b)) return (if (a and EITHER == b and EITHER) a else EITHER) or ((a or b) and (OPEN or HOLES))
+        return if (a or PART or OPEN == b or PART or OPEN) a or b else NONE
+    }
 }
 
 /** An element access by one key: the value itself ([key], compared by identity) and the cache of the property it names. */

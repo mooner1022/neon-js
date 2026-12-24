@@ -52,6 +52,13 @@ abstract class GraphBuilder(
      */
     protected open fun decided(br: Inst, v: Value, last: Inst?, held: Boolean): Block? = null
 
+    /**
+     * Whether [i] is a comparison or the like: what it gives, and nothing more that it does, follows from its operands where
+     * they are known. Branch [br] on it goes, with [inputs] for its operands, as [decidedOn] says (null: either way).
+     */
+    protected open fun compares(i: Inst): Boolean = false
+    protected open fun decidedOn(br: Inst, i: Inst, inputs: Array<Value>): Block? = null
+
     /** After every pass, on the graph the code is generated from. */
     protected open fun last(kinds: Kinds) {}
 
@@ -851,25 +858,29 @@ abstract class GraphBuilder(
     }
 
     /**
-     * A block that only tests a value its predecessors give it (`a?.b ?? c`, `(a || b) && c`): those that give one the test
-     * is known for go where it goes, past the block, so that what they give keeps its kind.
+     * A block that only tests a value its predecessors give it (`a?.b ?? c`, `(a || b) && c`), itself or in a comparison
+     * (`a[i] === undefined`): those that give one the test is known for go where it goes, past the block, so that what they
+     * give keeps its kind.
      */
     protected fun threadBranches(start: Block) {
         val kept = usedElsewhere()
         var any = false
         for (b in g.blocks) {
             val br = b.term
-            if (b.insts.size != 1 || br.op != Ir.BRANCH || br.targets.size != 2 || br.targets[0] === br.targets[1]) continue
+            val test = b.insts[0].takeIf { b.insts.size == 2 && it === br.inputs.getOrNull(0) && compares(it) && it !in kept.tests }
+            if (b.insts.size != 1 && test == null || br.op != Ir.BRANCH || br.targets.size != 2 || br.targets[0] === br.targets[1]) continue
             // (a loop keeps its header, entered at one place)
-            if (b.loopHeader || b.catchEntry || b.resumeEntry || b.preds.size < 2 || b.phis.any { it in kept } || br.targets.any { it.loopHeader || it === b }) continue
+            if (b.loopHeader || b.catchEntry || b.resumeEntry || b.preds.size < 2 || b.phis.any { it in kept.held } || br.targets.any { it.loopHeader || it === b }) continue
             var k = 0
             while (k < b.preds.size) {
                 val from = b.preds[k]
                 val last = from.term
                 val v = br.inputs[0].let { if (it is Phi && it.block === b) it.inputs[k] else it }
                 val same = last.op == Ir.BRANCH && last.targets.size == 2 && last.inputs[0] === v
-                val to = if (last.targets.count { it === b } != 1) null else decided(br, v, if (same) last else null, last.targets[0] === b)
-                if (to == null || last.targets.any { it === to }) {
+                val to = if (last.targets.count { it === b } != 1) null
+                    else if (test != null) decidedOn(br, test, Array(test.inputs.size) { n -> test.inputs[n].let { if (it is Phi && it.block === b) it.inputs[k] else it } })
+                    else decided(br, v, if (same) last else null, last.targets[0] === b)
+                if (to == null || last.targets.any { it === to } || kept.reachable(to, b)) {
                     k++
                     continue
                 }
@@ -877,7 +888,7 @@ abstract class GraphBuilder(
                 for (p in to.phis) {
                     val x = p.inputs[edge].let { if (it is Phi && it.block === b) it.inputs[k] else it }
                     p.inputs.add(x)
-                    if (x is Phi && x.block !== from) kept.add(x)
+                    if (x is Phi && x.block !== from) kept.add(x, from)
                 }
                 to.preds.add(from)
                 last.targets = last.targets.map { if (it === b) to else it }
@@ -894,30 +905,66 @@ abstract class GraphBuilder(
         foldBranches(start)
     }
 
-    /** The phis used by more than the end of their block: its branch, and the phis of the blocks after it. */
-    private fun usedElsewhere(): HashSet<Phi> {
-        val kept = HashSet<Phi>()
+    /**
+     * The phis used by more than the end of their block (its branch, and the phis of the blocks after it): where ([blocks]),
+     * or anywhere ([held]: by the records of inlined calls). [tests]: what comparisons are used by more than a branch.
+     */
+    private class Uses {
+        val held = HashSet<Phi>()
+        val blocks = HashMap<Phi, HashSet<Block>>()
+        val tests = HashSet<Value>()
+
+        fun add(p: Phi, at: Block) {
+            blocks.getOrPut(p) { HashSet() }.add(at)
+        }
+
+        /** Whether a block that uses a phi of [b] is reached from [to], not through [b]: with a way there past [b] it would have none. */
+        fun reachable(to: Block, b: Block): Boolean {
+            val users = b.phis.flatMapTo(HashSet()) { blocks[it] ?: emptySet() }
+            if (users.isEmpty()) return false
+            val seen = hashSetOf(b)
+            val work = arrayListOf(to)
+            while (work.isNotEmpty()) {
+                val x = work.removeAt(work.size - 1)
+                if (!seen.add(x)) continue
+                if (x in users || seen.size > MOST_THREADED) return true
+                work.addAll(x.succs)
+            }
+            return false
+        }
+    }
+
+    private fun usedElsewhere(): Uses {
+        val kept = Uses()
         val sites = HashSet<InlineSite>()
-        fun use(v: Value) {
-            if (v is Phi) kept.add(v) else if (v is Inst && v.virtual) v.inputs.forEach { use(it) }
+        // [at]: where, null: anywhere
+        fun use(v: Value, at: Block?) {
+            if (v is Phi) {
+                if (at == null) kept.held.add(v) else kept.add(v, at)
+            } else if (v is Inst) {
+                kept.tests.add(v)
+                if (v.virtual) v.inputs.forEach { use(it, at) }
+            }
         }
         fun site(s0: InlineSite?) {
             var s = s0
             while (s != null && sites.add(s)) {
-                s.values().forEach { use(it) }
+                s.values().forEach { use(it, null) }
                 s = s.parent
             }
         }
         for (b in g.blocks) {
-            for (p in b.phis) for ((k, v) in p.inputs.withIndex()) if (v is Phi && v.block !== b.preds[k]) kept.add(v)
+            for (p in b.phis) for ((k, v) in p.inputs.withIndex()) if (v !is Phi || v.block !== b.preds[k]) use(v, b.preds[k])
             for (i in b.insts) {
-                for (v in i.inputs) if (v is Phi && (v.block !== b || i !== b.term)) kept.add(v)
+                // (what a block compares before its branch is a use of its end)
+                val end = i === b.term || i === b.insts[0] && b.insts.size == 2 && compares(i)
+                for (v in i.inputs) if (if (v is Phi) v.block !== b || !end else i !== b.term || v !is Inst || v.block !== b) use(v, b)
                 i.state?.let { s ->
-                    s.values.forEach { use(it) }
+                    s.values.forEach { use(it, b) }
                     site(s.site)
                 }
             }
-            b.entryRegs?.forEach { use(it) }
+            b.entryRegs?.forEach { use(it, b) }
             site(b.site)
             site(b.entrySite)
         }
@@ -1114,5 +1161,7 @@ abstract class GraphBuilder(
     protected companion object {
         @JvmField val NO_VALUES = arrayOf<Value>()
         private val NO_REGISTERS = IntArray(0)
+        /** The most blocks looked at for a use of what a branch would be joined past ([Uses.reachable]). */
+        private const val MOST_THREADED = 200
     }
 }

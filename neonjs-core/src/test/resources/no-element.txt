@@ -1,0 +1,1957 @@
+numbers 7 value 3 4.5 -1 0 undefined undefined undefined
+numbers 7 value 3 4.5 -1 0 undefined undefined undefined
+numbers 7 or 3 4.5 -1 0 0 0 0
+numbers 7 or 3 4.5 -1 0 0 0 0
+numbers 7 nullish 3 4.5 -1 0 -1 -1 -1
+numbers 7 nullish 3 4.5 -1 0 -1 -1 -1
+numbers 7 undefined 3 4.5 -1 0 'none' 'none' 'none'
+numbers 7 undefined 3 4.5 -1 0 'none' 'none' 'none'
+numbers 7 kept [3,3] [4.5,4.5] [-1,-1] [0,0] [undefined,0] [undefined,0] [undefined,0]
+numbers 7 kept [3,3] [4.5,4.5] [-1,-1] [0,0] [undefined,0] [undefined,0] [undefined,0]
+numbers 7 null 3 4.5 -1 0 'undefined' 'undefined' 'undefined'
+numbers 7 null 3 4.5 -1 0 'undefined' 'undefined' 'undefined'
+numbers 7 not 2 2 2 1 1 1 1
+numbers 7 not 2 2 2 1 1 1 1
+numbers 7 sum 4 5.5 0 1 NaN NaN NaN
+numbers 7 sum 4 5.5 0 1 NaN NaN NaN
+numbers 7 bits 3 4 -1 0 0 0 0
+numbers 7 bits 3 4 -1 0 0 0 0
+numbers 7 compared 1000111 1000111 111 111 11 11 11
+numbers 7 compared 1000111 1000111 111 111 11 11 11
+numbers 7 optional undefined undefined undefined undefined undefined undefined undefined
+numbers 7 optional undefined undefined undefined undefined undefined undefined undefined
+numbers 7 typeof 'number' 'number' 'number' 'number' 1 1 1
+numbers 7 typeof 'number' 'number' 'number' 'number' 1 1 1
+numbers 7 set 3 4.5 -1 0 undefined undefined undefined
+numbers 7 set 3 4.5 -1 0 undefined undefined undefined
+numbers 15 value 3 4.5 -1 0 undefined undefined undefined undefined undefined undefined 3 undefined undefined undefined undefined
+numbers 15 value 3 4.5 -1 0 undefined undefined undefined undefined undefined undefined 3 undefined undefined undefined undefined
+numbers 15 or 3 4.5 -1 0 0 0 0 0 0 0 3 0 0 0 0
+numbers 15 or 3 4.5 -1 0 0 0 0 0 0 0 3 0 0 0 0
+numbers 15 nullish 3 4.5 -1 0 -1 -1 -1 -1 -1 -1 3 -1 -1 -1 -1
+numbers 15 nullish 3 4.5 -1 0 -1 -1 -1 -1 -1 -1 3 -1 -1 -1 -1
+numbers 15 undefined 3 4.5 -1 0 'none' 'none' 'none' 'none' 'none' 'none' 3 'none' 'none' 'none' 'none'
+numbers 15 undefined 3 4.5 -1 0 'none' 'none' 'none' 'none' 'none' 'none' 3 'none' 'none' 'none' 'none'
+numbers 15 kept [3,3] [4.5,4.5] [-1,-1] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+numbers 15 kept [3,3] [4.5,4.5] [-1,-1] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+numbers 15 null 3 4.5 -1 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined'
+numbers 15 null 3 4.5 -1 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined'
+numbers 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+numbers 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+numbers 15 sum 4 5.5 0 1 NaN NaN NaN NaN NaN NaN 4 NaN NaN NaN NaN
+numbers 15 sum 4 5.5 0 1 NaN NaN NaN NaN NaN NaN 4 NaN NaN NaN NaN
+numbers 15 bits 3 4 -1 0 0 0 0 0 0 0 3 0 0 0 0
+numbers 15 bits 3 4 -1 0 0 0 0 0 0 0 3 0 0 0 0
+numbers 15 compared 1000111 1000111 111 111 11 11 11 111 11 11 1000111 11 11 11 11
+numbers 15 compared 1000111 1000111 111 111 11 11 11 111 11 11 1000111 11 11 11 11
+numbers 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+numbers 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+numbers 15 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1 'number' 1 1 1 1
+numbers 15 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1 'number' 1 1 1 1
+numbers 15 set 3 4.5 -1 0 undefined undefined undefined undefined undefined undefined 3 undefined undefined undefined undefined
+numbers 15 set 3 4.5 -1 0 undefined undefined undefined undefined undefined undefined 3 undefined undefined undefined undefined
+numbers 10 value 3 4.5 4.5 5 undefined undefined undefined undefined undefined -1
+numbers 10 value 3 4.5 4.5 5 undefined undefined undefined undefined undefined -1
+numbers 10 or 3 4.5 4.5 5 0 0 0 0 0 -1
+numbers 10 or 3 4.5 4.5 5 0 0 0 0 0 -1
+numbers 10 nullish 3 4.5 4.5 5 -1 -1 -1 -1 -1 -1
+numbers 10 nullish 3 4.5 4.5 5 -1 -1 -1 -1 -1 -1
+numbers 10 undefined 3 4.5 4.5 5 'none' 'none' 'none' 'none' 'none' -1
+numbers 10 undefined 3 4.5 4.5 5 'none' 'none' 'none' 'none' 'none' -1
+numbers 10 kept [3,3] [4.5,4.5] [4.5,4.5] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-1,-1]
+numbers 10 kept [3,3] [4.5,4.5] [4.5,4.5] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-1,-1]
+numbers 10 null 3 4.5 4.5 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -1
+numbers 10 null 3 4.5 4.5 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -1
+numbers 10 not 2 2 2 2 1 1 1 1 1 2
+numbers 10 not 2 2 2 2 1 1 1 1 1 2
+numbers 10 sum 4 5.5 5.5 6 NaN NaN NaN NaN NaN 0
+numbers 10 sum 4 5.5 5.5 6 NaN NaN NaN NaN NaN 0
+numbers 10 bits 3 4 4 5 0 0 0 0 0 -1
+numbers 10 bits 3 4 4 5 0 0 0 0 0 -1
+numbers 10 compared 1000111 1000111 1000111 1000111 11 11 111 11 111 111
+numbers 10 compared 1000111 1000111 1000111 1000111 11 11 111 11 111 111
+numbers 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+numbers 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+numbers 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+numbers 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+numbers 10 set 3 4.5 4.5 5 undefined undefined undefined undefined undefined -1
+numbers 10 set 3 4.5 4.5 5 undefined undefined undefined undefined undefined -1
+ints 7 value 1 2 3 4 undefined undefined undefined
+ints 7 value 1 2 3 4 undefined undefined undefined
+ints 7 or 1 2 3 4 0 0 0
+ints 7 or 1 2 3 4 0 0 0
+ints 7 nullish 1 2 3 4 -1 -1 -1
+ints 7 nullish 1 2 3 4 -1 -1 -1
+ints 7 undefined 1 2 3 4 'none' 'none' 'none'
+ints 7 undefined 1 2 3 4 'none' 'none' 'none'
+ints 7 kept [1,1] [2,2] [3,3] [4,4] [undefined,0] [undefined,0] [undefined,0]
+ints 7 kept [1,1] [2,2] [3,3] [4,4] [undefined,0] [undefined,0] [undefined,0]
+ints 7 null 1 2 3 4 'undefined' 'undefined' 'undefined'
+ints 7 null 1 2 3 4 'undefined' 'undefined' 'undefined'
+ints 7 not 2 2 2 2 1 1 1
+ints 7 not 2 2 2 2 1 1 1
+ints 7 sum 2 3 4 5 NaN NaN NaN
+ints 7 sum 2 3 4 5 NaN NaN NaN
+ints 7 bits 1 2 3 4 0 0 0
+ints 7 bits 1 2 3 4 0 0 0
+ints 7 compared 111 1000111 1000111 1000111 11 11 11
+ints 7 compared 111 1000111 1000111 1000111 11 11 11
+ints 7 optional undefined undefined undefined undefined undefined undefined undefined
+ints 7 optional undefined undefined undefined undefined undefined undefined undefined
+ints 7 typeof 'number' 'number' 'number' 'number' 1 1 1
+ints 7 typeof 'number' 'number' 'number' 'number' 1 1 1
+ints 7 set 1 2 3 4 undefined undefined undefined
+ints 7 set 1 2 3 4 undefined undefined undefined
+ints 15 value 1 2 3 4 undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+ints 15 value 1 2 3 4 undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+ints 15 or 1 2 3 4 0 0 0 0 0 0 1 0 0 0 0
+ints 15 or 1 2 3 4 0 0 0 0 0 0 1 0 0 0 0
+ints 15 nullish 1 2 3 4 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+ints 15 nullish 1 2 3 4 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+ints 15 undefined 1 2 3 4 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+ints 15 undefined 1 2 3 4 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+ints 15 kept [1,1] [2,2] [3,3] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+ints 15 kept [1,1] [2,2] [3,3] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+ints 15 null 1 2 3 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+ints 15 null 1 2 3 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+ints 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+ints 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+ints 15 sum 2 3 4 5 NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+ints 15 sum 2 3 4 5 NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+ints 15 bits 1 2 3 4 0 0 0 0 0 0 1 0 0 0 0
+ints 15 bits 1 2 3 4 0 0 0 0 0 0 1 0 0 0 0
+ints 15 compared 111 1000111 1000111 1000111 11 11 11 111 11 11 111 11 11 11 11
+ints 15 compared 111 1000111 1000111 1000111 11 11 11 111 11 11 111 11 11 11 11
+ints 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+ints 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+ints 15 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1 'number' 1 1 1 1
+ints 15 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1 'number' 1 1 1 1
+ints 15 set 1 2 3 4 undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+ints 15 set 1 2 3 4 undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+ints 10 value 1 2 2 5 undefined undefined undefined undefined undefined 3
+ints 10 value 1 2 2 5 undefined undefined undefined undefined undefined 3
+ints 10 or 1 2 2 5 0 0 0 0 0 3
+ints 10 or 1 2 2 5 0 0 0 0 0 3
+ints 10 nullish 1 2 2 5 -1 -1 -1 -1 -1 3
+ints 10 nullish 1 2 2 5 -1 -1 -1 -1 -1 3
+ints 10 undefined 1 2 2 5 'none' 'none' 'none' 'none' 'none' 3
+ints 10 undefined 1 2 2 5 'none' 'none' 'none' 'none' 'none' 3
+ints 10 kept [1,1] [2,2] [2,2] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+ints 10 kept [1,1] [2,2] [2,2] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+ints 10 null 1 2 2 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+ints 10 null 1 2 2 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+ints 10 not 2 2 2 2 1 1 1 1 1 2
+ints 10 not 2 2 2 2 1 1 1 1 1 2
+ints 10 sum 2 3 3 6 NaN NaN NaN NaN NaN 4
+ints 10 sum 2 3 3 6 NaN NaN NaN NaN NaN 4
+ints 10 bits 1 2 2 5 0 0 0 0 0 3
+ints 10 bits 1 2 2 5 0 0 0 0 0 3
+ints 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+ints 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+ints 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+ints 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+ints 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+ints 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+ints 10 set 1 2 2 5 undefined undefined undefined undefined undefined 3
+ints 10 set 1 2 2 5 undefined undefined undefined undefined undefined 3
+boxed 7 value 'a' '' null undefined 0 7 undefined
+boxed 7 value 'a' '' null undefined 0 7 undefined
+boxed 7 or 'a' 0 0 0 0 7 0
+boxed 7 or 'a' 0 0 0 0 7 0
+boxed 7 nullish 'a' '' -1 -1 0 7 -1
+boxed 7 nullish 'a' '' -1 -1 0 7 -1
+boxed 7 undefined 'a' '' null 'none' 0 7 'none'
+boxed 7 undefined 'a' '' null 'none' 0 7 'none'
+boxed 7 kept ['a','a'] ['',''] [null,null] [undefined,0] [0,0] [7,7] [undefined,0]
+boxed 7 kept ['a','a'] ['',''] [null,null] [undefined,0] [0,0] [7,7] [undefined,0]
+boxed 7 null 'a' '' 'object' 'undefined' 0 7 'undefined'
+boxed 7 null 'a' '' 'object' 'undefined' 0 7 'undefined'
+boxed 7 not 2 1 1 1 1 2 1
+boxed 7 not 2 1 1 1 1 2 1
+boxed 7 sum 'a1' '1' 1 NaN 1 8 NaN
+boxed 7 sum 'a1' '1' 1 NaN 1 8 NaN
+boxed 7 bits 0 0 0 0 0 7 0
+boxed 7 bits 0 0 0 0 0 7 0
+boxed 7 compared 110111 100111 111 111 111 1000111 11
+boxed 7 compared 110111 100111 111 111 111 1000111 11
+boxed 7 optional undefined undefined undefined undefined undefined undefined undefined
+boxed 7 optional undefined undefined undefined undefined undefined undefined undefined
+boxed 7 typeof 'string' 'string' 'object' 1 'number' 'number' 1
+boxed 7 typeof 'string' 'string' 'object' 1 'number' 'number' 1
+boxed 7 set 'a' '' null undefined 0 7 undefined
+boxed 7 set 'a' '' null undefined 0 7 undefined
+boxed 15 value 'a' '' null undefined 0 7 undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+boxed 15 value 'a' '' null undefined 0 7 undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+boxed 15 or 'a' 0 0 0 0 7 0 0 0 0 'a' 0 0 0 0
+boxed 15 or 'a' 0 0 0 0 7 0 0 0 0 'a' 0 0 0 0
+boxed 15 nullish 'a' '' -1 -1 0 7 -1 -1 -1 -1 'a' -1 -1 -1 -1
+boxed 15 nullish 'a' '' -1 -1 0 7 -1 -1 -1 -1 'a' -1 -1 -1 -1
+boxed 15 undefined 'a' '' null 'none' 0 7 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+boxed 15 undefined 'a' '' null 'none' 0 7 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+boxed 15 kept ['a','a'] ['',''] [null,null] [undefined,0] [0,0] [7,7] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+boxed 15 kept ['a','a'] ['',''] [null,null] [undefined,0] [0,0] [7,7] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+boxed 15 null 'a' '' 'object' 'undefined' 0 7 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+boxed 15 null 'a' '' 'object' 'undefined' 0 7 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+boxed 15 not 2 1 1 1 1 2 1 1 1 1 2 1 1 1 1
+boxed 15 not 2 1 1 1 1 2 1 1 1 1 2 1 1 1 1
+boxed 15 sum 'a1' '1' 1 NaN 1 8 NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+boxed 15 sum 'a1' '1' 1 NaN 1 8 NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+boxed 15 bits 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0
+boxed 15 bits 0 0 0 0 0 7 0 0 0 0 0 0 0 0 0
+boxed 15 compared 110111 100111 111 111 111 1000111 11 111 11 11 110111 11 11 11 11
+boxed 15 compared 110111 100111 111 111 111 1000111 11 111 11 11 110111 11 11 11 11
+boxed 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+boxed 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+boxed 15 typeof 'string' 'string' 'object' 1 'number' 'number' 1 1 1 1 'string' 1 1 1 1
+boxed 15 typeof 'string' 'string' 'object' 1 'number' 'number' 1 1 1 1 'string' 1 1 1 1
+boxed 15 set 'a' '' null undefined 0 7 undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+boxed 15 set 'a' '' null undefined 0 7 undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+boxed 10 value 'a' '' '' 7 undefined undefined undefined undefined undefined null
+boxed 10 value 'a' '' '' 7 undefined undefined undefined undefined undefined null
+boxed 10 or 'a' 0 0 7 0 0 0 0 0 0
+boxed 10 or 'a' 0 0 7 0 0 0 0 0 0
+boxed 10 nullish 'a' '' '' 7 -1 -1 -1 -1 -1 -1
+boxed 10 nullish 'a' '' '' 7 -1 -1 -1 -1 -1 -1
+boxed 10 undefined 'a' '' '' 7 'none' 'none' 'none' 'none' 'none' null
+boxed 10 undefined 'a' '' '' 7 'none' 'none' 'none' 'none' 'none' null
+boxed 10 kept ['a','a'] ['',''] ['',''] [7,7] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [null,null]
+boxed 10 kept ['a','a'] ['',''] ['',''] [7,7] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [null,null]
+boxed 10 null 'a' '' '' 7 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'object'
+boxed 10 null 'a' '' '' 7 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'object'
+boxed 10 not 2 1 1 2 1 1 1 1 1 1
+boxed 10 not 2 1 1 2 1 1 1 1 1 1
+boxed 10 sum 'a1' '1' '1' 8 NaN NaN NaN NaN NaN 1
+boxed 10 sum 'a1' '1' '1' 8 NaN NaN NaN NaN NaN 1
+boxed 10 bits 0 0 0 7 0 0 0 0 0 0
+boxed 10 bits 0 0 0 7 0 0 0 0 0 0
+boxed 10 compared 110111 100111 100111 1000111 11 11 111 11 111 111
+boxed 10 compared 110111 100111 100111 1000111 11 11 111 11 111 111
+boxed 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+boxed 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+boxed 10 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1 'object'
+boxed 10 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1 'object'
+boxed 10 set 'a' '' '' 7 undefined undefined undefined undefined undefined null
+boxed 10 set 'a' '' '' 7 undefined undefined undefined undefined undefined null
+mixed 7 value 1 'x' 2.5 false undefined undefined undefined
+mixed 7 value 1 'x' 2.5 false undefined undefined undefined
+mixed 7 or 1 'x' 2.5 0 0 0 0
+mixed 7 or 1 'x' 2.5 0 0 0 0
+mixed 7 nullish 1 'x' 2.5 false -1 -1 -1
+mixed 7 nullish 1 'x' 2.5 false -1 -1 -1
+mixed 7 undefined 1 'x' 2.5 false 'none' 'none' 'none'
+mixed 7 undefined 1 'x' 2.5 false 'none' 'none' 'none'
+mixed 7 kept [1,1] ['x','x'] [2.5,2.5] [false,false] [undefined,0] [undefined,0] [undefined,0]
+mixed 7 kept [1,1] ['x','x'] [2.5,2.5] [false,false] [undefined,0] [undefined,0] [undefined,0]
+mixed 7 null 1 'x' 2.5 false 'undefined' 'undefined' 'undefined'
+mixed 7 null 1 'x' 2.5 false 'undefined' 'undefined' 'undefined'
+mixed 7 not 2 2 2 1 1 1 1
+mixed 7 not 2 2 2 1 1 1 1
+mixed 7 sum 2 'x1' 3.5 1 NaN NaN NaN
+mixed 7 sum 2 'x1' 3.5 1 NaN NaN NaN
+mixed 7 bits 1 0 2 0 0 0 0
+mixed 7 bits 1 0 2 0 0 0 0
+mixed 7 compared 111 10111 1000111 111 11 11 11
+mixed 7 compared 111 10111 1000111 111 11 11 11
+mixed 7 optional undefined undefined undefined undefined undefined undefined undefined
+mixed 7 optional undefined undefined undefined undefined undefined undefined undefined
+mixed 7 typeof 'number' 'string' 'number' 'boolean' 1 1 1
+mixed 7 typeof 'number' 'string' 'number' 'boolean' 1 1 1
+mixed 7 set 1 'x' 2.5 false undefined undefined undefined
+mixed 7 set 1 'x' 2.5 false undefined undefined undefined
+mixed 15 value 1 'x' 2.5 false undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+mixed 15 value 1 'x' 2.5 false undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+mixed 15 or 1 'x' 2.5 0 0 0 0 0 0 0 1 0 0 0 0
+mixed 15 or 1 'x' 2.5 0 0 0 0 0 0 0 1 0 0 0 0
+mixed 15 nullish 1 'x' 2.5 false -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+mixed 15 nullish 1 'x' 2.5 false -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+mixed 15 undefined 1 'x' 2.5 false 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+mixed 15 undefined 1 'x' 2.5 false 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+mixed 15 kept [1,1] ['x','x'] [2.5,2.5] [false,false] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+mixed 15 kept [1,1] ['x','x'] [2.5,2.5] [false,false] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+mixed 15 null 1 'x' 2.5 false 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+mixed 15 null 1 'x' 2.5 false 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+mixed 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+mixed 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+mixed 15 sum 2 'x1' 3.5 1 NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+mixed 15 sum 2 'x1' 3.5 1 NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+mixed 15 bits 1 0 2 0 0 0 0 0 0 0 1 0 0 0 0
+mixed 15 bits 1 0 2 0 0 0 0 0 0 0 1 0 0 0 0
+mixed 15 compared 111 10111 1000111 111 11 11 11 111 11 11 111 11 11 11 11
+mixed 15 compared 111 10111 1000111 111 11 11 11 111 11 11 111 11 11 11 11
+mixed 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+mixed 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+mixed 15 typeof 'number' 'string' 'number' 'boolean' 1 1 1 1 1 1 'number' 1 1 1 1
+mixed 15 typeof 'number' 'string' 'number' 'boolean' 1 1 1 1 1 1 'number' 1 1 1 1
+mixed 15 set 1 'x' 2.5 false undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+mixed 15 set 1 'x' 2.5 false undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+mixed 10 value 1 'x' 'x' 5 undefined undefined undefined undefined undefined 2.5
+mixed 10 value 1 'x' 'x' 5 undefined undefined undefined undefined undefined 2.5
+mixed 10 or 1 'x' 'x' 5 0 0 0 0 0 2.5
+mixed 10 or 1 'x' 'x' 5 0 0 0 0 0 2.5
+mixed 10 nullish 1 'x' 'x' 5 -1 -1 -1 -1 -1 2.5
+mixed 10 nullish 1 'x' 'x' 5 -1 -1 -1 -1 -1 2.5
+mixed 10 undefined 1 'x' 'x' 5 'none' 'none' 'none' 'none' 'none' 2.5
+mixed 10 undefined 1 'x' 'x' 5 'none' 'none' 'none' 'none' 'none' 2.5
+mixed 10 kept [1,1] ['x','x'] ['x','x'] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [2.5,2.5]
+mixed 10 kept [1,1] ['x','x'] ['x','x'] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [2.5,2.5]
+mixed 10 null 1 'x' 'x' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 2.5
+mixed 10 null 1 'x' 'x' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 2.5
+mixed 10 not 2 2 2 2 1 1 1 1 1 2
+mixed 10 not 2 2 2 2 1 1 1 1 1 2
+mixed 10 sum 2 'x1' 'x1' 6 NaN NaN NaN NaN NaN 3.5
+mixed 10 sum 2 'x1' 'x1' 6 NaN NaN NaN NaN NaN 3.5
+mixed 10 bits 1 0 0 5 0 0 0 0 0 2
+mixed 10 bits 1 0 0 5 0 0 0 0 0 2
+mixed 10 compared 111 10111 10111 1000111 11 11 111 11 111 1000111
+mixed 10 compared 111 10111 10111 1000111 11 11 111 11 111 1000111
+mixed 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+mixed 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+mixed 10 typeof 'number' 'string' 'string' 'number' 1 1 1 1 1 'number'
+mixed 10 typeof 'number' 'string' 'string' 'number' 1 1 1 1 1 'number'
+mixed 10 set 1 'x' 'x' 5 undefined undefined undefined undefined undefined 2.5
+mixed 10 set 1 'x' 'x' 5 undefined undefined undefined undefined undefined 2.5
+holes 7 value 1 undefined 3 undefined undefined undefined undefined
+holes 7 value 1 undefined 3 undefined undefined undefined undefined
+holes 7 or 1 0 3 0 0 0 0
+holes 7 or 1 0 3 0 0 0 0
+holes 7 nullish 1 -1 3 -1 -1 -1 -1
+holes 7 nullish 1 -1 3 -1 -1 -1 -1
+holes 7 undefined 1 'none' 3 'none' 'none' 'none' 'none'
+holes 7 undefined 1 'none' 3 'none' 'none' 'none' 'none'
+holes 7 kept [1,1] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+holes 7 kept [1,1] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+holes 7 null 1 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined'
+holes 7 null 1 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined'
+holes 7 not 2 1 2 1 1 1 1
+holes 7 not 2 1 2 1 1 1 1
+holes 7 sum 2 NaN 4 NaN NaN NaN NaN
+holes 7 sum 2 NaN 4 NaN NaN NaN NaN
+holes 7 bits 1 0 3 0 0 0 0
+holes 7 bits 1 0 3 0 0 0 0
+holes 7 compared 111 111 1000111 111 11 11 11
+holes 7 compared 111 111 1000111 111 11 11 11
+holes 7 optional undefined undefined undefined undefined undefined undefined undefined
+holes 7 optional undefined undefined undefined undefined undefined undefined undefined
+holes 7 typeof 'number' 1 'number' 1 1 1 1
+holes 7 typeof 'number' 1 'number' 1 1 1 1
+holes 7 set 1 undefined 3 undefined undefined undefined undefined
+holes 7 set 1 undefined 3 undefined undefined undefined undefined
+holes 15 value 1 undefined 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+holes 15 value 1 undefined 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+holes 15 or 1 0 3 0 0 0 0 0 0 0 1 0 0 0 0
+holes 15 or 1 0 3 0 0 0 0 0 0 0 1 0 0 0 0
+holes 15 nullish 1 -1 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+holes 15 nullish 1 -1 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+holes 15 undefined 1 'none' 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+holes 15 undefined 1 'none' 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+holes 15 kept [1,1] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+holes 15 kept [1,1] [undefined,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+holes 15 null 1 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+holes 15 null 1 'undefined' 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+holes 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+holes 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+holes 15 sum 2 NaN 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+holes 15 sum 2 NaN 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+holes 15 bits 1 0 3 0 0 0 0 0 0 0 1 0 0 0 0
+holes 15 bits 1 0 3 0 0 0 0 0 0 0 1 0 0 0 0
+holes 15 compared 111 111 1000111 111 11 11 11 111 11 11 111 11 11 11 11
+holes 15 compared 111 111 1000111 111 11 11 11 111 11 11 111 11 11 11 11
+holes 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+holes 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+holes 15 typeof 'number' 1 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+holes 15 typeof 'number' 1 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+holes 15 set 1 undefined 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+holes 15 set 1 undefined 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+holes 10 value 1 undefined undefined 5 undefined undefined undefined undefined undefined 3
+holes 10 value 1 undefined undefined 5 undefined undefined undefined undefined undefined 3
+holes 10 or 1 0 0 5 0 0 0 0 0 3
+holes 10 or 1 0 0 5 0 0 0 0 0 3
+holes 10 nullish 1 -1 -1 5 -1 -1 -1 -1 -1 3
+holes 10 nullish 1 -1 -1 5 -1 -1 -1 -1 -1 3
+holes 10 undefined 1 'none' 'none' 5 'none' 'none' 'none' 'none' 'none' 3
+holes 10 undefined 1 'none' 'none' 5 'none' 'none' 'none' 'none' 'none' 3
+holes 10 kept [1,1] [undefined,0] [undefined,0] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+holes 10 kept [1,1] [undefined,0] [undefined,0] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+holes 10 null 1 'undefined' 'undefined' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+holes 10 null 1 'undefined' 'undefined' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+holes 10 not 2 1 1 2 1 1 1 1 1 2
+holes 10 not 2 1 1 2 1 1 1 1 1 2
+holes 10 sum 2 NaN NaN 6 NaN NaN NaN NaN NaN 4
+holes 10 sum 2 NaN NaN 6 NaN NaN NaN NaN NaN 4
+holes 10 bits 1 0 0 5 0 0 0 0 0 3
+holes 10 bits 1 0 0 5 0 0 0 0 0 3
+holes 10 compared 111 111 11 1000111 11 11 11 11 111 1000111
+holes 10 compared 111 111 11 1000111 11 11 11 11 111 1000111
+holes 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+holes 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+holes 10 typeof 'number' 1 1 'number' 1 1 1 1 1 'number'
+holes 10 typeof 'number' 1 1 'number' 1 1 1 1 1 'number'
+holes 10 set 1 undefined undefined 5 undefined undefined undefined undefined undefined 3
+holes 10 set 1 undefined undefined 5 undefined undefined undefined undefined undefined 3
+room 7 value undefined undefined undefined undefined undefined undefined undefined
+room 7 value undefined undefined undefined undefined undefined undefined undefined
+room 7 or 0 0 0 0 0 0 0
+room 7 or 0 0 0 0 0 0 0
+room 7 nullish -1 -1 -1 -1 -1 -1 -1
+room 7 nullish -1 -1 -1 -1 -1 -1 -1
+room 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+room 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+room 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 7 not 1 1 1 1 1 1 1
+room 7 not 1 1 1 1 1 1 1
+room 7 sum NaN NaN NaN NaN NaN NaN NaN
+room 7 sum NaN NaN NaN NaN NaN NaN NaN
+room 7 bits 0 0 0 0 0 0 0
+room 7 bits 0 0 0 0 0 0 0
+room 7 compared 11 11 11 11 11 11 11
+room 7 compared 11 11 11 11 11 11 11
+room 7 optional undefined undefined undefined undefined undefined undefined undefined
+room 7 optional undefined undefined undefined undefined undefined undefined undefined
+room 7 typeof 1 1 1 1 1 1 1
+room 7 typeof 1 1 1 1 1 1 1
+room 7 set undefined undefined undefined undefined undefined undefined undefined
+room 7 set undefined undefined undefined undefined undefined undefined undefined
+room 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+room 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+room 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+room 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+room 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+room 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+room 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+room 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+room 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+room 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+room 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+room 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+room 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+room 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+room 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+room 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+room 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 10 value undefined undefined undefined 5 undefined undefined undefined undefined undefined undefined
+room 10 value undefined undefined undefined 5 undefined undefined undefined undefined undefined undefined
+room 10 or 0 0 0 5 0 0 0 0 0 0
+room 10 or 0 0 0 5 0 0 0 0 0 0
+room 10 nullish -1 -1 -1 5 -1 -1 -1 -1 -1 -1
+room 10 nullish -1 -1 -1 5 -1 -1 -1 -1 -1 -1
+room 10 undefined 'none' 'none' 'none' 5 'none' 'none' 'none' 'none' 'none' 'none'
+room 10 undefined 'none' 'none' 'none' 5 'none' 'none' 'none' 'none' 'none' 'none'
+room 10 kept [undefined,0] [undefined,0] [undefined,0] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 10 kept [undefined,0] [undefined,0] [undefined,0] [5,5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+room 10 null 'undefined' 'undefined' 'undefined' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 10 null 'undefined' 'undefined' 'undefined' 5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+room 10 not 1 1 1 2 1 1 1 1 1 1
+room 10 not 1 1 1 2 1 1 1 1 1 1
+room 10 sum NaN NaN NaN 6 NaN NaN NaN NaN NaN NaN
+room 10 sum NaN NaN NaN 6 NaN NaN NaN NaN NaN NaN
+room 10 bits 0 0 0 5 0 0 0 0 0 0
+room 10 bits 0 0 0 5 0 0 0 0 0 0
+room 10 compared 11 11 11 1000111 11 11 11 11 11 11
+room 10 compared 11 11 11 1000111 11 11 11 11 11 11
+room 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+room 10 typeof 1 1 1 'number' 1 1 1 1 1 1
+room 10 typeof 1 1 1 'number' 1 1 1 1 1 1
+room 10 set undefined undefined undefined 5 undefined undefined undefined undefined undefined undefined
+room 10 set undefined undefined undefined 5 undefined undefined undefined undefined undefined undefined
+grown 7 value 0 1.5 3 4.5 7.5 undefined undefined
+grown 7 value 0 1.5 3 4.5 7.5 undefined undefined
+grown 7 or 0 1.5 3 4.5 7.5 0 0
+grown 7 or 0 1.5 3 4.5 7.5 0 0
+grown 7 nullish 0 1.5 3 4.5 7.5 -1 -1
+grown 7 nullish 0 1.5 3 4.5 7.5 -1 -1
+grown 7 undefined 0 1.5 3 4.5 7.5 'none' 'none'
+grown 7 undefined 0 1.5 3 4.5 7.5 'none' 'none'
+grown 7 kept [0,0] [1.5,1.5] [3,3] [4.5,4.5] [7.5,7.5] [undefined,0] [undefined,0]
+grown 7 kept [0,0] [1.5,1.5] [3,3] [4.5,4.5] [7.5,7.5] [undefined,0] [undefined,0]
+grown 7 null 0 1.5 3 4.5 7.5 'undefined' 'undefined'
+grown 7 null 0 1.5 3 4.5 7.5 'undefined' 'undefined'
+grown 7 not 1 2 2 2 2 1 1
+grown 7 not 1 2 2 2 2 1 1
+grown 7 sum 1 2.5 4 5.5 8.5 NaN NaN
+grown 7 sum 1 2.5 4 5.5 8.5 NaN NaN
+grown 7 bits 0 1 3 4 7 0 0
+grown 7 bits 0 1 3 4 7 0 0
+grown 7 compared 111 1000111 1000111 1000111 1000111 11 11
+grown 7 compared 111 1000111 1000111 1000111 1000111 11 11
+grown 7 optional undefined undefined undefined undefined undefined undefined undefined
+grown 7 optional undefined undefined undefined undefined undefined undefined undefined
+grown 7 typeof 'number' 'number' 'number' 'number' 'number' 1 1
+grown 7 typeof 'number' 'number' 'number' 'number' 'number' 1 1
+grown 7 set 0 1.5 3 4.5 7.5 undefined undefined
+grown 7 set 0 1.5 3 4.5 7.5 undefined undefined
+grown 15 value 0 1.5 3 4.5 7.5 undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+grown 15 value 0 1.5 3 4.5 7.5 undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+grown 15 or 0 1.5 3 4.5 7.5 0 0 0 0 0 0 0 0 0 0
+grown 15 or 0 1.5 3 4.5 7.5 0 0 0 0 0 0 0 0 0 0
+grown 15 nullish 0 1.5 3 4.5 7.5 -1 -1 -1 -1 -1 0 -1 -1 -1 -1
+grown 15 nullish 0 1.5 3 4.5 7.5 -1 -1 -1 -1 -1 0 -1 -1 -1 -1
+grown 15 undefined 0 1.5 3 4.5 7.5 'none' 'none' 'none' 'none' 'none' 0 'none' 'none' 'none' 'none'
+grown 15 undefined 0 1.5 3 4.5 7.5 'none' 'none' 'none' 'none' 'none' 0 'none' 'none' 'none' 'none'
+grown 15 kept [0,0] [1.5,1.5] [3,3] [4.5,4.5] [7.5,7.5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+grown 15 kept [0,0] [1.5,1.5] [3,3] [4.5,4.5] [7.5,7.5] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+grown 15 null 0 1.5 3 4.5 7.5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined'
+grown 15 null 0 1.5 3 4.5 7.5 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined'
+grown 15 not 1 2 2 2 2 1 1 1 1 1 1 1 1 1 1
+grown 15 not 1 2 2 2 2 1 1 1 1 1 1 1 1 1 1
+grown 15 sum 1 2.5 4 5.5 8.5 NaN NaN NaN NaN NaN 1 NaN NaN NaN NaN
+grown 15 sum 1 2.5 4 5.5 8.5 NaN NaN NaN NaN NaN 1 NaN NaN NaN NaN
+grown 15 bits 0 1 3 4 7 0 0 0 0 0 0 0 0 0 0
+grown 15 bits 0 1 3 4 7 0 0 0 0 0 0 0 0 0 0
+grown 15 compared 111 1000111 1000111 1000111 1000111 11 11 111 11 11 111 11 11 11 11
+grown 15 compared 111 1000111 1000111 1000111 1000111 11 11 111 11 11 111 11 11 11 11
+grown 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+grown 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+grown 15 typeof 'number' 'number' 'number' 'number' 'number' 1 1 1 1 1 'number' 1 1 1 1
+grown 15 typeof 'number' 'number' 'number' 'number' 'number' 1 1 1 1 1 'number' 1 1 1 1
+grown 15 set 0 1.5 3 4.5 7.5 undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+grown 15 set 0 1.5 3 4.5 7.5 undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+grown 10 value 0 1.5 1.5 6 undefined undefined undefined undefined undefined 3
+grown 10 value 0 1.5 1.5 6 undefined undefined undefined undefined undefined 3
+grown 10 or 0 1.5 1.5 6 0 0 0 0 0 3
+grown 10 or 0 1.5 1.5 6 0 0 0 0 0 3
+grown 10 nullish 0 1.5 1.5 6 -1 -1 -1 -1 -1 3
+grown 10 nullish 0 1.5 1.5 6 -1 -1 -1 -1 -1 3
+grown 10 undefined 0 1.5 1.5 6 'none' 'none' 'none' 'none' 'none' 3
+grown 10 undefined 0 1.5 1.5 6 'none' 'none' 'none' 'none' 'none' 3
+grown 10 kept [0,0] [1.5,1.5] [1.5,1.5] [6,6] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+grown 10 kept [0,0] [1.5,1.5] [1.5,1.5] [6,6] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+grown 10 null 0 1.5 1.5 6 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+grown 10 null 0 1.5 1.5 6 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+grown 10 not 1 2 2 2 1 1 1 1 1 2
+grown 10 not 1 2 2 2 1 1 1 1 1 2
+grown 10 sum 1 2.5 2.5 7 NaN NaN NaN NaN NaN 4
+grown 10 sum 1 2.5 2.5 7 NaN NaN NaN NaN NaN 4
+grown 10 bits 0 1 1 6 0 0 0 0 0 3
+grown 10 bits 0 1 1 6 0 0 0 0 0 3
+grown 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+grown 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+grown 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+grown 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+grown 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+grown 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+grown 10 set 0 1.5 1.5 6 undefined undefined undefined undefined undefined 3
+grown 10 set 0 1.5 1.5 6 undefined undefined undefined undefined undefined 3
+empty 7 value undefined undefined undefined undefined undefined undefined undefined
+empty 7 value undefined undefined undefined undefined undefined undefined undefined
+empty 7 or 0 0 0 0 0 0 0
+empty 7 or 0 0 0 0 0 0 0
+empty 7 nullish -1 -1 -1 -1 -1 -1 -1
+empty 7 nullish -1 -1 -1 -1 -1 -1 -1
+empty 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+empty 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+empty 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 7 not 1 1 1 1 1 1 1
+empty 7 not 1 1 1 1 1 1 1
+empty 7 sum NaN NaN NaN NaN NaN NaN NaN
+empty 7 sum NaN NaN NaN NaN NaN NaN NaN
+empty 7 bits 0 0 0 0 0 0 0
+empty 7 bits 0 0 0 0 0 0 0
+empty 7 compared 11 11 11 11 11 11 11
+empty 7 compared 11 11 11 11 11 11 11
+empty 7 optional undefined undefined undefined undefined undefined undefined undefined
+empty 7 optional undefined undefined undefined undefined undefined undefined undefined
+empty 7 typeof 1 1 1 1 1 1 1
+empty 7 typeof 1 1 1 1 1 1 1
+empty 7 set undefined undefined undefined undefined undefined undefined undefined
+empty 7 set undefined undefined undefined undefined undefined undefined undefined
+empty 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+empty 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+empty 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+empty 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+empty 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+empty 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+empty 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+empty 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+empty 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+empty 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+empty 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+empty 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+empty 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+empty 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+empty 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+empty 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+empty 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 10 value undefined undefined undefined 0 undefined undefined undefined undefined undefined undefined
+empty 10 value undefined undefined undefined 0 undefined undefined undefined undefined undefined undefined
+empty 10 or 0 0 0 0 0 0 0 0 0 0
+empty 10 or 0 0 0 0 0 0 0 0 0 0
+empty 10 nullish -1 -1 -1 0 -1 -1 -1 -1 -1 -1
+empty 10 nullish -1 -1 -1 0 -1 -1 -1 -1 -1 -1
+empty 10 undefined 'none' 'none' 'none' 0 'none' 'none' 'none' 'none' 'none' 'none'
+empty 10 undefined 'none' 'none' 'none' 0 'none' 'none' 'none' 'none' 'none' 'none'
+empty 10 kept [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 10 kept [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+empty 10 null 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 10 null 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+empty 10 not 1 1 1 1 1 1 1 1 1 1
+empty 10 not 1 1 1 1 1 1 1 1 1 1
+empty 10 sum NaN NaN NaN 1 NaN NaN NaN NaN NaN NaN
+empty 10 sum NaN NaN NaN 1 NaN NaN NaN NaN NaN NaN
+empty 10 bits 0 0 0 0 0 0 0 0 0 0
+empty 10 bits 0 0 0 0 0 0 0 0 0 0
+empty 10 compared 11 11 11 111 11 11 11 11 11 11
+empty 10 compared 11 11 11 111 11 11 11 11 11 11
+empty 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+empty 10 typeof 1 1 1 'number' 1 1 1 1 1 1
+empty 10 typeof 1 1 1 'number' 1 1 1 1 1 1
+empty 10 set undefined undefined undefined 0 undefined undefined undefined undefined undefined undefined
+empty 10 set undefined undefined undefined 0 undefined undefined undefined undefined undefined undefined
+far 7 value 1 undefined undefined undefined 2 undefined undefined
+far 7 value 1 undefined undefined undefined 2 undefined undefined
+far 7 or 1 0 0 0 2 0 0
+far 7 or 1 0 0 0 2 0 0
+far 7 nullish 1 -1 -1 -1 2 -1 -1
+far 7 nullish 1 -1 -1 -1 2 -1 -1
+far 7 undefined 1 'none' 'none' 'none' 2 'none' 'none'
+far 7 undefined 1 'none' 'none' 'none' 2 'none' 'none'
+far 7 kept [1,1] [undefined,0] [undefined,0] [undefined,0] [2,2] [undefined,0] [undefined,0]
+far 7 kept [1,1] [undefined,0] [undefined,0] [undefined,0] [2,2] [undefined,0] [undefined,0]
+far 7 null 1 'undefined' 'undefined' 'undefined' 2 'undefined' 'undefined'
+far 7 null 1 'undefined' 'undefined' 'undefined' 2 'undefined' 'undefined'
+far 7 not 2 1 1 1 2 1 1
+far 7 not 2 1 1 1 2 1 1
+far 7 sum 2 NaN NaN NaN 3 NaN NaN
+far 7 sum 2 NaN NaN NaN 3 NaN NaN
+far 7 bits 1 0 0 0 2 0 0
+far 7 bits 1 0 0 0 2 0 0
+far 7 compared 111 11 11 11 1000111 11 11
+far 7 compared 111 11 11 11 1000111 11 11
+far 7 optional undefined undefined undefined undefined undefined undefined undefined
+far 7 optional undefined undefined undefined undefined undefined undefined undefined
+far 7 typeof 'number' 1 1 1 'number' 1 1
+far 7 typeof 'number' 1 1 1 'number' 1 1
+far 7 set 1 undefined undefined undefined 2 undefined undefined
+far 7 set 1 undefined undefined undefined 2 undefined undefined
+far 15 value 1 undefined undefined undefined 2 undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+far 15 value 1 undefined undefined undefined 2 undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+far 15 or 1 0 0 0 2 0 0 0 0 0 1 0 0 0 0
+far 15 or 1 0 0 0 2 0 0 0 0 0 1 0 0 0 0
+far 15 nullish 1 -1 -1 -1 2 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+far 15 nullish 1 -1 -1 -1 2 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+far 15 undefined 1 'none' 'none' 'none' 2 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+far 15 undefined 1 'none' 'none' 'none' 2 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+far 15 kept [1,1] [undefined,0] [undefined,0] [undefined,0] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+far 15 kept [1,1] [undefined,0] [undefined,0] [undefined,0] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+far 15 null 1 'undefined' 'undefined' 'undefined' 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+far 15 null 1 'undefined' 'undefined' 'undefined' 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+far 15 not 2 1 1 1 2 1 1 1 1 1 2 1 1 1 1
+far 15 not 2 1 1 1 2 1 1 1 1 1 2 1 1 1 1
+far 15 sum 2 NaN NaN NaN 3 NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+far 15 sum 2 NaN NaN NaN 3 NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+far 15 bits 1 0 0 0 2 0 0 0 0 0 1 0 0 0 0
+far 15 bits 1 0 0 0 2 0 0 0 0 0 1 0 0 0 0
+far 15 compared 111 11 11 11 1000111 11 11 111 11 11 111 11 11 11 11
+far 15 compared 111 11 11 11 1000111 11 11 111 11 11 111 11 11 11 11
+far 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+far 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+far 15 typeof 'number' 1 1 1 'number' 1 1 1 1 1 'number' 1 1 1 1
+far 15 typeof 'number' 1 1 1 'number' 1 1 1 1 1 'number' 1 1 1 1
+far 15 set 1 undefined undefined undefined 2 undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+far 15 set 1 undefined undefined undefined 2 undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+far 10 value 1 undefined undefined 6 undefined undefined undefined undefined undefined undefined
+far 10 value 1 undefined undefined 6 undefined undefined undefined undefined undefined undefined
+far 10 or 1 0 0 6 0 0 0 0 0 0
+far 10 or 1 0 0 6 0 0 0 0 0 0
+far 10 nullish 1 -1 -1 6 -1 -1 -1 -1 -1 -1
+far 10 nullish 1 -1 -1 6 -1 -1 -1 -1 -1 -1
+far 10 undefined 1 'none' 'none' 6 'none' 'none' 'none' 'none' 'none' 'none'
+far 10 undefined 1 'none' 'none' 6 'none' 'none' 'none' 'none' 'none' 'none'
+far 10 kept [1,1] [undefined,0] [undefined,0] [6,6] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+far 10 kept [1,1] [undefined,0] [undefined,0] [6,6] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+far 10 null 1 'undefined' 'undefined' 6 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+far 10 null 1 'undefined' 'undefined' 6 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+far 10 not 2 1 1 2 1 1 1 1 1 1
+far 10 not 2 1 1 2 1 1 1 1 1 1
+far 10 sum 2 NaN NaN 7 NaN NaN NaN NaN NaN NaN
+far 10 sum 2 NaN NaN 7 NaN NaN NaN NaN NaN NaN
+far 10 bits 1 0 0 6 0 0 0 0 0 0
+far 10 bits 1 0 0 6 0 0 0 0 0 0
+far 10 compared 111 11 11 1000111 11 11 11 11 11 11
+far 10 compared 111 11 11 1000111 11 11 11 11 11 11
+far 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+far 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+far 10 typeof 'number' 1 1 'number' 1 1 1 1 1 1
+far 10 typeof 'number' 1 1 'number' 1 1 1 1 1 1
+far 10 set 1 undefined undefined 6 undefined undefined undefined undefined undefined undefined
+far 10 set 1 undefined undefined 6 undefined undefined undefined undefined undefined undefined
+sparse 7 value 1 2 undefined undefined undefined undefined undefined
+sparse 7 value 1 2 undefined undefined undefined undefined undefined
+sparse 7 or 1 2 0 0 0 0 0
+sparse 7 or 1 2 0 0 0 0 0
+sparse 7 nullish 1 2 -1 -1 -1 -1 -1
+sparse 7 nullish 1 2 -1 -1 -1 -1 -1
+sparse 7 undefined 1 2 'none' 'none' 'none' 'none' 'none'
+sparse 7 undefined 1 2 'none' 'none' 'none' 'none' 'none'
+sparse 7 kept [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 7 kept [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 7 null 1 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 7 null 1 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 7 not 2 2 1 1 1 1 1
+sparse 7 not 2 2 1 1 1 1 1
+sparse 7 sum 2 3 NaN NaN NaN NaN NaN
+sparse 7 sum 2 3 NaN NaN NaN NaN NaN
+sparse 7 bits 1 2 0 0 0 0 0
+sparse 7 bits 1 2 0 0 0 0 0
+sparse 7 compared 111 1000111 11 11 11 11 11
+sparse 7 compared 111 1000111 11 11 11 11 11
+sparse 7 optional undefined undefined undefined undefined undefined undefined undefined
+sparse 7 optional undefined undefined undefined undefined undefined undefined undefined
+sparse 7 typeof 'number' 'number' 1 1 1 1 1
+sparse 7 typeof 'number' 'number' 1 1 1 1 1
+sparse 7 set 1 2 undefined undefined undefined undefined undefined
+sparse 7 set 1 2 undefined undefined undefined undefined undefined
+sparse 15 value 1 2 undefined undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+sparse 15 value 1 2 undefined undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+sparse 15 or 1 2 0 0 0 0 0 0 0 0 1 0 0 0 0
+sparse 15 or 1 2 0 0 0 0 0 0 0 0 1 0 0 0 0
+sparse 15 nullish 1 2 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+sparse 15 nullish 1 2 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+sparse 15 undefined 1 2 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+sparse 15 undefined 1 2 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+sparse 15 kept [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 15 kept [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 15 null 1 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 15 null 1 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 15 not 2 2 1 1 1 1 1 1 1 1 2 1 1 1 1
+sparse 15 not 2 2 1 1 1 1 1 1 1 1 2 1 1 1 1
+sparse 15 sum 2 3 NaN NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+sparse 15 sum 2 3 NaN NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+sparse 15 bits 1 2 0 0 0 0 0 0 0 0 1 0 0 0 0
+sparse 15 bits 1 2 0 0 0 0 0 0 0 0 1 0 0 0 0
+sparse 15 compared 111 1000111 11 11 11 11 11 111 11 11 111 11 11 11 11
+sparse 15 compared 111 1000111 11 11 11 11 11 111 11 11 111 11 11 11 11
+sparse 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+sparse 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+sparse 15 typeof 'number' 'number' 1 1 1 1 1 1 1 1 'number' 1 1 1 1
+sparse 15 typeof 'number' 'number' 1 1 1 1 1 1 1 1 'number' 1 1 1 1
+sparse 15 set 1 2 undefined undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+sparse 15 set 1 2 undefined undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+sparse 10 value 1 2 2 5000001 undefined undefined undefined undefined undefined undefined
+sparse 10 value 1 2 2 5000001 undefined undefined undefined undefined undefined undefined
+sparse 10 or 1 2 2 5000001 0 0 0 0 0 0
+sparse 10 or 1 2 2 5000001 0 0 0 0 0 0
+sparse 10 nullish 1 2 2 5000001 -1 -1 -1 -1 -1 -1
+sparse 10 nullish 1 2 2 5000001 -1 -1 -1 -1 -1 -1
+sparse 10 undefined 1 2 2 5000001 'none' 'none' 'none' 'none' 'none' 'none'
+sparse 10 undefined 1 2 2 5000001 'none' 'none' 'none' 'none' 'none' 'none'
+sparse 10 kept [1,1] [2,2] [2,2] [5000001,5000001] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 10 kept [1,1] [2,2] [2,2] [5000001,5000001] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+sparse 10 null 1 2 2 5000001 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 10 null 1 2 2 5000001 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+sparse 10 not 2 2 2 2 1 1 1 1 1 1
+sparse 10 not 2 2 2 2 1 1 1 1 1 1
+sparse 10 sum 2 3 3 5000002 NaN NaN NaN NaN NaN NaN
+sparse 10 sum 2 3 3 5000002 NaN NaN NaN NaN NaN NaN
+sparse 10 bits 1 2 2 5000001 0 0 0 0 0 0
+sparse 10 bits 1 2 2 5000001 0 0 0 0 0 0
+sparse 10 compared 111 1000111 1000111 1000111 11 11 111 11 11 11
+sparse 10 compared 111 1000111 1000111 1000111 11 11 111 11 11 11
+sparse 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+sparse 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+sparse 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1
+sparse 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1
+sparse 10 set 1 2 2 5000001 undefined undefined undefined undefined undefined undefined
+sparse 10 set 1 2 2 5000001 undefined undefined undefined undefined undefined undefined
+frozen 7 value 1 2 3 undefined undefined undefined undefined
+frozen 7 value 1 2 3 undefined undefined undefined undefined
+frozen 7 or 1 2 3 0 0 0 0
+frozen 7 or 1 2 3 0 0 0 0
+frozen 7 nullish 1 2 3 -1 -1 -1 -1
+frozen 7 nullish 1 2 3 -1 -1 -1 -1
+frozen 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+frozen 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+frozen 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+frozen 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+frozen 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+frozen 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+frozen 7 not 2 2 2 1 1 1 1
+frozen 7 not 2 2 2 1 1 1 1
+frozen 7 sum 2 3 4 NaN NaN NaN NaN
+frozen 7 sum 2 3 4 NaN NaN NaN NaN
+frozen 7 bits 1 2 3 0 0 0 0
+frozen 7 bits 1 2 3 0 0 0 0
+frozen 7 compared 111 1000111 1000111 11 11 11 11
+frozen 7 compared 111 1000111 1000111 11 11 11 11
+frozen 7 optional undefined undefined undefined undefined undefined undefined undefined
+frozen 7 optional undefined undefined undefined undefined undefined undefined undefined
+frozen 7 typeof 'number' 'number' 'number' 1 1 1 1
+frozen 7 typeof 'number' 'number' 'number' 1 1 1 1
+frozen 7 set 1 2 3 undefined undefined undefined undefined
+frozen 7 set 1 2 3 undefined undefined undefined undefined
+frozen 15 value 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+frozen 15 value 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+frozen 15 or 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+frozen 15 or 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+frozen 15 nullish 1 2 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+frozen 15 nullish 1 2 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+frozen 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+frozen 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+frozen 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+frozen 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+frozen 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+frozen 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+frozen 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+frozen 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+frozen 15 sum 2 3 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+frozen 15 sum 2 3 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+frozen 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+frozen 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+frozen 15 compared 111 1000111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+frozen 15 compared 111 1000111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+frozen 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+frozen 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+frozen 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+frozen 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+frozen 15 set 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+frozen 15 set 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+frozen 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+frozen 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+frozen 10 or 1 2 2 3 0 0 0 0 0 3
+frozen 10 or 1 2 2 3 0 0 0 0 0 3
+frozen 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+frozen 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+frozen 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+frozen 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+frozen 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+frozen 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+frozen 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+frozen 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+frozen 10 not 2 2 2 2 1 1 1 1 1 2
+frozen 10 not 2 2 2 2 1 1 1 1 1 2
+frozen 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+frozen 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+frozen 10 bits 1 2 2 3 0 0 0 0 0 3
+frozen 10 bits 1 2 2 3 0 0 0 0 0 3
+frozen 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+frozen 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+frozen 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+frozen 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+frozen 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+frozen 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+frozen 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+frozen 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+named 7 value 1 2 3 undefined undefined undefined undefined
+named 7 value 1 2 3 undefined undefined undefined undefined
+named 7 or 1 2 3 0 0 0 0
+named 7 or 1 2 3 0 0 0 0
+named 7 nullish 1 2 3 -1 -1 -1 -1
+named 7 nullish 1 2 3 -1 -1 -1 -1
+named 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+named 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+named 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+named 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+named 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+named 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+named 7 not 2 2 2 1 1 1 1
+named 7 not 2 2 2 1 1 1 1
+named 7 sum 2 3 4 NaN NaN NaN NaN
+named 7 sum 2 3 4 NaN NaN NaN NaN
+named 7 bits 1 2 3 0 0 0 0
+named 7 bits 1 2 3 0 0 0 0
+named 7 compared 111 1000111 1000111 11 11 11 11
+named 7 compared 111 1000111 1000111 11 11 11 11
+named 7 optional undefined undefined undefined undefined undefined undefined undefined
+named 7 optional undefined undefined undefined undefined undefined undefined undefined
+named 7 typeof 'number' 'number' 'number' 1 1 1 1
+named 7 typeof 'number' 'number' 'number' 1 1 1 1
+named 7 set 1 2 3 undefined undefined undefined undefined
+named 7 set 1 2 3 undefined undefined undefined undefined
+named 15 value 1 2 3 undefined undefined undefined undefined 'n' undefined 'h' 1 undefined undefined undefined undefined
+named 15 value 1 2 3 undefined undefined undefined undefined 'n' undefined 'h' 1 undefined undefined undefined undefined
+named 15 or 1 2 3 0 0 0 0 'n' 0 'h' 1 0 0 0 0
+named 15 or 1 2 3 0 0 0 0 'n' 0 'h' 1 0 0 0 0
+named 15 nullish 1 2 3 -1 -1 -1 -1 'n' -1 'h' 1 -1 -1 -1 -1
+named 15 nullish 1 2 3 -1 -1 -1 -1 'n' -1 'h' 1 -1 -1 -1 -1
+named 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'n' 'none' 'h' 1 'none' 'none' 'none' 'none'
+named 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'n' 'none' 'h' 1 'none' 'none' 'none' 'none'
+named 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['n','n'] [undefined,0] ['h','h'] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+named 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['n','n'] [undefined,0] ['h','h'] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+named 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'n' 'undefined' 'h' 1 'undefined' 'undefined' 'undefined' 'undefined'
+named 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'n' 'undefined' 'h' 1 'undefined' 'undefined' 'undefined' 'undefined'
+named 15 not 2 2 2 1 1 1 1 2 1 2 2 1 1 1 1
+named 15 not 2 2 2 1 1 1 1 2 1 2 2 1 1 1 1
+named 15 sum 2 3 4 NaN NaN NaN NaN 'n1' NaN 'h1' 2 NaN NaN NaN NaN
+named 15 sum 2 3 4 NaN NaN NaN NaN 'n1' NaN 'h1' 2 NaN NaN NaN NaN
+named 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+named 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+named 15 compared 111 1000111 1000111 11 11 11 11 10111 111 10111 111 11 11 11 11
+named 15 compared 111 1000111 1000111 11 11 11 11 10111 111 10111 111 11 11 11 11
+named 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+named 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+named 15 typeof 'number' 'number' 'number' 1 1 1 1 'string' 1 'string' 'number' 1 1 1 1
+named 15 typeof 'number' 'number' 'number' 1 1 1 1 'string' 1 'string' 'number' 1 1 1 1
+named 15 set 1 2 3 undefined undefined undefined undefined 'n' undefined 'h' 1 undefined undefined undefined undefined
+named 15 set 1 2 3 undefined undefined undefined undefined 'n' undefined 'h' 1 undefined undefined undefined undefined
+named 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+named 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+named 10 or 1 2 2 3 0 0 0 0 0 3
+named 10 or 1 2 2 3 0 0 0 0 0 3
+named 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+named 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+named 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+named 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+named 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+named 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+named 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+named 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+named 10 not 2 2 2 2 1 1 1 1 1 2
+named 10 not 2 2 2 2 1 1 1 1 1 2
+named 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+named 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+named 10 bits 1 2 2 3 0 0 0 0 0 3
+named 10 bits 1 2 2 3 0 0 0 0 0 3
+named 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+named 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+named 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+named 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+named 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+named 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+named 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+named 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+u8 7 value 1 0 255 undefined undefined undefined undefined
+u8 7 value 1 0 255 undefined undefined undefined undefined
+u8 7 or 1 0 255 0 0 0 0
+u8 7 or 1 0 255 0 0 0 0
+u8 7 nullish 1 0 255 -1 -1 -1 -1
+u8 7 nullish 1 0 255 -1 -1 -1 -1
+u8 7 undefined 1 0 255 'none' 'none' 'none' 'none'
+u8 7 undefined 1 0 255 'none' 'none' 'none' 'none'
+u8 7 kept [1,1] [0,0] [255,255] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+u8 7 kept [1,1] [0,0] [255,255] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+u8 7 null 1 0 255 'undefined' 'undefined' 'undefined' 'undefined'
+u8 7 null 1 0 255 'undefined' 'undefined' 'undefined' 'undefined'
+u8 7 not 2 1 2 1 1 1 1
+u8 7 not 2 1 2 1 1 1 1
+u8 7 sum 2 1 256 NaN NaN NaN NaN
+u8 7 sum 2 1 256 NaN NaN NaN NaN
+u8 7 bits 1 0 255 0 0 0 0
+u8 7 bits 1 0 255 0 0 0 0
+u8 7 compared 111 111 1000111 11 11 11 11
+u8 7 compared 111 111 1000111 11 11 11 11
+u8 7 optional undefined undefined undefined undefined undefined undefined undefined
+u8 7 optional undefined undefined undefined undefined undefined undefined undefined
+u8 7 typeof 'number' 'number' 'number' 1 1 1 1
+u8 7 typeof 'number' 'number' 'number' 1 1 1 1
+u8 7 set 1 0 255 undefined undefined undefined undefined
+u8 7 set 1 0 255 undefined undefined undefined undefined
+u8 15 value 1 0 255 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+u8 15 value 1 0 255 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+u8 15 or 1 0 255 0 0 0 0 0 0 0 1 0 0 0 0
+u8 15 or 1 0 255 0 0 0 0 0 0 0 1 0 0 0 0
+u8 15 nullish 1 0 255 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+u8 15 nullish 1 0 255 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+u8 15 undefined 1 0 255 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+u8 15 undefined 1 0 255 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+u8 15 kept [1,1] [0,0] [255,255] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+u8 15 kept [1,1] [0,0] [255,255] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+u8 15 null 1 0 255 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+u8 15 null 1 0 255 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+u8 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+u8 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+u8 15 sum 2 1 256 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+u8 15 sum 2 1 256 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+u8 15 bits 1 0 255 0 0 0 0 0 0 0 1 0 0 0 0
+u8 15 bits 1 0 255 0 0 0 0 0 0 0 1 0 0 0 0
+u8 15 compared 111 111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+u8 15 compared 111 111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+u8 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+u8 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+u8 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+u8 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+u8 15 set 1 0 255 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+u8 15 set 1 0 255 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+u8 10 value 1 0 0 3 undefined undefined undefined undefined undefined 255
+u8 10 value 1 0 0 3 undefined undefined undefined undefined undefined 255
+u8 10 or 1 0 0 3 0 0 0 0 0 255
+u8 10 or 1 0 0 3 0 0 0 0 0 255
+u8 10 nullish 1 0 0 3 -1 -1 -1 -1 -1 255
+u8 10 nullish 1 0 0 3 -1 -1 -1 -1 -1 255
+u8 10 undefined 1 0 0 3 'none' 'none' 'none' 'none' 'none' 255
+u8 10 undefined 1 0 0 3 'none' 'none' 'none' 'none' 'none' 255
+u8 10 kept [1,1] [0,0] [0,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [255,255]
+u8 10 kept [1,1] [0,0] [0,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [255,255]
+u8 10 null 1 0 0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 255
+u8 10 null 1 0 0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 255
+u8 10 not 2 1 1 2 1 1 1 1 1 2
+u8 10 not 2 1 1 2 1 1 1 1 1 2
+u8 10 sum 2 1 1 4 NaN NaN NaN NaN NaN 256
+u8 10 sum 2 1 1 4 NaN NaN NaN NaN NaN 256
+u8 10 bits 1 0 0 3 0 0 0 0 0 255
+u8 10 bits 1 0 0 3 0 0 0 0 0 255
+u8 10 compared 111 111 111 1000111 11 11 111 11 111 1000111
+u8 10 compared 111 111 111 1000111 11 11 111 11 111 1000111
+u8 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+u8 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+u8 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+u8 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+u8 10 set 1 0 0 3 undefined undefined undefined undefined undefined 255
+u8 10 set 1 0 0 3 undefined undefined undefined undefined undefined 255
+f64 7 value 1.5 -0 NaN undefined undefined undefined undefined
+f64 7 value 1.5 -0 NaN undefined undefined undefined undefined
+f64 7 or 1.5 0 0 0 0 0 0
+f64 7 or 1.5 0 0 0 0 0 0
+f64 7 nullish 1.5 -0 NaN -1 -1 -1 -1
+f64 7 nullish 1.5 -0 NaN -1 -1 -1 -1
+f64 7 undefined 1.5 -0 NaN 'none' 'none' 'none' 'none'
+f64 7 undefined 1.5 -0 NaN 'none' 'none' 'none' 'none'
+f64 7 kept [1.5,1.5] [-0,-0] [NaN,NaN] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f64 7 kept [1.5,1.5] [-0,-0] [NaN,NaN] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f64 7 null 1.5 -0 NaN 'undefined' 'undefined' 'undefined' 'undefined'
+f64 7 null 1.5 -0 NaN 'undefined' 'undefined' 'undefined' 'undefined'
+f64 7 not 2 1 1 1 1 1 1
+f64 7 not 2 1 1 1 1 1 1
+f64 7 sum 2.5 1 NaN NaN NaN NaN NaN
+f64 7 sum 2.5 1 NaN NaN NaN NaN NaN
+f64 7 bits 1 0 0 0 0 0 0
+f64 7 bits 1 0 0 0 0 0 0
+f64 7 compared 1000111 111 100 11 11 11 11
+f64 7 compared 1000111 111 100 11 11 11 11
+f64 7 optional undefined undefined undefined undefined undefined undefined undefined
+f64 7 optional undefined undefined undefined undefined undefined undefined undefined
+f64 7 typeof 'number' 'number' 'number' 1 1 1 1
+f64 7 typeof 'number' 'number' 'number' 1 1 1 1
+f64 7 set 1.5 -0 NaN undefined undefined undefined undefined
+f64 7 set 1.5 -0 NaN undefined undefined undefined undefined
+f64 15 value 1.5 -0 NaN undefined undefined undefined undefined undefined undefined undefined 1.5 undefined undefined undefined undefined
+f64 15 value 1.5 -0 NaN undefined undefined undefined undefined undefined undefined undefined 1.5 undefined undefined undefined undefined
+f64 15 or 1.5 0 0 0 0 0 0 0 0 0 1.5 0 0 0 0
+f64 15 or 1.5 0 0 0 0 0 0 0 0 0 1.5 0 0 0 0
+f64 15 nullish 1.5 -0 NaN -1 -1 -1 -1 -1 -1 -1 1.5 -1 -1 -1 -1
+f64 15 nullish 1.5 -0 NaN -1 -1 -1 -1 -1 -1 -1 1.5 -1 -1 -1 -1
+f64 15 undefined 1.5 -0 NaN 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1.5 'none' 'none' 'none' 'none'
+f64 15 undefined 1.5 -0 NaN 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1.5 'none' 'none' 'none' 'none'
+f64 15 kept [1.5,1.5] [-0,-0] [NaN,NaN] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1.5,1.5] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f64 15 kept [1.5,1.5] [-0,-0] [NaN,NaN] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1.5,1.5] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f64 15 null 1.5 -0 NaN 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1.5 'undefined' 'undefined' 'undefined' 'undefined'
+f64 15 null 1.5 -0 NaN 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1.5 'undefined' 'undefined' 'undefined' 'undefined'
+f64 15 not 2 1 1 1 1 1 1 1 1 1 2 1 1 1 1
+f64 15 not 2 1 1 1 1 1 1 1 1 1 2 1 1 1 1
+f64 15 sum 2.5 1 NaN NaN NaN NaN NaN NaN NaN NaN 2.5 NaN NaN NaN NaN
+f64 15 sum 2.5 1 NaN NaN NaN NaN NaN NaN NaN NaN 2.5 NaN NaN NaN NaN
+f64 15 bits 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0
+f64 15 bits 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0
+f64 15 compared 1000111 111 100 11 11 11 11 111 11 11 1000111 11 11 11 11
+f64 15 compared 1000111 111 100 11 11 11 11 111 11 11 1000111 11 11 11 11
+f64 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f64 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f64 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+f64 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+f64 15 set 1.5 -0 NaN undefined undefined undefined undefined undefined undefined undefined 1.5 undefined undefined undefined undefined
+f64 15 set 1.5 -0 NaN undefined undefined undefined undefined undefined undefined undefined 1.5 undefined undefined undefined undefined
+f64 10 value 1.5 -0 -0 3 undefined undefined undefined undefined undefined NaN
+f64 10 value 1.5 -0 -0 3 undefined undefined undefined undefined undefined NaN
+f64 10 or 1.5 0 0 3 0 0 0 0 0 0
+f64 10 or 1.5 0 0 3 0 0 0 0 0 0
+f64 10 nullish 1.5 -0 -0 3 -1 -1 -1 -1 -1 NaN
+f64 10 nullish 1.5 -0 -0 3 -1 -1 -1 -1 -1 NaN
+f64 10 undefined 1.5 -0 -0 3 'none' 'none' 'none' 'none' 'none' NaN
+f64 10 undefined 1.5 -0 -0 3 'none' 'none' 'none' 'none' 'none' NaN
+f64 10 kept [1.5,1.5] [-0,-0] [-0,-0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [NaN,NaN]
+f64 10 kept [1.5,1.5] [-0,-0] [-0,-0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [NaN,NaN]
+f64 10 null 1.5 -0 -0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' NaN
+f64 10 null 1.5 -0 -0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' NaN
+f64 10 not 2 1 1 2 1 1 1 1 1 1
+f64 10 not 2 1 1 2 1 1 1 1 1 1
+f64 10 sum 2.5 1 1 4 NaN NaN NaN NaN NaN NaN
+f64 10 sum 2.5 1 1 4 NaN NaN NaN NaN NaN NaN
+f64 10 bits 1 0 0 3 0 0 0 0 0 0
+f64 10 bits 1 0 0 3 0 0 0 0 0 0
+f64 10 compared 1000111 111 111 1000111 11 11 111 11 111 100
+f64 10 compared 1000111 111 111 1000111 11 11 111 11 111 100
+f64 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f64 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f64 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+f64 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+f64 10 set 1.5 -0 -0 3 undefined undefined undefined undefined undefined NaN
+f64 10 set 1.5 -0 -0 3 undefined undefined undefined undefined undefined NaN
+i32 7 value -2 3 undefined undefined undefined undefined undefined
+i32 7 value -2 3 undefined undefined undefined undefined undefined
+i32 7 or -2 3 0 0 0 0 0
+i32 7 or -2 3 0 0 0 0 0
+i32 7 nullish -2 3 -1 -1 -1 -1 -1
+i32 7 nullish -2 3 -1 -1 -1 -1 -1
+i32 7 undefined -2 3 'none' 'none' 'none' 'none' 'none'
+i32 7 undefined -2 3 'none' 'none' 'none' 'none' 'none'
+i32 7 kept [-2,-2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 7 kept [-2,-2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 7 null -2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+i32 7 null -2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+i32 7 not 2 2 1 1 1 1 1
+i32 7 not 2 2 1 1 1 1 1
+i32 7 sum -1 4 NaN NaN NaN NaN NaN
+i32 7 sum -1 4 NaN NaN NaN NaN NaN
+i32 7 bits -2 3 0 0 0 0 0
+i32 7 bits -2 3 0 0 0 0 0
+i32 7 compared 111 1000111 11 11 11 11 11
+i32 7 compared 111 1000111 11 11 11 11 11
+i32 7 optional undefined undefined undefined undefined undefined undefined undefined
+i32 7 optional undefined undefined undefined undefined undefined undefined undefined
+i32 7 typeof 'number' 'number' 1 1 1 1 1
+i32 7 typeof 'number' 'number' 1 1 1 1 1
+i32 7 set -2 3 undefined undefined undefined undefined undefined
+i32 7 set -2 3 undefined undefined undefined undefined undefined
+i32 15 value -2 3 undefined undefined undefined undefined undefined undefined undefined undefined -2 undefined undefined undefined undefined
+i32 15 value -2 3 undefined undefined undefined undefined undefined undefined undefined undefined -2 undefined undefined undefined undefined
+i32 15 or -2 3 0 0 0 0 0 0 0 0 -2 0 0 0 0
+i32 15 or -2 3 0 0 0 0 0 0 0 0 -2 0 0 0 0
+i32 15 nullish -2 3 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1
+i32 15 nullish -2 3 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1
+i32 15 undefined -2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' -2 'none' 'none' 'none' 'none'
+i32 15 undefined -2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' -2 'none' 'none' 'none' 'none'
+i32 15 kept [-2,-2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-2,-2] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 15 kept [-2,-2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-2,-2] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 15 null -2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -2 'undefined' 'undefined' 'undefined' 'undefined'
+i32 15 null -2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -2 'undefined' 'undefined' 'undefined' 'undefined'
+i32 15 not 2 2 1 1 1 1 1 1 1 1 2 1 1 1 1
+i32 15 not 2 2 1 1 1 1 1 1 1 1 2 1 1 1 1
+i32 15 sum -1 4 NaN NaN NaN NaN NaN NaN NaN NaN -1 NaN NaN NaN NaN
+i32 15 sum -1 4 NaN NaN NaN NaN NaN NaN NaN NaN -1 NaN NaN NaN NaN
+i32 15 bits -2 3 0 0 0 0 0 0 0 0 -2 0 0 0 0
+i32 15 bits -2 3 0 0 0 0 0 0 0 0 -2 0 0 0 0
+i32 15 compared 111 1000111 11 11 11 11 11 111 11 11 111 11 11 11 11
+i32 15 compared 111 1000111 11 11 11 11 11 111 11 11 111 11 11 11 11
+i32 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i32 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i32 15 typeof 'number' 'number' 1 1 1 1 1 1 1 1 'number' 1 1 1 1
+i32 15 typeof 'number' 'number' 1 1 1 1 1 1 1 1 'number' 1 1 1 1
+i32 15 set -2 3 undefined undefined undefined undefined undefined undefined undefined undefined -2 undefined undefined undefined undefined
+i32 15 set -2 3 undefined undefined undefined undefined undefined undefined undefined undefined -2 undefined undefined undefined undefined
+i32 10 value -2 3 3 2 undefined undefined undefined undefined undefined undefined
+i32 10 value -2 3 3 2 undefined undefined undefined undefined undefined undefined
+i32 10 or -2 3 3 2 0 0 0 0 0 0
+i32 10 or -2 3 3 2 0 0 0 0 0 0
+i32 10 nullish -2 3 3 2 -1 -1 -1 -1 -1 -1
+i32 10 nullish -2 3 3 2 -1 -1 -1 -1 -1 -1
+i32 10 undefined -2 3 3 2 'none' 'none' 'none' 'none' 'none' 'none'
+i32 10 undefined -2 3 3 2 'none' 'none' 'none' 'none' 'none' 'none'
+i32 10 kept [-2,-2] [3,3] [3,3] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 10 kept [-2,-2] [3,3] [3,3] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i32 10 null -2 3 3 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+i32 10 null -2 3 3 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+i32 10 not 2 2 2 2 1 1 1 1 1 1
+i32 10 not 2 2 2 2 1 1 1 1 1 1
+i32 10 sum -1 4 4 3 NaN NaN NaN NaN NaN NaN
+i32 10 sum -1 4 4 3 NaN NaN NaN NaN NaN NaN
+i32 10 bits -2 3 3 2 0 0 0 0 0 0
+i32 10 bits -2 3 3 2 0 0 0 0 0 0
+i32 10 compared 111 1000111 1000111 1000111 11 11 111 11 11 11
+i32 10 compared 111 1000111 1000111 1000111 11 11 111 11 11 11
+i32 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i32 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i32 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1
+i32 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 1
+i32 10 set -2 3 3 2 undefined undefined undefined undefined undefined undefined
+i32 10 set -2 3 3 2 undefined undefined undefined undefined undefined undefined
+i64 7 value 1n 0n -5n undefined undefined undefined undefined
+i64 7 value 1n 0n -5n undefined undefined undefined undefined
+i64 7 or 1n 0 -5n 0 0 0 0
+i64 7 or 1n 0 -5n 0 0 0 0
+i64 7 nullish 1n 0n -5n -1 -1 -1 -1
+i64 7 nullish 1n 0n -5n -1 -1 -1 -1
+i64 7 undefined 1n 0n -5n 'none' 'none' 'none' 'none'
+i64 7 undefined 1n 0n -5n 'none' 'none' 'none' 'none'
+i64 7 kept [1n,1n] [0n,0n] [-5n,-5n] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i64 7 kept [1n,1n] [0n,0n] [-5n,-5n] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i64 7 null 1n 0n -5n 'undefined' 'undefined' 'undefined' 'undefined'
+i64 7 null 1n 0n -5n 'undefined' 'undefined' 'undefined' 'undefined'
+i64 7 not 2 1 2 1 1 1 1
+i64 7 not 2 1 2 1 1 1 1
+i64 7 sum TypeError TypeError TypeError NaN NaN NaN NaN
+i64 7 sum TypeError TypeError TypeError NaN NaN NaN NaN
+i64 7 bits TypeError TypeError TypeError 0 0 0 0
+i64 7 bits TypeError TypeError TypeError 0 0 0 0
+i64 7 compared 111 111 111 11 11 11 11
+i64 7 compared 111 111 111 11 11 11 11
+i64 7 optional undefined undefined undefined undefined undefined undefined undefined
+i64 7 optional undefined undefined undefined undefined undefined undefined undefined
+i64 7 typeof 'bigint' 'bigint' 'bigint' 1 1 1 1
+i64 7 typeof 'bigint' 'bigint' 'bigint' 1 1 1 1
+i64 7 set 1n 0n -5n undefined undefined undefined undefined
+i64 7 set 1n 0n -5n undefined undefined undefined undefined
+i64 15 value 1n 0n -5n undefined undefined undefined undefined undefined undefined undefined 1n undefined undefined undefined undefined
+i64 15 value 1n 0n -5n undefined undefined undefined undefined undefined undefined undefined 1n undefined undefined undefined undefined
+i64 15 or 1n 0 -5n 0 0 0 0 0 0 0 1n 0 0 0 0
+i64 15 or 1n 0 -5n 0 0 0 0 0 0 0 1n 0 0 0 0
+i64 15 nullish 1n 0n -5n -1 -1 -1 -1 -1 -1 -1 1n -1 -1 -1 -1
+i64 15 nullish 1n 0n -5n -1 -1 -1 -1 -1 -1 -1 1n -1 -1 -1 -1
+i64 15 undefined 1n 0n -5n 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1n 'none' 'none' 'none' 'none'
+i64 15 undefined 1n 0n -5n 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1n 'none' 'none' 'none' 'none'
+i64 15 kept [1n,1n] [0n,0n] [-5n,-5n] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1n,1n] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i64 15 kept [1n,1n] [0n,0n] [-5n,-5n] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1n,1n] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+i64 15 null 1n 0n -5n 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1n 'undefined' 'undefined' 'undefined' 'undefined'
+i64 15 null 1n 0n -5n 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1n 'undefined' 'undefined' 'undefined' 'undefined'
+i64 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+i64 15 not 2 1 2 1 1 1 1 1 1 1 2 1 1 1 1
+i64 15 sum TypeError TypeError TypeError NaN NaN NaN NaN NaN NaN NaN TypeError NaN NaN NaN NaN
+i64 15 sum TypeError TypeError TypeError NaN NaN NaN NaN NaN NaN NaN TypeError NaN NaN NaN NaN
+i64 15 bits TypeError TypeError TypeError 0 0 0 0 0 0 0 TypeError 0 0 0 0
+i64 15 bits TypeError TypeError TypeError 0 0 0 0 0 0 0 TypeError 0 0 0 0
+i64 15 compared 111 111 111 11 11 11 11 111 11 11 111 11 11 11 11
+i64 15 compared 111 111 111 11 11 11 11 111 11 11 111 11 11 11 11
+i64 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i64 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i64 15 typeof 'bigint' 'bigint' 'bigint' 1 1 1 1 1 1 1 'bigint' 1 1 1 1
+i64 15 typeof 'bigint' 'bigint' 'bigint' 1 1 1 1 1 1 1 'bigint' 1 1 1 1
+i64 15 set 1n 0n -5n undefined undefined undefined undefined undefined undefined undefined 1n undefined undefined undefined undefined
+i64 15 set 1n 0n -5n undefined undefined undefined undefined undefined undefined undefined 1n undefined undefined undefined undefined
+i64 10 value 1n 0n 0n 3 undefined undefined undefined undefined undefined -5n
+i64 10 value 1n 0n 0n 3 undefined undefined undefined undefined undefined -5n
+i64 10 or 1n 0 0 3 0 0 0 0 0 -5n
+i64 10 or 1n 0 0 3 0 0 0 0 0 -5n
+i64 10 nullish 1n 0n 0n 3 -1 -1 -1 -1 -1 -5n
+i64 10 nullish 1n 0n 0n 3 -1 -1 -1 -1 -1 -5n
+i64 10 undefined 1n 0n 0n 3 'none' 'none' 'none' 'none' 'none' -5n
+i64 10 undefined 1n 0n 0n 3 'none' 'none' 'none' 'none' 'none' -5n
+i64 10 kept [1n,1n] [0n,0n] [0n,0n] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-5n,-5n]
+i64 10 kept [1n,1n] [0n,0n] [0n,0n] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [-5n,-5n]
+i64 10 null 1n 0n 0n 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -5n
+i64 10 null 1n 0n 0n 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' -5n
+i64 10 not 2 1 1 2 1 1 1 1 1 2
+i64 10 not 2 1 1 2 1 1 1 1 1 2
+i64 10 sum TypeError TypeError TypeError 4 NaN NaN NaN NaN NaN TypeError
+i64 10 sum TypeError TypeError TypeError 4 NaN NaN NaN NaN NaN TypeError
+i64 10 bits TypeError TypeError TypeError 3 0 0 0 0 0 TypeError
+i64 10 bits TypeError TypeError TypeError 3 0 0 0 0 0 TypeError
+i64 10 compared 111 111 111 1000111 11 11 111 11 111 111
+i64 10 compared 111 111 111 1000111 11 11 111 11 111 111
+i64 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i64 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+i64 10 typeof 'bigint' 'bigint' 'bigint' 'number' 1 1 1 1 1 'bigint'
+i64 10 typeof 'bigint' 'bigint' 'bigint' 'number' 1 1 1 1 1 'bigint'
+i64 10 set 1n 0n 0n 3 undefined undefined undefined undefined undefined -5n
+i64 10 set 1n 0n 0n 3 undefined undefined undefined undefined undefined -5n
+f32 7 value 0 0 0 undefined undefined undefined undefined
+f32 7 value 0 0 0 undefined undefined undefined undefined
+f32 7 or 0 0 0 0 0 0 0
+f32 7 or 0 0 0 0 0 0 0
+f32 7 nullish 0 0 0 -1 -1 -1 -1
+f32 7 nullish 0 0 0 -1 -1 -1 -1
+f32 7 undefined 0 0 0 'none' 'none' 'none' 'none'
+f32 7 undefined 0 0 0 'none' 'none' 'none' 'none'
+f32 7 kept [0,0] [0,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f32 7 kept [0,0] [0,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f32 7 null 0 0 0 'undefined' 'undefined' 'undefined' 'undefined'
+f32 7 null 0 0 0 'undefined' 'undefined' 'undefined' 'undefined'
+f32 7 not 1 1 1 1 1 1 1
+f32 7 not 1 1 1 1 1 1 1
+f32 7 sum 1 1 1 NaN NaN NaN NaN
+f32 7 sum 1 1 1 NaN NaN NaN NaN
+f32 7 bits 0 0 0 0 0 0 0
+f32 7 bits 0 0 0 0 0 0 0
+f32 7 compared 11 11 111 11 11 11 11
+f32 7 compared 11 11 111 11 11 11 11
+f32 7 optional undefined undefined undefined undefined undefined undefined undefined
+f32 7 optional undefined undefined undefined undefined undefined undefined undefined
+f32 7 typeof 'number' 'number' 'number' 1 1 1 1
+f32 7 typeof 'number' 'number' 'number' 1 1 1 1
+f32 7 set 0 0 0 undefined undefined undefined undefined
+f32 7 set 0 0 0 undefined undefined undefined undefined
+f32 15 value 0 0 0 undefined undefined undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+f32 15 value 0 0 0 undefined undefined undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+f32 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+f32 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+f32 15 nullish 0 0 0 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 -1
+f32 15 nullish 0 0 0 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 -1
+f32 15 undefined 0 0 0 'none' 'none' 'none' 'none' 'none' 'none' 'none' 0 'none' 'none' 'none' 'none'
+f32 15 undefined 0 0 0 'none' 'none' 'none' 'none' 'none' 'none' 'none' 0 'none' 'none' 'none' 'none'
+f32 15 kept [0,0] [0,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f32 15 kept [0,0] [0,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+f32 15 null 0 0 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined'
+f32 15 null 0 0 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined'
+f32 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+f32 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+f32 15 sum 1 1 1 NaN NaN NaN NaN NaN NaN NaN 1 NaN NaN NaN NaN
+f32 15 sum 1 1 1 NaN NaN NaN NaN NaN NaN NaN 1 NaN NaN NaN NaN
+f32 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+f32 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+f32 15 compared 11 11 111 11 11 11 11 111 11 11 11 11 11 11 11
+f32 15 compared 11 11 111 11 11 11 11 111 11 11 11 11 11 11 11
+f32 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f32 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f32 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+f32 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+f32 15 set 0 0 0 undefined undefined undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+f32 15 set 0 0 0 undefined undefined undefined undefined undefined undefined undefined 0 undefined undefined undefined undefined
+f32 10 value 0 0 0 3 undefined undefined undefined undefined undefined 0
+f32 10 value 0 0 0 3 undefined undefined undefined undefined undefined 0
+f32 10 or 0 0 0 3 0 0 0 0 0 0
+f32 10 or 0 0 0 3 0 0 0 0 0 0
+f32 10 nullish 0 0 0 3 -1 -1 -1 -1 -1 0
+f32 10 nullish 0 0 0 3 -1 -1 -1 -1 -1 0
+f32 10 undefined 0 0 0 3 'none' 'none' 'none' 'none' 'none' 0
+f32 10 undefined 0 0 0 3 'none' 'none' 'none' 'none' 'none' 0
+f32 10 kept [0,0] [0,0] [0,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0]
+f32 10 kept [0,0] [0,0] [0,0] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [0,0]
+f32 10 null 0 0 0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0
+f32 10 null 0 0 0 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 0
+f32 10 not 1 1 1 2 1 1 1 1 1 1
+f32 10 not 1 1 1 2 1 1 1 1 1 1
+f32 10 sum 1 1 1 4 NaN NaN NaN NaN NaN 1
+f32 10 sum 1 1 1 4 NaN NaN NaN NaN NaN 1
+f32 10 bits 0 0 0 3 0 0 0 0 0 0
+f32 10 bits 0 0 0 3 0 0 0 0 0 0
+f32 10 compared 11 11 111 1000111 11 11 111 11 111 111
+f32 10 compared 11 11 111 1000111 11 11 111 11 111 111
+f32 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f32 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+f32 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+f32 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+f32 10 set 0 0 0 3 undefined undefined undefined undefined undefined 0
+f32 10 set 0 0 0 3 undefined undefined undefined undefined undefined 0
+text 7 value 'a' 'b' ' ' 'c' undefined undefined undefined
+text 7 value 'a' 'b' ' ' 'c' undefined undefined undefined
+text 7 or 'a' 'b' ' ' 'c' 0 0 0
+text 7 or 'a' 'b' ' ' 'c' 0 0 0
+text 7 nullish 'a' 'b' ' ' 'c' -1 -1 -1
+text 7 nullish 'a' 'b' ' ' 'c' -1 -1 -1
+text 7 undefined 'a' 'b' ' ' 'c' 'none' 'none' 'none'
+text 7 undefined 'a' 'b' ' ' 'c' 'none' 'none' 'none'
+text 7 kept ['a','a'] ['b','b'] [' ',' '] ['c','c'] [undefined,0] [undefined,0] [undefined,0]
+text 7 kept ['a','a'] ['b','b'] [' ',' '] ['c','c'] [undefined,0] [undefined,0] [undefined,0]
+text 7 null 'a' 'b' ' ' 'c' 'undefined' 'undefined' 'undefined'
+text 7 null 'a' 'b' ' ' 'c' 'undefined' 'undefined' 'undefined'
+text 7 not 2 2 2 2 1 1 1
+text 7 not 2 2 2 2 1 1 1
+text 7 sum 'a1' 'b1' ' 1' 'c1' NaN NaN NaN
+text 7 sum 'a1' 'b1' ' 1' 'c1' NaN NaN NaN
+text 7 bits 0 0 0 0 0 0 0
+text 7 bits 0 0 0 0 0 0 0
+text 7 compared 110111 11111 100111 10111 11 11 11
+text 7 compared 110111 11111 100111 10111 11 11 11
+text 7 optional undefined undefined undefined undefined undefined undefined undefined
+text 7 optional undefined undefined undefined undefined undefined undefined undefined
+text 7 typeof 'string' 'string' 'string' 'string' 1 1 1
+text 7 typeof 'string' 'string' 'string' 'string' 1 1 1
+text 7 set 'a' 'b' ' ' 'c' undefined undefined undefined
+text 7 set 'a' 'b' ' ' 'c' undefined undefined undefined
+text 15 value 'a' 'b' ' ' 'c' undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+text 15 value 'a' 'b' ' ' 'c' undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+text 15 or 'a' 'b' ' ' 'c' 0 0 0 0 0 0 'a' 0 0 0 0
+text 15 or 'a' 'b' ' ' 'c' 0 0 0 0 0 0 'a' 0 0 0 0
+text 15 nullish 'a' 'b' ' ' 'c' -1 -1 -1 -1 -1 -1 'a' -1 -1 -1 -1
+text 15 nullish 'a' 'b' ' ' 'c' -1 -1 -1 -1 -1 -1 'a' -1 -1 -1 -1
+text 15 undefined 'a' 'b' ' ' 'c' 'none' 'none' 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+text 15 undefined 'a' 'b' ' ' 'c' 'none' 'none' 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+text 15 kept ['a','a'] ['b','b'] [' ',' '] ['c','c'] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+text 15 kept ['a','a'] ['b','b'] [' ',' '] ['c','c'] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+text 15 null 'a' 'b' ' ' 'c' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+text 15 null 'a' 'b' ' ' 'c' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+text 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+text 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+text 15 sum 'a1' 'b1' ' 1' 'c1' NaN NaN NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+text 15 sum 'a1' 'b1' ' 1' 'c1' NaN NaN NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+text 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+text 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+text 15 compared 110111 11111 100111 10111 11 11 11 111 11 11 110111 11 11 11 11
+text 15 compared 110111 11111 100111 10111 11 11 11 111 11 11 110111 11 11 11 11
+text 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+text 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+text 15 typeof 'string' 'string' 'string' 'string' 1 1 1 1 1 1 'string' 1 1 1 1
+text 15 typeof 'string' 'string' 'string' 'string' 1 1 1 1 1 1 'string' 1 1 1 1
+text 15 set 'a' 'b' ' ' 'c' undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+text 15 set 'a' 'b' ' ' 'c' undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+text 9 value 'a' 'b' 'b' 4 undefined undefined undefined undefined undefined
+text 9 value 'a' 'b' 'b' 4 undefined undefined undefined undefined undefined
+text 9 or 'a' 'b' 'b' 4 0 0 0 0 0
+text 9 or 'a' 'b' 'b' 4 0 0 0 0 0
+text 9 nullish 'a' 'b' 'b' 4 -1 -1 -1 -1 -1
+text 9 nullish 'a' 'b' 'b' 4 -1 -1 -1 -1 -1
+text 9 undefined 'a' 'b' 'b' 4 'none' 'none' 'none' 'none' 'none'
+text 9 undefined 'a' 'b' 'b' 4 'none' 'none' 'none' 'none' 'none'
+text 9 kept ['a','a'] ['b','b'] ['b','b'] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+text 9 kept ['a','a'] ['b','b'] ['b','b'] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+text 9 null 'a' 'b' 'b' 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+text 9 null 'a' 'b' 'b' 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+text 9 not 2 2 2 2 1 1 1 1 1
+text 9 not 2 2 2 2 1 1 1 1 1
+text 9 sum 'a1' 'b1' 'b1' 5 NaN NaN NaN NaN NaN
+text 9 sum 'a1' 'b1' 'b1' 5 NaN NaN NaN NaN NaN
+text 9 bits 0 0 0 4 0 0 0 0 0
+text 9 bits 0 0 0 4 0 0 0 0 0
+text 9 compared 110111 11111 11111 1000111 11 11 111 11 111
+text 9 compared 110111 11111 11111 1000111 11 11 111 11 111
+text 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+text 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+text 9 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1
+text 9 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1
+text 9 set 'a' 'b' 'b' 4 undefined undefined undefined undefined undefined
+text 9 set 'a' 'b' 'b' 4 undefined undefined undefined undefined undefined
+none 7 value undefined undefined undefined undefined undefined undefined undefined
+none 7 value undefined undefined undefined undefined undefined undefined undefined
+none 7 or 0 0 0 0 0 0 0
+none 7 or 0 0 0 0 0 0 0
+none 7 nullish -1 -1 -1 -1 -1 -1 -1
+none 7 nullish -1 -1 -1 -1 -1 -1 -1
+none 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+none 7 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+none 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 7 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 7 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 7 not 1 1 1 1 1 1 1
+none 7 not 1 1 1 1 1 1 1
+none 7 sum NaN NaN NaN NaN NaN NaN NaN
+none 7 sum NaN NaN NaN NaN NaN NaN NaN
+none 7 bits 0 0 0 0 0 0 0
+none 7 bits 0 0 0 0 0 0 0
+none 7 compared 11 11 11 11 11 11 11
+none 7 compared 11 11 11 11 11 11 11
+none 7 optional undefined undefined undefined undefined undefined undefined undefined
+none 7 optional undefined undefined undefined undefined undefined undefined undefined
+none 7 typeof 1 1 1 1 1 1 1
+none 7 typeof 1 1 1 1 1 1 1
+none 7 set undefined undefined undefined undefined undefined undefined undefined
+none 7 set undefined undefined undefined undefined undefined undefined undefined
+none 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 15 value undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+none 15 or 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+none 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+none 15 nullish -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+none 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+none 15 undefined 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+none 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 15 kept [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 15 null 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+none 15 not 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+none 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+none 15 sum NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN
+none 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+none 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+none 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+none 15 compared 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11
+none 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+none 15 typeof 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+none 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 15 set undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 9 value undefined undefined undefined 0 undefined undefined undefined undefined undefined
+none 9 value undefined undefined undefined 0 undefined undefined undefined undefined undefined
+none 9 or 0 0 0 0 0 0 0 0 0
+none 9 or 0 0 0 0 0 0 0 0 0
+none 9 nullish -1 -1 -1 0 -1 -1 -1 -1 -1
+none 9 nullish -1 -1 -1 0 -1 -1 -1 -1 -1
+none 9 undefined 'none' 'none' 'none' 0 'none' 'none' 'none' 'none' 'none'
+none 9 undefined 'none' 'none' 'none' 0 'none' 'none' 'none' 'none' 'none'
+none 9 kept [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 9 kept [undefined,0] [undefined,0] [undefined,0] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+none 9 null 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 9 null 'undefined' 'undefined' 'undefined' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+none 9 not 1 1 1 1 1 1 1 1 1
+none 9 not 1 1 1 1 1 1 1 1 1
+none 9 sum NaN NaN NaN 1 NaN NaN NaN NaN NaN
+none 9 sum NaN NaN NaN 1 NaN NaN NaN NaN NaN
+none 9 bits 0 0 0 0 0 0 0 0 0
+none 9 bits 0 0 0 0 0 0 0 0 0
+none 9 compared 11 11 11 111 11 11 11 11 11
+none 9 compared 11 11 11 111 11 11 11 11 11
+none 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+none 9 typeof 1 1 1 'number' 1 1 1 1 1
+none 9 typeof 1 1 1 'number' 1 1 1 1 1
+none 9 set undefined undefined undefined 0 undefined undefined undefined undefined undefined
+none 9 set undefined undefined undefined 0 undefined undefined undefined undefined undefined
+rope 7 value 'q' '0' '1' '2' undefined undefined undefined
+rope 7 value 'q' '0' '1' '2' undefined undefined undefined
+rope 7 or 'q' '0' '1' '2' 0 0 0
+rope 7 or 'q' '0' '1' '2' 0 0 0
+rope 7 nullish 'q' '0' '1' '2' -1 -1 -1
+rope 7 nullish 'q' '0' '1' '2' -1 -1 -1
+rope 7 undefined 'q' '0' '1' '2' 'none' 'none' 'none'
+rope 7 undefined 'q' '0' '1' '2' 'none' 'none' 'none'
+rope 7 kept ['q','q'] ['0','0'] ['1','1'] ['2','2'] [undefined,0] [undefined,0] [undefined,0]
+rope 7 kept ['q','q'] ['0','0'] ['1','1'] ['2','2'] [undefined,0] [undefined,0] [undefined,0]
+rope 7 null 'q' '0' '1' '2' 'undefined' 'undefined' 'undefined'
+rope 7 null 'q' '0' '1' '2' 'undefined' 'undefined' 'undefined'
+rope 7 not 2 2 2 2 1 1 1
+rope 7 not 2 2 2 2 1 1 1
+rope 7 sum 'q1' '01' '11' '21' NaN NaN NaN
+rope 7 sum 'q1' '01' '11' '21' NaN NaN NaN
+rope 7 bits 0 0 1 2 0 0 0
+rope 7 bits 0 0 1 2 0 0 0
+rope 7 compared 10111 100111 100111 1100111 11 11 11
+rope 7 compared 10111 100111 100111 1100111 11 11 11
+rope 7 optional undefined undefined undefined undefined undefined undefined undefined
+rope 7 optional undefined undefined undefined undefined undefined undefined undefined
+rope 7 typeof 'string' 'string' 'string' 'string' 1 1 1
+rope 7 typeof 'string' 'string' 'string' 'string' 1 1 1
+rope 7 set 'q' '0' '1' '2' undefined undefined undefined
+rope 7 set 'q' '0' '1' '2' undefined undefined undefined
+rope 15 value 'q' '0' '1' '2' undefined undefined undefined undefined undefined undefined 'q' undefined undefined undefined undefined
+rope 15 value 'q' '0' '1' '2' undefined undefined undefined undefined undefined undefined 'q' undefined undefined undefined undefined
+rope 15 or 'q' '0' '1' '2' 0 0 0 0 0 0 'q' 0 0 0 0
+rope 15 or 'q' '0' '1' '2' 0 0 0 0 0 0 'q' 0 0 0 0
+rope 15 nullish 'q' '0' '1' '2' -1 -1 -1 -1 -1 -1 'q' -1 -1 -1 -1
+rope 15 nullish 'q' '0' '1' '2' -1 -1 -1 -1 -1 -1 'q' -1 -1 -1 -1
+rope 15 undefined 'q' '0' '1' '2' 'none' 'none' 'none' 'none' 'none' 'none' 'q' 'none' 'none' 'none' 'none'
+rope 15 undefined 'q' '0' '1' '2' 'none' 'none' 'none' 'none' 'none' 'none' 'q' 'none' 'none' 'none' 'none'
+rope 15 kept ['q','q'] ['0','0'] ['1','1'] ['2','2'] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['q','q'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+rope 15 kept ['q','q'] ['0','0'] ['1','1'] ['2','2'] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['q','q'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+rope 15 null 'q' '0' '1' '2' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'q' 'undefined' 'undefined' 'undefined' 'undefined'
+rope 15 null 'q' '0' '1' '2' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'q' 'undefined' 'undefined' 'undefined' 'undefined'
+rope 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+rope 15 not 2 2 2 2 1 1 1 1 1 1 2 1 1 1 1
+rope 15 sum 'q1' '01' '11' '21' NaN NaN NaN NaN NaN NaN 'q1' NaN NaN NaN NaN
+rope 15 sum 'q1' '01' '11' '21' NaN NaN NaN NaN NaN NaN 'q1' NaN NaN NaN NaN
+rope 15 bits 0 0 1 2 0 0 0 0 0 0 0 0 0 0 0
+rope 15 bits 0 0 1 2 0 0 0 0 0 0 0 0 0 0 0
+rope 15 compared 10111 100111 100111 1100111 11 11 11 111 11 11 10111 11 11 11 11
+rope 15 compared 10111 100111 100111 1100111 11 11 11 111 11 11 10111 11 11 11 11
+rope 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+rope 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+rope 15 typeof 'string' 'string' 'string' 'string' 1 1 1 1 1 1 'string' 1 1 1 1
+rope 15 typeof 'string' 'string' 'string' 'string' 1 1 1 1 1 1 'string' 1 1 1 1
+rope 15 set 'q' '0' '1' '2' undefined undefined undefined undefined undefined undefined 'q' undefined undefined undefined undefined
+rope 15 set 'q' '0' '1' '2' undefined undefined undefined undefined undefined undefined 'q' undefined undefined undefined undefined
+rope 9 value 'q' '0' '0' 4 undefined undefined undefined undefined undefined
+rope 9 value 'q' '0' '0' 4 undefined undefined undefined undefined undefined
+rope 9 or 'q' '0' '0' 4 0 0 0 0 0
+rope 9 or 'q' '0' '0' 4 0 0 0 0 0
+rope 9 nullish 'q' '0' '0' 4 -1 -1 -1 -1 -1
+rope 9 nullish 'q' '0' '0' 4 -1 -1 -1 -1 -1
+rope 9 undefined 'q' '0' '0' 4 'none' 'none' 'none' 'none' 'none'
+rope 9 undefined 'q' '0' '0' 4 'none' 'none' 'none' 'none' 'none'
+rope 9 kept ['q','q'] ['0','0'] ['0','0'] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+rope 9 kept ['q','q'] ['0','0'] ['0','0'] [4,4] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+rope 9 null 'q' '0' '0' 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+rope 9 null 'q' '0' '0' 4 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+rope 9 not 2 2 2 2 1 1 1 1 1
+rope 9 not 2 2 2 2 1 1 1 1 1
+rope 9 sum 'q1' '01' '01' 5 NaN NaN NaN NaN NaN
+rope 9 sum 'q1' '01' '01' 5 NaN NaN NaN NaN NaN
+rope 9 bits 0 0 0 4 0 0 0 0 0
+rope 9 bits 0 0 0 4 0 0 0 0 0
+rope 9 compared 10111 100111 100111 1000111 11 11 111 11 111
+rope 9 compared 10111 100111 100111 1000111 11 11 111 11 111
+rope 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+rope 9 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined
+rope 9 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1
+rope 9 typeof 'string' 'string' 'string' 'number' 1 1 1 1 1
+rope 9 set 'q' '0' '0' 4 undefined undefined undefined undefined undefined
+rope 9 set 'q' '0' '0' 4 undefined undefined undefined undefined undefined
+args 7 value 1 2 3 undefined undefined undefined undefined
+args 7 value 1 2 3 undefined undefined undefined undefined
+args 7 or 1 2 3 0 0 0 0
+args 7 or 1 2 3 0 0 0 0
+args 7 nullish 1 2 3 -1 -1 -1 -1
+args 7 nullish 1 2 3 -1 -1 -1 -1
+args 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+args 7 undefined 1 2 3 'none' 'none' 'none' 'none'
+args 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+args 7 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+args 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+args 7 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined'
+args 7 not 2 2 2 1 1 1 1
+args 7 not 2 2 2 1 1 1 1
+args 7 sum 2 3 4 NaN NaN NaN NaN
+args 7 sum 2 3 4 NaN NaN NaN NaN
+args 7 bits 1 2 3 0 0 0 0
+args 7 bits 1 2 3 0 0 0 0
+args 7 compared 111 1000111 1000111 11 11 11 11
+args 7 compared 111 1000111 1000111 11 11 11 11
+args 7 optional undefined undefined undefined undefined undefined undefined undefined
+args 7 optional undefined undefined undefined undefined undefined undefined undefined
+args 7 typeof 'number' 'number' 'number' 1 1 1 1
+args 7 typeof 'number' 'number' 'number' 1 1 1 1
+args 7 set 1 2 3 undefined undefined undefined undefined
+args 7 set 1 2 3 undefined undefined undefined undefined
+args 15 value 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+args 15 value 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+args 15 or 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+args 15 or 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+args 15 nullish 1 2 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+args 15 nullish 1 2 3 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1
+args 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+args 15 undefined 1 2 3 'none' 'none' 'none' 'none' 'none' 'none' 'none' 1 'none' 'none' 'none' 'none'
+args 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+args 15 kept [1,1] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [1,1] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+args 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+args 15 null 1 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 1 'undefined' 'undefined' 'undefined' 'undefined'
+args 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+args 15 not 2 2 2 1 1 1 1 1 1 1 2 1 1 1 1
+args 15 sum 2 3 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+args 15 sum 2 3 4 NaN NaN NaN NaN NaN NaN NaN 2 NaN NaN NaN NaN
+args 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+args 15 bits 1 2 3 0 0 0 0 0 0 0 1 0 0 0 0
+args 15 compared 111 1000111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+args 15 compared 111 1000111 1000111 11 11 11 11 111 11 11 111 11 11 11 11
+args 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+args 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+args 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+args 15 typeof 'number' 'number' 'number' 1 1 1 1 1 1 1 'number' 1 1 1 1
+args 15 set 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+args 15 set 1 2 3 undefined undefined undefined undefined undefined undefined undefined 1 undefined undefined undefined undefined
+args 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+args 10 value 1 2 2 3 undefined undefined undefined undefined undefined 3
+args 10 or 1 2 2 3 0 0 0 0 0 3
+args 10 or 1 2 2 3 0 0 0 0 0 3
+args 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+args 10 nullish 1 2 2 3 -1 -1 -1 -1 -1 3
+args 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+args 10 undefined 1 2 2 3 'none' 'none' 'none' 'none' 'none' 3
+args 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+args 10 kept [1,1] [2,2] [2,2] [3,3] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [3,3]
+args 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+args 10 null 1 2 2 3 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 3
+args 10 not 2 2 2 2 1 1 1 1 1 2
+args 10 not 2 2 2 2 1 1 1 1 1 2
+args 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+args 10 sum 2 3 3 4 NaN NaN NaN NaN NaN 4
+args 10 bits 1 2 2 3 0 0 0 0 0 3
+args 10 bits 1 2 2 3 0 0 0 0 0 3
+args 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+args 10 compared 111 1000111 1000111 1000111 11 11 111 11 111 1000111
+args 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+args 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+args 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+args 10 typeof 'number' 'number' 'number' 'number' 1 1 1 1 1 'number'
+args 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+args 10 set 1 2 2 3 undefined undefined undefined undefined undefined 3
+like 7 value 'a' 0 undefined undefined undefined undefined undefined
+like 7 value 'a' 0 undefined undefined undefined undefined undefined
+like 7 or 'a' 0 0 0 0 0 0
+like 7 or 'a' 0 0 0 0 0 0
+like 7 nullish 'a' 0 -1 -1 -1 -1 -1
+like 7 nullish 'a' 0 -1 -1 -1 -1 -1
+like 7 undefined 'a' 0 'none' 'none' 'none' 'none' 'none'
+like 7 undefined 'a' 0 'none' 'none' 'none' 'none' 'none'
+like 7 kept ['a','a'] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 7 kept ['a','a'] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 7 null 'a' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+like 7 null 'a' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+like 7 not 2 1 1 1 1 1 1
+like 7 not 2 1 1 1 1 1 1
+like 7 sum 'a1' 1 NaN NaN NaN NaN NaN
+like 7 sum 'a1' 1 NaN NaN NaN NaN NaN
+like 7 bits 0 0 0 0 0 0 0
+like 7 bits 0 0 0 0 0 0 0
+like 7 compared 110111 111 11 11 11 11 11
+like 7 compared 110111 111 11 11 11 11 11
+like 7 optional undefined undefined undefined undefined undefined undefined undefined
+like 7 optional undefined undefined undefined undefined undefined undefined undefined
+like 7 typeof 'string' 'number' 1 1 1 1 1
+like 7 typeof 'string' 'number' 1 1 1 1 1
+like 7 set 'a' 0 undefined undefined undefined undefined undefined
+like 7 set 'a' 0 undefined undefined undefined undefined undefined
+like 15 value 'a' 0 undefined undefined undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+like 15 value 'a' 0 undefined undefined undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+like 15 or 'a' 0 0 0 0 0 0 0 0 0 'a' 0 0 0 0
+like 15 or 'a' 0 0 0 0 0 0 0 0 0 'a' 0 0 0 0
+like 15 nullish 'a' 0 -1 -1 -1 -1 -1 -1 -1 -1 'a' -1 -1 -1 -1
+like 15 nullish 'a' 0 -1 -1 -1 -1 -1 -1 -1 -1 'a' -1 -1 -1 -1
+like 15 undefined 'a' 0 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+like 15 undefined 'a' 0 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'a' 'none' 'none' 'none' 'none'
+like 15 kept ['a','a'] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 15 kept ['a','a'] [0,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] ['a','a'] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 15 null 'a' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+like 15 null 'a' 0 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'a' 'undefined' 'undefined' 'undefined' 'undefined'
+like 15 not 2 1 1 1 1 1 1 1 1 1 2 1 1 1 1
+like 15 not 2 1 1 1 1 1 1 1 1 1 2 1 1 1 1
+like 15 sum 'a1' 1 NaN NaN NaN NaN NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+like 15 sum 'a1' 1 NaN NaN NaN NaN NaN NaN NaN NaN 'a1' NaN NaN NaN NaN
+like 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+like 15 bits 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+like 15 compared 110111 111 11 11 11 11 11 111 11 11 110111 11 11 11 11
+like 15 compared 110111 111 11 11 11 11 11 111 11 11 110111 11 11 11 11
+like 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+like 15 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+like 15 typeof 'string' 'number' 1 1 1 1 1 1 1 1 'string' 1 1 1 1
+like 15 typeof 'string' 'number' 1 1 1 1 1 1 1 1 'string' 1 1 1 1
+like 15 set 'a' 0 undefined undefined undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+like 15 set 'a' 0 undefined undefined undefined undefined undefined undefined undefined undefined 'a' undefined undefined undefined undefined
+like 10 value 'a' 0 0 2 undefined undefined undefined undefined undefined undefined
+like 10 value 'a' 0 0 2 undefined undefined undefined undefined undefined undefined
+like 10 or 'a' 0 0 2 0 0 0 0 0 0
+like 10 or 'a' 0 0 2 0 0 0 0 0 0
+like 10 nullish 'a' 0 0 2 -1 -1 -1 -1 -1 -1
+like 10 nullish 'a' 0 0 2 -1 -1 -1 -1 -1 -1
+like 10 undefined 'a' 0 0 2 'none' 'none' 'none' 'none' 'none' 'none'
+like 10 undefined 'a' 0 0 2 'none' 'none' 'none' 'none' 'none' 'none'
+like 10 kept ['a','a'] [0,0] [0,0] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 10 kept ['a','a'] [0,0] [0,0] [2,2] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+like 10 null 'a' 0 0 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+like 10 null 'a' 0 0 2 'undefined' 'undefined' 'undefined' 'undefined' 'undefined' 'undefined'
+like 10 not 2 1 1 2 1 1 1 1 1 1
+like 10 not 2 1 1 2 1 1 1 1 1 1
+like 10 sum 'a1' 1 1 3 NaN NaN NaN NaN NaN NaN
+like 10 sum 'a1' 1 1 3 NaN NaN NaN NaN NaN NaN
+like 10 bits 0 0 0 2 0 0 0 0 0 0
+like 10 bits 0 0 0 2 0 0 0 0 0 0
+like 10 compared 110111 111 111 1000111 11 11 111 11 11 11
+like 10 compared 110111 111 111 1000111 11 11 111 11 11 11
+like 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+like 10 optional undefined undefined undefined undefined undefined undefined undefined undefined undefined undefined
+like 10 typeof 'string' 'number' 'number' 'number' 1 1 1 1 1 1
+like 10 typeof 'string' 'number' 'number' 'number' 1 1 1 1 1 1
+like 10 set 'a' 0 0 2 undefined undefined undefined undefined undefined undefined
+like 10 set 'a' 0 0 2 undefined undefined undefined undefined undefined undefined
+until undefined [6.5,3] [0,0] [3,2] [4,1]
+until undefined [6.5,3] [0,0] [3,2] [4,1]
+until falsy [6.5,3] [0,0] [1,1]
+until falsy [6.5,3] [0,0] [1,1]
+until falsy of objects [3,3] [0,1] [1,2]
+until falsy of objects [3,3] [0,1] [1,2]
+digits [12,2,undefined] [34,2,'x'] [0,0,undefined] [0,0,'x'] [7,3,' ']
+digits [12,2,undefined] [34,2,'x'] [0,0,undefined] [0,0,'x'] [7,3,' ']
+letters ['cba',4] ['',0] ['',1] ['x ',2]
+letters ['cba',4] ['',0] ['',1] ['x ',2]
+before 7 0 3 2
+before 7 0 3 2
+two ends '10110101' '01001001' '10110000' '01001000' '01001000' '10110000'
+two ends '10110101' '01001001' '10110000' '01001000' '01001000' '10110000'
+neighbours -7 0 0 -5
+neighbours -7 0 0 -5
+counts [1,,1,,1] [4,4,4,4,4] []
+counts [1,,1,,1] [4,4,4,4,4] []
+memo [1,2] [832040,31] [1,3]
+memo [1,2] [832040,31] [1,3]
+memo in room [1,2] [832040,31] [1,3]
+memo in room [1,2] [832040,31] [1,3]
+hash words [] [1867130112,148] [1867130112,64928148,-1754116824,721871292,-1080396464,1395526116,-406676104,2069246220,267044256,-1552000716]
+hash words [] [1867130112,148] [1867130112,64928148,-1754116824,721871292,-1080396464,1395526116,-406676104,2069246220,267044256,-1552000716]
+added to [NaN,NaN] [NaN,NaN,NaN,NaN,4,5,6,7]
+added to [NaN,NaN] [NaN,NaN,NaN,NaN,4,5,6,7]
+grid 4 31 0
+grid 4 31 0
+tokens [0,undefined,1] [0,undefined,2] [300,undefined,26]
+tokens [0,undefined,1] [0,undefined,2] [300,undefined,26]
+in a handler [-2,4] [0,1] [-8,3]
+in a handler [-2,4] [0,1] [-8,3]
+generator [2,4,10] []
+generator [2,4,10] []
+through functions [1,2,3] [3,9,undefined] ['d',9,undefined]
+through functions [1,2,3] [3,9,undefined] ['d',9,undefined]
+switch 'one' 'ex' 'd' 'u'
+switch 'one' 'ex' 'd' 'u'
+entered in the loop 8750 12
+entered in the loop 8750 12
+s[i] < 'b' true false false false true false false
+s[i] < 'b' true false false false true false false
+s[i] <= 'b' true true false false true false false
+s[i] <= 'b' true true false false true false false
+s[i] > 'b' false false false false false false false
+s[i] > 'b' false false false false false false false
+s[i] >= 'b' false true false false false false false
+s[i] >= 'b' false true false false false false false
+'b' > s[i] true false false false true false false
+'b' > s[i] true false false false true false false
+s[i] === 'b' false true false false false false false
+s[i] === 'b' false true false false false false false
+s[i] !== 'b' true false true true true true true
+s[i] !== 'b' true false true true true true true
+s[i] == 'b' false true false false false false false
+s[i] == 'b' false true false false false false false
+s[i] != 'b' true false true true true true true
+s[i] != 'b' true false true true true true true
+s[i] < '\u0000' false false false false false false false
+s[i] < '\u0000' false false false false false false false
+s[i] >= '\u0000' true true false false true false false
+s[i] >= '\u0000' true true false false true false false
+s[i] === s[i + 1] false false true true false false true
+s[i] === s[i + 1] false false true true false false true
+s[i] !== s[i + 1] true true false false true true false
+s[i] !== s[i + 1] true true false false true true false
+s[i] == s[i - 1] false false false true false true true
+s[i] == s[i - 1] false false false true false true true
+s[i] < s[i + 1] true false false false true false false
+s[i] < s[i + 1] true false false false true false false
+s[i] >= s[i - 1] false true false false false false false
+s[i] >= s[i - 1] false true false false false false false
+s[i] === s.charAt(i) true true false false true false false
+s[i] === s.charAt(i) true true false false true false false
+s[i] == s.charAt(i + 1) false false false false false false false
+s[i] == s.charAt(i + 1) false false false false false false false
+s[i] + 'x' 'ax' 'bx' 'undefinedx' 'undefinedx' ' x' 'undefinedx' 'undefinedx'
+s[i] + 'x' 'ax' 'bx' 'undefinedx' 'undefinedx' ' x' 'undefinedx' 'undefinedx'
+s[i] + s[i + 1] 'ab' 'bundefined' NaN NaN ' b' 'undefinedb' NaN
+s[i] + s[i + 1] 'ab' 'bundefined' NaN NaN ' b' 'undefinedb' NaN
+s[i] == null false false true true false true true
+s[i] == null false false true true false true true
+s[i] === t false false true false true true false
+s[i] === t false false true false true true false
+s[i] < 'bc' true true false false true false false
+s[i] < 'bc' true true false false true false false
+s[i] === '' false false false false false false false
+s[i] === '' false false false false false false false
+[s[i], s[i]] ['a','a'] ['b','b'] [undefined,undefined] [undefined,undefined] [' ',' '] [undefined,undefined] [undefined,undefined]
+[s[i], s[i]] ['a','a'] ['b','b'] [undefined,undefined] [undefined,undefined] [' ',' '] [undefined,undefined] [undefined,undefined]
+s[i] === s[i] true true true true true true true
+s[i] === s[i] true true true true true true true
+typeof s[i] 'string' 'string' 'undefined' 'undefined' 'string' 'undefined' 'undefined'
+typeof s[i] 'string' 'string' 'undefined' 'undefined' 'string' 'undefined' 'undefined'
+s[i] in { a: 1, undefined: 2 } true false true true false true true
+s[i] in { a: 1, undefined: 2 } true false true true false true true
+[a[i], a[i]] of arrays [1,1] [undefined,undefined] [undefined,undefined] [3,3] [undefined,undefined] [undefined,undefined]
+[a[i], a[i]] of arrays [1,1] [undefined,undefined] [undefined,undefined] [3,3] [undefined,undefined] [undefined,undefined]
+a[i] === a[i] of arrays true true true true true true
+a[i] === a[i] of arrays true true true true true true
+a[i] === a[i + 1] of arrays false false false false true true
+a[i] === a[i + 1] of arrays false false false false true true
+(a[i] = a[i]) === undefined of arrays false true true false true true
+(a[i] = a[i]) === undefined of arrays false true true false true true
+[a[i], a[i + 1], a[i]] of arrays [1,undefined,1] [undefined,3,undefined] [undefined,'x',undefined] [3,undefined,3] [undefined,undefined,undefined] [undefined,undefined,undefined]
+[a[i], a[i + 1], a[i]] of arrays [1,undefined,1] [undefined,3,undefined] [undefined,'x',undefined] [3,undefined,3] [undefined,undefined,undefined] [undefined,undefined,undefined]
+test [1, 2.5, 3] [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test [1, 2.5, 3] [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test ["p", "", "r"] [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test ["p", "", "r"] [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test [{ k: 1 }, { k: 2 }] [false,-0] [false,-1] [true,2] [true,3] [true,5] [true,4]
+test [{ k: 1 }, { k: 2 }] [false,-0] [false,-1] [true,2] [true,3] [true,5] [true,4]
+test [4, , 0, 6] [false,-0] [true,1] [false,-2] [false,-3] [true,5] [true,4]
+test [4, , 0, 6] [false,-0] [true,1] [false,-2] [false,-3] [true,5] [true,4]
+test "xyz" [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test "xyz" [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test new Uint8Array([0, 1, 2]) [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+test new Uint8Array([0, 1, 2]) [false,-0] [false,-1] [false,-2] [true,3] [true,5] [true,4]
+negated [1, 2.5, 3] [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated [1, 2.5, 3] [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated ["p", "", "r"] [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated ["p", "", "r"] [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated [{ k: 1 }, { k: 2 }] [true,7] [true,7] [false,2] [false,3] [false,5] [false,4]
+negated [{ k: 1 }, { k: 2 }] [true,7] [true,7] [false,2] [false,3] [false,5] [false,4]
+negated [4, , 0, 6] [true,7] [false,1] [true,7] [true,7] [false,5] [false,4]
+negated [4, , 0, 6] [true,7] [false,1] [true,7] [true,7] [false,5] [false,4]
+negated "xyz" [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated "xyz" [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated new Uint8Array([0, 1, 2]) [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+negated new Uint8Array([0, 1, 2]) [true,7] [true,7] [true,7] [false,3] [false,5] [false,4]
+value [1, 2.5, 3] [1,1] [2.5,2.5] [3,3] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value [1, 2.5, 3] [1,1] [2.5,2.5] [3,3] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value ["p", "", "r"] ['p','p'] ['',''] ['r','r'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value ["p", "", "r"] ['p','p'] ['',''] ['r','r'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value [{ k: 1 }, { k: 2 }] [{k},{k}] [{k},{k}] [undefined,'d'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value [{ k: 1 }, { k: 2 }] [{k},{k}] [{k},{k}] [undefined,'d'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value [4, , 0, 6] [4,4] [undefined,0] [0,0] [6,6] [undefined,'d'] [undefined,'d']
+value [4, , 0, 6] [4,4] [undefined,0] [0,0] [6,6] [undefined,'d'] [undefined,'d']
+value "xyz" ['x','x'] ['y','y'] ['z','z'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value "xyz" ['x','x'] ['y','y'] ['z','z'] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value new Uint8Array([0, 1, 2]) [0,0] [1,1] [2,2] [undefined,'d'] [undefined,'d'] [undefined,'d']
+value new Uint8Array([0, 1, 2]) [0,0] [1,1] [2,2] [undefined,'d'] [undefined,'d'] [undefined,'d']
+row [1, 2.5, 3] [1,1,false,0] [2.5,2.5,false,1] [3,3,false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row [1, 2.5, 3] [1,1,false,0] [2.5,2.5,false,1] [3,3,false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row ["p", "", "r"] ['p','p',false,0] ['','r',false,1] ['r','r',false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row ["p", "", "r"] ['p','p',false,0] ['','r',false,1] ['r','r',false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row [{ k: 1 }, { k: 2 }] [{k},{k},false,0] [{k},{k},false,1] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row [{ k: 1 }, { k: 2 }] [{k},{k},false,0] [{k},{k},false,1] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row [4, , 0, 6] [4,4,false,0] [undefined,6,true,1] [0,6,false,2] [6,6,false,3] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row [4, , 0, 6] [4,4,false,0] [undefined,6,true,1] [0,6,false,2] [6,6,false,3] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row "xyz" ['x','x',false,0] ['y','y',false,1] ['z','z',false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row "xyz" ['x','x',false,0] ['y','y',false,1] ['z','z',false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row new Uint8Array([0, 1, 2]) [0,1,false,0] [1,1,false,1] [2,2,false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+row new Uint8Array([0, 1, 2]) [0,1,false,0] [1,1,false,1] [2,2,false,2] [undefined,undefined,true,-1] [undefined,undefined,true,-1] [undefined,undefined,true,-1]
+inlined [1, 2.5, 3] [1,1] [2.5,2.5] [3,3] [undefined,0] [undefined,0] [undefined,0]
+inlined [1, 2.5, 3] [1,1] [2.5,2.5] [3,3] [undefined,0] [undefined,0] [undefined,0]
+inlined ["p", "", "r"] ['p','p'] ['',''] ['r','r'] [undefined,0] [undefined,0] [undefined,0]
+inlined ["p", "", "r"] ['p','p'] ['',''] ['r','r'] [undefined,0] [undefined,0] [undefined,0]
+inlined [{ k: 1 }, { k: 2 }] [{k},1] [{k},2] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+inlined [{ k: 1 }, { k: 2 }] [{k},1] [{k},2] [undefined,0] [undefined,0] [undefined,0] [undefined,0]
+inlined [4, , 0, 6] [4,4] [undefined,0] [0,0] [6,6] [undefined,0] [undefined,0]
+inlined [4, , 0, 6] [4,4] [undefined,0] [0,0] [6,6] [undefined,0] [undefined,0]
+inlined "xyz" ['x','x'] ['y','y'] ['z','z'] [undefined,0] [undefined,0] [undefined,0]
+inlined "xyz" ['x','x'] ['y','y'] ['z','z'] [undefined,0] [undefined,0] [undefined,0]
+inlined new Uint8Array([0, 1, 2]) [0,0] [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0]
+inlined new Uint8Array([0, 1, 2]) [0,0] [1,1] [2,2] [undefined,0] [undefined,0] [undefined,0]
+either [1, 2.5, 3] [2.5,1] [2.5,undefined,1] [1,3] 'both' [undefined,3,1] 'both'
+either [1, 2.5, 3] [2.5,1] [2.5,undefined,1] [1,3] 'both' [undefined,3,1] 'both'
+either ["p", "", "r"] ['','p'] ['',undefined,1] ['p','r'] 'both' [undefined,'r',1] 'both'
+either ["p", "", "r"] ['','p'] ['',undefined,1] ['p','r'] 'both' [undefined,'r',1] 'both'
+either [{ k: 1 }, { k: 2 }] [{k},{k}] [{k},undefined,1] [undefined,{k},1] 'both' 'both' 'both'
+either [{ k: 1 }, { k: 2 }] [{k},{k}] [{k},undefined,1] [undefined,{k},1] 'both' 'both' 'both'
+either [4, , 0, 6] [4,undefined,1] 'both' [4,0] 6 [undefined,0,1] 'both'
+either [4, , 0, 6] [4,undefined,1] 'both' [4,0] 6 [undefined,0,1] 'both'
+either "xyz" ['y','x'] ['y',undefined,1] ['x','z'] 'both' [undefined,'z',1] 'both'
+either "xyz" ['y','x'] ['y',undefined,1] ['x','z'] 'both' [undefined,'z',1] 'both'
+either new Uint8Array([0, 1, 2]) [1,0] [1,undefined,1] [0,2] 'both' [undefined,2,1] 'both'
+either new Uint8Array([0, 1, 2]) [1,0] [1,undefined,1] [0,2] 'both' [undefined,2,1] 'both'
+loop [1, 2.5, 3] [11,undefined,3] [12,undefined,3] [13,undefined,3] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop [1, 2.5, 3] [11,undefined,3] [12,undefined,3] [13,undefined,3] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop ["p", "", "r"] [11,undefined,'r'] [12,undefined,'r'] [13,undefined,'r'] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop ["p", "", "r"] [11,undefined,'r'] [12,undefined,'r'] [13,undefined,'r'] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop [{ k: 1 }, { k: 2 }] [12,undefined,{k}] [13,undefined,{k}] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop [{ k: 1 }, { k: 2 }] [12,undefined,{k}] [13,undefined,{k}] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop [4, , 0, 6] [21,6,6] [12,undefined,6] [12,undefined,6] [13,undefined,6] [4,undefined,undefined] [4,undefined,undefined]
+loop [4, , 0, 6] [21,6,6] [12,undefined,6] [12,undefined,6] [13,undefined,6] [4,undefined,undefined] [4,undefined,undefined]
+loop "xyz" [11,undefined,'z'] [12,undefined,'z'] [13,undefined,'z'] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop "xyz" [11,undefined,'z'] [12,undefined,'z'] [13,undefined,'z'] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop new Uint8Array([0, 1, 2]) [11,undefined,2] [12,undefined,2] [13,undefined,2] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+loop new Uint8Array([0, 1, 2]) [11,undefined,2] [12,undefined,2] [13,undefined,2] [4,undefined,undefined] [4,undefined,undefined] [4,undefined,undefined]
+chosen [1, 2.5, 3] [false,2.5,1] [false,2.5,5] [false,1,0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen [1, 2.5, 3] [false,2.5,1] [false,2.5,5] [false,1,0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen ["p", "", "r"] [false,'',1] [false,'',5] [false,'p',0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen ["p", "", "r"] [false,'',1] [false,'',5] [false,'p',0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen [{ k: 1 }, { k: 2 }] [false,{k},1] [false,{k},5] [false,{k},0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen [{ k: 1 }, { k: 2 }] [false,{k},1] [false,{k},5] [false,{k},0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen [4, , 0, 6] [true,undefined,4] [true,undefined,8] [false,4,0] [false,6,3] [true,undefined,5] [true,undefined,12]
+chosen [4, , 0, 6] [true,undefined,4] [true,undefined,8] [false,4,0] [false,6,3] [true,undefined,5] [true,undefined,12]
+chosen "xyz" [false,'y',1] [false,'y',5] [false,'x',0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen "xyz" [false,'y',1] [false,'y',5] [false,'x',0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen new Uint8Array([0, 1, 2]) [false,1,1] [false,1,5] [false,0,0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+chosen new Uint8Array([0, 1, 2]) [false,1,1] [false,1,5] [false,0,0] [true,undefined,6] [true,undefined,5] [true,undefined,12]
+thrown [1, 2.5, 3] [2.5,0] [0,1] [1,2] [undefined,3] [undefined,5] [undefined,4]
+thrown [1, 2.5, 3] [2.5,0] [0,1] [1,2] [undefined,3] [undefined,5] [undefined,4]
+thrown ["p", "", "r"] ['',0] [0,1] ['p',2] [undefined,3] [undefined,5] [undefined,4]
+thrown ["p", "", "r"] ['',0] [0,1] ['p',2] [undefined,3] [undefined,5] [undefined,4]
+thrown [{ k: 1 }, { k: 2 }] [2,0] [0,1] [undefined,2] [undefined,3] [undefined,5] [undefined,4]
+thrown [{ k: 1 }, { k: 2 }] [2,0] [0,1] [undefined,2] [undefined,3] [undefined,5] [undefined,4]
+thrown [4, , 0, 6] [0,0] [undefined,1] [4,2] [6,3] [undefined,5] [undefined,4]
+thrown [4, , 0, 6] [0,0] [undefined,1] [4,2] [6,3] [undefined,5] [undefined,4]
+thrown "xyz" ['y',0] [0,1] ['x',2] [undefined,3] [undefined,5] [undefined,4]
+thrown "xyz" ['y',0] [0,1] ['x',2] [undefined,3] [undefined,5] [undefined,4]
+thrown new Uint8Array([0, 1, 2]) [1,0] [0,1] [0,2] [undefined,3] [undefined,5] [undefined,4]
+thrown new Uint8Array([0, 1, 2]) [1,0] [0,1] [0,2] [undefined,3] [undefined,5] [undefined,4]
+a character kept 'string,a,1' 'string,b,0' 'undefined,,0'
+a character of charAt kept 'string,a,1' 'string,b,0' 'string,,0'
+an element kept 'number,1.5,0' 'undefined,,1' 'undefined,,1'
+kept through a loop 'string,a,0' 'string,b,6' 'undefined,,0'
+Array.prototype 'none' 'p' 'p' 'p' 'p' 'p' 'p' 'p' 'p' 'p' 'none'
+Object.prototype 'none' 'o' 'o' 'o' 'o' 'o' 'o' 'o' 'o' 'o' 'none'
+before the start 'none' 'm' 'm' 'm' 'm' 'm' 'm' 'm' 'm' 'm' 'none'
+a getter 'none' '2g' '2g' '2g' '2g' '2g' '2g' '2g' '2g' '2g' 'none'
+String.prototype 'none' 's' 's' 's' 's' 's' 's' 's' 's' 's' 'none'
+Object.prototype of a string 'none' 't' 't' 't' 't' 't' 't' 't' 't' 't' 'none'
+before a string 'none' 'b' 'b' 'b' 'b' 'b' 'b' 'b' 'b' 'b' 'none'
+before a string, above 'none' 'c' 'c' 'c' 'c' 'c' 'c' 'c' 'c' 'c' 'none'
+its value undefined 'v' 'v' 'v' 'v' 'v' 'v' 'v' 'v' 'v' undefined
+its value before undefined 'w' 'w' 'w' 'w' 'w' 'w' 'w' 'w' 'w' undefined
+below 0 1 1 1 1 1 1 1 1 1 0
+compared false true true true true true true true true true false
+another prototype 'none' 'q' 'q' 'q' 'q' 'q' 'q' 'q' 'q' 'q' 'none'
+a proxy above 'none' 'x8' 'x8' 'x8' 'x8' 'x8' 'x8' 'x8' 'x8' 'x8' 'none'
+a subclass 'none' 'l' 'l' 'l' 'l' 'l' 'l' 'l' 'l' 'l' 'none'
+a hole 'none' 'p1' 'p1' 'p1' 'p1' 'p1' 'p1' 'p1' 'p1' 'p1' 'none'
+a hole filled 'none' 'f' 'f' 'f' 'f' 'f' 'f' 'f' 'f' 'f' 'none'
+shrunk 2 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 2
+other elements 2 2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5 {}
+made sparse 'none' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'none'
+a view taken away 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+changed in the loop '-----PSPS' '-----PSPS'
+changed in the loop '-----PSPS' '-----PSPS'

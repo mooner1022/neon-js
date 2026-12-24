@@ -970,6 +970,22 @@ matrix product of arrays of arrays 2.85 -> 1.66 and 4.04 -> 3.31. A binary heap 
 program, a value put in and the least taken out, 135 -> 47 and 515 -> 125. A for-of of numbers 1.42 -> 0.99 on ART and as before on
 HotSpot.
 
+## Reads where there is no element
+
+`a[i] || 0`, `(x = a[i]) !== undefined`, `s[i] >= '0'` at the end of a scanner's text: a read past the end is common in programs
+that work as they should. The interpreter notes that a site read where there is no element (`ElemForm.OPEN`: past the end or before
+the start; `HOLES`), and `IrBuilder.openElement` makes two ways of the read:
+
+- `ELEM_IN` tells whether the index is one of the elements'. If so the element is loaded as at any other site, a number where only
+  numbers were seen. If not the value is undefined, once `ELEM_ABSENT` found that no prototype has it either (`JSArray.absentAt`;
+  a typed array needs no such check). A hole is told where the element was loaded (`ELEM_PRESENT`).
+- What the program does with undefined is decided on that way (`GraphBuilder.threadBranches`): a test of the value, by itself or in a
+  comparison, sends it where the program would, so the other way has an element that is a number, no value that may be undefined.
+- A string's character is one `CHAR_AT` with `CHAR_OPEN`, which gives undefined. Compared with characters it is a code unit, the NaN of
+  none being neither equal to one nor above or below it.
+
+An exit of either way is noted at a place of its own (`ElemForm.opened`); the site is then the generic read.
+
 ## BigInts of 64 bits
 
 Programs that use BigInts for 64-bit arithmetic (hashes, random numbers, ids) say so: `BigInt.asUintN(64, x)`, `x & 0xffff...n`,

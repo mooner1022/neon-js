@@ -37,7 +37,7 @@ internal object Programs {
         } finally {
             Jit.DEOPT_STRESS = saved
         }
-        assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
+        assertTrue(T2.failureReasons.keys.none { "VerifyError" in it || "gives kind" in it }, T2.failureReasons.keys.toString())
     }
 
     /**

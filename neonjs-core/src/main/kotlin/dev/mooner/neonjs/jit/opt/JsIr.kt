@@ -194,6 +194,8 @@ object JsIr {
     const val ELEM_USED = 1
     const val ELEM_OBJECT = 2
     const val ELEM_NUMBERS = 3
+    /** The load gives a hole as it is, for ELEM_PRESENT alone. */
+    const val ELEM_HOLES = 4
     const val ELEM_WITHIN = 1
     const val ELEM_STORE = 2039
     const val ELEM_KEY = 2040
@@ -209,11 +211,13 @@ object JsIr {
      * (or, of a number checked, [Inst.c] 1, of Number.prototype) read
      * through the shape the site's cache saw ([Inst.a] in the graph's data, slot [Inst.b]), else an exit.
      * (string, index) CHAR_AT: the character there as a string, "" past the ends as charAt gives it, or, of `s[i]`
-     * ([Inst.a] 1), an exit for an index that is not one of the string.
+     * ([Inst.a] 1), an exit for an index that is not one of the string, or ([Inst.a] 2) undefined past its end and before its start.
      */
     const val CHECK_STRING = 2042
     const val STRING_SLOT = 2043
     const val CHAR_AT = 2044
+    /** [Inst.a] of the CHAR_AT, or the CHAR_CODE made of it, that is undefined (NaN) where there is no character. */
+    const val CHAR_OPEN = 2
     /**
      * (fn, this, args) builtin [Inst.a] (MathIntrinsic.isInPlace) behind its CHECK_INTRINSIC, called as JitRt has it for
      * the usual receiver, no argument array made; another receiver's call is made as any.
@@ -222,7 +226,7 @@ object JsIr {
     /**
      * Virtual instructions (Inst.virtual), for the exits whose state holds what the code has in another form: (number,
      * number) HELD_NUMBER, the exact result of arithmetic [Inst.a] made on ints that wrap (IrBuilder.lowBits); (code
-     * unit) HELD_CHAR, the character compared as a code unit (IrBuilder.compareCharacters).
+     * unit) HELD_CHAR, the character compared as a code unit (IrBuilder.compareCharacters), [Inst.a] being the CHAR_AT's.
      */
     const val HELD_NUMBER = 2046
     const val HELD_CHAR = 2047
@@ -305,6 +309,16 @@ object JsIr {
     const val BIG_COMPARE = 2112
     const val BIG_NUMBER = 2113
     const val HELD_BIG = 2114
+
+    /**
+     * Loads at an index that is none of an element too (IrBuilder.openElement). (obj', key) ELEM_ABSENT: an exit unless reading
+     * the array there gives undefined and does no more. (value, obj', key) ELEM_PRESENT: the value, which ELEM_LOAD with
+     * [ELEM_HOLES] gave, or undefined for a hole, with an exit as ELEM_ABSENT's.
+     */
+    const val ELEM_ABSENT = 2115
+    const val ELEM_PRESENT = 2116
+    /** (key, count): whether the key, a number, is one of 0 until count (one with a fraction between them too). */
+    const val ELEM_IN = 2117
     const val BIG_COPY = -1
     const val BIG_UNSIGNED = -2
     const val BIG_SIGNED = -3
@@ -457,7 +471,7 @@ object JsIr {
     const val CALL_THROUGH = 2
 
     /** Whether [v] is a java.lang.String for sure (for-in's key: where the loop goes on, the only place that takes it). */
-    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT || v.op == NUMBER_STRING || v.op == Op.FOR_IN_NEXT ||
+    fun isString(v: Value) = v is Inst && (v.op == CHECK_STRING || v.op == CHAR_AT && v.a != CHAR_OPEN || v.op == NUMBER_STRING || v.op == Op.FOR_IN_NEXT ||
         v.op == DIRECT && Direct.entries[v.a].result == 'S') || v is Const && v.value is String
 
     /**
@@ -602,6 +616,9 @@ object JsIr {
         BIG_BOX -> "BigBox"
         BIG_COMPARE -> "BigCompare"
         BIG_NUMBER -> "BigNumber"
+        ELEM_ABSENT -> "ElemAbsent"
+        ELEM_PRESENT -> "ElemPresent"
+        ELEM_IN -> "ElemIn"
         HELD_BIG -> "HeldBig"
         ARRAY_STEP -> "ArrayStep"
         NEXT_INDEX -> "NextIndex"

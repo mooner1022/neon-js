@@ -47,6 +47,17 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 
         private val EMPTY = arrayOfNulls<Any?>(0)
         const val MAX_LENGTH = 4294967295L
+
+        /** Whether [p], an array or an ordinary object, and its prototypes have no property [key], a number's that is no index. */
+        fun absentIn(p: JSObject?, key: Any): Boolean {
+            var o = p
+            while (o != null) {
+                if (o !is JSArray && o.special and (EXOTIC_OWN or SPECIAL_GET or SPECIAL_HAS) != 0 || (o.props?.find(key) ?: -1) >= 0) return false
+                o = o.proto
+            }
+            return true
+        }
+
         /** The longest array whose elements all get their room at the first one. */
         private const val FIRST_MOST = 1024L
 
@@ -271,6 +282,13 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             }
         }
         return false
+    }
+
+    /** Whether reading [i] gives undefined and does nothing else: no element of this array, nor of a prototype. */
+    fun absentAt(i: Int): Boolean {
+        if (sparse) return false
+        if (i < 0) return absentIn(this, PK.fromString(i.toString()))
+        return (i >= denseLen || nums == null && elems[i] === Hole) && protoChainClean()
     }
 
     private fun cleanChain(): Boolean {
@@ -825,6 +843,24 @@ class JSStringObject(proto: JSObject?, @JvmField val value: String) : JSObject(p
     }
 
     override val className: String get() = "String"
+
+    companion object {
+        /** Whether reading [i], where a string has no character, gives undefined and does nothing else: no prototype has it. */
+        fun absentAt(realm: Realm, i: Int): Boolean {
+            val p = realm.stringPrototype as? JSStringObject ?: return false
+            if (p.value.isNotEmpty() || p.special and SPECIAL_ALL != EXOTIC_OWN) return false
+            if (i < 0) {
+                val key = PK.fromString(i.toString())
+                return (p.props?.find(key) ?: -1) < 0 && JSArray.absentIn(p.proto, key)
+            }
+            var o: JSObject? = p
+            while (o != null) {
+                if (o !== p && o.special and SPECIAL_ALL != 0 || o.props?.hasIndexKeys == true) return false
+                o = o.proto
+            }
+            return true
+        }
+    }
 
     override fun getOwnProperty(key: Any): PropertyDescriptor? {
         if (key is Int && key < value.length) return PropertyDescriptor.data(Ops.charString(value[key]), Attr.ENUMERABLE)

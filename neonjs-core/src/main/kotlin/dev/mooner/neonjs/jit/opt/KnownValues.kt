@@ -159,9 +159,9 @@ internal object KnownValues {
             // (numbers, strings, BigInts, booleans)
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.NEG, Op.BNOT,
             Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC, Op.TO_PART, Op.CONCAT, Op.INSTANCEOF, Op.IN, Op.TYPEOF, JsIr.MATH,
-            JsIr.CHAR_CODE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF, JsIr.PREDICATE, JsIr.NUMBER_STRING, JsIr.ONE_OF -> PRIMITIVE
+            JsIr.CHAR_CODE, JsIr.TYPEOF_IS, JsIr.INSTANCE_OF, JsIr.ELEM_IN, JsIr.PREDICATE, JsIr.NUMBER_STRING, JsIr.ONE_OF -> PRIMITIVE
             // (`s[i]`, which exits where there is no character, undefined there)
-            JsIr.CHAR_AT -> PRIMITIVE.also { if (v.a == 1) guards.add(v) }
+            JsIr.CHAR_AT -> if (v.a == JsIr.CHAR_OPEN) PRIMITIVE or UNDEFINED else PRIMITIVE.also { if (v.a == 1) guards.add(v) }
             // (what passed an exit, the instruction's own)
             JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LENGTH, JsIr.TYPED_LENGTH, JsIr.CELL_LOAD -> PRIMITIVE.also { guards.add(v) }
             JsIr.CHECK_CLASS -> TRUTHY.also { guards.add(v) }

@@ -285,7 +285,7 @@ internal class JsCodegen(
         val op = i.op
         if (i.virtual) return // allocated by the exits that need it
         if (i in elemsAsNumbers || i in resultsAsNumbers) return // read by the check after it
-        if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH || op == JsIr.DENSE_LEN || op == JsIr.ELEM_NUMS) return elements(i)
+        if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH || op == JsIr.DENSE_LEN || op == JsIr.ELEM_NUMS || op == JsIr.ELEM_ABSENT || op == JsIr.ELEM_PRESENT) return elements(i)
         if (op in JsIr.BIG_BITS..JsIr.BIG_NUMBER) return bigWords(i)
         when (op) {
             JsIr.PARAM -> {
@@ -346,6 +346,7 @@ internal class JsCodegen(
                 typeofIs(i)
                 return
             }
+            JsIr.ELEM_IN -> return elemIn(i)
             JsIr.MATH -> return math(i)
             JsIr.NEW_THIS -> {
                 // (a class's field initializers run code: the position first)
@@ -2071,7 +2072,8 @@ internal class JsCodegen(
         val past = Label()
         val slow = Label()
         val known = JsIr.isString(i.inputs[0])
-        val element = i.a == 1
+        val open = i.a == JsIr.CHAR_OPEN
+        val element = i.a == 1 || open
         if (element || JT.isNum(kindOf(index))) {
             val s = temp()
             load(i.inputs[0], JT.ANY)
@@ -2082,7 +2084,8 @@ internal class JsCodegen(
                 mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Object", "toString", "()Ljava/lang/String;", false)
             } else mv.visitTypeInsn(CHECKCAST, "java/lang/String")
             mv.visitVarInsn(ASTORE, s)
-            val k = if (element) elemIndex(index, past) else {
+            val none = if (open) Label() else past
+            val k = if (element) elemIndex(index, none) else {
                 // (toward zero, as ToIntegerOrInfinity: NaN is 0, what is no int is past the ends)
                 temp().also {
                     load(index, kindOf(index))
@@ -2099,9 +2102,22 @@ internal class JsCodegen(
             mv.visitVarInsn(ALOAD, s)
             mv.visitVarInsn(ILOAD, k)
             mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C", false)
-            val int = code && i.state != null && ints
+            val int = code && i.state != null && ints && !open
             if (!code) mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "charString", "(C)Ljava/lang/String;", false)
             else if (!int) mv.visitInsn(I2D)
+            if (open) {
+                if (!known) throw JitBailout("a character of what may be no string")
+                mv.visitJumpInsn(GOTO, end)
+                mv.visitLabel(past)
+                mv.visitVarInsn(ILOAD, k)
+                frame()
+                rt("noCharacter", "(I$FRAME_D)Z")
+                mv.visitJumpInsn(IFEQ, none)
+                if (code) mv.visitLdcInsn(Double.NaN) else load(Const(Undefined), JT.ANY)
+                mv.visitLabel(end)
+                exits.add(specExit(none, i))
+                return done(i, if (code) JT.NUM else JT.ANY)
+            }
             if (i.state != null) {
                 // (the index of an element that is none, and the code unit there of a site that only gave some)
                 exits.add(specExit(past, i))
@@ -3400,10 +3416,65 @@ internal class JsCodegen(
                 if (!ints) mv.visitInsn(I2D)
                 done(i, intKind)
             }
+            JsIr.ELEM_ABSENT, JsIr.ELEM_PRESENT -> absent(i, exit)
             JsIr.ELEM_LOAD -> if (typed) elemLoad(i, exit) else arrayLoad(i, exit)
             JsIr.ELEM_STORE -> if (typed) elemStore(i, exit) else arrayStore(i, exit)
         }
         exits.add(specExit(exit, i))
+    }
+
+    private fun elemIn(i: Inst) {
+        val (key, count) = i.inputs
+        val no = Label()
+        val end = Label()
+        if (kindOf(key) == JT.INT) {
+            load(key, JT.INT)
+            mv.visitJumpInsn(IFLT, no)
+            load(key, JT.INT)
+            load(count, JT.INT)
+            mv.visitJumpInsn(IF_ICMPGE, no)
+        } else {
+            load(key, JT.NUM)
+            mv.visitInsn(DCONST_0)
+            mv.visitInsn(DCMPL)
+            mv.visitJumpInsn(IFLT, no)
+            load(key, JT.NUM)
+            load(count, JT.NUM)
+            mv.visitInsn(DCMPG)
+            mv.visitJumpInsn(IFGE, no)
+        }
+        iconst(1)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(no)
+        iconst(0)
+        mv.visitLabel(end)
+        done(i, JT.BOOL)
+    }
+
+    /** ELEM_ABSENT and ELEM_PRESENT. */
+    private fun absent(i: Inst, exit: Label) {
+        val there = Label()
+        val n = i.inputs.size
+        val v = temp()
+        if (i.op == JsIr.ELEM_PRESENT) {
+            load(i.inputs[0], JT.ANY)
+            mv.visitVarInsn(ASTORE, v)
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+            mv.visitJumpInsn(IF_ACMPNE, there)
+        }
+        val k = elemIndex(i.inputs[n - 1], exit)
+        load(i.inputs[n - 2], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "absentAt", "(I)Z", false)
+        mv.visitJumpInsn(IFEQ, exit)
+        if (i.op == JsIr.ELEM_ABSENT) return
+        load(Const(Undefined), JT.ANY)
+        mv.visitVarInsn(ASTORE, v)
+        mv.visitLabel(there)
+        mv.visitVarInsn(ALOAD, v)
+        done(i, JT.ANY)
     }
 
     /** Key [v] as an int index in a new local; anything but a number that is an int32 (a -0 is 0) jumps to [exit]. */
@@ -3506,6 +3577,7 @@ internal class JsCodegen(
                 mv.visitVarInsn(ALOAD, v)
                 mv.visitJumpInsn(IFNULL, exit)
             }
+            if (i.c == JsIr.ELEM_HOLES) return
             mv.visitVarInsn(ALOAD, v)
             mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
             mv.visitJumpInsn(IF_ACMPEQ, exit)
@@ -4357,7 +4429,7 @@ internal class JsCodegen(
 
     override fun allocateVirtual(em: Emit, v: Inst) {
         em as JsEmit
-        if (v.op == JsIr.HELD_CHAR) return em.rt("heldChar", "($CONSTS_D)$OBJ")
+        if (v.op == JsIr.HELD_CHAR) return em.rt(if (v.a == JsIr.CHAR_OPEN) "heldElement" else "heldChar", "($CONSTS_D)$OBJ")
         if (v.op == JsIr.HELD_NUMBER) {
             em.iconst(v.a)
             return em.rt("heldNumber", "(${CONSTS_D}I)$OBJ")

@@ -675,6 +675,10 @@ object JitRt {
     @JvmStatic fun restUnsigned(a: Long, b: Long): Long = a - quotientUnsigned(a, b) * b
     /** The double nearest to unsigned [v]. */
     @JvmStatic fun unsignedNumber(v: Long): Double = if (v >= 0) v.toDouble() else (v ushr 1 or (v and 1)).toDouble() * 2
+    /** Whether `s[i]` past the ends of a string is undefined in [f]'s realm (JsIr.CHAR_OPEN). */
+    @JvmStatic fun noCharacter(i: Int, f: Frame): Boolean = dev.mooner.neonjs.runtime.JSStringObject.absentAt(f.realm, i)
+    /** [heldChar] of `s[i]`: undefined for the NaN of none. */
+    @JvmStatic fun heldElement(v: Array<Any?>): Any? = if ((v[0] as Double).isNaN()) Undefined else heldChar(v)
     /** At an exit: the character whose code unit is [v]'s one, "" for the NaN of none (JsIr.HELD_CHAR). */
     @JvmStatic fun heldChar(v: Array<Any?>): Any? = (v[0] as Double).let { if (it.isNaN()) "" else Ops.charString(it.toInt().toChar()) }
 
