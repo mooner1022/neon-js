@@ -13,7 +13,7 @@ class NoElementTest {
         val source = javaClass.getResource("/no-element.js")!!.readText()
         val expected = javaClass.getResource("/no-element.txt")!!.readText().trimEnd('\n')
         assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() })
-        Programs.assertAsTheInterpreter("no-element.js", 1957, 6, 110)
+        Programs.assertAsTheInterpreter("no-element.js", 1965, 6, 110)
     }
 
     private fun inPlace(ir: String, vararg ops: String) {

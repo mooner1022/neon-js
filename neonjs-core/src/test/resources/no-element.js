@@ -128,6 +128,17 @@ var shrunk = [1, 2, 3]; changes('shrunk', 'past', [shrunk, 1], () => { shrunk.le
 var unboxed = ['a', 2]; changes('other elements', 'past', [unboxed, 1], () => { unboxed.length = 0; unboxed.push(1.5, 2.5); }, () => { unboxed[1] = {}; });
 var far = [1, 2]; changes('made sparse', 'past', [far, 5000000], () => { far[5000000] = 'z'; }, () => { far.length = 2; });
 var view = new Uint8Array(4); changes('a view taken away', 'past', [view, 5], () => { view.buffer.transfer(); }, () => {});
+// a hole at one read of an element, and the same read again where none was ever seen
+var again = {
+  either: 'var x = a[i]; if (k) { var y = a[i]; return typeof y + y; } return x;', unless: 'var x = a[i]; if (x === undefined && k) { var y = a[i]; return typeof y + y + (y === x); } return x;',
+  within: 'var s = ""; for (var j = 0; j < a.length; j++) { var x = a[j]; if (k && j === i) { var y = a[j]; s += typeof y + (y === x) + (y ?? "none"); } else s += x; } return s;', or: 'var x = a[i] || 0; if (k) { var y = a[i]; x = [y, y === undefined]; } return x;',
+};
+for (var name in again) for (var make of [() => [1, 's', , 3], () => [1.5, 2, , 3]]) {
+  var f = new Function('a', 'i', 'k', again[name] + '/*' + make + '*/'), line = '';
+  for (var i = 0; i < 300; i++) f(make(), i % 4, i % 4 !== 2 && i % 8 < 4);
+  for (var i of [0, 1, 2, 3, 2, 2, 0]) for (var k of [true, false]) line += ' ' + show(f(make(), i, k));
+  out.push('again ' + name + line);
+}
 // a loop during which a prototype gets an element
 run('changed in the loop', function (n) { var a = [1, 2, 3], s = ''; try { for (var i = 0; i < n; i++) { s += a[3] === undefined ? '-' : a[3]; s += 'ab'[2] === undefined ? '-' : 'ab'[2]; if (i === n - 3) { Array.prototype[3] = 'P'; String.prototype[2] = 'S'; } } } finally { delete Array.prototype[3]; delete String.prototype[2]; } return s.slice(-9); }, [[5], [90]]);
 out.join('\n');
