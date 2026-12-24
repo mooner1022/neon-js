@@ -16,6 +16,12 @@ internal const val SITE_CONSTRUCT = 1
  * (JsIr.DERIVED_RESULT).
  */
 internal const val SITE_DERIVED = 2
+/**
+ * With [SITE_DERIVED]: at a super(), where new.target is not the constructor itself but what the super() is made for,
+ * any value of the caller's (an arrow function has it from its environment): [InlineSite.thisValue] is that, `this`
+ * having no value yet.
+ */
+internal const val SITE_SUPER = 8
 /** A tail call: the body takes the caller's place in a trace of the stack (Rt.replaced). */
 internal const val SITE_TAIL = 4
 
@@ -52,3 +58,5 @@ internal fun InlineSite?.shownPc(pc: Int): Int {
     return at
 }
 internal val InlineSite.derived: Boolean get() = flags and SITE_DERIVED != 0
+/** new.target in a [derived] body. */
+internal val InlineSite.newTarget: Value get() = if (flags and SITE_SUPER != 0) thisValue else fn

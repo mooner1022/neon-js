@@ -698,18 +698,19 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     it may read the function and new.target, call super() and initialize `this` in its register; `this` is no
     frame's field then), and a super() whose feedback names a base constructor is that constructor's construction
     in place (IrBuilder.superCall: the object made for new.target, `NewThis fn, newTarget`; the parent's body as a
-    construction's; a class's default constructor has no body). A class without a constructor nor instance elements
-    is constructed as its parent for it as new.target (IrBuilder.newOfDefaultDerived, the parent from
+    construction's; a class's default constructor has no body). A parent that is a derived class itself is its body in
+    place too, whose own super() goes on (IrBuilder.constructDerived); new.target is a value of the call's record there
+    (SITE_SUPER), since an arrow function that calls super() has it from its environment, not from its frame. A class
+    without a constructor nor instance elements is constructed as its parent for it as new.target (IrBuilder.newOfDefaultDerived, the parent from
     CodeBlock.superTarget, which the interpreter notes). The result's checks (`DerivedResult`) come after the body
     and are not made where every return gives the object super() made. With CodeBlock.PLAIN_INSTANCES (a class
     without fields, accessors, private methods or decorators: nothing to initialize), the function's prototype read
     as a load, and fuseAdds going on through the blocks of inlined bodies (past the entries and exits of calls that
     leave no record), the parent's properties and the class's are one `AddSlots`. An exit in such a body resumes
-    as any inlined construction (Deopt: the parent's frame gets the caller's new.target at a SUPER_CALL, a derived
+    as any inlined construction (Deopt: a derived parent's frame gets the caller's new.target at a SUPER_CALL, a derived
     constructor's result its checks). HotSpot: `new Derived(x)` 145 -> 16 ns (`new Base(x)`: 13), a class without a
-    constructor 54 -> 26. Not covered: a parent that is itself a derived class (its super() is a call), classes
-    with fields and no constructor, and base constructors several classes extend, whose sites see several shapes
-    (PUT_PROP then, not an addition through a transition).
+    constructor 54 -> 26. Not covered: classes with fields and no constructor, and base constructors several classes
+    extend, whose sites see several shapes (PUT_PROP then, not an addition through a transition).
   - `super.name`: GET_SUPER_PROP's site (all tiers read through it) gives the tier the slot the key was read from
     on the home object's prototype (`LoadSlot` of the base behind the shapes' checks), so `super.f()` inlines the
     parent's method; a method that reads `super.name` is compiled inlined too (`ClosureHome`: the home object is

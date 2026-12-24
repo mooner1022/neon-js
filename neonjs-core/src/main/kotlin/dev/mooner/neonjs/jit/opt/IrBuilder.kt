@@ -2170,7 +2170,7 @@ internal class IrBuilder(
                     Op.LOAD_FUNCTION -> stack.add(s.fn)
                     Op.LOAD_NEW_TARGET -> {
                         if (!s.derived) throw JitBailout("new.target in a call compiled inlined")
-                        stack.add(s.fn)
+                        stack.add(s.newTarget)
                     }
                     else -> {
                         // DERIVED_RETURN (value this -- result): `this` at once where the value is the undefined of a
@@ -2284,18 +2284,20 @@ internal class IrBuilder(
             if (target.flags and CodeBlock.CLASS_CTOR != 0 && target.flags and CodeBlock.PLAIN_INSTANCES == 0) 1 else 0
 
         /**
-         * SUPER_CALL (func newTarget args -- result) where the feedback names the parent constructed there, a base
-         * constructor (a function, or a class that extends nothing): behind a guard on the closure (an exit before
-         * the instruction, as an inlined call's), the object is made for new.target (JsIr.NEW_THIS) and the parent's
-         * body built in place, as a construction's at a NEW; a class's default constructor has no body to build.
-         * False where it is built as the instruction.
+         * SUPER_CALL (func newTarget args -- result) where the feedback names the parent constructed there: behind a
+         * guard on the closure (an exit before the instruction, as an inlined call's), the parent's body built in place,
+         * as a construction's at a NEW. For a base constructor (a function, or a class that extends nothing) the object
+         * is made for new.target first (JsIr.NEW_THIS); a class's default constructor has no body to build. That of a
+         * derived class makes it by its own super(), for the same new.target ([constructDerived]). False where it is
+         * built as the instruction.
          */
         private fun superCall(at: At, argc: Int): Boolean {
             with(at) {
                 if (!speculate || !exits || code.t2FailedAt(pc)) return false
                 val target = jcode.callFeedback?.getOrNull(pc)?.takeIf { it.count >= Inlining.MIN_COUNT }?.target ?: return false
                 if (!roomInside(site?.depth ?: 0, target)) return false
-                val built = baseToBuild(target)
+                val derived = derivedToBuild(target)
+                val built = if (derived) null else baseToBuild(target)
                 if (built == false) return false
                 val bodiless = built == true
                 val n = argc + 2
@@ -2305,6 +2307,10 @@ internal class IrBuilder(
                 val guard = add(cur, Inst(Ir.CHECK_CLOSURE, arrayOf(fn), g.dataIndex(target), 0, 0, pc, stmt))
                 guard.state = state(pc)
                 repeat(n) { stack.removeAt(stack.size - 1) }
+                if (derived) {
+                    constructDerived(at, fn, ops[1], target, Array(argc) { ops[2 + it] })
+                    return true
+                }
                 // (new.target in a body compiled inlined: the class constructed there)
                 var s = site
                 while (s != null && s.fn !== ops[1]) s = s.parent
@@ -2321,6 +2327,12 @@ internal class IrBuilder(
             val f = target.flags
             val bodiless = f and CodeBlock.CONSTRUCTOR != 0 && f and CodeBlock.DEFAULT_CTOR != 0 && f and (CodeBlock.DERIVED or CodeBlock.NO_JIT) == 0
             if (!bodiless && !Inlining.constructible(target, MAX_CALLEE_CODE)) return false
+            if (!fits(target, bodiless)) return false
+            return if (bodiless) true else null
+        }
+
+        /** Whether the body of [target] ([bodiless]: it has none) may be built at a super() here: not within itself, and with room left. */
+        private fun fits(target: CodeBlock, bodiless: Boolean): Boolean {
             if (Inlining.readsArguments(target) && !argumentsKnown(target)) return false
             if (target === cb) return false
             var up = site
@@ -2328,8 +2340,44 @@ internal class IrBuilder(
                 if (up.code === target) return false
                 up = up.parent
             }
-            if (!bodiless && inlined + target.code.size > INLINE_BUDGET) return false
-            return if (bodiless) true else null
+            return bodiless || inlined + target.code.size <= INLINE_BUDGET
+        }
+
+        /** Whether [target] is a derived class's constructor whose body can be built in place at a super(). */
+        private fun derivedToBuild(target: CodeBlock): Boolean = Inlining.constructibleDerived(target, MAX_CALLEE_CODE) && fits(target, false)
+
+        /**
+         * The construction of derived constructor [target] (closure [fn], checked) by a super() for [newTarget], with
+         * [args], the instruction's operands off the stack: its body in place, which makes the object by its own super();
+         * its result is pushed.
+         */
+        private fun constructDerived(at: At, fn: Value, newTarget: Value, target: CodeBlock, args: Array<Value>) {
+            with(at) {
+                given = null
+                val callerState = state(pc)
+                inlined += target.code.size
+                T2.inlinedCalls.incrementAndGet()
+                val enter = add(cur, Inst(Ir.INLINE_ENTER, arrayOf(fn), pc, 0, 0, pc, stmt))
+                val env = add(cur, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+                val calleeSite = InlineSite(site, target, pc, callerState, jsFrame(fn, newTarget, args, env), SITE_CONSTRUCT or SITE_DERIVED or SITE_SUPER)
+                enter.callee = calleeSite
+                g.dataIndex(target.constants)
+                val body = JsBody(target, calleeSite, cur.handler)
+                val end = newBlock(pc, site)
+                end.handler = cur.handler
+                body.join = end
+                body.build(cur, body.entered(args, env))
+                var result: Value = when (body.returned.size) {
+                    0 -> dead() // it never returns: the block is not reached
+                    1 -> body.returned[0]
+                    else -> Phi(end).also { p -> end.phis.add(p); p.inputs.addAll(body.returned) }
+                }
+                add(end, Inst(Ir.INLINE_EXIT, NO_VALUES, 0, 0, 0, pc, stmt)).callee = calleeSite
+                // (as at a NEW, [inline])
+                if (body.returned.any { !JsIr.constructed(it) }) result = add(end, Inst(JsIr.DERIVED_RESULT, arrayOf(result), 0, 0, 0, pc, stmt).also { it.hasResult = true })
+                stack.add(result)
+                cur = end
+            }
         }
 
         /**
