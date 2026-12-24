@@ -174,7 +174,7 @@ object Jit {
 
     /** The backend compiling for [agent]: JVM classes defined by its code definer. */
     @JvmStatic
-    fun backend(agent: VmAgent): JitBackend = ClassBackend(agent.config.codeDefiner ?: CodeDefiners.default, agent.config.tier2)
+    fun backend(agent: VmAgent): JitBackend = ClassBackend(agent.config.codeDefiner ?: CodeDefiners.default, agent.config.tier2 || dev.mooner.neonjs.jit.opt.T2.STRESS)
 
     /** In compiled mode, queues the functions [cb] defines (once per block; not for blocks compiled in advance). */
     private fun queueChildren(cb: CodeUnit, agent: VmAgent) {
