@@ -47,7 +47,7 @@ class HandlerLoopsTest {
     fun aLoopInABlockReadsOnce() {
         val (ir, loop) = loop(
             "var list = [1, 2, 3, 4]; function f(n) { var s = 0; try { for (var i = 0; i < n; i++) { s += list[i & 3]; if (s > 1000) throw s; } } catch (e) { s = -e; } return s; }",
-            "f", "f(10)")
+            "f", "f(w === 3 ? 900 : 10)")
         assertTrue("CatchValue" in ir, ir)
         assertFalse("GlobalObject" in loop || "CheckEpoch" in loop || "ElemData" in loop, ir)
     }

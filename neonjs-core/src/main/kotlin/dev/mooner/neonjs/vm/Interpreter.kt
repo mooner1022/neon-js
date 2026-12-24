@@ -733,7 +733,9 @@ object Interpreter {
                         Op.JUMP_IF_TRUE -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (if (v is Boolean) v else Ops.toBoolean(v)) {
+                            val yes = if (v is Boolean) v else Ops.toBoolean(v)
+                            prof?.way(opStart, yes)
+                            if (yes) {
                                 val t = code[pc]
                                 if (t < pc) {
                                     work -= pc - t
@@ -750,7 +752,9 @@ object Interpreter {
                         Op.JUMP_IF_FALSE -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (!(if (v is Boolean) v else Ops.toBoolean(v))) {
+                            val yes = if (v is Boolean) v else Ops.toBoolean(v)
+                            prof?.way(opStart, !yes)
+                            if (!yes) {
                                 val t = code[pc]
                                 if (t < pc) {
                                     work -= pc - t
@@ -767,22 +771,30 @@ object Interpreter {
                         Op.JUMP_IF_NULLISH -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v === Undefined || v === Null) pc = code[pc] else pc++
+                            val on = v === Undefined || v === Null
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_NOT_NULLISH -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v !== Undefined && v !== Null) pc = code[pc] else pc++
+                            val on = v !== Undefined && v !== Null
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_UNDEFINED -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v === Undefined) pc = code[pc] else pc++
+                            val on = v === Undefined
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_NOT_UNDEFINED -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v !== Undefined) pc = code[pc] else pc++
+                            val on = v !== Undefined
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_TABLE -> {
                             val r = code[pc++]

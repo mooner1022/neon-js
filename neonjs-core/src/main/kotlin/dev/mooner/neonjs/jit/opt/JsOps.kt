@@ -200,7 +200,7 @@ internal object JsOps : OpTable {
         def(JsIr.ARRAY_REST, ALLOCATES)
         for (op in intArrayOf(JsIr.HELD_ITERATOR, JsIr.HELD_ENTRY)) def(op, REMOVABLE)
         def(JsIr.CLOSE_STRING, 0)
-        def(JsIr.CHECK_IS, 0, HOIST_ALWAYS)
+        for (op in intArrayOf(JsIr.CHECK_IS, JsIr.CHECK_WAY)) def(op, 0, HOIST_ALWAYS)
         def(JsIr.CHECK_CLASS, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.PRIVATE_METHOD, REMOVABLE, HOIST_ALWAYS)
         // `this` of a construction compiled inlined: a class constructor's fields are defined by code

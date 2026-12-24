@@ -875,7 +875,7 @@ class T2Test {
             Number.prototype.self = function () { return this };
             function wrappers(n) { var a = []; for (var i = 0; i < n; i++) a.push((5).self()); return a[0] === a[1] }
             """.trimIndent()
-        val warm = "for (var w = 0; w < 30; w++) { repeatf(20, radius); writes({ x: 1 }, 5); calls(3); sometimes({ p: 2 }, 5); viaMethod(new P(w), 5); wrappers(2) }"
+        val warm = "for (var w = 0; w < 30; w++) { repeatf(20, radius); writes({ x: 1 }, 5); calls(3); sometimes(w === 3 ? null : { p: 2 }, 5); viaMethod(new P(w), 5); wrappers(2) }"
         // a strict method's `this` moves with the loads through it; a sloppy one's (a new wrapper each call) does not
         val expr = "[repeatf(100, radius), repeatf(0, 5), repeatf(3, x => x), writes({ x: 1 }, 10), calls(10), sometimes(null, 5)," +
             " sometimes({ p: 3 }, 4), viaMethod(new P(4), 10), viaMethod({ twice: () => 1 }, 3), wrappers(3), (Math.PI = 3, repeatf(4, radius))].join('|')"

@@ -1324,6 +1324,29 @@ ns an element, HotSpot and ART, `for (r of rows) for (x of r)` with rows of thre
 2.4, over objects with a list of two each from 4.0 to 3.2 and from 17.8 to 4.2, and `for ([a, b] of pairs)` from 4.9 to 2.2
 and from 27.3 to 8.9.
 
+## Ways never taken
+
+Much of a function is for what does not happen: an argument that is missing, an error made and thrown. Built with the rest,
+such code took part in everything: `if (x < 0) throw new Error(…)` in a loop with a `try` needed the handler, which ART
+optimizes no loop of; a value the way changes was another after it, and what the way may do kept checks in the loop.
+
+- The interpreter counts which way each conditional jump goes, while it is one alone (`ValueProfile.way`: the byte of its pc,
+  the way and a count up to 63).
+- Of a jump that went one way 50 times or more (`-Dneonjs.jit.t2Cold=N`; 0: never) the other is not built
+  (`IrBuilder.neverTaken`): `CHECK_WAY` checks that the value goes the way it always did, and is a guard like any other,
+  moved before the loop where the value is the same in it. Its exit is at the jump, with a value on the stack that the
+  interpreter goes the other way for (`false` for a `JUMP_IF_FALSE`), so the one tested need not be kept.
+- Liveness goes by the bytecode, all ways: an exit gives the interpreter what either needs.
+- A way taken at last fails its speculation, and the function is compiled again with it. These recompilations are counted by
+  themselves (`CodeUnit.t2Cold`): a function whose cases turn up one after another is no reason to give it up. After four
+  (`-Dneonjs.jit.t2MostCold=N`) all ways are built.
+- Code made to be entered in a loop has the ways out of it, which had no chance to be taken, unless all they do is throw.
+- Code that resumes or is entered at a loop where the graph has none goes on in the interpreter or the baseline, as from
+  any pc that is no entry.
+
+ns an element, a sum over an array whose loop has a `try` with a `throw` never reached: 4.8 → 0.46 on HotSpot, 5.5–7.4 →
+1.4 on ART; the loop in the block of such a `try` 2.4 → 0.40 and 2.3 → 1.2–1.6.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's

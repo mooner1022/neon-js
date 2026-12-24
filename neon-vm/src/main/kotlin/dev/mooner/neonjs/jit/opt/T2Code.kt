@@ -168,6 +168,8 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
          */
         @JvmField val SPEC_LIMIT = Integer.getInteger("neonjs.jit.t2SpecLimit", 4)
         const val RECOMPILES = 3
+        /** How many times a block is compiled again for ways taken at last, before its code has every way. */
+        @JvmField val MOST_COLD = Integer.getInteger("neonjs.jit.t2MostCold", 4)
 
         /**
          * An exit of [code] running [f] (its resumer) where the speculation [data] names (a [Speculation]) failed: it is
@@ -204,7 +206,9 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
                 Jit.revert(code.block, code)
                 T2.reverted.incrementAndGet()
                 val b = code.block
-                if (++b.t2Recompiles > RECOMPILES) b.t2Off = true
+                val cold = s.cold && b.t2Cold < MOST_COLD
+                if (cold) b.t2Cold++
+                if (!cold && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
                 else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit, code.atLoops) }
             }
         }
@@ -228,6 +232,6 @@ fun interface Resumer {
 
 /**
  * A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters; the one after: what
- * suspended activations resume with, [Graph.resumeKinds]).
+ * suspended activations resume with, [Graph.resumeKinds]). [cold]: that the program goes on the way it always went there.
  */
-class Speculation(@JvmField val code: dev.mooner.neonjs.compiler.CodeUnit, @JvmField val pc: Int)
+class Speculation(@JvmField val code: dev.mooner.neonjs.compiler.CodeUnit, @JvmField val pc: Int, @JvmField val cold: Boolean = false)

@@ -60,9 +60,9 @@ abstract class IrCodegen(
     )
 
     /** The exit of a speculation [i] makes (counted, and noted where it failed: T2Code.exit). */
-    protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!): Exit {
+    protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!, cold: Boolean = false): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
-        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc)))
+        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc, cold)))
     }
     protected val exits = ArrayList<Exit>()
 

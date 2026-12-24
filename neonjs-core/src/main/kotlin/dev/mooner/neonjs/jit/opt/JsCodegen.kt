@@ -2,6 +2,7 @@ package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.ElemForm
+import dev.mooner.neonjs.compiler.ValueProfile
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
 import dev.mooner.neonjs.runtime.JSArray
@@ -365,16 +366,7 @@ internal class JsCodegen(
             JsIr.ARRAY_END, JsIr.NEXT_INDEX, JsIr.APPENDABLE -> return arrayStep(i)
             JsIr.ARRAY_PROTO -> return arrayProto(i)
             JsIr.CHECK_BOUND, JsIr.BOUND_PART -> return bound(i)
-            JsIr.CHECK_CLASS -> {
-                val l = Label()
-                load(i.inputs[0], JT.ANY)
-                mv.visitTypeInsn(INSTANCEOF, Direct.className(i.a.toChar()))
-                mv.visitJumpInsn(IFEQ, l)
-                load(i.inputs[0], JT.ANY)
-                done(i, JT.ANY)
-                exits.add(specExit(l, i))
-                return
-            }
+            JsIr.CHECK_CLASS -> return checkClass(i)
             JsIr.CTOR_PROTO, JsIr.CHECK_PLAN, JsIr.NEW_INSTANCE, JsIr.DATA -> return newInstance(i)
             JsIr.CLOSURE_HOME -> {
                 load(i.inputs[0], JT.ANY)
@@ -382,16 +374,8 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
-            JsIr.CHECK_IS -> {
-                val l = Label()
-                load(i.inputs[0], JT.ANY)
-                mv.visitVarInsn(ALOAD, dataLocal)
-                iconst(i.a)
-                mv.visitInsn(AALOAD)
-                mv.visitJumpInsn(IF_ACMPNE, l)
-                exits.add(specExit(l, i))
-                return
-            }
+            JsIr.CHECK_WAY -> return checkWay(i)
+            JsIr.CHECK_IS -> return checkIs(i)
             JsIr.PRIVATE_METHOD -> {
                 load(i.inputs[0], JT.ANY)
                 rt("privateMethod", "($OBJ)$OBJ")
@@ -432,35 +416,7 @@ internal class JsCodegen(
                 done(i, JT.ANY)
                 return
             }
-            Ir.IS_CLOSURE -> {
-                // CHECK_CLOSURE's test, as a boolean
-                val fn = i.inputs[0]
-                val no = Label()
-                val end = Label()
-                load(fn, JT.ANY)
-                mv.visitTypeInsn(INSTANCEOF, CLOSURE)
-                mv.visitJumpInsn(IFEQ, no)
-                load(fn, JT.ANY)
-                mv.visitTypeInsn(CHECKCAST, CLOSURE)
-                mv.visitFieldInsn(GETFIELD, CLOSURE, "code", CODEBLOCK_D)
-                mv.visitVarInsn(ALOAD, dataLocal)
-                iconst(i.a)
-                mv.visitInsn(AALOAD)
-                mv.visitJumpInsn(IF_ACMPNE, no)
-                load(fn, JT.ANY)
-                mv.visitTypeInsn(CHECKCAST, CLOSURE)
-                mv.visitFieldInsn(GETFIELD, CLOSURE, "realm", REALM_D)
-                frame()
-                mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
-                mv.visitJumpInsn(IF_ACMPNE, no)
-                mv.visitInsn(ICONST_1)
-                mv.visitJumpInsn(GOTO, end)
-                mv.visitLabel(no)
-                mv.visitInsn(ICONST_0)
-                mv.visitLabel(end)
-                done(i, JT.BOOL)
-                return
-            }
+            Ir.IS_CLOSURE -> return isClosure(i)
             Ir.CHECK_CLOSURE -> {
                 // a closure of the code block inlined, in the frame's realm (as Gen.emitInlineCall's guard)
                 val fn = i.inputs[0]
@@ -3693,6 +3649,62 @@ internal class JsCodegen(
         if (i.state != null) exits.add(specExit(l, i))
     }
 
+
+    private fun isClosure(i: Inst) {
+        // CHECK_CLOSURE's test, as a boolean
+        val fn = i.inputs[0]
+        val no = Label()
+        val end = Label()
+        load(fn, JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, CLOSURE)
+        mv.visitJumpInsn(IFEQ, no)
+        load(fn, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, CLOSURE)
+        mv.visitFieldInsn(GETFIELD, CLOSURE, "code", CODEBLOCK_D)
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.a)
+        mv.visitInsn(AALOAD)
+        mv.visitJumpInsn(IF_ACMPNE, no)
+        load(fn, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, CLOSURE)
+        mv.visitFieldInsn(GETFIELD, CLOSURE, "realm", REALM_D)
+        frame()
+        mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
+        mv.visitJumpInsn(IF_ACMPNE, no)
+        mv.visitInsn(ICONST_1)
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(no)
+        mv.visitInsn(ICONST_0)
+        mv.visitLabel(end)
+        done(i, JT.BOOL)
+    }
+
+    private fun checkClass(i: Inst) {
+        val l = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, Direct.className(i.a.toChar()))
+        mv.visitJumpInsn(IFEQ, l)
+        load(i.inputs[0], JT.ANY)
+        done(i, JT.ANY)
+        exits.add(specExit(l, i))
+    }
+
+    private fun checkIs(i: Inst) {
+        val l = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.a)
+        mv.visitInsn(AALOAD)
+        mv.visitJumpInsn(IF_ACMPNE, l)
+        exits.add(specExit(l, i))
+    }
+
+    private fun checkWay(i: Inst) {
+        val l = Label()
+        val taken = branch(i)
+        mv.visitJumpInsn(if (i.b == ValueProfile.WAY_NOT) taken else if (taken == IFNE) IFEQ else IFNE, l)
+        exits.add(specExit(l, i, cold = true))
+    }
 
     override fun branch(i: Inst): Int {
         val cond = i.inputs[0]

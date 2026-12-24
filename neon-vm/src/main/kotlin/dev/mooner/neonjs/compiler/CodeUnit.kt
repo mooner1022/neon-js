@@ -55,6 +55,11 @@ open class CodeUnit(@JvmField val name: String) {
      */
     @JvmField var t2Failed: java.util.BitSet? = null
     @JvmField var t2Recompiles = 0
+    /**
+     * How many times it was compiled again because a way was taken that had never been ([jit.opt.Speculation.cold]): not among
+     * [t2Recompiles], for each is found once; past [jit.opt.T2Code.MOST_COLD] every way is built.
+     */
+    @JvmField var t2Cold = 0
 
     /** Whether a speculation of the optimizing tier at [pc] failed before ([t2Failed]). */
     fun t2FailedAt(pc: Int): Boolean = t2Failed?.get(pc) ?: false

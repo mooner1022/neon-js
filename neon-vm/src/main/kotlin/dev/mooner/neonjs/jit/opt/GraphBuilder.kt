@@ -477,15 +477,26 @@ abstract class GraphBuilder(
             }
         }
 
+        private val cold = HashMap<Int, Int>()
+
+        /** [neverTaken], asked once. */
+        protected fun coldAt(pc: Int): Int = cold.getOrPut(pc) { neverTaken(pc) }
+
+        /**
+         * Of the two ways the jump at [pc] goes, the one no activation went, by the profile, and which code that speculates
+         * leaves to the interpreter; -1: none, or that is not known.
+         */
+        protected open fun neverTaken(pc: Int): Int = -1
+
         /**
          * The successors of the block starting at [start], from its last instruction: a conditional jump's target, then
          * the next instruction. A conditional jump to the next instruction is one edge (built as a GOTO: ToBoolean and
-         * the nullish tests have no effect).
+         * the nullish tests have no effect). A way [neverTaken] is none: it is not built, but for an exit.
          */
         fun successors(start: Int): List<Int> {
             var pc = start
             while (true) {
-                targets(pc)?.let { return it.toList() }
+                targets(pc)?.let { t -> return coldAt(pc).let { never -> if (never < 0) t.toList() else t.filter { it != never } } }
                 val next = pc + length(pc)
                 if (next >= bc.size) throw JitBailout("control flow leaves the code")
                 if (blockAt.containsKey(next)) return listOf(next)

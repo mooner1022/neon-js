@@ -322,6 +322,26 @@ class ValueProfile(codeSize: Int, params: Int) {
         if (old and k != k) values[pc] = (old or k).toByte()
     }
 
+    /**
+     * The conditional jump at [pc] was [taken], or not: [WAY_TAKEN] or [WAY_NOT], and above these two bits how many times,
+     * up to 63; both of them alone once both were seen.
+     */
+    fun way(pc: Int, taken: Boolean) {
+        val old = values[pc].toInt()
+        if (old == WAY_TAKEN or WAY_NOT) return
+        val w = if (taken) WAY_TAKEN else WAY_NOT
+        if (old and (WAY_TAKEN or WAY_NOT) == w) {
+            if (old and 0xFC != 0xFC) values[pc] = (old + 4).toByte()
+        } else values[pc] = (if (old == 0) w or 4 else WAY_TAKEN or WAY_NOT).toByte()
+    }
+
+    /** The way the conditional jump at [pc] always went, where it did so [times] times or more: [WAY_TAKEN] or [WAY_NOT]; else 0. */
+    fun onlyWay(pc: Int, times: Int): Int {
+        val v = values[pc].toInt() and 0xFF
+        val w = v and (WAY_TAKEN or WAY_NOT)
+        return if (w != (WAY_TAKEN or WAY_NOT) && v shr 2 >= times) w else 0
+    }
+
     /** GET_ITERATOR at [pc] made [rec]: whether it was only of arrays iterated by the original iterator ([ARRAY]). */
     fun iterated(pc: Int, rec: dev.mooner.neonjs.vm.IteratorRecord) {
         val k = if (rec.array != null) ARRAY else OTHER
@@ -378,6 +398,9 @@ class ValueProfile(codeSize: Int, params: Int) {
         const val INT = 1
         /** Of a GET_ITERATOR ([iterated]); [OTHER]: something else. */
         const val ARRAY = 1
+        /** Of a conditional jump ([way]). */
+        const val WAY_TAKEN = 1
+        const val WAY_NOT = 2
         /** Any other number. */
         const val DOUBLE = 2
         const val STRING = 4

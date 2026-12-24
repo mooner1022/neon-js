@@ -1035,6 +1035,11 @@ internal class IrBuilder(
                 }
                 Op.JUMP_IF_TRUE, Op.JUMP_IF_FALSE, Op.JUMP_IF_NULLISH, Op.JUMP_IF_NOT_NULLISH, Op.JUMP_IF_UNDEFINED,
                 Op.JUMP_IF_NOT_UNDEFINED -> {
+                    val never = coldAt(pc)
+                    if (never >= 0) {
+                        oneWay(at, never != a)
+                        return true
+                    }
                     val cond = pop()
                     end()
                     if (a == pc + len) {
@@ -1190,6 +1195,79 @@ internal class IrBuilder(
                 }
             }
             false
+        }
+
+        /**
+         * The conditional jump [at] is at, which was always [taken] or never was: a check of that, and the code on that way.
+         * An exit has a value on the stack for which the interpreter goes the other way, not the one tested.
+         */
+        private fun oneWay(at: At, taken: Boolean) = with(at) {
+            val cond = stack.last()
+            if (KnownValues.goes(op, cond) != taken) {
+                val s = state(pc)
+                val holds = Const(true)
+                s.values[s.values.size - 1] = when (op) {
+                    Op.JUMP_IF_TRUE, Op.JUMP_IF_FALSE -> if (taken == (op == Op.JUMP_IF_TRUE)) Const(false) else holds
+                    Op.JUMP_IF_NULLISH -> if (taken) holds else Const(Null)
+                    Op.JUMP_IF_NOT_NULLISH -> if (taken) Const(Null) else holds
+                    Op.JUMP_IF_UNDEFINED -> if (taken) holds else Const(Undefined)
+                    else -> if (taken) Const(Undefined) else holds
+                }
+                add(cur, Inst(JsIr.CHECK_WAY, arrayOf(cond), op, if (taken) ValueProfile.WAY_TAKEN else ValueProfile.WAY_NOT, 0, pc, stmt)).state = s
+            }
+            pop()
+            end()
+            goto(cur, blockAt[if (taken) a else pc + len]!!)
+        }
+
+        /**
+         * A way no activation went in [COLD_TIMES] or more: most often what happens to go wrong, an error made and thrown,
+         * which would be in the loop, and need its handler, all the same. In code whose loops it is compiled for
+         * (CodeUnit.enteredAtLoops) what comes after a loop has not run yet: a way out of the loop is built, unless it is to
+         * throw.
+         */
+        override fun neverTaken(pc: Int): Int {
+            val op = bc[pc]
+            if (op < Op.JUMP_IF_TRUE || op > Op.JUMP_IF_NOT_UNDEFINED || !speculate || !exits || COLD_TIMES == 0) return -1
+            val way = jcode.profile?.onlyWay(pc, COLD_TIMES) ?: 0
+            val next = pc + Op.length(bc, pc)
+            if (way == 0 || bc[pc + 1] == next || code.t2FailedAt(pc) || g.code.t2Cold >= T2Code.MOST_COLD) return -1
+            val never = if (way == ValueProfile.WAY_TAKEN) next else bc[pc + 1]
+            return if (jcode.enteredAtLoops && leavesLoop(pc, never) && !throws(never)) -1 else never
+        }
+
+        /** The loops, by the jumps back: from where to where. */
+        private val back by lazy(LazyThreadSafetyMode.NONE) {
+            val out = ArrayList<IntRange>()
+            var pc = 0
+            while (pc < bc.size) {
+                targets(pc)?.forEach { if (it <= pc) out.add(it..pc) }
+                pc += Op.length(bc, pc)
+            }
+            out
+        }
+
+        /** Whether [to] is outside the innermost loop around [pc] (or there is none). */
+        private fun leavesLoop(pc: Int, to: Int): Boolean = back.filter { pc in it }.minByOrNull { it.last - it.first }?.let { to !in it } ?: true
+
+        /** Whether every way from [from] throws in the end. */
+        private fun throws(from: Int): Boolean {
+            val seen = HashSet<Int>()
+            val work = ArrayDeque(listOf(from))
+            while (work.isNotEmpty()) {
+                var pc = work.removeLast()
+                while (seen.add(pc)) {
+                    if (seen.size > MOST_THROWING) return false
+                    if (bc[pc] == Op.THROW) break
+                    val t = targets(pc)
+                    if (t == null) pc += Op.length(bc, pc) else {
+                        if (t.isEmpty()) return false
+                        work.addAll(t.toList())
+                        break
+                    }
+                }
+            }
+            return true
         }
 
         /** The CALL, TAIL_CALL or CALL_SPREAD whose feedback is that of the call made through it (CallFeedback.inner), or -1. */
@@ -3001,6 +3079,10 @@ internal class IrBuilder(
             Op.ASYNC_ITER_CLOSE, Op.YSTAR, Op.YSTAR_ASYNC_CALL, Op.YSTAR_ASYNC_RESULT, Op.DISPOSE_STEP)
 
         /** `-Dneonjs.jit.cells=false`: no cells held ([cells]). */
+        /** How often a jump went one way alone for the other not to be built (`-Dneonjs.jit.t2Cold`, up to 63; 0: always built). */
+        private val COLD_TIMES = Integer.getInteger("neonjs.jit.t2Cold", 50)
+        /** How many instructions are looked at for whether they throw. */
+        private const val MOST_THROWING = 100
         private val CELLS = dev.mooner.neonjs.runtime.PropertyMap.CELLS && System.getProperty("neonjs.jit.cells") != "false"
 
         /** Calls compiled inlined into one another at most; bytecode ints of one callee and of all of them, at most. */

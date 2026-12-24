@@ -279,6 +279,11 @@ object JsIr {
      */
     const val APPENDABLE = 2105
     const val ARRAY_END = 2106
+    /**
+     * (value) The conditional jump [Inst.a] on it goes the one way it always went, [Inst.b] (ValueProfile.WAY_TAKEN or
+     * WAY_NOT), or an exit to [Inst.state], before the jump: the interpreter goes the other.
+     */
+    const val CHECK_WAY = 2107
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -544,6 +549,7 @@ object JsIr {
         ELEM_NUMS -> "ElemNums"
         APPENDABLE -> "Appendable"
         ARRAY_END -> "ArrayEnd"
+        CHECK_WAY -> "CheckWay"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"
