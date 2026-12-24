@@ -5,7 +5,7 @@ import dev.mooner.neonjs.builtins.ArrayIteratorObject
 import dev.mooner.neonjs.builtins.CollectionIterator
 import dev.mooner.neonjs.builtins.StringBuiltins
 import dev.mooner.neonjs.builtins.StringIteratorObject
-import dev.mooner.neonjs.builtins.TableCursor
+import dev.mooner.neonjs.builtins.HeldEntry
 import dev.mooner.neonjs.runtime.*
 
 /** Iterator Record. */
@@ -41,6 +41,9 @@ class IteratorRecord {
 
     /** [iterator] where it is a Map's or a Set's and [nextMethod] the original one, of the current realm ([Iteration.fromMethod]). */
     @JvmField var collection: CollectionIterator? = null
+
+    /** What [Iteration.stepEntry] holds the entries of an array's `entries()` in, one after the other. */
+    @JvmField internal var entry: HeldEntry? = null
 
     val iterator: JSObject get() = made ?: make()
 
@@ -268,9 +271,29 @@ object Iteration {
 
     private const val MOST_AT_ONCE = 1 shl 28
 
-    /** [stepInLoop] for code that only takes the value apart, `[k, v]`: a Map's entry is a [TableCursor] at it, no array. */
+    /**
+     * [stepInLoop] for code that only takes the value apart, `[k, v]`: an entry of a Map or of an array's `entries()` is a
+     * [HeldEntry], the same at each step, no array.
+     */
     @JvmStatic
-    fun stepEntry(rec: IteratorRecord): Any? = rec.collection.let { if (it != null) stepCollection(rec, it, true) else stepInLoop(rec) }
+    fun stepEntry(rec: IteratorRecord): Any? {
+        val c = rec.collection
+        if (c != null) return stepCollection(rec, c, true)
+        val it = rec.existing
+        if (it !is ArrayIteratorObject || it.kind != 2) return stepInLoop(rec)
+        val nm = rec.nextMethod
+        val a = it.iterated
+        val i = it.index
+        // (as ArrayBuiltins.step for a dense element, the next method being the original one of the current realm)
+        if (a !is JSArray || i >= a.denseLen || nm !is NativeFunction || nm !== nm.realm.arrayIteratorNext || nm.realm.agent.currentRealm !== nm.realm) return stepInLoop(rec)
+        val v = a.dense[i.toInt()]
+        if (a.sparse || v === Hole) return stepInLoop(rec)
+        it.index = i + 1
+        val e = rec.entry ?: HeldEntry().also { rec.entry = it }
+        e.key = Ops.num(i.toInt())
+        e.value = v
+        return e
+    }
 
     /**
      * [stepValue] for the loops of interpreted and compiled code (for-of, destructuring), whose back edges check the

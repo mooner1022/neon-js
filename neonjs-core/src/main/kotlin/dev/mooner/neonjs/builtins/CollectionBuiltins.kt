@@ -351,11 +351,15 @@ class OrderedTable(private val hasValues: Boolean) {
     }
 }
 
-class TableCursor(@JvmField val table: OrderedTable) {
+class TableCursor(@JvmField val table: OrderedTable) : HeldEntry() {
     @JvmField var pos = 0
     /** Where the table keeps this cursor (OrderedTable.iterators), -1 when it does not; [done]: past the end for good. */
     @JvmField var slot = -1
     @JvmField var done = false
+}
+
+/** An entry `[key, value]` of a Map, or of an array's `entries()`, that is only taken apart: no array is made (Iteration.stepEntry). */
+open class HeldEntry {
     @JvmField var key: Any? = null
     @JvmField var value: Any? = null
 }

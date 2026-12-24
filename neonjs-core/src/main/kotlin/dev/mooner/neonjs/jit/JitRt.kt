@@ -3,7 +3,7 @@ package dev.mooner.neonjs.jit
 import dev.mooner.neonjs.builtins.BufferOps
 import dev.mooner.neonjs.builtins.JSTypedArray
 import dev.mooner.neonjs.compiler.*
-import dev.mooner.neonjs.builtins.TableCursor
+import dev.mooner.neonjs.builtins.HeldEntry
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.*
 
@@ -1642,14 +1642,14 @@ object JitRt {
     @JvmStatic fun getIterator(v: Any?, f: Frame): Any? = Iteration.getIterator(f.realm, v, false)
     /** Returns the next value, or NotFound when done. */
     @JvmStatic fun iterStep(rec: Any?): Any? = Iteration.stepInLoop(rec.cast<IteratorRecord>())
-    /** ITER_STEP whose value a pattern alone takes (ArrayPatterns): a Map's entry is a [TableCursor]. */
+    /** ITER_STEP whose value a pattern alone takes (ArrayPatterns): an entry is a [HeldEntry]. */
     @JvmStatic fun iterStepEntry(rec: Any?): Any? = Iteration.stepEntry(rec.cast<IteratorRecord>())
     /** [plainIterable] of [iterStepEntry]'s value. */
     @JvmStatic fun plainEntry(v: Any?, f: Frame): Any? =
-        if (v is TableCursor) (if (Iteration.plainIteration(f.realm)) v else null) else Iteration.plainIterable(f.realm, v)
+        if (v is HeldEntry) (if (Iteration.plainIteration(f.realm)) v else null) else Iteration.plainIterable(f.realm, v)
     /** [iterStepEntry]'s value [v] as the program sees it. */
     @JvmStatic fun heldEntry(v: Any?, f: Frame): Any? =
-        if (v is TableCursor) JSArray.of(f.realm.arrayPrototype, arrayOf(v.key, v.value)) else v
+        if (v is HeldEntry) JSArray.of(f.realm.arrayPrototype, arrayOf(v.key, v.value)) else v
     @JvmStatic fun isNotFound(v: Any?): Boolean = v === NotFound
     /** ARRAY_LITERAL: a new array of [values], which become its elements. */
     @JvmStatic fun arrayLiteral(values: Array<Any?>, f: Frame): Any? = JSArray.of(f.realm.arrayPrototype, values)

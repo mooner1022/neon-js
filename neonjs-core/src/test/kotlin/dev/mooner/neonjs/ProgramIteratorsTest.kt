@@ -20,6 +20,14 @@ class ProgramIteratorsTest {
         }
     }
 
+    /** The entries of an array, taken apart by the loop, are not made (Iteration.stepEntry); the results are Node.js 24's. */
+    @Test
+    fun entriesOfArrays() {
+        Programs.assertAsTheInterpreter("array-entries.js", 700, 6, 40)
+        val expected = javaClass.getResource("/array-entries.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(javaClass.getResource("/array-entries.js")!!.readText()).asString() })
+    }
+
     private fun ir(next: String) = Programs.ir(
         "var mk = (value, done) => ({ value, done }), r = {}; function make(n) { var i = 0; return { [Symbol.iterator]() { return this }, next() { $next } } } " +
             "function f(it) { var s = 0; for (var x of it) s += x; return s }", "f", "f(make(9))",
