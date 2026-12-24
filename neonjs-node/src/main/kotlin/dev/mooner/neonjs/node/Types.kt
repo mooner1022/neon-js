@@ -94,9 +94,7 @@ internal object Types {
                 is CollectionIterator -> {
                     val c = o.cursor
                     if (c != null) {
-                        // a cursor of its own (not registered with the table: nothing runs while it is used)
-                        val copy = TableCursor(c.table)
-                        copy.pos = c.pos
+                        val copy = c.table.cursor(c)
                         while (c.table.advance(copy)) {
                             when (o.kind) {
                                 0 -> out.add(copy.key)

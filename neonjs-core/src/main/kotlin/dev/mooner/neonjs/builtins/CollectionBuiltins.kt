@@ -7,7 +7,7 @@ import java.lang.ref.WeakReference
 
 /**
  * Insertion-ordered hash table with tombstones, a Map's or (without [hasValues]) a Set's: the entries in arrays, in the
- * order they were added, chained by index within a bucket. Live iterators are tracked weakly and re-indexed on
+ * order they were added, chained by index within a bucket. An iterator finds its place again by the entries' numbers after a
  * compaction, so iteration observes additions and deletions as the spec requires.
  */
 class OrderedTable(private val hasValues: Boolean) {
@@ -27,14 +27,20 @@ class OrderedTable(private val hasValues: Boolean) {
      */
     private var seeded = false
     /**
-     * The cursors still going over the table (weakly: an iterator may be dropped half way), whose positions a compaction
-     * moves; a cursor knows its place here ([TableCursor.slot]) and leaves when it reaches the end. Cleared references
-     * are swept when the list has doubled since the last sweep. Sweeping at every new cursor, as before, made each
-     * iteration of a small Set or Map cost the number of iterators made since the last garbage collection: 10 µs and
-     * more for three elements, where an array took 0.1 µs.
+     * Each entry has a number, one added later a larger one. A cursor keeps that of the last entry it gave
+     * ([TableCursor.last]), and finds its place by it once entries were moved ([moves]). So the table knows of no cursor:
+     * those dropped half way (`map.keys().next().value`, the oldest key of a cache) cost it nothing. Null while entry i's
+     * number is [next] - [used] + i, as it is until entries are moved with a cursor about ([open]).
      */
-    private val iterators = ArrayList<WeakReference<TableCursor>>(0)
-    private var sweepAt = 64
+    private var numbers: LongArray? = null
+    /** The number of the entry added next. */
+    private var next = 0L
+    /** How often entries were moved. */
+    private var moves = 0L
+    /** No entry before this one is left: a queue's or a cache's oldest key is found without a look at those deleted. */
+    private var first = 0
+    /** The cursors that have not come to their end, those dropped among them. */
+    private var open = 0L
 
     private object Tomb
 
@@ -139,6 +145,8 @@ class OrderedTable(private val hasValues: Boolean) {
         val n = used++
         keys[n] = key
         if (hasValues) values[n] = v
+        numbers?.let { it[n] = next }
+        next++
         link(n, h)
     }
 
@@ -165,6 +173,7 @@ class OrderedTable(private val hasValues: Boolean) {
         keys = keys.copyOf(n)
         if (hasValues) values = values.copyOf(n)
         links = links.copyOf(2 * n)
+        numbers = numbers?.copyOf(n)
         buckets = IntArray(2 * n)
         relink()
     }
@@ -188,111 +197,114 @@ class OrderedTable(private val hasValues: Boolean) {
         keys[i] = Tomb
         if (hasValues) values[i] = null
         tombstones++
+        if (i == first) {
+            var f = i + 1
+            while (f < used && keys[f] === Tomb) f++
+            first = f
+        }
         if (tombstones >= 16 && tombstones * 2 >= used) compact()
         return true
     }
 
     fun clear() {
-        for (r in iterators) r.get()?.pos = 0
-        sweep()
+        moves++
+        numbers = null
         keys = NONE
         values = NONE
         links = NO_BUCKETS
         buckets = NO_BUCKETS
         used = 0
+        first = 0
         tombstones = 0
     }
 
-    /** Moves the entries over the deleted ones, and the live cursors with them. */
+    /** Moves the entries over the deleted ones. */
     private fun compact() {
-        // old positions -> new ones
-        val live = IntArray(used + 1)
-        var n = 0
-        for (i in 0 until used) {
-            live[i] = n
-            if (keys[i] !== Tomb) n++
-        }
-        live[used] = n
-        for (r in iterators) {
-            val c = r.get() ?: continue
-            c.pos = live[minOf(c.pos, used)]
-        }
-        sweep()
+        val n = size
         var room = 4
         while (room <= n) room *= 2
         val ks = arrayOfNulls<Any?>(room)
         val vs = if (hasValues) arrayOfNulls<Any?>(room) else NONE
         val ls = IntArray(2 * room)
+        val ns = if (open != 0L) LongArray(room) else null
+        var to = 0
         for (i in 0 until used) {
             if (keys[i] === Tomb) continue
-            val to = live[i]
             ks[to] = keys[i]
             if (hasValues) vs[to] = values[i]
             ls[2 * to] = links[2 * i]
+            if (ns != null) ns[to] = number(i)
+            to++
         }
+        numbers = ns
+        moves++
         keys = ks
         values = vs
         links = ls
         buckets = IntArray(2 * room)
         used = n
+        first = 0
         tombstones = 0
         relink()
     }
 
     fun cursor(): TableCursor {
-        val c = TableCursor(this)
-        c.slot = iterators.size
-        iterators.add(WeakReference(c))
-        if (iterators.size >= sweepAt) {
-            sweep()
-            sweepAt = maxOf(64, iterators.size * 2)
+        open++
+        return TableCursor(this).also {
+            it.pos = first
+            it.moves = moves
         }
-        return c
     }
 
-    /** Drops the cleared references, keeping each live cursor's [TableCursor.slot]. */
-    private fun sweep() {
-        var n = 0
-        for (i in iterators.indices) {
-            val r = iterators[i]
-            val c = r.get() ?: continue
-            c.slot = n
-            iterators[n++] = r
-        }
-        while (iterators.size > n) iterators.removeAt(iterators.size - 1)
+    /** One at the place of [c]. */
+    fun cursor(c: TableCursor): TableCursor = cursor().also {
+        it.pos = c.pos
+        it.last = c.last
+        it.moves = c.moves
+        if (c.done) end(it)
     }
 
-    /** [c] is at its end for good: no compaction needs to find it. */
-    private fun release(c: TableCursor) {
+    /** [c] is at its end for good. */
+    private fun end(c: TableCursor) {
         c.done = true
-        val i = c.slot
-        c.slot = -1
-        if (i < 0 || i >= iterators.size || iterators[i].get() !== c) return
-        val last = iterators.removeAt(iterators.size - 1)
-        if (i < iterators.size) {
-            iterators[i] = last
-            last.get()?.slot = i
+        open--
+    }
+
+    private fun number(i: Int): Long = numbers.let { if (it != null) it[i] else next - used + i }
+
+    /** The place of [c], from before entries were moved: the first entry after the last it gave. */
+    private fun place(c: TableCursor) {
+        c.moves = moves
+        var from = 0
+        var to = used
+        while (from < to) {
+            val m = (from + to) ushr 1
+            if (number(m) <= c.last) from = m + 1 else to = m
         }
+        c.pos = from
     }
 
     /** Advances [c]; returns false when exhausted. */
     fun advance(c: TableCursor): Boolean {
         if (c.done) return false
+        if (c.moves != moves) place(c)
         while (c.pos < used) {
             val i = c.pos++
             if (keys[i] !== Tomb) {
+                c.last = number(i)
                 c.key = keys[i]
                 c.value = valueAt(i)
                 return true
             }
         }
-        if (c.slot >= 0) release(c) else c.done = true
+        end(c)
         return false
     }
 
     /** The keys ([values]: the values) from [c] on, which is past the end then. */
     fun rest(c: TableCursor, values: Boolean): Array<Any?> {
         if (c.done) return NONE
+        if (c.moves != moves) place(c)
         val from = if (values && hasValues) this.values else keys
         val out = arrayOfNulls<Any>(size)
         var n = 0
@@ -352,9 +364,11 @@ class OrderedTable(private val hasValues: Boolean) {
 }
 
 class TableCursor(@JvmField val table: OrderedTable) : HeldEntry() {
+    /** The entry to look at next, while the table's are where they were ([moves]); [last]: the number of the last one given. */
     @JvmField var pos = 0
-    /** Where the table keeps this cursor (OrderedTable.iterators), -1 when it does not; [done]: past the end for good. */
-    @JvmField var slot = -1
+    @JvmField var last = -1L
+    @JvmField var moves = 0L
+    /** Past the end for good. */
     @JvmField var done = false
 }
 

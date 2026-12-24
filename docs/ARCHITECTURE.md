@@ -500,9 +500,11 @@ prototype and constructor and of %TypedArray% as they were, the values of `const
 `Symbol.species` are compared each time, and `subarray`, `slice` and the others make their result without a call.
 
 Maps and Sets (`OrderedTable`) keep their entries in arrays in the order added, chained by index within a bucket, with
-each key's hash; a deleted entry is a tombstone until half are, when a compaction moves the live cursors too. From the
-first chain of more than 64 on, keys go by a hash of the process's seed, as in `PropertyMap`: keys of one hash are easy
-to make.
+each key's hash; a deleted entry is a tombstone until half are, when a compaction moves the others over them. The table
+knows of no iterator: entries are numbered in the order added, an iterator keeps the number of the last one it gave, and
+after a compaction finds its place by it. So `map.keys().next().value`, the oldest key of a cache, costs no more than the
+iterator, however many were dropped half way. From the first chain of more than 64 on, keys go by a hash of the
+process's seed, as in `PropertyMap`: keys of one hash are easy to make.
 
 A `PromiseCapability` of the realm's own Promise constructor starts without its resolving functions and settles its
 promise itself, as a call of them would; they are made, once, where a program can see them (`withResolvers`, `race`, a

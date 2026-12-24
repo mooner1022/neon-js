@@ -46,7 +46,10 @@ class OrderedTableTest {
                         assertEquals(at >= 0, t.has(k))
                         assertEquals(if (at < 0) Undefined else model[at][if (isMap) 1 else 0], t.get(k))
                     }
-                    8 -> walks.add(Walk(t.cursor()))
+                    8 -> if (walks.isEmpty() || rnd.nextInt(3) > 0) walks.add(Walk(t.cursor())) else {
+                        val w = walks[rnd.nextInt(walks.size)]
+                        walks.add(Walk(t.cursor(w.c), java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Array<Any?>, Boolean>()).also { it.addAll(w.past) }))
+                    }
                     in 9..11 -> if (walks.isNotEmpty()) {
                         val w = walks[rnd.nextInt(walks.size)]
                         // the first entry the cursor has not been past, in order
@@ -62,6 +65,20 @@ class OrderedTableTest {
                         assertEquals(at >= 0, t.delete(k))
                         if (at >= 0) model.removeAt(at)
                     }
+                }
+                // the oldest ones, as a queue or a cache deletes them, and now and then no iterator is left
+                if (step % 1500 > 1300 && model.isNotEmpty()) {
+                    val c = t.cursor()
+                    assertTrue(t.advance(c))
+                    assertEquals(model[0][0], c.key)
+                    assertTrue(t.delete(c.key))
+                    if (seed % 4 < 2) t.rest(c, false)
+                    model.removeAt(0)
+                }
+                if (rnd.nextInt(1000) == 0) {
+                    val all = rnd.nextBoolean()
+                    for (w in walks) if (all || rnd.nextBoolean()) assertArrayEquals((if (w.c.done) listOf() else model.filter { it !in w.past }.map { it[if (isMap) 1 else 0] }).toTypedArray(), t.rest(w.c, isMap))
+                    walks.clear()
                 }
                 if (rnd.nextInt(3000) == 0) { t.clear(); model.clear() }
                 assertEquals(model.size, t.size)
@@ -106,6 +123,36 @@ class OrderedTableTest {
             val ms = (System.nanoTime() - start) / 1_000_000
             assertTrue(ms < 3000, "took $ms ms")
         }
+    }
+
+    /** One iterator alone, half way when entries behind and before it are moved. */
+    @Test
+    fun oneIteratorGoesOnAfterCompactions() {
+        assertEquals("10,11,12,x,|,9,10,11,12,x", eval("""
+            var m = new Map(); for (var i = 0; i < 60; i++) m.set(i, i);
+            var it = m.keys(), r = []; for (var i = 0; i < 10; i++) it.next();
+            for (var i = 12; i < 60; i++) if (i % 4) m.delete(i);
+            m.delete(3); r.push(it.next().value); m.set(3, 0); for (var i = 16; i < 60; i += 4) m.delete(i); m.set('x', 1); for (var i = 0; i < 9; i++) m.delete(i);
+            r.concat([...it], '|', [...m.keys()]).join()"""))
+    }
+
+    /** The oldest key again and again, an iterator each time that is dropped: no step looks at all that were deleted. */
+    @Test
+    fun theOldestKeyIsFoundAtOnce() {
+        val n = 200_000
+        val t = OrderedTable(true)
+        for (i in 0 until n) t.set(i.toDouble(), null)
+        val start = System.nanoTime()
+        for (i in 0 until 3 * n) {
+            val c = t.cursor()
+            assertTrue(t.advance(c))
+            assertEquals(i.toDouble(), c.key)
+            t.delete(c.key)
+            t.set((n + i).toDouble(), null)
+        }
+        val ms = (System.nanoTime() - start) / 1_000_000
+        assertEquals(n, t.size)
+        assertTrue(ms < 3000, "took $ms ms")
     }
 
     @Test
