@@ -165,7 +165,8 @@ object Direct {
     const val MAP_SIZE = 182
     const val SET_SIZE = 183
     const val STRING_CONCAT = 184
-    private const val LAST = 184
+    const val ARRAY_FILL = 185
+    private const val LAST = 185
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -263,6 +264,7 @@ object Direct {
         def(SUBARRAY, "subarray", "YN:O?#@", "YNN:O?#@")
         def(TEST, "test", "RS:Z?#@")
         def(INTL_COMPARE, "intlCompare", "SS:D@")
+        def(ARRAY_FILL, "arrayFill", "AN:U?!")
         def(ARRAY_INCLUDES, "arrayIncludes", "A*:Z?", "A*N:Z?")
         def(ARRAY_INDEX_OF, "arrayIndexOf", "A*:D?", "A*N:D?")
         def(ARRAY_LAST_INDEX_OF, "arrayLastIndexOf", "A*:D?")
@@ -608,7 +610,43 @@ object Direct {
         a.pushInit(v)
         return a.denseLen.toDouble()
     }
+    /** [arrayPush] of a number without a box. */
+    @JvmStatic fun arrayPush(a: JSArray, v: Double): Double {
+        if (!a.lengthWritable || a.sparse || !a.extensible || a.length != a.denseLen.toLong() || !a.protoChainClean()) return LEAVE
+        a.pushNumber(v)
+        return a.denseLen.toDouble()
+    }
     @JvmStatic fun arrayPop(a: JSArray): Any? = ArrayBuiltins.popDense(a)
+    /** Array.prototype.fill of a whole array with a number. */
+    @JvmStatic fun arrayFill(a: JSArray, v: Double): Boolean = ArrayBuiltins.fillNumbers(a, v)
+
+    /** The entries whose result, where it has to be a number, comes without a box from the method with `Number` after its name. */
+    fun givesNumber(id: Int): Boolean = id == ARRAY_POP || id == ARRAY_SHIFT || id == ARRAY_AT
+
+    // ... of an array that has its elements unboxed, or whose element is a number; else LEAVE, nothing done. (Any NaN is the
+    // NaN: one with the bits of LEAVE may have come from a buffer.)
+    private fun plain(v: Double) = if (v != v) Double.NaN else v
+    @JvmStatic fun arrayPopNumber(a: JSArray): Double {
+        val i = a.denseLen - 1
+        val n = a.nums
+        if (n != null) {
+            if (i < 0 || !a.lengthWritable || a.length != a.denseLen.toLong() || a.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN) return LEAVE
+            a.denseLen = i
+            a.length = i.toLong()
+            return plain(n[i])
+        }
+        return if (i >= 0 && a.elems[i] is Double) (ArrayBuiltins.popDense(a) as Double?)?.let { plain(it) } ?: LEAVE else LEAVE
+    }
+    @JvmStatic fun arrayShiftNumber(a: JSArray): Double {
+        if (a.denseLen == 0 || a.nums == null && a.elems[0] !is Double) return LEAVE
+        return (ArrayBuiltins.shiftDense(a) as Double?)?.let { plain(it) } ?: LEAVE
+    }
+    @JvmStatic fun arrayAtNumber(a: JSArray, k: Double): Double {
+        val n = a.nums ?: return ArrayBuiltins.atDense(a, k).let { if (it is Double) plain(it) else LEAVE }
+        val i = Ops.integerPart(k).let { if (it >= 0) it else a.denseLen + it }
+        if (a.length != a.denseLen.toLong() || a.special and JSObject.SPECIAL_ALL != JSObject.EXOTIC_OWN || i < 0 || i >= a.denseLen) return LEAVE
+        return plain(n[i.toInt()])
+    }
     @JvmStatic fun arrayIncludes(a: JSArray, x: Any?): Int = ArrayBuiltins.indexInDense(a, x, 0, true).let { if (it == -1) 0 else if (it < 0) -1 else 1 }
     @JvmStatic fun arrayIncludes(a: JSArray, x: Any?, from: Double): Int = ArrayBuiltins.indexInDense(a, x, relative(from, a.denseLen), true).let { if (it == -1) 0 else if (it < 0) -1 else 1 }
     @JvmStatic fun arrayIndexOf(a: JSArray, x: Any?): Double = ArrayBuiltins.indexInDense(a, x, 0, false).let { if (it < -1) LEAVE else it.toDouble() }

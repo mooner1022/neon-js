@@ -124,10 +124,11 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
                     if (u.a != ElemForm.ARRAY) return null
                     found[u] = null
                     for (d in uses[u].orEmpty()) {
-                        if (d !is Inst || d.op != JsIr.ELEM_DATA) return null
+                        if (d !is Inst || d.op != JsIr.ELEM_DATA && d.op != JsIr.ELEM_NUMS && d.op != JsIr.DENSE_LEN) return null
                         found[d] = null
                         for (e in uses[d].orEmpty()) {
-                            if (e !is Inst || e.op != JsIr.ELEM_LOAD) return null
+                            // (of numbers alone: not one made here)
+                            if (e !is Inst || e.op != JsIr.ELEM_LOAD || e.a == ElemForm.NUMS) return null
                             val key = (e.inputs[1] as? Const)?.value as? Double ?: return null
                             val k = key.toInt()
                             if (k !in elements.indices || k.toDouble() != key) return null

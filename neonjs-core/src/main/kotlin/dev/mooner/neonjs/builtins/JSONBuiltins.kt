@@ -680,7 +680,7 @@ internal object JSONBuiltins {
             if (i > 0) sb.append(',')
             if (st.gap.isNotEmpty()) sb.append('\n').append(st.indent)
             // an element of a dense array read directly (Get of it is unobservable); the key made only if seen
-            val v = if (a is JSArray && !a.sparse && i < a.denseLen && a.dense[i.toInt()] !== Hole) a.dense[i.toInt()]
+            val v = if (a is JSArray && !a.sparse && i < a.denseLen && !a.isHole(i.toInt())) a.boxedAt(i.toInt())
             else a.get(PK.fromIndex(i), a)
             if (!serializeValue(st, null, i, a, v, sb)) sb.append("null")
             i++

@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.Shape
 
@@ -73,7 +74,51 @@ internal object KnownShapes {
     /** An object made here that no value but [v] is, nor any object or environment holds: no code but this reaches it. */
     private data class Fresh(val v: Value)
 
+    /**
+     * The element at [index] (a value, or a constant's) of what holds the elements of an array, [data], as an access of [form]
+     * takes them ([dev.mooner.neonjs.compiler.ElemForm]); [off]: a typed array's view's start.
+     */
+    private data class Element(val form: Int, val data: Value, val index: Any?, val off: Value?)
+
     private class Rules(private val g: Graph, private val kinds: Kinds) : FactRules {
+        private fun element(i: Inst, ctx: Facts.Ctx) =
+            Element(i.a, ctx.r(i.inputs[0]), index(i, ctx), if (!ElemForm.isArray(i.a) && ElemForm.isPart(i.a)) ctx.r(i.inputs.last()) else null)
+
+        private fun index(i: Inst, ctx: Facts.Ctx): Any? = ctx.r(i.inputs[1]).let { if (it is Const) it.value else it }
+
+        /** ELEM_STORE [i]: what it may be a store to. */
+        private fun writtenElement(i: Inst, facts: HashMap<Any, Any>, ctx: Facts.Ctx) {
+            val at = index(i, ctx)
+            facts.entries.removeIf { (k, v) ->
+                k is Element && !apart(k.index, at) && !JsOps.keepsElement(k.form, i, Obj(v as Value) in facts || Pure(JsIr.ELEM_OBJ, ElemForm.ARRAY, 0, 0, listOf(v)) in facts)
+            }
+        }
+
+        /** Whether two indices are never the same: constants, or a value and what is a constant away from it. */
+        private fun apart(a: Any?, b: Any?): Boolean {
+            if (a is Double && b is Double) return a != b
+            val x = away(a)
+            val y = away(b)
+            return x.first === y.first && x.second != y.second
+        }
+
+        /**
+         * [v] as a value and a constant added to it: a whole number, and small, for the sum may wrap around at 32 bits. (An access
+         * exits for an index that is no element's: other sums are exact.)
+         */
+        private fun away(v: Any?): Pair<Any?, Double> {
+            if (v !is Inst || !kinds.system.isNumeric(kinds.of(v))) return v to 0.0
+            fun constant(x: Value) = (x as? Const)?.value as? Double
+            val d = when (v.op) {
+                Op.INC -> 1.0
+                Op.DEC -> -1.0
+                Op.ADD -> constant(v.inputs[1])
+                Op.SUB -> constant(v.inputs[1])?.let { -it }
+                else -> null
+            }
+            return if (d == null || d != Math.rint(d) || Math.abs(d) > 1 shl 30 || !kinds.system.isNumeric(kinds.of(v.inputs[0]))) v to 0.0 else v.inputs[0] to d
+        }
+
         /** The objects made that a phi may be too. */
         private val merged = HashSet<Value>().also { m -> for (b in g.blocks) for (p in b.phis) m.addAll(p.inputs) }
 
@@ -166,6 +211,16 @@ internal object KnownShapes {
                     val obj = ctx.r((ctx.r(i.inputs[0]) as Inst).inputs[0])
                     facts.keys.removeIf { k -> k is Key && k.slot == i.b }
                     facts[Key(obj, propOf(g.data[i.a], i.b), i.b, null)] = ctx.r(i.inputs[1])
+                }
+                JsIr.ELEM_LOAD -> {
+                    val k = element(i, ctx)
+                    val held = facts[k] as Value?
+                    val kind = kinds.of(i)
+                    if (held != null && (kind == kinds.of(held) || !kinds.system.isNumeric(kind))) ctx.drop(held) else facts[k] = i
+                }
+                JsIr.ELEM_STORE -> {
+                    writtenElement(i, facts, ctx)
+                    if (ElemForm.isArray(i.a)) facts[element(i, ctx)] = ctx.r(i.inputs[2])
                 }
                 JsIr.ADD_SLOT -> {
                     val obj = ctx.r(i.inputs[0])
@@ -278,9 +333,10 @@ internal object KnownShapes {
         /** What [i] may end: of objects, of what loads read, of environments. */
         private fun ended(i: Inst, facts: HashMap<Any, Any>) {
             if (!g.ops.keepsObjects(i, kinds)) forgetObjects(facts)
-            if (!g.ops.clean(i, kinds)) facts.keys.removeIf { it is Load }
-            else if (g.ops.writesArray(i, kinds)) facts.keys.removeIf { it is Load && it.ofArray }
             val f = g.ops.info(i.op).flagsOf(i)
+            if (!g.ops.clean(i, kinds)) facts.keys.removeIf { it is Load || it is Element }
+            else if (g.ops.writesArray(i, kinds)) facts.keys.removeIf { it is Load && it.ofArray || it is Element }
+            else if (f and OpInfo.WRITES_ELEMENT != 0) facts.keys.removeIf { it is Element && !JsOps.keepsElement(it.form, i, false) }
             if (f and OpInfo.WRITES_ENV != 0) facts.keys.removeIf { it is Env && it.slot == i.b }
             if (f and OpInfo.CHANGES_ENV != 0) facts.keys.removeIf { it is Env && it.env == null }
             if (g.ops.runsCode(i, kinds)) facts.keys.removeIf { it is Env && !it.constant }
@@ -306,6 +362,7 @@ internal object KnownShapes {
             when (i.op) {
                 JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, JsIr.LOAD_SLOT, JsIr.SLOT_CELL, JsIr.CELL_LOAD, JsIr.CHECK_SHAPE, JsIr.CHECK_ABSENT -> {}
                 JsIr.STORE_SLOT -> written(i, ctx.r(i.inputs[0]), facts)
+                JsIr.ELEM_STORE -> writtenElement(i, facts, ctx)
                 JsIr.STORE_SLOTS -> if (i.b == 1) ended(i, facts) else writtenIn((g.data[i.a] as JsIr.SlotCases).slots, facts)
                 JsIr.CELL_STORE -> facts.keys.removeIf { it is Key && it.slot == i.b }
                 JsIr.STORE_GLOBAL_LEX -> facts.remove(global(i))

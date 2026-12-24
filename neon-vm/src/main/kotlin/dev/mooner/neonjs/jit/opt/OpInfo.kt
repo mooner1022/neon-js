@@ -37,6 +37,12 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
     /** For a load moved as [HOIST_OBJECT_LOAD]: whether a store to location [at] (of [locations]) leaves what it reads. */
     open fun outlives(at: Pair<Any?, Int>): Boolean = false
 
+    /** For a load moved as [HOIST_ELEMENT]: whether [store] (one that [WRITES_ELEMENT]) leaves what [load] reads. */
+    open fun keeps(load: Inst, store: Inst): Boolean = false
+
+    /** [i] was moved out of a loop. */
+    open fun moved(i: Inst) {}
+
     override fun toString() = name
 
     companion object {
@@ -98,6 +104,9 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         /** It writes an array: its elements, how many there are, what holds them; no shape or slot of any object. */
         const val WRITES_ARRAY = 32768
 
+        /** It writes an element of an array, one that is there (or of what a typed array views), and no more: [keeps]. */
+        const val WRITES_ELEMENT = 131072
+
         /** What an operation of no table may do: anything. */
         const val ANYTHING = RUNS_CODE or THROWS or WRITES_HEAP
 
@@ -120,6 +129,8 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_OBJECT_LOAD = 8
         /** A load of an array's length or of what holds its elements: as [HOIST_LOAD], and out of a loop that writes no array. */
         const val HOIST_ARRAY_LOAD = 10
+        /** A load of an element: as [HOIST_ARRAY_LOAD], and out of a loop whose writes of elements all leave it ([keeps]). */
+        const val HOIST_ELEMENT = 11
     }
 }
 

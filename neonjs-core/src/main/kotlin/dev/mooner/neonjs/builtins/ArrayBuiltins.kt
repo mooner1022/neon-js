@@ -29,7 +29,7 @@ internal object ArrayBuiltins {
     fun element(o: JSObject, k: Long): Any? {
         if (k and 1023L == 1023L) Agent.current.get()?.checkInterrupt()
         if (o is JSArray && !o.sparse && k < o.denseLen) {
-            val v = o.dense[k.toInt()]
+            val v = o.boxedAt(k.toInt())
             if (v !== Hole) return v
         }
         val pk = PK.fromIndex(k)
@@ -105,8 +105,7 @@ internal object ArrayBuiltins {
     fun lastIndexInDense(a: JSArray, x: Any?): Int {
         if (a.length != a.denseLen.toLong() || !a.onlyDense()) return -2
         moved(a.denseLen)
-        val d = a.dense
-        for (i in a.denseLen - 1 downTo 0) if (d[i] !== Hole && Ops.strictEquals(d[i], x)) return i
+        for (i in a.denseLen - 1 downTo 0) if (!a.isHole(i) && Ops.strictEquals(a.denseAt(i), x)) return i
         return -1
     }
 
@@ -117,7 +116,7 @@ internal object ArrayBuiltins {
         val i = Ops.integerPart(at)
         val k = if (i >= 0) i else n + i
         if (k < 0 || k >= n) return Undefined
-        return a.dense[k.toInt()].let { if (it === Hole) null else it }
+        return a.denseAt(k.toInt()).let { if (it === Hole) null else it }
     }
 
     /** A new array of the elements of [a] from [from] until [to], as slice makes one; null: not of a plain dense array. */
@@ -126,9 +125,7 @@ internal object ArrayBuiltins {
         val n = maxOf(to - from, 0).toInt()
         moved(n)
         if (n >= 8192) Agent.current.get()?.reserveAllocation(n * 8L)
-        val elements = arrayOfNulls<Any?>(n)
-        if (n > 0) System.arraycopy(a.dense, from.toInt(), elements, 0, n)
-        return JSArray.of(realm.arrayPrototype, elements)
+        return if (n == 0) JSArray(realm.arrayPrototype) else a.part(realm.arrayPrototype, from.toInt(), to.toInt())
     }
 
     /** join of a plain dense array of few elements, none an object (whose conversion runs code) or a symbol; else null. */
@@ -136,22 +133,15 @@ internal object ArrayBuiltins {
         val n = a.denseLen
         if (n > 1024 || a.length != n.toLong() || !a.onlyDense()) return null
         if (n == 0) return ""
-        val d = a.dense
         val sb = StringBuilder()
         for (i in 0 until n) {
-            val e = d[i]
+            val e = a.denseAt(i)
             if (e is JSObject || e is JSSymbol) return null
             if (i > 0) sb.append(separator)
             if (e is String) sb.append(e) else if (e !== Undefined && e !== Null && e !== Hole) sb.append(Ops.toString(e))
             if (sb.length > 65536) return null
         }
         return sb.toString()
-    }
-
-    private fun noHoles(a: JSArray, from: Int, to: Int): Boolean {
-        val d = a.dense
-        for (i in from until to) if (d[i] === Hole) return false
-        return true
     }
 
     /** The most elements fill adds to an array at once (more are added one by one, checked as they go). */
@@ -168,12 +158,16 @@ internal object ArrayBuiltins {
         val i = a.denseLen - 1
         if (!a.lengthWritable) return null
         if (i < 0) return Undefined
-        if (a.dense[i] === Hole) return null
-        val e = a.dense[i]
-        a.dense[i] = null
-        a.denseLen = i
-        a.length = i.toLong()
-        return e
+        if (a.isHole(i)) return null
+        return a.takeLast()
+    }
+
+    /** Array.prototype.fill of all of [a] with a number; false: nothing done, the steps are to be taken. */
+    fun fillNumbers(a: JSArray, v: Double): Boolean {
+        val n = a.length
+        if (n > a.denseLen + FILL_AT_ONCE) return false
+        moved(n.toInt())
+        return a.fillNumbers(v)
     }
 
     /** As [popDense], the first element, the others moved. */
@@ -182,15 +176,9 @@ internal object ArrayBuiltins {
         val m = a.denseLen - 1
         if (!a.lengthWritable) return null
         if (m < 0) return Undefined
-        if (a.dense[0] === Hole || !a.movable()) return null
+        if (a.isHole(0) || !a.movable()) return null
         moved(m + 1)
-        val d = a.dense
-        val first = d[0]
-        System.arraycopy(d, 1, d, 0, m)
-        d[m] = null
-        a.denseLen = m
-        a.length = m.toLong()
-        return first
+        return a.takeFirst()
     }
 
     /** ArraySpeciesCreate */
@@ -290,7 +278,7 @@ internal object ArrayBuiltins {
                     e as JSObject
                     if (fresh != null && fresh.denseLen.toLong() == n && e is JSArray && e.length == e.denseLen.toLong() && e.onlyDense() && n + e.length < Int.MAX_VALUE / 2) {
                         moved(e.denseLen)
-                        fresh.appendInit(e.dense, e.denseLen)
+                        fresh.appendAll(e)
                         n += e.denseLen
                         continue
                     }
@@ -359,7 +347,7 @@ internal object ArrayBuiltins {
                 k++
             }
             o
-        }
+        }.intrinsic = Direct.ARRAY_FILL
         proto.method(realm, "filter", 1) { f, t, args, _ ->
             val o = Ops.toObject(t)
             val n = len(o)
@@ -475,7 +463,7 @@ internal object ArrayBuiltins {
                         break
                     }
                     if (k and 1023L == 1023L) f.realm.agent.checkInterrupt()
-                    e = o.dense[k.toInt()].let { if (it === Hole) Undefined else it }
+                    e = o.boxedAt(k.toInt()).let { if (it === Hole) Undefined else it }
                 } else e = o.get(key(k), o)
                 // (an element that is an object is converted by a native as often as not, an array by this one: a level
                 // of the call depth, as deep as the arrays nest; Agent.nested)
@@ -638,7 +626,7 @@ internal object ArrayBuiltins {
             if (src != null && fin <= src.denseLen && defaultSpecies(f.realm, src) && src.protoChainClean()) {
                 moved(count.toInt())
                 if (count >= 8192) Agent.current.get()?.reserveAllocation(count * 8)
-                return@method JSArray.of(f.realm.arrayPrototype, if (count == 0L) arrayOfNulls(0) else src.dense.copyOfRange(k.toInt(), fin.toInt()))
+                return@method if (count == 0L) JSArray(f.realm.arrayPrototype) else src.part(f.realm.arrayPrototype, k.toInt(), fin.toInt())
             }
             val a = speciesCreate(f.realm, o, count)
             var i = 0L
@@ -883,7 +871,7 @@ internal object ArrayBuiltins {
         val idx = it.index
         // an array's dense element, of a values iterator: what the steps below read (JSArray.getIndexFast)
         if (o is JSArray && it.kind == 1 && !o.sparse && idx < o.denseLen) {
-            val v = o.dense[idx.toInt()]
+            val v = o.boxedAt(idx.toInt())
             if (v !== Hole) {
                 it.index = idx + 1
                 return v
@@ -956,7 +944,7 @@ internal object ArrayBuiltins {
     /** SortIndexedProperties' first step: the elements of [o] below [n], those absent left out ([skipHoles]) or undefined. */
     private fun collectItems(o: JSObject, n: Long, skipHoles: Boolean): Array<Any?> {
         val a = plainDense(o)
-        if (a != null && a.denseLen.toLong() == n && noHoles(a, 0, a.denseLen)) return a.dense.copyOf(a.denseLen)
+        if (a != null && a.denseLen.toLong() == n && !a.holesIn(0, a.denseLen)) return a.boxes(0, a.denseLen)
         val items = ArrayList<Any?>()
         var k = 0L
         while (k < n) {
@@ -970,9 +958,9 @@ internal object ArrayBuiltins {
     /** sort's last steps: [items] written to [o] in order, and what is left below [n] deleted (a comparator may have changed it). */
     fun putSorted(o: JSObject, n: Long, items: Array<Any?>): JSObject {
         val a = plainDense(o)
-        if (a != null && a.denseLen == items.size && noHoles(a, 0, a.denseLen)) {
+        if (a != null && a.denseLen == items.size && !a.holesIn(0, a.denseLen)) {
             // (an array's dense elements are writable data properties)
-            System.arraycopy(items, 0, a.dense, 0, items.size)
+            for (i in items.indices) a.putDense(i, items[i])
         } else for (i in items.indices) o.setOrThrow(key(i.toLong()), items[i])
         var k = items.size.toLong()
         while (k < n) o.deleteOrThrow(key(k++))

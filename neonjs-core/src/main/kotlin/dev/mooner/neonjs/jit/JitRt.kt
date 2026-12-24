@@ -535,11 +535,11 @@ object JitRt {
         return when (h.id) {
             MathIntrinsic.MAP, MathIntrinsic.FILTER -> dev.mooner.neonjs.builtins.ArrayBuiltins.defaultSpecies(realm, t)
             // (the first element is what it starts with)
-            MathIntrinsic.REDUCE -> h.argc > 1 || t.denseLen > 0 && t.dense[0] !== Hole
-            MathIntrinsic.REDUCE_RIGHT -> h.argc > 1 || t.denseLen > 0 && t.dense[t.denseLen - 1] !== Hole
+            MathIntrinsic.REDUCE -> h.argc > 1 || t.denseLen > 0 && !t.isHole(0)
+            MathIntrinsic.REDUCE_RIGHT -> h.argc > 1 || t.denseLen > 0 && !t.isHole(t.denseLen - 1)
             // (what is not there is left out, undefined goes last: neither is compared)
-            MathIntrinsic.SORT, MathIntrinsic.TO_SORTED -> {
-                val d = t.dense
+            MathIntrinsic.SORT, MathIntrinsic.TO_SORTED -> t.nums != null || run {
+                val d = t.elems
                 (0 until t.denseLen).none { d[it] === Hole || d[it] === Undefined }
             }
             else -> true
@@ -558,7 +558,7 @@ object JitRt {
 
     /** HOSTED_COPY: a new array of [a]'s elements, all dense. */
     @JvmStatic fun hostedCopy(a: Any?, f: Frame): Any? =
-        a.cast<JSArray>().let { JSArray.of(f.realm.arrayPrototype, it.dense.copyOf(it.denseLen)) }
+        a.cast<JSArray>().let { JSArray.of(f.realm.arrayPrototype, it.boxes(0, it.denseLen)) }
 
     /** HOSTED_SORTED: the elements of [items] put in [o], which had as many. */
     @JvmStatic fun hostedSorted(o: Any?, items: Any?): Any? = items.cast<JSArray>().let {
@@ -627,6 +627,13 @@ object JitRt {
             return t.length.toDouble()
         }
         return GENERIC.direct1(f, fn, t, v) as Double
+    }
+    @JvmStatic fun arrayPush(fn: Any?, t: Any?, v: Double, f: Frame): Double {
+        if (t is JSArray && t.lengthWritable && !t.sparse && t.extensible && t.length == t.denseLen.toLong() && t.protoChainClean()) {
+            t.pushNumber(v)
+            return t.length.toDouble()
+        }
+        return GENERIC.direct1(f, fn, t, Ops.num(v)) as Double
     }
     @JvmStatic fun mapGet(fn: Any?, t: Any?, k: Any?, f: Frame): Any? =
         if (t is dev.mooner.neonjs.builtins.JSMapObject && !t.isSet) t.table.get(k) else GENERIC.direct1(f, fn, t, k)
@@ -1320,7 +1327,9 @@ object JitRt {
             if (o is JSArray) {
                 // (not getIndexFast: a hole's [[Get]] may find a getter on the prototype chain)
                 if (!o.sparse && key < o.denseLen) {
-                    val v = o.dense[key]
+                    val n = o.nums
+                    if (n != null) return n[key]
+                    val v = o.elems[key]
                     if (v is Double) return v
                 }
             } else if (o is JSTypedArray) {
@@ -1424,6 +1433,21 @@ object JitRt {
         if (i.toDouble() == key) return setElemID(o, i, v, f)
         Rt.putElem(f.realm, o, Ops.num(key), Ops.num(v), strict(f))
         return v
+    }
+
+    // [setElemII] and the like for the optimizing tier's code, which reads elements without boxes too: an array that grows by
+    // them has them unboxed from then on (JSArray.trySetNumber).
+    @JvmStatic fun storeElemII(o: Any?, key: Int, v: Int, f: Frame): Int =
+        if (key >= 0 && o is JSArray && o.trySetNumber(key, v.toDouble())) v else setElemII(o, key, v, f)
+    @JvmStatic fun storeElemID(o: Any?, key: Int, v: Double, f: Frame): Double =
+        if (key >= 0 && o is JSArray && o.trySetNumber(key, v)) v else setElemID(o, key, v, f)
+    @JvmStatic fun storeElemDI(o: Any?, key: Double, v: Int, f: Frame): Int {
+        val i = key.toInt()
+        return if (i.toDouble() == key) storeElemII(o, i, v, f) else setElemDI(o, key, v, f)
+    }
+    @JvmStatic fun storeElemDD(o: Any?, key: Double, v: Double, f: Frame): Double {
+        val i = key.toInt()
+        return if (i.toDouble() == key) storeElemID(o, i, v, f) else setElemDD(o, key, v, f)
     }
 
     /** putElemIA's steps for the receivers [setElemII] and the like leave: typed arrays of BigInt types or immutable buffers, the rest. */
@@ -1595,6 +1619,7 @@ object JitRt {
     @JvmStatic fun newObject(f: Frame): Any? = JSObject(f.realm.objectPrototype)
     @JvmStatic fun newArray(f: Frame): Any? = JSArray(f.realm.arrayPrototype)
     @JvmStatic fun arrayPush(a: Any?, v: Any?): Any? { (a.cast<JSArray>()).pushInit(v); return a }
+    @JvmStatic fun arrayPush(a: Any?, v: Double): Any? { (a.cast<JSArray>()).pushNumber(v); return a }
     @JvmStatic fun arrayHole(a: Any?): Any? { (a.cast<JSArray>()).pushHoleInit(); return a }
     @JvmStatic fun arraySpread(a: Any?, v: Any?, f: Frame): Any? { Rt.arraySpread(f.realm, a.cast<JSArray>(), v); return a }
     @JvmStatic fun defineField(o: Any?, v: Any?, key: Any?): Any? { (o.cast<JSObject>()).createDataPropertyOrThrow(key!!, v); return o }
@@ -1687,15 +1712,14 @@ object JitRt {
     @JvmStatic fun arrayRest(a: Any?, k: Int, f: Frame): Any? {
         a as JSArray
         if (a.length != a.denseLen.toLong()) return null
-        val d = a.dense
-        for (i in k until a.denseLen) if (d[i] === Hole) return null
+        if (a.holesIn(k, a.denseLen)) return null
         val n = a.denseLen - k
         if (n <= 0) return JSArray(f.realm.arrayPrototype)
         if (n >= 4096) {
             f.realm.agent.work(n.toLong())
             f.realm.agent.reserveAllocation(n * 8L)
         }
-        return JSArray.of(f.realm.arrayPrototype, d.copyOfRange(k, a.denseLen))
+        return a.part(f.realm.arrayPrototype, k, a.denseLen)
     }
     /** HELD_ITERATOR: the record of iterating the array [v] holds, after [k] steps; [done] 1: past its end. */
     @JvmStatic fun heldIterator(v: Array<Any?>, k: Int, done: Int, f: Frame): Any? =

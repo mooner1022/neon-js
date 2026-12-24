@@ -98,7 +98,8 @@ internal class IrBuilder(
         frameHasIt()
         checkedAlready()
         throughPrototypes()
-        if (ints && ArrayLoops(g, cb.enteredAtLoops, dead(), ::newHome).run()) {
+        if (ints && ArrayLoops(g, cb.enteredAtLoops, dead(), ::newHome) { i, v -> replaced[i] = v }.run()) {
+            resolveAll()
             removeTrivialPhis()
             removeDeadPhis()
         }
@@ -186,8 +187,74 @@ internal class IrBuilder(
         unwrap(kinds)
         intArith(kinds)
         if (speculate) cells(kinds)
+        if (speculate) unboxedElements(kinds)
         foldChecks(kinds)
+        // (elements that are objects, or the code is left right there: JsIr.ELEM_USED)
+        for (b in g.blocks) for (i in b.insts) if (i.op == JsIr.ELEM_OBJ || i.op == JsIr.LOAD_SLOT || i.op == JsIr.LOAD_SLOTS || i.op == JsIr.STORE_SLOT || i.op == JsIr.SLOT_CELL) {
+            val e = i.inputs[0]
+            if (e is Inst && e.op == JsIr.ELEM_LOAD && e.a == ElemForm.ARRAY && e.block === b) e.c = JsIr.ELEM_USED
+        }
     }
+
+    /**
+     * Elements of arrays without boxes (JsIr.ELEM_OBJ): a load whose value is checked to be a number gives a double, or exits
+     * before the load (the check of an int32 stays, for its own exit); and a store of a number takes an array whose elements
+     * are unboxed, or are now (JSArray.unbox), and so do the loads of the same array. Not where that failed before
+     * ([ElemForm.noted]), and a constant, whose box is there, is no reason to unbox an array.
+     */
+    private fun unboxedElements(kinds: Kinds) {
+        // (a for-of's take boxed elements until the kinds say more: ArrayLoops)
+        fun numbers(i: Inst) = i.op == JsIr.ELEM_LOAD && i.b == 0 && (i.a == ElemForm.EITHER || i.a == ElemForm.ARRAY && i.known == JsIr.ELEM_WITHIN)
+        val loads = HashMap<Inst, Boolean>()
+        val stores = ArrayList<Inst>()
+        for (b in g.blocks) for (i in b.insts) {
+            if (numbers(i)) loads.putIfAbsent(i, false)
+            else if (i.op == JsIr.ELEM_STORE && ElemForm.isArray(i.a) && JT.isNum(kinds.of(i.inputs[2]))) stores.add(i)
+            else if ((i.op == JsIr.CHECK_NUMBER || i.op == JsIr.CHECK_INT32) && i.state != null) {
+                val e = i.inputs[0]
+                if (e is Inst && numbers(e) && (e.pc == i.pc || !notedAt(e))) loads[e] = true
+            }
+        }
+        if (stores.isEmpty() && loads.values.none { it }) return
+        fun array(i: Inst): Value? = ((i.inputs[0] as? Inst)?.inputs?.getOrNull(0) as? Inst)?.takeIf { it.op == JsIr.ELEM_OBJ }?.inputs?.get(0)
+        val unboxed = HashSet<Value>()
+        for (i in stores) if (i.inputs[2] !is Const) array(i)?.let { unboxed.add(it) }
+        if (unboxed.isNotEmpty()) for (b in g.blocks) for (i in b.insts) if ((i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_STORE) && notedAt(i)) unboxed.remove(array(i))
+        fun access(i: Inst, number: Boolean) {
+            val b = i.block!!
+            val data = i.inputs[0] as? Inst ?: return
+            val nums = (number || i.op == JsIr.ELEM_STORE) && array(i) in unboxed
+            val form = if (nums) ElemForm.NUMS else ElemForm.EITHER
+            if (form == i.a && (i.op == JsIr.ELEM_STORE || !number)) return
+            fun made(op: Int, a: Int, bb: Int, state: FrameState?, vararg inputs: Value) = Inst(op, arrayOf(*inputs), a, bb, 0, i.pc, i.stmt).also {
+                it.state = state
+                it.hasResult = op != JsIr.ELEM_STORE
+                it.block = b
+                it.origin = i.origin
+                it.kind = kinds.result(it)
+                b.insts.add(b.insts.indexOf(i), it)
+            }
+            val obj = data.inputs[0]
+            val n = if (i.op == JsIr.ELEM_STORE) 3 else 2
+            val had = i.a != ElemForm.ARRAY
+            val from = if (form == i.a) data else made(JsIr.ELEM_DATA, form, if (nums) 1 else 0, if (nums) i.state else null, obj)
+            val extra = if (nums) NO_VALUES else arrayOf(if (had) i.inputs[n] else made(JsIr.ELEM_NUMS, 0, 0, null, obj))
+            val len = if (had) i.inputs.last() else made(JsIr.DENSE_LEN, 0, 0, null, obj)
+            val x = made(i.op, form, if (number) 1 else 0, i.state, from, *i.inputs.copyOfRange(1, n), *extra, len)
+            x.known = i.known
+            if (i.hasResult) replaced[i] = x else b.insts.remove(i)
+        }
+        for (i in stores) access(i, false)
+        for ((i, number) in loads) if (number || i.c == JsIr.ELEM_NUMBERS && array(i) in unboxed) access(i, true)
+        resolveAll()
+        // what they took of the array before
+        val used = HashSet<Value>()
+        for (b in g.blocks) for (i in b.insts) used.addAll(i.inputs)
+        for (b in g.blocks) b.insts.removeAll { (it.op == JsIr.ELEM_DATA || it.op == JsIr.ELEM_NUMS || it.op == JsIr.DENSE_LEN) && it !in used }
+    }
+
+    /** Whether element access [i] was noted before to find an array's elements in another form ([ElemForm.noted]). */
+    private fun notedAt(i: Inst): Boolean = (i.origin ?: i.block!!.site?.code ?: g.code).let { it.t2FailedAt(ElemForm.noted(it, i.pc)) }
 
     /**
      * Number properties read and then written (`o.x += d`, `this.n++`) through the slot's cell (JsIr.SLOT_CELL): a
@@ -298,14 +365,14 @@ internal class IrBuilder(
             val before = if (b.loopHeader || b.catchEntry || b.resumeEntry || b in entries) null else b.preds.singleOrNull()
             val known = out[before]?.let { HashMap(it) } ?: HashMap()
             for (i in b.insts) {
-                if (i.op in JsIr.ELEM_OBJ..JsIr.ELEM_OFF || i.op == JsIr.TYPED_LENGTH) {
+                if (i.op in JsIr.ELEM_OBJ..JsIr.ELEM_OFF || i.op in LOADED) {
                     for (k in i.inputs.indices) i.inputs[k] = resolve(i.inputs[k])
                     val held = known.putIfAbsent(listOf(i.op, i.a, i.inputs[0]), i)
                     if (held != null) {
                         replaced[i] = held
                         shared = true
                     }
-                } else if (g.ops.writesArray(i, kinds)) known.keys.removeIf { it[0] == JsIr.ELEM_DATA || it[0] == JsIr.TYPED_LENGTH }
+                } else if (g.ops.writesArray(i, kinds)) known.keys.removeIf { it[0] == JsIr.ELEM_DATA || it[0] in LOADED }
             }
             out[b] = known
         }
@@ -1098,7 +1165,7 @@ internal class IrBuilder(
                     } else {
                         element(at, form)
                         // (a typed array's element is a number as it is)
-                        if (form != ElemForm.ARRAY) return false
+                        if (!ElemForm.isArray(form)) return false
                     }
                 }
                 else -> generic(at)
@@ -1110,7 +1177,9 @@ internal class IrBuilder(
                 val top = stack.lastOrNull()
                 val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements
                     else jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
-                if (top is Inst && top.pc == pc && top.block?.site == site) numberCheck(bits)?.let { check ->
+                if (top is Inst && top.pc == pc && top.block?.site == site) numberCheck(bits)?.let {
+                    // (where an element was another value than expected before, only what it is now)
+                    val check = if (op == Op.GET_ELEM && code.t2FailedAt(ElemForm.noted(code, pc))) JsIr.CHECK_NUMBER else it
                     val i = Inst(check, arrayOf(top), 0, 0, 0, pc, stmt)
                     i.state = state(pc + len)
                     i.hasResult = true
@@ -1458,12 +1527,14 @@ internal class IrBuilder(
                         else add(cur, Inst(if (c == 'S') JsIr.CHECK_STRING else if (c == 'N') JsIr.CHECK_NUMBER else JsIr.CHECK_CLASS, arrayOf(ops[k]), if (Direct.isClass(c)) c.code else 0, 0, 0, pc, stmt))
                             .also { it.hasResult = true; it.state = before })
                 }
+                if (id == Direct.ARRAY_PUSH || id == Direct.ARRAY_POP) inputs[0] = add(cur, Inst(JsIr.APPENDABLE, arrayOf(inputs[0]), 0, 0, 0, pc, stmt)).also { it.hasResult = true; it.state = before }
                 if (e.function) inputs.add(fn)
                 repeat(n) { stack.removeAt(stack.size - 1) }
                 val r = add(cur, Inst(JsIr.DIRECT, inputs.toTypedArray(), e.index, 0, 0, pc, stmt))
                 r.hasResult = e.result != 'U'
                 if (e.leaves) r.state = before
-                stack.add(if (r.hasResult) r else dead())
+                // (fill gives the array)
+                stack.add(if (r.hasResult) r else if (id == Direct.ARRAY_FILL) inputs[0] else dead())
                 return true
             }
         }
@@ -1525,10 +1596,7 @@ internal class IrBuilder(
                     return
                 }
                 never(absent)
-                val form = ElemForm.ARRAY
-                val obj = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(o), form, 0, 0, pc, stmt))).also { it.hasResult = true }
-                val data = add(cur, before(Inst(JsIr.ELEM_DATA, arrayOf(obj), form, 0, 0, pc, stmt))).also { it.hasResult = true }
-                stack.add(add(cur, before(Inst(JsIr.ELEM_LOAD, arrayOf(data, k), form, 0, 0, pc, stmt))).also { it.hasResult = true })
+                stack.add(arrayElement(at, ElemForm.EITHER, o, k))
                 end()
                 goto(cur, next)
             }
@@ -1582,6 +1650,25 @@ internal class IrBuilder(
             return if (f == ElemForm.NONE) 0 else f
         }
 
+        /**
+         * The element of array [o] at [k] read in place, or [v] written there, the array's elements being of [form]. What
+         * takes numbers without boxes is found once the kinds are known ([unboxedElements]).
+         */
+        private fun arrayElement(at: At, form: Int, o: Value, k: Value, v: Value? = null): Inst {
+            with(at) {
+                fun made(op: Int, a: Int, vararg inputs: Value): Inst = add(cur, Inst(op, arrayOf(*inputs), a, 0, 0, pc, stmt)).also { it.hasResult = op != JsIr.ELEM_STORE }
+                val obj = before(made(JsIr.ELEM_OBJ, ElemForm.ARRAY, o))
+                val data = made(JsIr.ELEM_DATA, form, obj)
+                if (form != ElemForm.EITHER) before(data)
+                val more = when (form) {
+                    ElemForm.ARRAY -> NO_VALUES
+                    ElemForm.NUMS -> arrayOf<Value>(made(JsIr.DENSE_LEN, 0, obj))
+                    else -> arrayOf<Value>(made(JsIr.ELEM_NUMS, 0, obj), made(JsIr.DENSE_LEN, 0, obj))
+                }
+                return before(if (v == null) made(JsIr.ELEM_LOAD, form, data, k, *more) else made(JsIr.ELEM_STORE, form, data, k, v, *more))
+            }
+        }
+
         /** GET_ELEM or PUT_ELEM of elements of [form], in place (JsIr.ELEM_OBJ...). */
         private fun element(at: At, form: Int) {
             with(at) {
@@ -1596,9 +1683,25 @@ internal class IrBuilder(
                     stack.add(c)
                     return
                 }
+                if (ElemForm.isArray(form)) {
+                    // (sort's own arrays, which only it writes: boxed for good)
+                    val hosted = if (site?.hosted == true) code.dialectData as HostedSite else null
+                    val numbers = !store && numberCheck(jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0) != null
+                    val f = when {
+                        hosted != null -> if (hosted.reduces) ElemForm.EITHER else ElemForm.ARRAY
+                        code.t2FailedAt(ElemForm.noted(code, pc)) -> ElemForm.EITHER
+                        form == ElemForm.NUMS && store || form == ElemForm.ARRAY && numbers -> ElemForm.EITHER
+                        else -> form
+                    }
+                    val e = arrayElement(at, f, ops[0], ops[1], if (store) ops[2] else null)
+                    if (f == ElemForm.EITHER && numbers) e.c = JsIr.ELEM_NUMBERS
+                    repeat(n) { stack.removeAt(stack.size - 1) }
+                    stack.add(if (store) ops[2] else e)
+                    return
+                }
                 fun made(op: Int, a: Int, vararg inputs: Value): Inst =
                     add(cur, before(Inst(op, arrayOf(*inputs), a, 0, 0, pc, stmt))).also { it.hasResult = op != JsIr.ELEM_STORE }
-                val obj = made(JsIr.ELEM_OBJ, form and ElemForm.CODE, ops[0])
+                val obj = made(JsIr.ELEM_OBJ, ElemForm.of(form), ops[0])
                 val data = made(JsIr.ELEM_DATA, form, obj)
                 val view = if (ElemForm.isPart(form)) arrayOf<Value>(made(JsIr.ELEM_LEN, form, obj), made(JsIr.ELEM_OFF, form, obj)) else NO_VALUES
                 val access = if (store) made(JsIr.ELEM_STORE, form, data, ops[1], ops[2], *view) else made(JsIr.ELEM_LOAD, form, data, ops[1], *view)
@@ -1612,7 +1715,7 @@ internal class IrBuilder(
             with(at) {
                 val form = if (bc.size > pc + 2 && bc[pc + 1] == Op.DUP2 && bc[pc + 2] == Op.GET_ELEM) elemForm(pc + 2, pc) else 0
                 if (form == 0 || form == ElemForm.STRING || stack.size < 2) return false
-                val o = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(stack[stack.size - 2]), form and ElemForm.CODE, 0, 0, pc, stmt)))
+                val o = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(stack[stack.size - 2]), ElemForm.of(form), 0, 0, pc, stmt)))
                 o.hasResult = true
                 val k = add(cur, before(Inst(JsIr.ELEM_KEY, arrayOf(o, stack.last()), form, 0, 0, pc, stmt)))
                 k.hasResult = true
@@ -2860,6 +2963,8 @@ internal class IrBuilder(
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
+        /** What else is read of an array for its elements, or of a typed one ([shareElems]). */
+        private val LOADED = setOf<Any>(JsIr.TYPED_LENGTH, JsIr.DENSE_LEN, JsIr.ELEM_NUMS)
         /** `-Dneonjs.jit.appends=false`: no string is appended to in place ([Appends]), to compare. */
         private val APPENDS = System.getProperty("neonjs.jit.appends") != "false"
         /** `-Dneonjs.jit.virtualEnvs=false`: every scope entered and every function is made ([VirtualEnvironments]), to compare. */

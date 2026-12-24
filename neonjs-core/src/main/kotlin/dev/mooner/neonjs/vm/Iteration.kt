@@ -237,9 +237,8 @@ object Iteration {
         val n = v.denseLen
         if (out.sparse || out.length != from.toLong() || from + n.toLong() > MOST_AT_ONCE) return false
         realm.agent.work(n.toLong())
-        out.appendInit(v.dense, n)
-        val d = out.dense
-        for (i in from until from + n) if (d[i] === Hole) d[i] = Undefined
+        out.appendAll(v)
+        for (i in from until from + n) if (out.isHole(i)) out.putDense(i, Undefined)
         return true
     }
 
@@ -286,8 +285,8 @@ object Iteration {
         val i = it.index
         // (as ArrayBuiltins.step for a dense element, the next method being the original one of the current realm)
         if (a !is JSArray || i >= a.denseLen || nm !is NativeFunction || nm !== nm.realm.arrayIteratorNext || nm.realm.agent.currentRealm !== nm.realm) return stepInLoop(rec)
-        val v = a.dense[i.toInt()]
-        if (a.sparse || v === Hole) return stepInLoop(rec)
+        if (a.sparse || a.isHole(i.toInt())) return stepInLoop(rec)
+        val v = a.boxedAt(i.toInt())
         it.index = i + 1
         val e = rec.entry ?: HeldEntry().also { rec.entry = it }
         e.key = Ops.num(i.toInt())
@@ -306,7 +305,7 @@ object Iteration {
         if (a != null) {
             val i = rec.index
             if (i < a.denseLen) {
-                val v = a.dense[i]
+                val v = a.boxedAt(i)
                 if (v !== Hole) {
                     rec.index = i + 1
                     return v
@@ -326,7 +325,7 @@ object Iteration {
             (nm as NativeFunction).realm.agent.tick()
             val i = rec.index
             if (i < array.denseLen) {
-                val v = array.dense[i]
+                val v = array.boxedAt(i)
                 if (v !== Hole) {
                     rec.index = i + 1
                     return v
@@ -465,23 +464,22 @@ object Iteration {
 
     @JvmStatic
     fun rest(realm: Realm, rec: IteratorRecord): JSArray {
-        val a = JSArray(realm.arrayPrototype)
+        var a: JSArray? = null
         val from = rec.array
         if (from != null && from.length == from.denseLen.toLong()) {
             // an array's elements left, copied at once up to the first hole
             val n = from.denseLen
             var end = rec.index
-            while (end < n && from.dense[end] !== Hole) end++
+            while (end < n && !from.isHole(end)) end++
             val count = end - rec.index
             if (count > 0) {
                 realm.agent.work(count.toLong())
                 if (count >= 8192) realm.agent.reserveAllocation(count * 8L)
-                a.dense = from.dense.copyOfRange(rec.index, end)
-                a.denseLen = count
-                a.length = count.toLong()
+                a = from.part(realm.arrayPrototype, rec.index, end)
                 rec.index = end
             }
         }
+        if (a == null) a = JSArray(realm.arrayPrototype)
         while (!rec.done) {
             val v = stepValue(rec)
             if (v === NotFound) break

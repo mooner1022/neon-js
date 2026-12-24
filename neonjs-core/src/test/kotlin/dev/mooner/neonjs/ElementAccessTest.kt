@@ -34,7 +34,8 @@ class ElementAccessTest {
         assertTrue("ElemLoad" in loop(ir), ir)
         assertTrue("ElemObj" in ir && "ElemObj" !in loop(ir) && "ElemData" !in loop(ir), ir)
         val dense = graph("function sum(a, n) { var t = 0; for (var i = 0; i < n; i++) t += a[i]; return t }", "sum", "sum([1, 2, 3], 3)")
-        assertTrue("ElemLoad ${ElemForm.ARRAY}" in loop(dense) && "ElemData" !in loop(dense), dense)
+        // (numbers, in boxes or not: a double either way)
+        assertTrue("ElemLoad ${ElemForm.EITHER}.1" in loop(dense) && "ElemData" !in loop(dense) && "CheckNumber" !in loop(dense), dense)
     }
 
     @Test

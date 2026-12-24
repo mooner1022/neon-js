@@ -4,6 +4,7 @@ import dev.mooner.neonjs.builtins.Direct
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.jit.*
+import dev.mooner.neonjs.runtime.JSArray
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.MathIntrinsic
 import dev.mooner.neonjs.runtime.Null
@@ -179,6 +180,7 @@ internal class JsCodegen(
      */
     private fun receiver(i: Inst, o: Int, exit: Label) {
         val known = i.known and KnownShapes.SHAPE != 0
+        if (!known && (g.data[i.a] as? Shape)?.ownerClass === JSArray::class.java) return plainArray(i, o, exit)
         load(i.inputs[0], JT.ANY)
         if (!known) {
             mv.visitTypeInsn(INSTANCEOF, "dev/mooner/neonjs/runtime/JSObject")
@@ -188,6 +190,47 @@ internal class JsCodegen(
         mv.visitTypeInsn(CHECKCAST, "dev/mooner/neonjs/runtime/JSObject")
         mv.visitVarInsn(ASTORE, o)
         if (!known) shapeCheck(o, i.a, exit)
+    }
+
+    /**
+     * [receiver] where the shape is the empty one of the arrays of a prototype, that of nearly every array: no array has a map
+     * for it (Shape.emptyShapeOf, looked at here without the calls).
+     */
+    private fun plainArray(i: Inst, o: Int, exit: Label) {
+        val s = temp()
+        val p = temp()
+        val slow = Label()
+        val ok = Label()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(INSTANCEOF, ARRAY)
+        mv.visitJumpInsn(IFEQ, exit)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, JSOBJECT)
+        mv.visitVarInsn(ASTORE, o)
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(i.a)
+        mv.visitInsn(AALOAD)
+        mv.visitVarInsn(ASTORE, s)
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitFieldInsn(GETFIELD, PMAP, "shape", "Ldev/mooner/neonjs/runtime/Shape;")
+        mv.visitJumpInsn(IFNONNULL, slow)
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitFieldInsn(GETFIELD, JSOBJECT, "special", "I")
+        iconst(JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS)
+        mv.visitInsn(IAND)
+        mv.visitJumpInsn(IFNE, slow)
+        mv.visitVarInsn(ALOAD, o)
+        mv.visitFieldInsn(GETFIELD, JSOBJECT, "proto", "L$JSOBJECT;")
+        mv.visitVarInsn(ASTORE, p)
+        mv.visitVarInsn(ALOAD, p)
+        mv.visitJumpInsn(IFNULL, exit)
+        mv.visitVarInsn(ALOAD, p)
+        mv.visitFieldInsn(GETFIELD, JSOBJECT, "childShapes", OBJ)
+        mv.visitVarInsn(ALOAD, s)
+        mv.visitJumpInsn(IF_ACMPEQ, ok)
+        mv.visitLabel(slow)
+        shapeCheckWith(o, s, exit)
+        mv.visitLabel(ok)
     }
 
     /** Jumps to [exit] unless the object in local [obj] has a property map whose shape is the graph's data [shapeIndex]. */
@@ -228,8 +271,8 @@ internal class JsCodegen(
     override fun inst(i: Inst) {
         val op = i.op
         if (i.virtual) return // allocated by the exits that need it
-        if (i in elemsAsNumbers) return // read by the check after it
-        if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH) return elements(i)
+        if (i in elemsAsNumbers || i in resultsAsNumbers) return // read by the check after it
+        if (op in JsIr.ELEM_OBJ..JsIr.TYPED_LENGTH || op == JsIr.DENSE_LEN || op == JsIr.ELEM_NUMS) return elements(i)
         when (op) {
             JsIr.PARAM -> {
                 if (g.direct >= 0) {
@@ -319,7 +362,7 @@ internal class JsCodegen(
             }
             JsIr.INSTANCE_OF -> return instanceOf(i)
             JsIr.ONE_OF -> return oneOf(i)
-            JsIr.ARRAY_STEP, JsIr.NEXT_INDEX -> return arrayStep(i)
+            JsIr.ARRAY_END, JsIr.NEXT_INDEX, JsIr.APPENDABLE -> return arrayStep(i)
             JsIr.ARRAY_PROTO -> return arrayProto(i)
             JsIr.CHECK_BOUND, JsIr.BOUND_PART -> return bound(i)
             JsIr.CHECK_CLASS -> {
@@ -466,6 +509,7 @@ internal class JsCodegen(
             JsIr.CHECK_NUMBER, JsIr.CHECK_INT32 -> {
                 val v = i.inputs[0]
                 if (v in elemsAsNumbers) return elemNumber(v as Inst, i)
+                if (v in resultsAsNumbers) return directNumber(v as Inst, i)
                 if (v in slotsAsNumbers) return slotNumber(v as Inst, i)
                 val l = Label()
                 val vk = kindOf(v)
@@ -486,7 +530,7 @@ internal class JsCodegen(
                     mv.visitVarInsn(DLOAD, t)
                     mv.visitInsn(D2I)
                     done(i, JT.INT)
-                    exits.add(specExit(l, i))
+                    exits.add(if (v is Inst && v.op == JsIr.ELEM_LOAD && v.pc == i.pc && ElemForm.isArray(v.a)) elemExit(l, i) else specExit(l, i))
                     return
                 }
                 loadNumber(v, l)
@@ -718,8 +762,9 @@ internal class JsCodegen(
                     val hole = Label()
                     val end = Label()
                     val a = denseIndex(o, k, slow)
+                    ifUnboxed(a, slow)
                     mv.visitVarInsn(ALOAD, a)
-                    mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                    mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
                     mv.visitVarInsn(ILOAD, k)
                     mv.visitInsn(AALOAD)
                     mv.visitInsn(DUP)
@@ -821,14 +866,15 @@ internal class JsCodegen(
                     val slow = Label()
                     val end = Label()
                     val a = denseIndex(o, k, slow)
+                    ifUnboxed(a, slow)
                     mv.visitVarInsn(ALOAD, a)
-                    mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                    mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
                     mv.visitVarInsn(ILOAD, k)
                     mv.visitInsn(AALOAD)
                     mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
                     mv.visitJumpInsn(IF_ACMPEQ, slow)
                     mv.visitVarInsn(ALOAD, a)
-                    mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                    mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
                     mv.visitVarInsn(ILOAD, k)
                     load(i.inputs[2], JT.ANY)
                     mv.visitInsn(AASTORE)
@@ -1228,8 +1274,9 @@ internal class JsCodegen(
         mv.visitVarInsn(ALOAD, arr)
         mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
         mv.visitJumpInsn(IF_ICMPGE, slow)
+        ifUnboxed(arr, slow)
         mv.visitVarInsn(ALOAD, arr)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
         mv.visitVarInsn(ILOAD, at)
         mv.visitInsn(AALOAD)
         mv.visitInsn(DUP)
@@ -1250,7 +1297,7 @@ internal class JsCodegen(
         done(i, JT.ANY)
     }
 
-    /** JsIr.ARRAY_STEP and NEXT_INDEX. */
+    /** JsIr.NEXT_INDEX, ARRAY_END and APPENDABLE. */
     private fun arrayStep(i: Inst) {
         if (i.op == JsIr.NEXT_INDEX) {
             load(i.inputs[0], JT.INT)
@@ -1258,37 +1305,23 @@ internal class JsCodegen(
             mv.visitInsn(IADD)
             return done(i, JT.INT)
         }
-        val arr = temp()
         val exit = Label()
-        val past = Label()
-        val end = Label()
-        load(i.inputs[0], JT.ANY)
-        mv.visitTypeInsn(CHECKCAST, ARRAY)
-        mv.visitInsn(DUP)
-        mv.visitVarInsn(ASTORE, arr)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
-        load(i.inputs[1], JT.INT)
-        mv.visitJumpInsn(IF_ICMPLE, past)
-        mv.visitVarInsn(ALOAD, arr)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
-        load(i.inputs[1], JT.INT)
-        mv.visitInsn(AALOAD)
-        mv.visitInsn(DUP)
-        mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
-        mv.visitJumpInsn(IF_ACMPNE, end)
-        mv.visitInsn(POP)
-        mv.visitJumpInsn(GOTO, exit)
-        mv.visitLabel(past)
+        exits.add(specExit(exit, i))
+        if (i.op == JsIr.APPENDABLE) {
+            load(i.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, ARRAY)
+            mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "appendable", "()Z", false)
+            mv.visitJumpInsn(IFEQ, exit)
+            load(i.inputs[0], JT.ANY)
+            return done(i, JT.ANY)
+        }
         load(i.inputs[1], JT.INT)
         mv.visitInsn(I2L)
-        mv.visitVarInsn(ALOAD, arr)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
         mv.visitFieldInsn(GETFIELD, ARRAY, "length", "J")
         mv.visitInsn(LCMP)
         mv.visitJumpInsn(IFLT, exit)
-        mv.visitFieldInsn(GETSTATIC, NOT_FOUND, "INSTANCE", "L$NOT_FOUND;")
-        mv.visitLabel(end)
-        done(i, JT.ANY)
-        exits.add(specExit(exit, i))
     }
 
     /** Strings and builtins in place (JsIr.CHECK_STRING..BUILTIN, CHAR_CODE). */
@@ -1331,9 +1364,10 @@ internal class JsCodegen(
                     else -> "setAdd" to OBJ
                 }
                 storePc(i)
-                for (v in i.inputs) load(v, JT.ANY)
+                val number = i.a == MathIntrinsic.ARRAY_PUSH && i.inputs[2] !is Const && JT.isNum(kindOf(i.inputs[2]))
+                for ((k, v) in i.inputs.withIndex()) load(v, if (number && k == 2) JT.NUM else JT.ANY)
                 frame()
-                rt(name, "(" + OBJ.repeat(i.inputs.size) + "$FRAME_D)$ret")
+                rt(name, if (number) "($OBJ${OBJ}D$FRAME_D)$ret" else "(" + OBJ.repeat(i.inputs.size) + "$FRAME_D)$ret")
                 done(i, if (ret == "D") JT.NUM else if (ret == "Z") JT.BOOL else JT.ANY)
             }
         }
@@ -1575,9 +1609,8 @@ internal class JsCodegen(
                 iconst(i.a)
                 mv.visitJumpInsn(IF_ICMPLE, l)
                 mv.visitVarInsn(ALOAD, arr)
-                mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
                 iconst(i.a)
-                mv.visitInsn(AALOAD)
+                mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "denseAt", "(I)$OBJ", false)
                 mv.visitInsn(DUP)
                 mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
                 val ok = Label()
@@ -1869,6 +1902,11 @@ internal class JsCodegen(
     private fun direct(i: Inst) {
         val e = Direct.entries[i.a]
         if (e.heap) storePc(i)
+        if (e.id == Direct.ARRAY_PUSH) return push(i, e)
+        if (e.id == Direct.ARRAY_POP) {
+            pop(i, null)
+            return
+        }
         var n = 0
         for (c in e.params) when (c) {
             'S' -> {
@@ -1888,6 +1926,134 @@ internal class JsCodegen(
             mv.visitTypeInsn(CHECKCAST, Direct.className('F'))
         }
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
+        result(i, e)
+    }
+
+    /**
+     * The array [v], an APPENDABLE one, in a new local, and in others where its elements lie (JSArray.nums, or elems) and how many
+     * there are; jumps to [slow] where they lie elsewhere, or are fewer than its length says.
+     */
+    private fun elementsOf(v: Value, numbers: Boolean, slow: Label): IntArray {
+        val a = temp()
+        val d = temp()
+        val n = temp()
+        load(v, JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        mv.visitVarInsn(ASTORE, a)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, if (numbers) "nums" else "elems", if (numbers) "[D" else CONSTS_D)
+        mv.visitVarInsn(ASTORE, d)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+        mv.visitVarInsn(ISTORE, n)
+        if (numbers) {
+            mv.visitVarInsn(ALOAD, d)
+            mv.visitJumpInsn(IFNULL, slow)
+        }
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "length", "J")
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitInsn(I2L)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFNE, slow)
+        return intArrayOf(a, d, n)
+    }
+
+    /** Array [a] (local) has as many elements as local [n] says. */
+    private fun setLength(a: Int, n: Int) {
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "denseLen", "I")
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitInsn(I2L)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "length", "J")
+    }
+
+    /** DIRECT Array.prototype.push of one element: in place where there is room, else the method ([Direct.arrayPush]). */
+    private fun push(i: Inst, e: Direct.Entry) {
+        val value = i.inputs[1]
+        val number = value !is Const && JT.isNum(kindOf(value))
+        val slow = Label()
+        val end = Label()
+        val (a, d, n) = elementsOf(i.inputs[0], number, slow)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitVarInsn(ALOAD, d)
+        mv.visitInsn(ARRAYLENGTH)
+        mv.visitJumpInsn(IF_ICMPGE, slow)
+        mv.visitVarInsn(ALOAD, d)
+        mv.visitVarInsn(ILOAD, n)
+        load(value, if (number) JT.NUM else JT.ANY)
+        mv.visitInsn(if (number) DASTORE else AASTORE)
+        mv.visitIincInsn(n, 1)
+        setLength(a, n)
+        if (local[i] != null) {
+            mv.visitVarInsn(ILOAD, n)
+            mv.visitInsn(I2D)
+            done(i, JT.NUM)
+        }
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(slow)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        load(value, if (number) JT.NUM else JT.ANY)
+        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, if (number) "(L$ARRAY;D)D" else e.descriptor, false)
+        result(i, e)
+        mv.visitLabel(end)
+    }
+
+    /**
+     * DIRECT Array.prototype.pop [i], in place where the elements are unboxed: the number it gives, in a new local, where it is
+     * wanted without a box ([check], the number check right after it), else as its result.
+     */
+    private fun pop(i: Inst, check: Inst?): Int {
+        val e = Direct.entries[i.a]
+        val slow = Label()
+        val end = Label()
+        val v = if (check != null) tempD() else -1
+        val (a, d, n) = elementsOf(i.inputs[0], true, slow)
+        mv.visitVarInsn(ILOAD, n)
+        mv.visitJumpInsn(IFEQ, slow)
+        mv.visitIincInsn(n, -1)
+        setLength(a, n)
+        if (check != null || local[i] != null) {
+            mv.visitVarInsn(ALOAD, d)
+            mv.visitVarInsn(ILOAD, n)
+            mv.visitInsn(DALOAD)
+            if (check != null) mv.visitVarInsn(DSTORE, v)
+            else {
+                convert(JT.NUM, JT.ANY)
+                done(i, JT.ANY)
+            }
+        }
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(slow)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        if (check != null) numberOf(i, v)
+        else {
+            mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
+            result(i, e)
+        }
+        mv.visitLabel(end)
+        return v
+    }
+
+    /** The number builtin [e], whose operands are on the stack, gives ([Direct.givesNumber]) in local [d]; an exit where it is none. */
+    private fun numberOf(e: Inst, d: Int) {
+        val exit = Label()
+        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", Direct.entries[e.a].method + "Number", "(L$ARRAY;" + "D".repeat(e.inputs.size - 1) + ")D", false)
+        mv.visitVarInsn(DSTORE, d)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
+        mv.visitLdcInsn(Direct.LEAVE_BITS)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFEQ, exit)
+        exits.add(specExit(exit, e))
+    }
+
+    /** What builtin [e]'s method left on the stack as [i]'s result, or an exit. */
+    private fun result(i: Inst, e: Direct.Entry) {
         val exit = Label()
         if (e.result == 'U') {
             if (e.leaves) {
@@ -2647,9 +2813,14 @@ internal class JsCodegen(
         mv.visitTypeInsn(CHECKCAST, ARRAY)
         mv.visitInsn(DUP)
         mv.visitVarInsn(ASTORE, arr)
-        mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+        val number = JT.isNum(kindOf(i.inputs[1])) && i.inputs[1] !is Const
+        mv.visitFieldInsn(GETFIELD, ARRAY, if (number) "nums" else "elems", if (number) "[D" else CONSTS_D)
         mv.visitInsn(DUP)
         mv.visitVarInsn(ASTORE, data)
+        if (number) {
+            mv.visitJumpInsn(IFNULL, slow)
+            mv.visitVarInsn(ALOAD, data)
+        }
         mv.visitInsn(ARRAYLENGTH)
         mv.visitVarInsn(ALOAD, arr)
         mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
@@ -2658,8 +2829,8 @@ internal class JsCodegen(
         mv.visitJumpInsn(IF_ICMPLE, slow)
         mv.visitVarInsn(ALOAD, data)
         mv.visitVarInsn(ILOAD, n)
-        load(i.inputs[1], JT.ANY)
-        mv.visitInsn(AASTORE)
+        load(i.inputs[1], if (number) JT.NUM else JT.ANY)
+        mv.visitInsn(if (number) DASTORE else AASTORE)
         mv.visitIincInsn(n, 1)
         mv.visitVarInsn(ALOAD, arr)
         mv.visitVarInsn(ILOAD, n)
@@ -2671,8 +2842,8 @@ internal class JsCodegen(
         mv.visitJumpInsn(GOTO, end)
         mv.visitLabel(slow)
         mv.visitVarInsn(ALOAD, arr)
-        load(i.inputs[1], JT.ANY)
-        rt("arrayPush", "($OBJ$OBJ)$OBJ")
+        load(i.inputs[1], if (number) JT.NUM else JT.ANY)
+        if (number) rt("arrayPush", "(${OBJ}D)$OBJ") else rt("arrayPush", "($OBJ$OBJ)$OBJ")
         mv.visitInsn(POP)
         mv.visitLabel(end)
         mv.visitVarInsn(ALOAD, arr)
@@ -2735,6 +2906,41 @@ internal class JsCodegen(
         readByNextOnly { e, c ->
             (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && c.state != null && e.op == Op.GET_ELEM && JT.isNum(kindOf(e.inputs[1]))
         }
+    }
+
+    /** The builtins' calls whose result only the number check right after them takes, which can come without a box ([directNumber]). */
+    private val resultsAsNumbers: Set<Inst> by lazy(LazyThreadSafetyMode.NONE) {
+        readByNextOnly { e, c ->
+            (c.op == JsIr.CHECK_NUMBER || c.op == JsIr.CHECK_INT32) && c.state != null && e.op == JsIr.DIRECT && Direct.givesNumber(Direct.entries[e.a].id)
+        }
+    }
+
+    /** DIRECT [e] and the number check [c] of its result as one: what gives no number leaves before the call, nothing done. */
+    private fun directNumber(e: Inst, c: Inst) {
+        val ok = Label()
+        val d = if (Direct.entries[e.a].id == Direct.ARRAY_POP) pop(e, c) else tempD().also {
+            load(e.inputs[0], JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, ARRAY)
+            for (k in 1 until e.inputs.size) load(e.inputs[k], JT.NUM)
+            numberOf(e, it)
+        }
+        if (c.op == JsIr.CHECK_NUMBER) {
+            mv.visitVarInsn(DLOAD, d)
+            return done(c, JT.NUM)
+        }
+        val other = Label()
+        mv.visitVarInsn(DLOAD, d)
+        rt("isInt32", "(D)Z")
+        mv.visitJumpInsn(IFNE, ok)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
+        done(e, JT.ANY)
+        mv.visitJumpInsn(GOTO, other)
+        exits.add(specExit(other, c))
+        mv.visitLabel(ok)
+        mv.visitVarInsn(DLOAD, d)
+        mv.visitInsn(D2I)
+        done(c, JT.INT)
     }
 
     /** The instructions that only the one after them reads (its input, and its exit's state), where the two [match]. */
@@ -2849,8 +3055,22 @@ internal class JsCodegen(
             mv.visitVarInsn(ISTORE, k)
             val a = denseIndex(o, k, slow)
             val d = temp()
+            val n = temp()
+            val boxed = Label()
             mv.visitVarInsn(ALOAD, a)
-            mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+            mv.visitFieldInsn(GETFIELD, ARRAY, "nums", "[D")
+            mv.visitInsn(DUP)
+            mv.visitVarInsn(ASTORE, n)
+            mv.visitJumpInsn(IFNULL, boxed)
+            mv.visitVarInsn(ALOAD, n)
+            mv.visitVarInsn(ILOAD, k)
+            load(i.inputs[2], JT.NUM)
+            mv.visitInsn(DASTORE)
+            load(i.inputs[2], stored)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(boxed)
+            mv.visitVarInsn(ALOAD, a)
+            mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
             mv.visitVarInsn(ASTORE, d)
             mv.visitVarInsn(ALOAD, d)
             mv.visitVarInsn(ILOAD, k)
@@ -2871,9 +3091,16 @@ internal class JsCodegen(
         frame()
         val k = if (key == JT.INT) "I" else "D"
         val v = if (stored == JT.INT) "I" else "D"
-        rt("setElem$k$v", "($OBJ$k$v$FRAME_D)$v")
+        rt("storeElem$k$v", "($OBJ$k$v$FRAME_D)$v")
         mv.visitLabel(end)
         done(i, stored)
+    }
+
+    /** Jumps to [out] where the array in local [a] has its elements unboxed (JSArray.nums). */
+    private fun ifUnboxed(a: Int, out: Label) {
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "nums", "[D")
+        mv.visitJumpInsn(IFNONNULL, out)
     }
 
     /**
@@ -2901,7 +3128,8 @@ internal class JsCodegen(
 
     /** The Java array that holds elements of [form], as a type's internal name. */
     private fun dataType(form: Int): String = when {
-        form == ElemForm.ARRAY -> CONSTS_D
+        form == ElemForm.NUMS -> "[D"
+        ElemForm.isArray(form) -> CONSTS_D
         !ElemForm.isNative(form) -> "[B"
         else -> when (ElemForm.code(form)) {
             ElemForm.FLOAT64 -> "[D"
@@ -2914,8 +3142,15 @@ internal class JsCodegen(
     private fun elements(i: Inst) {
         val exit = Label()
         val form = i.a
-        val typed = form != ElemForm.ARRAY
+        val typed = !ElemForm.isArray(form)
         when (i.op) {
+            JsIr.DENSE_LEN, JsIr.ELEM_NUMS -> {
+                load(i.inputs[0], JT.ANY)
+                mv.visitTypeInsn(CHECKCAST, ARRAY)
+                if (i.op == JsIr.ELEM_NUMS) mv.visitFieldInsn(GETFIELD, ARRAY, "nums", "[D") else mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+                done(i, if (i.op == JsIr.ELEM_NUMS) JT.ANY else JT.INT)
+                return
+            }
             JsIr.ELEM_OBJ -> {
                 val cls = if (typed) TYPED else ARRAY
                 val t = temp()
@@ -2942,8 +3177,36 @@ internal class JsCodegen(
                 if (!typed) {
                     // (none where the array is sparse)
                     mv.visitTypeInsn(CHECKCAST, ARRAY)
-                    mv.visitFieldInsn(GETFIELD, ARRAY, "dense", CONSTS_D)
+                    if (form == ElemForm.EITHER) {
+                        mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
+                        return done(i, JT.ANY)
+                    }
+                    val a = temp()
+                    mv.visitVarInsn(ASTORE, a)
+                    if (form == ElemForm.ARRAY) {
+                        ifUnboxed(a, exit)
+                        mv.visitVarInsn(ALOAD, a)
+                        mv.visitFieldInsn(GETFIELD, ARRAY, "elems", CONSTS_D)
+                    } else {
+                        val n = temp()
+                        val have = Label()
+                        mv.visitVarInsn(ALOAD, a)
+                        mv.visitFieldInsn(GETFIELD, ARRAY, "nums", "[D")
+                        mv.visitVarInsn(ASTORE, n)
+                        mv.visitVarInsn(ALOAD, n)
+                        mv.visitJumpInsn(IFNONNULL, have)
+                        if (i.b == 1) {
+                            mv.visitVarInsn(ALOAD, a)
+                            mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "unbox", "()[D", false)
+                            mv.visitVarInsn(ASTORE, n)
+                            mv.visitVarInsn(ALOAD, n)
+                            mv.visitJumpInsn(IFNULL, exit)
+                        } else mv.visitJumpInsn(GOTO, exit)
+                        mv.visitLabel(have)
+                        mv.visitVarInsn(ALOAD, n)
+                    }
                     done(i, JT.ANY)
+                    exits.add(elemExit(exit, i))
                     return
                 }
                 val o = temp()
@@ -3027,8 +3290,8 @@ internal class JsCodegen(
                 if (!ints) mv.visitInsn(I2D)
                 done(i, intKind)
             }
-            JsIr.ELEM_LOAD -> elemLoad(i, exit)
-            JsIr.ELEM_STORE -> elemStore(i, exit)
+            JsIr.ELEM_LOAD -> if (typed) elemLoad(i, exit) else arrayLoad(i, exit)
+            JsIr.ELEM_STORE -> if (typed) elemStore(i, exit) else arrayStore(i, exit)
         }
         exits.add(specExit(exit, i))
     }
@@ -3072,7 +3335,7 @@ internal class JsCodegen(
         else {
             load(data, JT.ANY)
             mv.visitInsn(ARRAYLENGTH)
-            if (form != ElemForm.ARRAY && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
+            if (!ElemForm.isArray(form) && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
                 iconst(ElemForm.shift(form))
                 mv.visitInsn(ISHR)
             }
@@ -3084,7 +3347,7 @@ internal class JsCodegen(
     private fun elemAt(form: Int, k: Int, data: Value, off: Value?) {
         load(data, JT.ANY)
         mv.visitVarInsn(ILOAD, k)
-        if (form != ElemForm.ARRAY && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
+        if (!ElemForm.isArray(form) && !ElemForm.isNative(form) && ElemForm.shift(form) != 0) {
             iconst(ElemForm.shift(form))
             mv.visitInsn(ISHL)
         }
@@ -3094,6 +3357,124 @@ internal class JsCodegen(
         }
     }
 
+    /** The exit of element access [i], or of the check of what it read, for an array in another form ([ElemForm.noted]). */
+    private fun elemExit(l: Label, i: Inst): Exit {
+        val code = i.origin ?: i.block!!.site?.code ?: g.code
+        val at = ElemForm.noted(code, i.pc)
+        return Exit(l, i.state!!, counted = true, spec = g.dataIndex(Speculation(code, if (code.t2FailedAt(at)) i.pc else at)))
+    }
+
+    /** ELEM_LOAD of an array. */
+    private fun arrayLoad(i: Inst, exit: Label) {
+        val form = i.a
+        val data = i.inputs[0]
+        val k = elemIndex(i.inputs[1], exit)
+        val end = Label()
+        if (form != ElemForm.ARRAY) {
+            val nums = if (form == ElemForm.NUMS) data else i.inputs[2]
+            val boxed = Label()
+            if (form == ElemForm.EITHER) {
+                load(nums, JT.ANY)
+                mv.visitJumpInsn(IFNULL, boxed)
+            }
+            if (i.known != JsIr.ELEM_WITHIN) elemBounds(form, k, nums, i.inputs.last(), exit)
+            elemAt(form, k, nums, null)
+            mv.visitInsn(DALOAD)
+            if (i.kind == JT.ANY) convert(JT.NUM, JT.ANY)
+            if (form == ElemForm.NUMS) return done(i, JT.NUM)
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(boxed)
+        }
+        val v = temp()
+        if (i.known != JsIr.ELEM_WITHIN) elemBounds(form, k, data, null, exit)
+        elemAt(form, k, data, null)
+        mv.visitInsn(AALOAD)
+        mv.visitVarInsn(ASTORE, v)
+        // (null past the dense elements, a hole within them)
+        fun present() {
+            if (i.known != JsIr.ELEM_WITHIN) {
+                mv.visitVarInsn(ALOAD, v)
+                mv.visitJumpInsn(IFNULL, exit)
+            }
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+            mv.visitJumpInsn(IF_ACMPEQ, exit)
+        }
+        if (i.kind == JT.ANY) {
+            present()
+            if (i.c == JsIr.ELEM_OBJECT) {
+                mv.visitVarInsn(ALOAD, v)
+                mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+                mv.visitJumpInsn(IFNE, exit)
+            }
+            mv.visitVarInsn(ALOAD, v)
+        } else {
+            val number = Label()
+            val other = Label()
+            mv.visitVarInsn(ALOAD, v)
+            mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+            mv.visitJumpInsn(IFNE, number)
+            present()
+            mv.visitJumpInsn(GOTO, other)
+            mv.visitLabel(number)
+            mv.visitVarInsn(ALOAD, v)
+            unboxNum()
+            exits.add(elemExit(other, i))
+        }
+        mv.visitLabel(end)
+        done(i, i.kind)
+    }
+
+    /** ELEM_STORE to an array: an element that is there. */
+    private fun arrayStore(i: Inst, exit: Label) {
+        val form = i.a
+        val data = i.inputs[0]
+        val value = i.inputs[2]
+        val k = elemIndex(i.inputs[1], exit)
+        val end = Label()
+        if (form != ElemForm.ARRAY) {
+            val nums = if (form == ElemForm.NUMS) data else i.inputs[3]
+            val boxed = Label()
+            if (form == ElemForm.EITHER) {
+                load(nums, JT.ANY)
+                mv.visitJumpInsn(IFNULL, boxed)
+            }
+            elemBounds(form, k, nums, i.inputs.last(), exit)
+            if (!JT.isNum(kindOf(value))) {
+                val other = Label()
+                load(value, JT.ANY)
+                mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+                mv.visitJumpInsn(IFEQ, other)
+                exits.add(elemExit(other, i))
+            }
+            elemAt(form, k, nums, null)
+            if (JT.isNum(kindOf(value))) load(value, JT.NUM)
+            else {
+                load(value, JT.ANY)
+                unboxNum()
+            }
+            mv.visitInsn(DASTORE)
+            if (form == ElemForm.NUMS) return
+            mv.visitJumpInsn(GOTO, end)
+            mv.visitLabel(boxed)
+        }
+        val v = temp()
+        elemBounds(form, k, data, null, exit)
+        elemAt(form, k, data, null)
+        mv.visitInsn(AALOAD)
+        mv.visitVarInsn(ASTORE, v)
+        mv.visitVarInsn(ALOAD, v)
+        mv.visitJumpInsn(IFNULL, exit)
+        mv.visitVarInsn(ALOAD, v)
+        mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
+        mv.visitJumpInsn(IF_ACMPEQ, exit)
+        elemAt(form, k, data, null)
+        load(value, JT.ANY)
+        mv.visitInsn(AASTORE)
+        mv.visitLabel(end)
+    }
+
+    /** ELEM_LOAD of a typed array. */
     private fun elemLoad(i: Inst, exit: Label) {
         val form = i.a
         val data = i.inputs[0]
@@ -3101,20 +3482,6 @@ internal class JsCodegen(
         val part = i.inputs.size > 2
         elemBounds(form, k, data, if (part) i.inputs[2] else null, exit)
         elemAt(form, k, data, if (part) i.inputs[3] else null)
-        if (form == ElemForm.ARRAY) {
-            // (null past the dense elements, a hole within them)
-            val v = temp()
-            mv.visitInsn(AALOAD)
-            mv.visitVarInsn(ASTORE, v)
-            mv.visitVarInsn(ALOAD, v)
-            mv.visitJumpInsn(IFNULL, exit)
-            mv.visitVarInsn(ALOAD, v)
-            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
-            mv.visitJumpInsn(IF_ACMPEQ, exit)
-            mv.visitVarInsn(ALOAD, v)
-            done(i, JT.ANY)
-            return
-        }
         val native = ElemForm.isNative(form)
         val code = ElemForm.code(form)
         when (code) {
@@ -3147,6 +3514,7 @@ internal class JsCodegen(
         done(i, i.kind)
     }
 
+    /** ELEM_STORE to a typed array. */
     private fun elemStore(i: Inst, exit: Label) {
         val form = i.a
         val data = i.inputs[0]
@@ -3154,22 +3522,6 @@ internal class JsCodegen(
         val k = elemIndex(i.inputs[1], exit)
         val part = i.inputs.size > 3
         val off = if (part) i.inputs[4] else null
-        if (form == ElemForm.ARRAY) {
-            elemBounds(form, k, data, null, exit)
-            val v = temp()
-            elemAt(form, k, data, null)
-            mv.visitInsn(AALOAD)
-            mv.visitVarInsn(ASTORE, v)
-            mv.visitVarInsn(ALOAD, v)
-            mv.visitJumpInsn(IFNULL, exit)
-            mv.visitVarInsn(ALOAD, v)
-            mv.visitFieldInsn(GETSTATIC, HOLE, "INSTANCE", "L$HOLE;")
-            mv.visitJumpInsn(IF_ACMPEQ, exit)
-            elemAt(form, k, data, null)
-            load(value, JT.ANY)
-            mv.visitInsn(AASTORE)
-            return
-        }
         // the value as a number (a value of another type is converted first, which may run code: an exit)
         var vk = kindOf(value)
         var box = -1

@@ -1,12 +1,14 @@
 package dev.mooner.neonjs.jit.opt
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 
 /**
  * A for-of of an array takes no iterator (docs/OPTIMIZING_TIER.md, "Array literals and patterns"): where the interpreter saw
  * nothing but arrays iterated by the original iterator (ValueProfile.iterated), the GET_ITERATOR checks that this is so
- * (JsIr.PLAIN_ITERABLE), each ITER_STEP reads the array at an index of the graph (ARRAY_STEP), and an ITER_CLOSE checks that
- * closing does nothing. The iterator's record is made at an exit only, from the array and the index there (HELD_ITERATOR).
+ * (JsIr.PLAIN_ITERABLE), each ITER_STEP compares an index of the graph with how many elements the array has and reads the
+ * one there ([steps]), and an ITER_CLOSE checks that closing does nothing. The iterator's record is made at an exit only,
+ * from the array and the index there (HELD_ITERATOR).
  *
  * An array read past its dense elements but not its end, or at a hole, leaves the code before the step. The array's length
  * and elements are read at each step, as the iterator reads them: the loop may change them. Whether iterating is what it
@@ -21,6 +23,7 @@ internal class ArrayLoops(
     private val entered: Boolean,
     private val undefined: Const,
     private val newHome: () -> Int,
+    private val replace: (Inst, Value) -> Unit,
 ) {
     private class Uses {
         val steps = ArrayList<Inst>()
@@ -47,7 +50,61 @@ internal class ArrayLoops(
             for (i in found) if (loop(i, uses[i]!!)) changed = true
         }
         for (b in g.blocks) for (i in b.insts) if (i.op == Op.ITER_STEP || i.op == Op.ITER_CLOSE) i.state = null
+        if (changed) steps()
         return changed
+    }
+
+    /**
+     * Each ARRAY_STEP of an array and an index as what a loop over the indices would do: where the index is one of the dense
+     * elements', the way on begins with reading the element (JsIr.ELEM_LOAD, whatever holds the elements), else the way out
+     * with a check that this is the array's end (ARRAY_END). All leave for the interpreter before the step.
+     */
+    private fun steps() {
+        for (b in g.blocks.toList()) {
+            val s = b.insts.firstOrNull { it.op == JsIr.ARRAY_STEP } ?: continue
+            val br = b.term
+            if (br.op != Ir.BRANCH || br.a != Op.ITER_STEP || br.inputs[0] !== s) throw dev.mooner.neonjs.jit.JitBailout("a step without its branch")
+            val (array, index) = s.inputs
+            fun made(op: Int, a: Int, state: FrameState?, vararg inputs: Value) = Inst(op, arrayOf(*inputs), a, 0, 0, s.pc, s.stmt).also {
+                it.hasResult = true
+                it.state = state
+            }
+            // a block on the way to target [k]
+            fun way(k: Int, vararg insts: Inst) {
+                val to = br.targets[k]
+                val n = Block(-1, to.pc, b.site)
+                n.handler = b.handler
+                n.insts.addAll(insts)
+                n.insts.add(Inst(Ir.GOTO, NO_VALUES, 0, 0, 0, s.pc, -1).also { it.targets = listOf(to) })
+                for (i in n.insts) i.block = n
+                n.preds.add(b)
+                to.preds[to.preds.indexOf(b)] = n
+                br.targets = br.targets.mapIndexed { j, t -> if (j == k) n else t }
+                g.blocks.add(g.blocks.indexOf(b) + 1, n)
+            }
+            val len = made(JsIr.DENSE_LEN, 0, null, array)
+            val more = made(Op.LT, 0, null, index, len)
+            // (boxed, unless they were not, or are checked to be numbers: IrBuilder.unboxedElements)
+            val either = (b.site?.code ?: g.code).let { it.t2FailedAt(ElemForm.noted(it, s.pc)) }
+            val form = if (either) ElemForm.EITHER else ElemForm.ARRAY
+            val data = made(JsIr.ELEM_DATA, form, if (either) null else s.state, array)
+            val nums = if (either) made(JsIr.ELEM_NUMS, 0, null, array) else null
+            val e = if (nums != null) made(JsIr.ELEM_LOAD, form, s.state, data, index, nums, len) else made(JsIr.ELEM_LOAD, form, s.state, data, index)
+            e.known = JsIr.ELEM_WITHIN
+            way(1, *listOfNotNull(data, nums, e).toTypedArray())
+            way(0, made(JsIr.ARRAY_END, 0, s.state, array, index).also { it.hasResult = false })
+            val at = b.insts.indexOf(s)
+            b.insts[at] = len
+            b.insts.add(at + 1, more)
+            len.block = b
+            more.block = b
+            b.insts.remove(br)
+            b.insts.add(Inst(Ir.BRANCH, arrayOf(more), Op.JUMP_IF_FALSE, 0, 0, br.pc, br.stmt).also {
+                it.targets = br.targets
+                it.block = b
+            })
+            replace(s, e)
+        }
     }
 
     private fun findUses() {

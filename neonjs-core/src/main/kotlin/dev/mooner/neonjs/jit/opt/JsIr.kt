@@ -169,12 +169,28 @@ object JsIr {
      * - (data, key, value[, length, offset]) ELEM_STORE: value (a number, for a typed array) written there; past a typed
      *   array's end nothing, past an array's elements an exit.
      * - (obj', key) ELEM_KEY: TO_KEY_FOR_BASE of a number key: the number.
+     *
+     * An array has its elements boxed (JSArray.elems) or, numbers alone, unboxed (JSArray.nums). [Inst.a] of ELEM_DATA and the
+     * accesses says which the code takes ([dev.mooner.neonjs.compiler.ElemForm]):
+     * - ARRAY, boxed: (data, key) ELEM_LOAD, (data, key, value) ELEM_STORE.
+     * - NUMS, unboxed: (data, key, length) ELEM_LOAD and (data, key, value, length) ELEM_STORE, of doubles. ELEM_DATA with
+     *   [Inst.b] 1 unboxes those of an array that has only numbers.
+     * - EITHER: (data, key, nums, length) ELEM_LOAD, (data, key, value, nums, length) ELEM_STORE, nums being null where they
+     *   are boxed. ELEM_LOAD with [Inst.b] 1 gives a number as a double, and exits for another element.
+     * [Inst.c] of an ARRAY ELEM_LOAD: [ELEM_USED] where what takes the element exits for anything but an object, [ELEM_OBJECT]
+     * where the load itself exits for a number; of an EITHER one: [ELEM_NUMBERS] where only numbers were seen there.
+     * [Inst.known] [ELEM_WITHIN]: the key is known to be one of the dense elements', a hole's perhaps.
+     * (obj') ELEM_NUMS is an array's nums, DENSE_LEN how many elements it has there.
      */
     const val ELEM_OBJ = 2034
     const val ELEM_DATA = 2035
     const val ELEM_LEN = 2036
     const val ELEM_OFF = 2037
     const val ELEM_LOAD = 2038
+    const val ELEM_USED = 1
+    const val ELEM_OBJECT = 2
+    const val ELEM_NUMBERS = 3
+    const val ELEM_WITHIN = 1
     const val ELEM_STORE = 2039
     const val ELEM_KEY = 2040
     /**
@@ -248,12 +264,21 @@ object JsIr {
     const val ONE_OF = 2100
     /**
      * A for-of of an array without its iterator ([ArrayLoops]): (array, index) ARRAY_STEP, the element there, NotFound past
-     * the array's end; exits to [Inst.state], before the ITER_STEP, at a hole or past the dense elements. (index)
-     * NEXT_INDEX: one more. A HELD_ITERATOR of an array and an index is the iterator there, an ITER_CLOSE_THROW of both
-     * closes it.
+     * the array's end (only while the loop is built: its steps are those of a loop over the indices). (index) NEXT_INDEX: one
+     * more. A HELD_ITERATOR of an array and an index is the iterator there, an ITER_CLOSE_THROW of both closes it.
+     * (array, index) ARRAY_END: the index is past the dense elements and at the array's end, or an exit to [Inst.state].
      */
     const val ARRAY_STEP = 2101
     const val NEXT_INDEX = 2102
+    /** See [ELEM_OBJ]. */
+    const val DENSE_LEN = 2103
+    const val ELEM_NUMS = 2104
+    /**
+     * (array) The array, one that elements may be pushed to and popped from as they lie (JSArray.appendable), else an exit to
+     * [Inst.state]. Only code that runs changes that: an element pushed to a prototype is a plain one, which has no say in it.
+     */
+    const val APPENDABLE = 2105
+    const val ARRAY_END = 2106
     /** [Inst.c] of an ADD that appends to its left operand in place, where the activation owns that ([Appends]). */
     const val APPENDS = 1
 
@@ -515,6 +540,10 @@ object JsIr {
         ONE_OF -> "OneOf"
         ARRAY_STEP -> "ArrayStep"
         NEXT_INDEX -> "NextIndex"
+        DENSE_LEN -> "DenseLen"
+        ELEM_NUMS -> "ElemNums"
+        APPENDABLE -> "Appendable"
+        ARRAY_END -> "ArrayEnd"
         CHECK_IS -> "CheckIs"
         ENV_LOAD -> "EnvLoad"
         ACCESSOR -> "Accessor"

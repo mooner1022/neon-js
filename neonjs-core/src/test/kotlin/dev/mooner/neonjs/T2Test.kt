@@ -710,7 +710,7 @@ class T2Test {
                 for (n in listOf("sum", "sumInts", "grow", "shrink", "first", "nested", "throws")) {
                     val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
                     val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
-                    assertTrue(Regex("Check(Number|Int32) v\\d+ \\[pc").containsMatchIn(ir.substringAfter("ITER_STEP")), "$n: $ir")
+                    assertTrue(Regex("Check(Number|Int32) v\\d+ \\[pc|ElemLoad \\d+\\.1 ").containsMatchIn(ir), "$n: $ir")
                     cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
                     Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
                 }

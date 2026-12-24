@@ -852,8 +852,9 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
 - `Object.keys`, `values`, `entries` and `freeze` of any object (what they leave for: a proxy, a host object, a getter),
   `subarray` of a typed array, `test` of a regexp and the Intl module's `localeCompare`, which get the function called for its
   realm (`F` in the place of `this`, `@` after the arguments). `freeze`, `subarray` and `test` count as writes to the heap.
-- `push`, `pop` and `shift` write an array and nothing else (`OpInfo.WRITES_ARRAY`): lengths and element stores are read
-  again after them, while shapes stay known, so that a loop that pushes finds the method once, before it.
+- `push`, `pop`, `shift` and `fill` write an array and nothing else (`OpInfo.WRITES_ARRAY`): lengths and element stores are
+  read again after them, while shapes stay known, so that a loop that pushes finds the method once, before it. `push` and
+  `pop` are made in place (below).
 
 - `new` of Array (of nothing or of a length; `Array(n)` too), Map, Set (empty) and Date (now, or of a number): the
   interpreter notes the builtin at a `NEW` as at a call, and the method gets the function (`F`), whose realm's prototype
@@ -901,6 +902,35 @@ where the key does not change in it. Another key later exits once; the access is
 A template object (`TEMPLATE_OBJECT`) is made the first time and the same from then on, so it is taken once before a loop.
 
 ns, HotSpot and ART: `o[sym]` 12.5 -> 0.7 and 29.6 -> 1.0, a tagged template 10.2 -> 1.0 and 68.9 -> 1.0.
+
+## Arrays of numbers
+
+A `Double` made for each number stored was most of what a loop that writes numbers to an array took. An array of numbers
+alone, without a hole, may have its elements unboxed: `JSArray.nums`, a `double[]`, in the place of `elems`.
+
+- Only code of this tier makes an array so: where it stores a number it has no box of (`ELEM_DATA` of `ElemForm.NUMS` calls
+  `JSArray.unbox`), pushes one, or fills an array with one. All else sees the elements through `denseAt`, which makes a
+  box for the one asked for, or through `dense`, which puts them all back in boxes (`box`).
+- An array that is given something else than a number has boxes for good (`BOXED`), and so has one that went back and forth
+  four times (`REBOXED`): the moves cost a few times what making the array did, whatever the program does.
+- `unbox` leaves holes in the old `Object[]`: code that took it before finds nothing in it and exits. So `unbox` may happen
+  at a store that counts as one of an element only. `box` may not: what is taken for a read (`JsOps`: no `WRITES_ARRAY`,
+  `RUNS_CODE` or `WRITES_HEAP`) uses `denseAt`, `boxes` and `part`.
+- Loads are of three forms: `ARRAY` (boxes; an array of numbers exits once), `NUMS`, and `EITHER`, which looks at each
+  access. A site whose array was of the other form is noted (`ElemForm.noted`) and is `EITHER` from then on.
+- `push(x)` and `pop()` of an array `APPENDABLE` says yes to (asked before the loop where nothing in it changes that) are a
+  comparison, a store and the new lengths, in place; `Direct.arrayPush` grows it.
+- An element read again, or read where it was just stored, is that value (`KnownShapes.Element`) until an element that may
+  be the same is written: one of another form or at an index a constant apart is not. An element read by a key that does not
+  change in a loop is read before it (`OpInfo.HOIST_ELEMENT`: a row, `a[i]` in a matrix product), where every store in the
+  loop leaves it: numbers stored to unboxed arrays do not write a row, which is an object.
+
+ns an element, HotSpot and ART (redroid, API 30), before -> after: a number that is no int stored 2.42 -> 0.66 and
+8.91 -> 1.29, an int 2.32 -> 0.64 and 7.36 -> 1.03, `a[i] += x` 3.46 -> 0.59 and 7.58 -> 1.48, two elements swapped
+4.88 -> 1.13 and 5.24 -> 2.09, `push` of a number to a new array 9.68 -> 4.88 and 31.3 -> 14.5, `push` and `pop` 8.52 -> 0.39
+and 19.5 -> 2.1, `map` to numbers 3.69 -> 2.88 and 9.29 -> 4.52, `new Array(n).fill(0)` 1.15 -> 0.03 and 2.43 -> 2.27, a
+matrix product of arrays of arrays 2.85 -> 1.66 and 4.04 -> 3.31. A for-of of numbers 1.42 -> 0.99 on ART and as before on
+HotSpot.
 
 ## Private elements
 
@@ -1224,8 +1254,10 @@ Measured on HotSpot (ns, an access and the loop around it, for 2 / 4 / 8 / 12 la
 - A for-of of an array takes no iterator (`jit.opt.ArrayLoops`): where the interpreter saw only arrays iterated by the
   original iterator at the `GET_ITERATOR` (`ValueProfile.iterated`), that is `PLAIN_ITERATION` and `PLAIN_ITERABLE`, each
   `ITER_STEP` an `ARRAY_STEP` of the array and an index of the graph (an int; `NEXT_INDEX` after each step), and the
-  `ITER_CLOSE` of a `break` or `return` a `PLAIN_ITERATION`. The array's length and elements are read at each step, as the
-  iterator reads them; a hole, or an element past the dense ones, exits before the step. Exits hold the record
+  `ITER_CLOSE` of a `break` or `return` a `PLAIN_ITERATION`. A step is then a comparison with the dense length and a load of
+  the element (`ArrayLoops.steps`), which other passes know as those of any loop: length and elements are read again only
+  where the loop may write an array. At the end `ARRAY_END` looks whether the array has more than the dense elements, and
+  exits where it does; so does a hole, before the step. Exits hold the record
   (`HELD_ITERATOR` of the array and the index). The loop's handler, which closes the iterator, finds the array in the
   register's home and the index in one of its own, and makes the record only then. A loop of the function's own that
   activations enter from the interpreter (`enteredAtLoops`) keeps its iterator, whose record they bring.

@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit.opt
 
 import dev.mooner.neonjs.builtins.Direct
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.ObjectLiteralSite
 import dev.mooner.neonjs.runtime.PropSite
@@ -8,6 +9,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ALLOCATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ANYTHING
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ALWAYS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_CONTAINER
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ELEMENT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.CHANGES_ENV
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_CONSTANT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
@@ -28,6 +30,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.SPECULATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.RUNS_CODE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.THROWS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.UNBOXES
+import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_ELEMENT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_ENV
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_FIRST
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_HEAP
@@ -68,7 +71,7 @@ internal object JsOps : OpTable {
         i.op == JsIr.ONE_OF -> if (i.a == 0) "" else " index"
         i.op == Op.ADD && i.c == JsIr.APPENDS -> " in place"
         i.op == JsIr.TYPEOF_IS -> " ${i.a} ${i.b}"
-        i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}"
+        i.op in JsIr.ELEM_OBJ..JsIr.ELEM_KEY -> " ${i.a}" + if (i.b != 0) ".${i.b}" else ""
         else -> ""
     }
 
@@ -79,6 +82,24 @@ internal object JsOps : OpTable {
             op >= 2000 -> jsOps[op - 2000] = info
             op >= 1000 -> coreOps[op - 1000] = info
             else -> ops[op] = info
+        }
+    }
+
+    /**
+     * Whether [store] (WRITES_ELEMENT: an ELEM_STORE, or a DataView's, say) leaves an element read of [form] before as it is;
+     * [isObject]: it is known to be an object, and to have been one when it was read.
+     *
+     * An array's elements are boxed or not, never both ([JsIr.ELEM_OBJ]): a store to boxes is none to numbers read unboxed, for
+     * only what is no store puts these in boxes. The other way they may be unboxed in between (ELEM_DATA): those of an array
+     * that holds numbers alone, not one with an object among them.
+     */
+    fun keepsElement(form: Int, store: Inst, isObject: Boolean): Boolean {
+        val into = if (store.op == JsIr.ELEM_STORE) store.a else 0
+        if (!ElemForm.isArray(into) || !ElemForm.isArray(form)) return ElemForm.isArray(into) != ElemForm.isArray(form)
+        return when (form) {
+            ElemForm.NUMS -> into == ElemForm.ARRAY
+            ElemForm.ARRAY -> into == ElemForm.NUMS && isObject
+            else -> false
         }
     }
 
@@ -166,6 +187,7 @@ internal object JsOps : OpTable {
         })
         def(JsIr.ARRAY_ITEM, 0)
         def(JsIr.ARRAY_STEP, 0)
+        def(JsIr.ARRAY_END, 0)
         def(JsIr.NEXT_INDEX, REMOVABLE)
         def(JsIr.ARRAY_OF, 0)
         def(JsIr.CHECK_FUNCTION, THROWS)
@@ -282,18 +304,30 @@ internal object JsOps : OpTable {
                 if (e.id in Direct.KEYS..Direct.ENTRIES) return ALLOCATES or f
                 if (Direct.constructs(e.id)) return REMOVABLE or ALLOCATES
                 if (e.id == Direct.ARRAY_SLICE || e.id == Direct.ARRAY_FROM || e.id == Direct.CREATE) return ALLOCATES or f
-                return if (e.array) THROWS or OpInfo.WRITES_ARRAY or f else if (e.writes || e.id == Direct.RANDOM) f else flags or f
+                // (a push or a pop has nothing to throw: what is not as it takes it leaves)
+                return if (e.array) (if (e.id == Direct.ARRAY_PUSH || e.id == Direct.ARRAY_POP) 0 else THROWS) or OpInfo.WRITES_ARRAY or f else if (e.writes) WRITES_ELEMENT or f else if (e.id == Direct.RANDOM) f else flags or f
             }
         })
         def(JsIr.BUILTIN, ANYTHING or OBJECT_OPERANDS)
         for (op in intArrayOf(JsIr.HELD_NUMBER, JsIr.HELD_CHAR)) def(op, REMOVABLE)
-        // elements in place: the array and its view are for good, what holds the elements changes where code runs; a
-        // store writes elements only, which no instruction moved reads
+        // elements in place: the array and its view are for good, what holds the elements changes where code runs
         for (op in intArrayOf(JsIr.ELEM_OBJ, JsIr.ELEM_LEN, JsIr.ELEM_OFF)) def(op, REMOVABLE, HOIST_ALWAYS)
         def(JsIr.ELEM_DATA, REMOVABLE, HOIST_ARRAY_LOAD)
+        // (unboxing the elements changes nothing for the program; what was read of the array before is empty then, and exits)
+        for (op in intArrayOf(JsIr.DENSE_LEN, JsIr.ELEM_NUMS)) def(op, REMOVABLE, HOIST_ARRAY_LOAD)
         def(JsIr.TYPED_LENGTH, REMOVABLE, HOIST_ARRAY_LOAD)
-        for (op in intArrayOf(JsIr.ELEM_LOAD, JsIr.ELEM_KEY)) def(op, REMOVABLE)
-        def(JsIr.ELEM_STORE, 0)
+        def(JsIr.APPENDABLE, REMOVABLE, HOIST_LOAD)
+        def(JsIr.ELEM_KEY, REMOVABLE)
+        def(JsIr.ELEM_LOAD, object : OpInfo(JsIr.name(JsIr.ELEM_LOAD), REMOVABLE, HOIST_ELEMENT) {
+            // (a typed array's stay where they are: another thread may write one, and a loop wait for that)
+            override fun hoistOf(i: Inst) = if (ElemForm.isArray(i.a)) hoist else HOIST_NEVER
+            override fun keeps(load: Inst, store: Inst) = keepsElement(load.a, store, load.c != 0)
+            override fun moved(i: Inst) {
+                if (i.c == JsIr.ELEM_USED) i.c = JsIr.ELEM_OBJECT
+                i.known = 0
+            }
+        })
+        def(JsIr.ELEM_STORE, WRITES_ELEMENT)
         // (a host object's bound method: made once per object, nothing else)
         def(JsIr.HOST_METHOD, REMOVABLE)
 

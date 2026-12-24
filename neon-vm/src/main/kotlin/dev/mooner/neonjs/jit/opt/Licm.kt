@@ -68,9 +68,11 @@ internal object Licm {
         val envVars = HashSet<Int>()
         val stores = ArrayList<Pair<Any?, Int>>()
         val replaced = ArrayList<Pair<Any?, Int>>()
+        val elements = ArrayList<Inst>()
         val ops = g.ops
         for (b in body) for (i in b.insts) {
             val f = ops.info(i.op).flagsOf(i)
+            if (f and OpInfo.WRITES_ELEMENT != 0) elements.add(i)
             if (f and OpInfo.CHANGES_ENV != 0) envChanges = true
             if (f and OpInfo.WRITES_ARRAY != 0) arrays = true
             when {
@@ -107,6 +109,7 @@ internal object Licm {
             OpInfo.HOIST_NUMERIC_ARITH -> ops.numeric(i, kinds)
             OpInfo.HOIST_LOAD -> !opaque
             OpInfo.HOIST_ARRAY_LOAD -> !opaque && !arrays
+            OpInfo.HOIST_ELEMENT -> !opaque && !arrays && elements.all { ops.info(i.op).keeps(i, it) }
             OpInfo.HOIST_OBJECT_LOAD -> !opaque && stores.all { ops.info(i.op).outlives(it) }
             OpInfo.HOIST_SLOT_LOAD -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> !stored(token, slot) }
             OpInfo.HOIST_CONTAINER -> !opaque && ops.info(i.op).location(i, g)!!.let { (token, slot) -> replaced.none { it.first === token && it.second == slot } }
@@ -145,6 +148,7 @@ internal object Licm {
                 if (i.origin == null) i.origin = b.site?.code ?: g.code
                 i.block = e
                 if (i.state != null) i.state = state
+                ops.info(i.op).moved(i)
                 e.insts.add(i)
             }
         }

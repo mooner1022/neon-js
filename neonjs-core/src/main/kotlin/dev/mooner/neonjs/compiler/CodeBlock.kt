@@ -152,7 +152,7 @@ class CallFeedback {
         if (array is dev.mooner.neonjs.runtime.JSArray) {
             val n = array.denseLen
             if (n > 0) for (i in intArrayOf(0, n / 2, n - 1)) {
-                val v = array.dense[i]
+                val v = array.denseAt(i)
                 if (v != null && v !== dev.mooner.neonjs.runtime.Hole) elements = elements or ValueProfile.kindOf(v)
             }
         }
@@ -214,6 +214,10 @@ internal object ElemForm {
     const val ARRAY = 13
     /** A character of a string within it (loads only). */
     const val STRING = 14
+    /** As [ARRAY], of an array that has its elements unboxed (JSArray.nums). */
+    const val NUMS = 15
+    /** An element of a JSArray, boxed or not. */
+    const val EITHER = 31
     /** The buffer holds elements of the type (always bytes for the types of one byte). */
     const val NATIVE = 16
     /** The view starts past its buffer's start, or ends before its end. */
@@ -232,6 +236,17 @@ internal object ElemForm {
     const val FLOAT64 = 10
 
     fun code(form: Int) = form and CODE
+    /** Whether it is of a JSArray's elements: [ARRAY], [NUMS] or [EITHER]. */
+    fun isArray(form: Int) = form and ARRAY == ARRAY
+    /** What tells the objects of [form] from others: [ARRAY], or a typed array's code. */
+    fun of(form: Int) = if (isArray(form)) ARRAY else code(form)
+
+    /**
+     * Where [dev.mooner.neonjs.compiler.CodeUnit.t2Failed] has it that an access of an array's elements at [pc] found them
+     * boxed or not, or a value of another sort, where the code took it for the other: the code made next takes [EITHER], and
+     * only what that leaves for is noted at [pc].
+     */
+    fun noted(code: CodeUnit, pc: Int) = code.code.size + 2 + pc
     fun isNative(form: Int) = form and NATIVE != 0
     fun isPart(form: Int) = form and PART != 0
     /** The element size's shift of a typed array's form. */
@@ -253,7 +268,8 @@ internal object ElemForm {
             else -> return NONE
         }
         if (o is dev.mooner.neonjs.runtime.JSArray) {
-            val d = o.dense
+            if (o.nums != null) return if (i in 0 until o.denseLen) NUMS else NONE
+            val d = o.elems
             if (i < 0 || i >= d.size) return NONE
             val v = d[i]
             return if (v == null || v === dev.mooner.neonjs.runtime.Hole) NONE else ARRAY
@@ -272,8 +288,8 @@ internal object ElemForm {
         }
     }
 
-    /** The form of accesses of forms [a] and [b], neither [NONE]: [NONE] but where only [PART] differs. */
-    fun join(a: Int, b: Int): Int = if (a or PART == b or PART) a or PART else NONE
+    /** The form of accesses of forms [a] and [b], neither [NONE]: [NONE] but where only [PART] differs, or both are of arrays. */
+    fun join(a: Int, b: Int): Int = if (b == NONE) NONE else if (isArray(a) && isArray(b)) EITHER else if (a or PART == b or PART) a or PART else NONE
 }
 
 /** An element access by one key: the value itself ([key], compared by identity) and the cache of the property it names. */

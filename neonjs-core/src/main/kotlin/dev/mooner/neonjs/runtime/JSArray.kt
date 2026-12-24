@@ -6,8 +6,27 @@ package dev.mooner.neonjs.runtime
  * stored as Int keys in [props] ([sparse] mode).
  */
 class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
-    @JvmField var dense: Array<Any?> = if (capacity == 0) EMPTY else arrayOfNulls(capacity)
+    /** The elements as they lie, boxed: none while [nums] has them. For this class and compiled code; others read [dense]. */
+    @JvmField var elems: Array<Any?> = if (capacity == 0) EMPTY else arrayOfNulls(capacity)
+    /**
+     * The elements of an array of numbers alone, without a hole, unboxed: the first [denseLen] of it; null: [elems] has them.
+     * Only what stores numbers it has no box of (the optimizing tier's code) keeps an array so ([unbox]); one that is given
+     * something else, or read by code that takes its elements as they lie ([dense]), has boxes again ([box]).
+     */
+    @JvmField var nums: DoubleArray? = null
     @JvmField var denseLen = 0
+    /** How many of [nums] were read by code that takes a box for each ([boxedAt]). */
+    private var boxings = 0
+    /** The elements in an array of boxes, which native code may read and write until it runs other code. */
+    var dense: Array<Any?>
+        get() {
+            if (nums != null) box()
+            return elems
+        }
+        set(d) {
+            nums = null
+            elems = d
+        }
     @JvmField var length: Long = 0
     var lengthWritable: Boolean
         get() = special and LENGTH_FIXED == 0
@@ -31,7 +50,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         @JvmStatic
         fun of(proto: JSObject?, values: Array<Any?>): JSArray {
             val a = JSArray(proto)
-            a.dense = values
+            a.elems = values
             a.denseLen = values.size
             a.length = values.size.toLong()
             return a
@@ -42,6 +61,143 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     }
 
     override val className: String get() = "Array"
+
+    // ------------------------------------------------------------------ numbers without boxes
+
+    /** The element at [i], one of the first [denseLen]: a [Hole] as it is. */
+    fun denseAt(i: Int): Any? {
+        val n = nums
+        return if (n != null) Ops.num(n[i]) else elems[i]
+    }
+
+    /**
+     * [denseAt] for code that reads elements one by one, each in a box: where it has read as many as there are, all are
+     * boxed at last. Not for what compiled code takes for only a read ([dense]).
+     */
+    fun boxedAt(i: Int): Any? {
+        val n = nums ?: return elems[i]
+        if (++boxings <= denseLen) return Ops.num(n[i])
+        box()
+        return elems[i]
+    }
+
+    /** The elements [from] until [to], of the first [denseLen], in a new array. */
+    fun boxes(from: Int, to: Int): Array<Any?> {
+        val n = nums ?: return elems.copyOfRange(from, to)
+        val d = arrayOfNulls<Any?>(to - from)
+        for (i in d.indices) d[i] = Ops.num(n[from + i])
+        return d
+    }
+
+    /** A new array of the elements [from] until [to], of the first [denseLen], with prototype [proto]. */
+    fun part(proto: JSObject?, from: Int, to: Int): JSArray {
+        val n = nums ?: return of(proto, if (from == to) EMPTY else elems.copyOfRange(from, to))
+        val a = JSArray(proto)
+        if (from == to) return a
+        a.nums = n.copyOfRange(from, to)
+        a.denseLen = to - from
+        a.length = (to - from).toLong()
+        return a
+    }
+
+    /** Whether there is a hole among the elements [from] until [to], of the first [denseLen]. */
+    fun holesIn(from: Int, to: Int): Boolean {
+        if (nums != null) return false
+        val d = elems
+        for (i in from until to) if (d[i] === Hole) return true
+        return false
+    }
+
+    /** Writes [v] at [i], one of the first [denseLen]. */
+    fun putDense(i: Int, v: Any?) {
+        val n = nums
+        if (n != null) {
+            if (v is Double) {
+                n[i] = v
+                return
+            }
+            box(true)
+        }
+        elems[i] = v
+    }
+
+    /** The elements in boxes; [forGood] where one is to be no number, or else the fourth time: each costs as much as there are. */
+    private fun box(forGood: Boolean = false) {
+        val n = nums!!
+        val m = denseLen
+        if (m >= 8192) Agent.current.get()?.reserveAllocation(m * 24L)
+        val d = arrayOfNulls<Any?>(m)
+        for (i in 0 until m) d[i] = Ops.num(n[i])
+        elems = d
+        nums = null
+        boxings = 0
+        special = if (forGood || special and 3 * REBOXED == 3 * REBOXED) special or BOXED else special + REBOXED
+    }
+
+    /**
+     * Moves the elements to [nums] where all are numbers, a few times at most in the life of an array ([box]), so that its
+     * cost is that of making it. Returns [nums]. The boxes' old place is emptied: compiled code that still has it finds
+     * holes there, and leaves.
+     */
+    fun unbox(): DoubleArray? {
+        val had = nums
+        if (had != null || special and (SPARSE or BOXED) != 0) return had
+        val d = elems
+        val m = denseLen
+        for (i in 0 until m) if (d[i] !is Double) {
+            special = special or BOXED
+            return null
+        }
+        if (d.size >= 8192) Agent.current.get()?.reserveAllocation(d.size * 8L)
+        val n = DoubleArray(d.size)
+        for (i in 0 until m) n[i] = d[i] as Double
+        java.util.Arrays.fill(d, 0, m, Hole)
+        elems = EMPTY
+        nums = n
+        return n
+    }
+
+    /** [pushInit] of a number without a box: an array without elements has them unboxed, one that is full from here on. */
+    fun pushNumber(v: Double) {
+        if (nums == null) {
+            if (denseLen == 0 && special and BOXED == 0) {
+                nums = DoubleArray(elems.size)
+                elems = EMPTY
+            } else if (denseLen != elems.size || unbox() == null) return pushInit(Ops.num(v))
+        }
+        appendNumber(v)
+        length = denseLen.toLong()
+    }
+
+    private fun appendNumber(v: Double) {
+        var n = nums!!
+        if (denseLen == n.size) {
+            n = n.copyOf(roomAfter(n.size))
+            nums = n
+        }
+        n[denseLen++] = v
+    }
+
+    /** How much room is made for elements where [size] is full. */
+    private fun roomAfter(size: Int): Int =
+        // (the first of an array made with a length, `new Array(n)`: the rest are likely to follow)
+        if (size == 0) (if (length in 1..FIRST_MOST) length.toInt() else 8) else if (size < 64) size * 2 else size + (size shr 1) + 1
+
+    /**
+     * [trySetIndexFast] of a number without a box. One that goes past the end where there is no more room takes the elements
+     * out of their boxes as they are moved, an array's first with them.
+     */
+    fun trySetNumber(i: Int, v: Double): Boolean {
+        val n = nums ?: (if (i == denseLen && i == elems.size) unbox() else null) ?: return trySetIndexFast(i, Ops.num(v))
+        if (i < denseLen) {
+            n[i] = v
+            return true
+        }
+        if (i != denseLen || !extensible || !lengthWritable || !protoChainClean()) return false
+        appendNumber(v)
+        if (denseLen.toLong() > length) length = denseLen.toLong()
+        return true
+    }
 
     // ------------------------------------------------------------------ fast paths
 
@@ -62,9 +218,27 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         return true
     }
 
+    /** Whether elements may be pushed to it and popped as they lie: writable, extensible, and no prototype has a say in it. */
+    fun appendable(): Boolean {
+        if (special and (SPECIAL_ALL or LENGTH_FIXED or NOT_EXTENSIBLE or SPARSE) != EXOTIC_OWN) return false
+        // ([protoChainClean] of an array whose prototypes are Array.prototype and Object.prototype, without a call: ART
+        // makes each)
+        val p = proto
+        if (p is JSArray && p.special and (SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS or SPARSE) == 0 && p.denseLen == 0) {
+            val q = p.proto
+            if (q != null && q.proto == null && q.special and SPECIAL_ALL == 0) {
+                val s = p.shape
+                val t = q.shape
+                if (s != null && t != null && !(if (s.shared) s.hasIndexKeys else s.layout!!.hasIndexKeys) &&
+                    !(if (t.shared) t.hasIndexKeys else t.layout!!.hasIndexKeys)) return true
+            }
+        }
+        return protoChainClean()
+    }
+
     fun getIndexFast(i: Int): Any? {
         if (!sparse && i < denseLen) {
-            val v = dense[i]
+            val v = boxedAt(i)
             if (v !== Hole) return v
         }
         return get(i, this)
@@ -74,12 +248,16 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     fun trySetIndexFast(i: Int, v: Any?): Boolean {
         if (sparse) return false
         if (i < denseLen) {
-            if (dense[i] !== Hole) {
-                dense[i] = v
+            if (nums != null) {
+                putDense(i, v)
+                return true
+            }
+            if (elems[i] !== Hole) {
+                elems[i] = v
                 return true
             }
             if (!extensible || !protoChainClean()) return false
-            dense[i] = v
+            elems[i] = v
             return true
         }
         if (i == denseLen && extensible && lengthWritable && protoChainClean()) {
@@ -99,12 +277,12 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     internal fun createIndexFast(i: Int, v: Any?): Int {
         if (sparse || i < 0) return -1
         if (i >= length && !lengthWritable) return 0
-        if (i < denseLen && dense[i] !== Hole) {
+        if (i < denseLen && !isHole(i)) {
             // dense elements are all writable, enumerable and configurable (others make the array sparse)
-            dense[i] = v
+            putDense(i, v)
         } else {
             if (!extensible) return 0
-            if (i < denseLen) dense[i] = v
+            if (i < denseLen) elems[i] = v
             else if (i == denseLen) appendDense(v)
             else return -1
         }
@@ -112,13 +290,16 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         return 1
     }
 
+    /** Whether there is a hole at [i], one of the first [denseLen]. */
+    fun isHole(i: Int): Boolean = nums == null && elems[i] === Hole
+
     private fun appendDense(v: Any?) {
-        if (denseLen == dense.size) {
-            // (the first of an array made with a length, `new Array(n)`: the rest are likely to follow)
-            val n = if (dense.isEmpty()) (if (length in 1..FIRST_MOST) length.toInt() else 8) else dense.size + (dense.size shr 1) + 1
-            dense = dense.copyOf(n)
+        if (nums != null) {
+            if (v is Double) return appendNumber(v)
+            box(true)
         }
-        dense[denseLen++] = v
+        if (denseLen == elems.size) elems = elems.copyOf(roomAfter(elems.size))
+        elems[denseLen++] = v
     }
 
     /** Pushes during array construction (literals, Array.from on fresh arrays). */
@@ -182,6 +363,50 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         length = m.toLong()
     }
 
+    /** The last element of a [movable] array whose length may change, that has one, no hole: taken from it. */
+    fun takeLast(): Any? {
+        val i = denseLen - 1
+        val e = denseAt(i)
+        if (nums == null) elems[i] = null
+        denseLen = i
+        length = i.toLong()
+        return e
+    }
+
+    /** As [takeLast], the first element, the others moved. */
+    fun takeFirst(): Any? {
+        val m = denseLen - 1
+        val e = denseAt(0)
+        val n = nums
+        if (n != null) System.arraycopy(n, 1, n, 0, m)
+        else {
+            System.arraycopy(elems, 1, elems, 0, m)
+            elems[m] = null
+        }
+        denseLen = m
+        length = m.toLong()
+        return e
+    }
+
+    /** [appendInit] of all of [a]'s dense elements. */
+    fun appendAll(a: JSArray) {
+        val n = a.nums ?: return appendInit(a.elems, a.denseLen)
+        val had = nums
+        if (had == null && denseLen != 0) return appendInit(a.boxes(0, a.denseLen), a.denseLen)
+        val m = denseLen + a.denseLen
+        var to = had ?: DoubleArray(0)
+        if (m > to.size) {
+            val size = if (denseLen == 0) m else m + (m shr 1)
+            if (size >= 8192) Agent.current.get()?.reserveAllocation(size * 8L)
+            to = to.copyOf(size)
+        }
+        System.arraycopy(n, 0, to, denseLen, a.denseLen)
+        elems = EMPTY
+        nums = to
+        denseLen = m
+        length = m.toLong()
+    }
+
     /** Pushes the first [n] of [values] (holes stay holes) to an array just made, its elements all in [dense]. */
     fun appendInit(values: Array<Any?>, n: Int) {
         val m = denseLen + n
@@ -200,7 +425,15 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
      * SameValueZero with [zero], where a hole is undefined), or -1.
      */
     fun denseIndexOf(x: Any?, from: Int, to: Int, zero: Boolean): Int {
-        val d = dense
+        nums?.let { n ->
+            if (x !is Double) return -1
+            val v: Double = x
+            if (v != v) {
+                if (zero) for (i in from until to) if (n[i].isNaN()) return i
+            } else for (i in from until to) if (n[i] == v) return i
+            return -1
+        }
+        val d = elems
         if (x is Double) {
             val v: Double = x
             if (v != v) {
@@ -224,17 +457,42 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     /** Array.prototype.fill's [v] at [from] until [to], at most [length], where the steps do no more; false: they are to be taken. */
     fun fillDense(v: Any?, from: Int, to: Int): Boolean {
         if (from > denseLen || !extensible || !onlyDense()) return false
-        if (to > dense.size) {
-            if (to >= 8192) Agent.current.get()?.reserveAllocation(to * 8L)
-            dense = dense.copyOf(to)
+        val n = nums
+        if (to > (n?.size ?: elems.size) && to >= 8192) Agent.current.get()?.reserveAllocation(to * 8L)
+        if (n != null && v is Double) {
+            val into = if (to > n.size) n.copyOf(to).also { nums = it } else n
+            java.util.Arrays.fill(into, from, to, v)
+        } else {
+            // (nothing is left of what the numbers were)
+            if (n != null && from == 0 && to >= denseLen) dense = EMPTY
+            if (to > dense.size) dense = dense.copyOf(to)
+            java.util.Arrays.fill(dense, from, to, v)
         }
-        java.util.Arrays.fill(dense, from, to, v)
         if (to > denseLen) denseLen = to
         return true
     }
 
+    /** [fillDense] of all there is with a number, without boxes where the array has not been given them for good. */
+    fun fillNumbers(v: Double): Boolean {
+        val to = length.toInt()
+        if (special and BOXED != 0) return fillDense(Ops.num(v), 0, to)
+        if (!extensible || !onlyDense()) return false
+        var n = nums
+        if (n == null || n.size < to) {
+            if (to >= 8192) Agent.current.get()?.reserveAllocation(to * 8L)
+            n = DoubleArray(to)
+            // (made of zeros)
+            if (v.toRawBits() != 0L) java.util.Arrays.fill(n, v)
+            elems = EMPTY
+            nums = n
+        } else java.util.Arrays.fill(n, 0, to, v)
+        denseLen = to
+        return true
+    }
+
     fun reverseDense() {
-        val d = dense
+        nums?.let { return it.reverse(0, denseLen) }
+        val d = elems
         var i = 0
         var j = denseLen - 1
         while (i < j) {
@@ -247,9 +505,10 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     private fun toSparse() {
         if (sparse) return
         val pm = ensureProps()
+        val d = dense
         // Move indexed elements into props preserving their order before other keys (order is computed on demand).
         for (i in 0 until denseLen) {
-            val v = dense[i]
+            val v = d[i]
             if (v !== Hole) pm.add(i, v, Attr.ALL)
         }
         dense = EMPTY
@@ -262,7 +521,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     override fun getOwnProperty(key: Any): PropertyDescriptor? {
         if (key is Int && !sparse) {
             if (key < denseLen) {
-                val v = dense[key]
+                val v = denseAt(key)
                 if (v !== Hole) return PropertyDescriptor.data(v, Attr.ALL)
             }
             return null
@@ -274,7 +533,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     override fun getOwnValue(key: Any, receiver: Any?): Any? {
         if (key is Int && !sparse) {
             if (key < denseLen) {
-                val v = dense[key]
+                val v = denseAt(key)
                 if (v !== Hole) return v
             }
             return NotFound
@@ -286,7 +545,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     override fun icSafeKey(key: Any): Boolean = key is String && key != "length" && PK.arrayIndex(key) < 0
 
     override fun hasOwnProperty(key: Any): Boolean {
-        if (key is Int && !sparse) return key < denseLen && dense[key] !== Hole
+        if (key is Int && !sparse) return key < denseLen && !isHole(key)
         if (key == "length") return true
         val p = props ?: return false
         return p.find(key) >= 0
@@ -294,7 +553,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 
     override fun get(key: Any, receiver: Any?): Any? {
         if (key is Int && !sparse && key < denseLen) {
-            val v = dense[key]
+            val v = denseAt(key)
             if (v !== Hole) return v
         }
         return super.get(key, receiver)
@@ -321,18 +580,18 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             // (an index past the ints, a string among the properties: an array that is not sparse has all it has in [dense])
             toSparse()
         } else if (!sparse && key is Int) {
-            val exists = key < denseLen && dense[key] !== Hole
+            val exists = key < denseLen && !isHole(key)
             val defaultAttrs = !desc.isAccessor &&
                     (if (exists) (!desc.hasWritable || desc.writable) && (!desc.hasEnumerable || desc.enumerable) && (!desc.hasConfigurable || desc.configurable)
                     else desc.hasWritable && desc.writable && desc.hasEnumerable && desc.enumerable && desc.hasConfigurable && desc.configurable)
             if (defaultAttrs) {
                 if (exists) {
-                    if (desc.hasValue) dense[key] = desc.value
+                    if (desc.hasValue) putDense(key, desc.value)
                     return true
                 }
                 if (!extensible) return false
                 if (key < denseLen) {
-                    dense[key] = if (desc.hasValue) desc.value else Undefined
+                    elems[key] = if (desc.hasValue) desc.value else Undefined
                     return true
                 }
                 if (key.toLong() - denseLen < 1024 || key < denseLen * 2) {
@@ -381,9 +640,12 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     private fun truncate(newLen: Long): Boolean {
         if (!sparse) {
             if (newLen < denseLen) {
-                for (i in newLen.toInt() until denseLen) dense[i] = null
+                val n = nums
+                if (n == null) for (i in newLen.toInt() until denseLen) elems[i] = null
                 denseLen = newLen.toInt()
-                if (dense.size > 64 && denseLen < dense.size / 4) dense = dense.copyOf(maxOf(denseLen, 8))
+                if (n != null) {
+                    if (n.size > 64 && denseLen < n.size / 4) nums = n.copyOf(maxOf(denseLen, 8))
+                } else if (elems.size > 64 && denseLen < elems.size / 4) elems = elems.copyOf(maxOf(denseLen, 8))
             }
             // big-index string keys may exist in props
             val pm = props
@@ -424,11 +686,16 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     override fun delete(key: Any): Boolean {
         if (key is Int && !sparse) {
             if (key < denseLen) {
-                dense[key] = Hole
+                if (nums != null && key == denseLen - 1) {
+                    denseLen = key
+                    return true
+                }
+                val d = dense
+                d[key] = Hole
                 if (key == denseLen - 1) {
                     var n = denseLen - 1
-                    while (n > 0 && dense[n - 1] === Hole) n--
-                    for (j in n until denseLen) dense[j] = null
+                    while (n > 0 && d[n - 1] === Hole) n--
+                    for (j in n until denseLen) d[j] = null
                     denseLen = n
                 }
             }
@@ -447,7 +714,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         val out = ArrayList<Any>()
         val pm = props
         if (!sparse) {
-            for (i in 0 until denseLen) if (dense[i] !== Hole) out.add(i)
+            for (i in 0 until denseLen) if (!isHole(i)) out.add(i)
             if (pm != null) {
                 val big = ArrayList<String>()
                 pm.forEachLive { i -> val k = pm.keys[i]; if (k is String && PK.arrayIndex(k) >= 0) big.add(k) }

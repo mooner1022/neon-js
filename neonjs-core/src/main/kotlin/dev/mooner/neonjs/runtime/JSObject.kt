@@ -41,6 +41,10 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
         const val LENGTH_FIXED = 16384
         /** An array whose elements are properties ([JSArray.sparse]). */
         const val SPARSE = 32768
+        /** An array whose elements are in boxes for good ([JSArray.unbox]). */
+        const val BOXED = 65536
+        /** Two bits: how often an array's elements were put back in boxes. */
+        const val REBOXED = 131072
         /** A slot ever held a [PropertyMap.NumberCell] ([cells]). */
         const val CELLS = 8192
         const val SPECIAL_ALL = EXOTIC_OWN or SPECIAL_GET or SPECIAL_SET or SPECIAL_HAS

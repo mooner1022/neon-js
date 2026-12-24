@@ -55,13 +55,13 @@ class InlinedHandlersTest {
         val ir = Programs.ir("function g([a, b]) { return a - b; } function f(i) { return g([i, 1]) * 2; }", "f", "f(3)")
         assertFalse(Regex("ArrayLiteral (?!.*virtual)").containsMatchIn(ir) || "PlainIterable" in ir || "CALL " in ir, ir)
         val loop = Programs.ir("function g(a) { var s = 0; for (var x of a) s += x; return s; } function f(a) { return g(a) + 1; }", "f", "f([1, 2])")
-        assertTrue("InlineEnter quiet" in loop && "ArrayStep" in loop, loop)
+        assertTrue("InlineEnter quiet" in loop && "ArrayEnd" in loop, loop)
     }
 
     @Test
     fun aLoopOfAnArrayMakesNoIterator() {
         val ir = Programs.ir("function f(a) { var s = 0; for (const x of a) { if (x > 90) break; s += x; } return s; }", "f", "f([1, 2, 3])")
-        assertTrue("ArrayStep" in ir, ir)
+        assertTrue("ArrayEnd" in ir, ir)
         assertFalse("GET_ITERATOR" in ir || "ITER_STEP " in ir || "ITER_CLOSE " in ir, ir)
         assertFalse(Regex("HeldIterator (?!.*virtual)").containsMatchIn(ir), ir)
     }
@@ -71,6 +71,6 @@ class InlinedHandlersTest {
     fun aLoopOfOtherThingsKeepsItsIterator() {
         val ir = Programs.ir("function f(a) { var s = ''; for (const x of a) s += x; return s; }", "f", "f(i % 2 ? [1, 2] : new Set([3]))".replace("i % 2", "Math.random() < 0.5"))
         assertTrue("GET_ITERATOR" in ir, ir)
-        assertFalse("ArrayStep" in ir, ir)
+        assertFalse("ArrayEnd" in ir, ir)
     }
 }
