@@ -101,12 +101,10 @@ object Interpreter {
             val thisValue = thisFor(fn, flags, realm, thisArg)
             // compiled code's frame from the agent's pool where there is one (Frame.reuse)
             val agent = realm.agent
+            if (flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) return Generators.call(fn, thisValue, args)
             val frame = if (FRAME_POOLING && compiled != null && agent.framePoolSize > 0) {
                 agent.framePool[--agent.framePoolSize]!!.also { it.reuse(fn, code, realm, thisValue, args, Undefined, fn.env) }
             } else Frame(fn, code, realm, thisValue, args, Undefined, fn.env, compiled)
-            if (flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
-                return Generators.start(frame)
-            }
             val r = runFrame(frame, compiled)
             if (r !== TAIL) {
                 // back to the pool, unless it has extra state (tail call, deoptimization, inlined calls' stack) or a

@@ -420,6 +420,7 @@ object Iteration {
 
     @JvmStatic
     fun complete(rec: IteratorRecord, r: JSObject): Boolean {
+        if (r.shape?.iterResult == true) return Ops.toBoolean(r.at(1))
         try {
             return Ops.toBoolean(r.get("done", r))
         } catch (e: Throwable) {
@@ -430,6 +431,7 @@ object Iteration {
 
     @JvmStatic
     fun value(rec: IteratorRecord, r: JSObject): Any? {
+        if (r.shape?.iterResult == true) return r.at(0)
         try {
             return r.get("value", r)
         } catch (e: Throwable) {
@@ -712,7 +714,10 @@ object Iteration {
         var s = realm.iterResultShape
         if (s == null || !s.isUnder(root)) {
             s = root?.append("value", Attr.ALL)?.append("done", Attr.ALL)
-            if (s != null) realm.iterResultShape = s
+            if (s != null) {
+                s.iterResult = true
+                realm.iterResultShape = s
+            }
         }
         if (s != null) {
             o.s0 = value

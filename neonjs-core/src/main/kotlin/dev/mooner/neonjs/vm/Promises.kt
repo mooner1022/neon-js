@@ -6,9 +6,8 @@ import dev.mooner.neonjs.runtime.*
 class JSPromise(proto: JSObject?) : JSObject(proto) {
     @JvmField var state = PENDING
     @JvmField var result: Any? = Undefined
-    /** The reactions of a pending promise (null: none yet). */
-    @JvmField var fulfillReactions: ArrayList<PromiseReaction>? = null
-    @JvmField var rejectReactions: ArrayList<PromiseReaction>? = null
+    /** What waits for a pending promise, in order: null, one [PromiseReaction] (most have one), or an ArrayList of them. */
+    @JvmField var reactions: Any? = null
     @JvmField var isHandled = false
 
     override val className: String get() = "Promise"
@@ -38,12 +37,12 @@ class PromiseCapability private constructor(
     private var alreadyResolved = false
 
     val resolve: Any? get() {
-        if (realm != null && resolveFn == null) resolveFn = NativeFunction(realm, "", 1, { f, _, args, _ -> settle(f.realm, args.arg(0), true) })
+        if (realm != null && resolveFn == null) resolveFn = resolvingFunction(realm, RESOLVE)
         return resolveFn
     }
 
     val reject: Any? get() {
-        if (realm != null && rejectFn == null) rejectFn = NativeFunction(realm, "", 1, { f, _, args, _ -> settle(f.realm, args.arg(0), false) })
+        if (realm != null && rejectFn == null) rejectFn = resolvingFunction(realm, REJECT)
         return rejectFn
     }
 
@@ -55,33 +54,129 @@ class PromiseCapability private constructor(
 
     /** What a call of the resolving function does (NativeFunction.call): it counts against the limits, in its realm. */
     private fun settleAsCall(realm: Realm, value: Any?, ok: Boolean): Any? {
-        val ag = realm.agent
-        ag.tick()
-        val prev = ag.currentRealm
-        if (prev === realm) return settle(realm, value, ok)
-        ag.currentRealm = realm
-        try {
-            return settle(realm, value, ok)
-        } finally {
-            ag.currentRealm = prev
-        }
-    }
-
-    private fun settle(realm: Realm, value: Any?, ok: Boolean): Any? {
-        if (!alreadyResolved) {
+        if (alreadyResolved) realm.agent.tick() else {
             alreadyResolved = true
-            if (ok) Promises.resolvePromise(realm, promise as JSPromise, value) else Promises.rejectPromise(realm, promise as JSPromise, value)
+            Promises.settle(realm, promise as JSPromise, ok, value)
         }
         return Undefined
     }
+
+    private fun resolvingFunction(realm: Realm, impl: NativeImpl) = NativeFunction(realm, "", 1, impl).also { it.slot0 = this }
+
+    private companion object {
+        val RESOLVE = NativeImpl { f, _, args, _ ->
+            unresolved(f)?.let { Promises.resolvePromise(f.realm, it, args.arg(0)) }
+            Undefined
+        }
+        val REJECT = NativeImpl { f, _, args, _ ->
+            unresolved(f)?.let { Promises.rejectPromise(f.realm, it, args.arg(0)) }
+            Undefined
+        }
+
+        /** The promise that [f], a resolving function, resolves: null after the first time. */
+        private fun unresolved(f: NativeFunction): JSPromise? {
+            val c = f.slot0 as PromiseCapability
+            if (c.alreadyResolved) return null
+            c.alreadyResolved = true
+            return c.promise as JSPromise
+        }
+    }
 }
 
-/** Reaction; [handler] is a JS callable, Undefined, or a Kotlin callback ([hostHandler]). */
-class PromiseReaction(
-    @JvmField val capability: PromiseCapability?,
-    @JvmField val isFulfill: Boolean,
-    @JvmField val handler: Any?,
-    @JvmField val hostHandler: ((Any?) -> Any?)? = null,
+/**
+ * What waits for a promise, however it settles, and then the job of that: a promise settles once and a reaction waits
+ * for one at a time, so that the reaction itself is queued, with what the promise settled with.
+ */
+abstract class PromiseReaction : Runnable {
+    private var realm: Realm? = null
+    private var argument: Any? = null
+    private var fulfilled = false
+
+    /** Queues the job, for a promise that is or was [fulfilled] (or rejected) with [argument]; [realm] is that of who found it so. */
+    internal fun enqueue(realm: Realm, fulfilled: Boolean, argument: Any?) {
+        this.realm = realm
+        this.fulfilled = fulfilled
+        this.argument = argument
+        realm.agent.enqueueJob(this)
+    }
+
+    override fun run() {
+        val r = realm!!
+        val a = argument
+        realm = null
+        argument = null
+        react(r, fulfilled, a)
+    }
+
+    protected abstract fun react(realm: Realm, fulfilled: Boolean, value: Any?)
+}
+
+/**
+ * Promise.prototype.then's: its handlers are functions, or Undefined for what goes on as it is. What comes of them settles
+ * [derived], a promise of [home] that nothing else settles, or [capability], or nothing.
+ */
+private class ThenReaction(
+    private val onFulfilled: Any?, private val onRejected: Any?,
+    private val home: Realm?, private val derived: JSPromise?, private val capability: PromiseCapability?,
+) : PromiseReaction() {
+    override fun react(realm: Realm, fulfilled: Boolean, value: Any?) {
+        val handler = if (fulfilled) onFulfilled else onRejected
+        var ok = fulfilled
+        var v = value
+        if (handler !== Undefined) {
+            ok = true
+            try {
+                v = (handler as JSObject).call(Undefined, arrayOf(value))
+            } catch (e: JSException) {
+                ok = false
+                v = e.value
+            } catch (_: StackOverflowError) {
+                throw Rt.stackOverflow()
+            }
+        }
+        if (derived != null) Promises.settle(home!!, derived, ok, v)
+        else if (capability != null) if (ok) capability.resolveWith(v) else capability.rejectWith(v)
+    }
+}
+
+/** A reaction of the engine's own, which settles nothing: an error of the program that it lets out is dropped. */
+abstract class HostReaction : PromiseReaction() {
+    final override fun react(realm: Realm, fulfilled: Boolean, value: Any?) {
+        try {
+            settled(fulfilled, value)
+        } catch (_: JSException) {
+        } catch (_: StackOverflowError) {
+            throw Rt.stackOverflow()
+        }
+    }
+
+    protected abstract fun settled(fulfilled: Boolean, value: Any?)
+}
+
+/** A [frame] suspended at its AWAITs, one after the other: this waits for each in turn. */
+abstract class AwaitReaction(@JvmField val frame: Frame) : HostReaction() {
+    /** Has [frame], which suspended at an AWAIT, go on once that settles: a promise, or a value there is one of already ([Promises.awaited]). */
+    fun await(realm: Realm) {
+        val v = frame.suspendValue
+        frame.suspendValue = null
+        if (v is JSPromise) Promises.add(realm, v, this) else enqueue(realm, true, v)
+    }
+
+    final override fun settled(fulfilled: Boolean, value: Any?) {
+        Generators.prepareAwaitResume(frame, value, !fulfilled)
+        goOn()
+    }
+
+    protected abstract fun goOn()
+}
+
+/**
+ * Where %Promise% of a realm and its prototype have what [Promises.plain] reads, as they last were when seen intact: a
+ * shape is a structural fact, the slots' values are compared each time.
+ */
+internal class PromiseSlots(
+    @JvmField val prototype: Shape, @JvmField val constructorAt: Int, @JvmField val thenAt: Int,
+    @JvmField val constructor: Shape, @JvmField val speciesAt: Int,
 )
 
 object Promises {
@@ -104,27 +199,68 @@ object Promises {
         return p
     }
 
-    /** CreateResolvingFunctions */
+    /**
+     * Whether [p] is one of [realm]'s own promises whose `then` and `constructor`, and the constructor's @@species, are the
+     * original ones: reading them runs nothing of the program's, and what `then` makes of it is such a promise again.
+     */
     @JvmStatic
-    fun createResolvingFunctions(realm: Realm, promise: JSPromise): Pair<NativeFunction, NativeFunction> {
-        val c = PromiseCapability(realm, promise)
-        return (c.resolve as NativeFunction) to (c.reject as NativeFunction)
+    fun plain(realm: Realm, p: JSPromise): Boolean =
+        p.proto === realm.promisePrototype && (p.shape == null || p.find("then") < 0 && p.find("constructor") < 0) && intact(realm)
+
+    private fun intact(realm: Realm): Boolean {
+        val pp = realm.promisePrototype
+        val pc = realm.promiseConstructor
+        var k = realm.promiseSlots
+        if (k == null || pp.shape !== k.prototype || pc.shape !== k.constructor) {
+            // (an uncacheable shape stays the same object as properties change: never trusted)
+            if (pp.shape?.cacheable != true || pc.shape?.cacheable != true) return false
+            val c = pp.find("constructor")
+            val t = pp.find("then")
+            val s = pc.find(JSSymbol.species)
+            if (c < 0 || t < 0 || s < 0 || (pp.flags[c] or pp.flags[t]) and Attr.ACCESSOR != 0 || pc.flags[s] and Attr.ACCESSOR == 0) return false
+            k = PromiseSlots(pp.shape!!, c, t, pc.shape!!, s)
+            realm.promiseSlots = k
+        }
+        return pp.at(k.constructorAt) === pc && pp.at(k.thenAt) === realm.promiseThen &&
+            (pc.at(k.speciesAt) as Accessor).getter === realm.promiseSpeciesGetter
+    }
+
+    /** What a call of a resolving function of [p], a promise of [realm], does: it counts against the limits, in its realm. */
+    @JvmStatic
+    fun settle(realm: Realm, p: JSPromise, ok: Boolean, value: Any?) {
+        val ag = realm.agent
+        ag.tick()
+        val prev = ag.currentRealm
+        if (prev === realm) {
+            if (ok) resolvePromise(realm, p, value) else rejectPromise(realm, p, value)
+            return
+        }
+        ag.currentRealm = realm
+        try {
+            if (ok) resolvePromise(realm, p, value) else rejectPromise(realm, p, value)
+        } finally {
+            ag.currentRealm = prev
+        }
     }
 
     /** The `[[Resolve]]` steps of promise resolve functions. */
     @JvmStatic
     fun resolvePromise(realm: Realm, promise: JSPromise, resolution: Any?) {
-        if (resolution === promise) {
-            rejectPromise(realm, promise, realm.newError(ErrorKind.TYPE, "Chaining cycle detected for promise"))
-            return
-        }
         if (resolution !is JSObject) {
             fulfillPromise(realm, promise, resolution)
             return
         }
+        if (resolution === promise) {
+            rejectPromise(realm, promise, realm.newError(ErrorKind.TYPE, "Chaining cycle detected for promise"))
+            return
+        }
+        if (resolution is JSPromise && plain(realm, resolution)) {
+            realm.agent.enqueueJob(Adoption(realm, promise, resolution))
+            return
+        }
         val then: Any?
         try {
-            then = resolution.get("then", resolution)
+            then = PropCache.get(resolution, realm.then)
         } catch (e: JSException) {
             rejectPromise(realm, promise, e.value)
             return
@@ -133,68 +269,60 @@ object Promises {
             fulfillPromise(realm, promise, resolution)
             return
         }
-        // NewPromiseResolveThenableJob
-        realm.agent.enqueueJob {
-            val (res, rej) = createResolvingFunctions(realm, promise)
-            try {
-                (then as JSObject).call(resolution, arrayOf(res, rej))
-            } catch (e: JSException) {
-                rej.call(Undefined, arrayOf(e.value))
-            } catch (_: StackOverflowError) {
-                throw Rt.stackOverflow()
-            }
+        realm.agent.enqueueJob { callThen(realm, promise, resolution, then as JSObject) }
+    }
+
+    /** NewPromiseResolveThenableJob's steps */
+    private fun callThen(realm: Realm, promise: JSPromise, thenable: JSObject, then: JSObject) {
+        val c = PromiseCapability(realm, promise)
+        try {
+            then.call(thenable, arrayOf(c.resolve, c.reject))
+        } catch (e: JSException) {
+            c.rejectWith(e.value)
+        } catch (_: StackOverflowError) {
+            throw Rt.stackOverflow()
         }
+    }
+
+    /**
+     * [promise] resolved with [inner], one [plain] when it was: first the job that calls `then` of it, then what waits for
+     * it. The resolving functions `then` would be given, and the promise it would make, nobody sees.
+     */
+    private class Adoption(private val realm: Realm, private val promise: JSPromise, private var inner: JSPromise?) : PromiseReaction() {
+        override fun run() {
+            val p = inner ?: return super.run()
+            inner = null
+            // (what `then` reads of it, it reads now)
+            if (plain(realm, p)) add(realm, p, this) else callThen(realm, promise, p, realm.promiseThen)
+        }
+
+        override fun react(realm: Realm, fulfilled: Boolean, value: Any?) = settle(this.realm, promise, fulfilled, value)
     }
 
     @JvmStatic
     fun fulfillPromise(realm: Realm, p: JSPromise, value: Any?) {
         if (p.state != JSPromise.PENDING) return
-        val reactions = p.fulfillReactions
+        val waiting = p.reactions
         p.result = value
-        p.fulfillReactions = null
-        p.rejectReactions = null
+        p.reactions = null
         p.state = JSPromise.FULFILLED
-        if (reactions != null) for (r in reactions) enqueueReaction(realm, r, value)
+        if (waiting != null) start(realm, waiting, true, value)
     }
 
     @JvmStatic
     fun rejectPromise(realm: Realm, p: JSPromise, reason: Any?) {
         if (p.state != JSPromise.PENDING) return
-        val reactions = p.rejectReactions
+        val waiting = p.reactions
         p.result = reason
-        p.fulfillReactions = null
-        p.rejectReactions = null
+        p.reactions = null
         p.state = JSPromise.REJECTED
         if (!p.isHandled) realm.agent.trackRejection(p, false)
-        if (reactions != null) for (r in reactions) enqueueReaction(realm, r, reason)
+        if (waiting != null) start(realm, waiting, false, reason)
     }
 
-    private fun enqueueReaction(realm: Realm, r: PromiseReaction, argument: Any?) {
-        realm.agent.enqueueJob { runReaction(realm, r, argument) }
-    }
-
-    /** NewPromiseReactionJob body. */
-    private fun runReaction(realm: Realm, r: PromiseReaction, argument: Any?) {
-        val cap = r.capability
-        var ok = true
-        var value: Any?
-        val hh = r.hostHandler
-        try {
-            value = if (hh != null) hh(argument)
-            else if (r.handler === Undefined || r.handler == null) {
-                if (!r.isFulfill) ok = false
-                argument
-            } else (r.handler as JSObject).call(Undefined, arrayOf(argument))
-        } catch (e: JSException) {
-            ok = false
-            value = e.value
-        } catch (_: StackOverflowError) {
-            throw Rt.stackOverflow()
-        }
-        // without a capability there is nothing to settle (a failing host handler's error is dropped)
-        if (cap == null) return
-        if (ok) cap.resolveWith(value)
-        else cap.rejectWith(value)
+    private fun start(realm: Realm, waiting: Any, fulfilled: Boolean, value: Any?) {
+        if (waiting is PromiseReaction) waiting.enqueue(realm, fulfilled, value)
+        else for (r in waiting as ArrayList<*>) (r as PromiseReaction).enqueue(realm, fulfilled, value)
     }
 
     /** NewPromiseCapability(C) */
@@ -223,40 +351,74 @@ object Promises {
     /** PromiseResolve(C, x) */
     @JvmStatic
     fun promiseResolve(realm: Realm, c: JSObject, x: Any?): JSObject {
+        val native = c === realm.promiseConstructor
         if (x is JSPromise) {
-            val ctor = x.get("constructor", x)
-            if (ctor === c) return x
+            if (native && plain(realm, x) || x.get("constructor", x) === c) return x
         }
+        if (native) return newPromise(realm).also { settle(realm, it, true, x) }
         val cap = newPromiseCapability(realm, c)
         cap.resolveWith(x)
         return cap.promise
     }
 
+    /**
+     * What an AWAIT of [v] waits for: PromiseResolve's promise, or [v] itself where that would be one made for it, fulfilled
+     * with it, which nothing sees.
+     */
+    @JvmStatic
+    fun awaited(realm: Realm, v: Any?): Any? {
+        if (v !is JSObject) return v
+        if (v is JSPromise) return promiseResolve(realm, realm.promiseConstructor, v)
+        val then = try {
+            PropCache.get(v, realm.then)
+        } catch (e: JSException) {
+            return rejected(realm, e.value)
+        }
+        if (!Ops.isCallable(then)) return v
+        val p = newPromise(realm)
+        realm.agent.enqueueJob { callThen(realm, p, v, then as JSObject) }
+        return p
+    }
+
+    /** `then` of a [plain] promise [p]: the promise it gives. */
+    @JvmStatic
+    fun then(realm: Realm, p: JSPromise, onFulfilled: Any?, onRejected: Any?): JSPromise {
+        val derived = newPromise(realm)
+        add(realm, p, ThenReaction(handler(onFulfilled), handler(onRejected), realm, derived, null))
+        return derived
+    }
+
+    private fun handler(f: Any?): Any? = if (Ops.isCallable(f)) f else Undefined
+
     /** PerformPromiseThen with JS handlers. */
     @JvmStatic
     fun performThen(realm: Realm, p: JSPromise, onFulfilled: Any?, onRejected: Any?, cap: PromiseCapability?): Any? {
-        val f = if (Ops.isCallable(onFulfilled)) onFulfilled else Undefined
-        val r = if (Ops.isCallable(onRejected)) onRejected else Undefined
-        addReactions(realm, p, PromiseReaction(cap, true, f), PromiseReaction(cap, false, r))
+        add(realm, p, ThenReaction(handler(onFulfilled), handler(onRejected), null, null, cap))
         return cap?.promise ?: Undefined
     }
 
-    /** PerformPromiseThen with host callbacks (await, internal plumbing). */
+    /** PerformPromiseThen with host callbacks (internal plumbing). */
     @JvmStatic
-    fun thenHost(realm: Realm, p: JSPromise, onFulfilled: (Any?) -> Any?, onRejected: (Any?) -> Any?) {
-        addReactions(realm, p, PromiseReaction(null, true, null, onFulfilled), PromiseReaction(null, false, null, onRejected))
-    }
-
-    private fun addReactions(realm: Realm, p: JSPromise, fr: PromiseReaction, rr: PromiseReaction) {
-        when (p.state) {
-            JSPromise.PENDING -> {
-                (p.fulfillReactions ?: ArrayList<PromiseReaction>(1).also { p.fulfillReactions = it }).add(fr)
-                (p.rejectReactions ?: ArrayList<PromiseReaction>(1).also { p.rejectReactions = it }).add(rr)
+    fun thenHost(realm: Realm, p: JSPromise, onFulfilled: (Any?) -> Any?, onRejected: (Any?) -> Any?) =
+        add(realm, p, object : HostReaction() {
+            override fun settled(fulfilled: Boolean, value: Any?) {
+                if (fulfilled) onFulfilled(value) else onRejected(value)
             }
-            JSPromise.FULFILLED -> enqueueReaction(realm, fr, p.result)
+        })
+
+    /** Has [r] wait for [p]: queued at once where that is settled. */
+    @JvmStatic
+    fun add(realm: Realm, p: JSPromise, r: PromiseReaction) {
+        when (p.state) {
+            JSPromise.PENDING -> when (val w = p.reactions) {
+                null -> p.reactions = r
+                is PromiseReaction -> p.reactions = ArrayList<Any?>(4).also { it.add(w); it.add(r) }
+                else -> @Suppress("UNCHECKED_CAST") (w as ArrayList<Any?>).add(r)
+            }
+            JSPromise.FULFILLED -> r.enqueue(realm, true, p.result)
             else -> {
                 if (!p.isHandled) realm.agent.trackRejection(p, true)
-                enqueueReaction(realm, rr, p.result)
+                r.enqueue(realm, false, p.result)
             }
         }
         p.isHandled = true

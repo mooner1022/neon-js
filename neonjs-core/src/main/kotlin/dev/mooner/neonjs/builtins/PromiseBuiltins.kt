@@ -12,33 +12,37 @@ internal object PromiseBuiltins {
             val executor = args.arg(0)
             if (!Ops.isCallable(executor)) typeErr("Promise resolver ${Ops.describe(executor)} is not a function")
             val p = JSPromise(Ops.getPrototypeFromConstructor(nt) { it.promisePrototype })
-            val (res, rej) = Promises.createResolvingFunctions(f.realm, p)
+            val c = PromiseCapability(f.realm, p)
             try {
-                (executor as JSObject).call(Undefined, arrayOf(res, rej))
+                // (the function that rejects is not made for an executor that cannot see it)
+                if (executor is JSClosure && !executor.code.seesSecondArgument()) executor.call(Undefined, arrayOf(c.resolve))
+                else (executor as JSObject).call(Undefined, arrayOf(c.resolve, c.reject))
             } catch (e: JSException) {
-                rej.call(Undefined, arrayOf(e.value))
+                c.rejectWith(e.value)
             }
             p
         }
         realm.promiseConstructor = ctor
         realm.global("Promise", ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.promiseSpeciesGetter = (ctor.at(ctor.find(JSSymbol.species)) as Accessor).getter
 
-        ctor.method(realm, "all", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), 0) }
-        ctor.method(realm, "allSettled", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), 1) }
+        ctor.method(realm, "all", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), ALL) }
+        ctor.method(realm, "allSettled", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), ALL_SETTLED) }
         ctor.method(realm, "allKeyed", 1) { f, t, args, _ -> keyedCombinator(f.realm, t, args.arg(0), false) }
         ctor.method(realm, "allSettledKeyed", 1) { f, t, args, _ -> keyedCombinator(f.realm, t, args.arg(0), true) }
-        ctor.method(realm, "any", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), 2) }
-        ctor.method(realm, "race", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), 3) }
+        ctor.method(realm, "any", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), ANY) }
+        ctor.method(realm, "race", 1) { f, t, args, _ -> combinator(f.realm, t, args.arg(0), RACE) }
         ctor.method(realm, "reject", 1) { f, t, args, _ ->
             val cap = Promises.newPromiseCapability(f.realm, t)
             cap.rejectWith(args.arg(0))
             cap.promise
         }
-        ctor.method(realm, "resolve", 1) { f, t, args, _ ->
+        val resolve = ctor.method(realm, "resolve", 1) { f, t, args, _ ->
             if (t !is JSObject) typeErr("PromiseResolve called on non-object")
             Promises.promiseResolve(f.realm, t, args.arg(0))
         }
+        realm.promiseResolve = resolve
         ctor.method(realm, "withResolvers", 0) { f, t, _, _ ->
             val cap = Promises.newPromiseCapability(f.realm, t)
             val o = JSObject(f.realm.objectPrototype)
@@ -60,13 +64,17 @@ internal object PromiseBuiltins {
             Promises.promiseResolve(f.realm, t, r)
         }
 
-        proto.method(realm, "then", 2) { f, t, args, _ ->
+        realm.promiseThen = proto.method(realm, "then", 2) { f, t, args, _ ->
             val p = t as? JSPromise ?: typeErr("Method Promise.prototype.then called on incompatible receiver ${Ops.describe(t)}")
+            if (Promises.plain(f.realm, p)) return@method Promises.then(f.realm, p, args.arg(0), args.arg(1))
             val c = Ops.speciesConstructor(p, f.realm.promiseConstructor)
             val cap = Promises.newPromiseCapability(f.realm, c)
             Promises.performThen(f.realm, p, args.arg(0), args.arg(1), cap)
         }
-        proto.method(realm, "catch", 1) { _, t, args, _ -> Ops.invoke(t, "then", arrayOf(Undefined, args.arg(0))) }
+        proto.method(realm, "catch", 1) { f, t, args, _ ->
+            if (t is JSPromise && Promises.plain(f.realm, t)) Promises.then(f.realm, t, Undefined, args.arg(0))
+            else Ops.invoke(t, "then", arrayOf(Undefined, args.arg(0)))
+        }
         proto.method(realm, "finally", 1) { f, t, args, _ ->
             if (t !is JSObject) typeErr("Promise.prototype.finally called on non-object")
             val c = Ops.speciesConstructor(t, f.realm.promiseConstructor)
@@ -97,7 +105,7 @@ internal object PromiseBuiltins {
         proto.value(JSSymbol.toStringTag, "Promise", Attr.CONFIGURABLE)
     }
 
-    /** kind: 0 all, 1 allSettled, 2 any, 3 race */
+    /** [kind]: [ALL], [ALL_SETTLED], [ANY] or [RACE]. */
     private fun combinator(realm: Realm, c: Any?, iterable: Any?, kind: Int): Any? {
         val cap = Promises.newPromiseCapability(realm, c)
         c as JSObject
@@ -207,83 +215,90 @@ internal object PromiseBuiltins {
             }
         })
 
-    private fun performCombinator(realm: Realm, rec: IteratorRecord, c: JSObject, cap: PromiseCapability, promiseResolve: Any?, kind: Int): Any? {
-        val values = ArrayList<Any?>()
-        val remaining = IntArray(1) { 1 }
-        var index = 0
-        fun finish() {
+    /** What Promise.all, allSettled and any gather for [cap]: a value for each promise, by its place, until none is left. */
+    private class Gathered(private val realm: Realm, val cap: PromiseCapability, val kind: Int) {
+        private val values = ArrayList<Any?>()
+        /** How many are still to settle, and one until all were asked. */
+        private var remaining = 1
+
+        /** The place of one more. */
+        fun place(): Int {
+            if (kind == RACE) return 0
+            values.add(Undefined)
+            remaining++
+            return values.size - 1
+        }
+
+        /** The one at place [i] settled. */
+        fun settled(i: Int, fulfilled: Boolean, value: Any?) {
             when (kind) {
-                0, 1 -> cap.resolveWith(Builtins.arrayOf(realm, values))
-                2 -> {
-                    val err = realm.newError(ErrorKind.AGGREGATE, "All promises were rejected")
-                    err.defineOwn("errors", Builtins.arrayOf(realm, values), Attr.WC)
-                    cap.rejectWith(err)
-                }
+                ALL -> if (!fulfilled) return reject(value)
+                ANY -> if (fulfilled) return resolve(value)
+                RACE -> return if (fulfilled) resolve(value) else reject(value)
+            }
+            values[i] = if (kind != ALL_SETTLED) value else JSObject(realm.objectPrototype).also {
+                it.createDataPropertyOrThrow("status", if (fulfilled) "fulfilled" else "rejected")
+                it.createDataPropertyOrThrow(if (fulfilled) "value" else "reason", value)
+            }
+            done()
+        }
+
+        private fun resolve(value: Any?) {
+            cap.resolveWith(value)
+        }
+
+        private fun reject(value: Any?) {
+            cap.rejectWith(value)
+        }
+
+        /** One less to wait for. */
+        fun done() {
+            if (kind == RACE || --remaining != 0) return
+            if (kind != ANY) resolve(Builtins.arrayOf(realm, values)) else {
+                val err = realm.newError(ErrorKind.AGGREGATE, "All promises were rejected")
+                err.defineOwn("errors", Builtins.arrayOf(realm, values), Attr.WC)
+                reject(err)
             }
         }
+    }
+
+    /** The promise at place [at] of those of [all], one of the realm's own: what `then` would be given, nobody sees. */
+    private class Gathering(private val all: Gathered, private val at: Int) : HostReaction() {
+        override fun settled(fulfilled: Boolean, value: Any?) = all.settled(at, fulfilled, value)
+    }
+
+    private fun performCombinator(realm: Realm, rec: IteratorRecord, c: JSObject, cap: PromiseCapability, promiseResolve: Any?, kind: Int): Any? {
+        val all = Gathered(realm, cap, kind)
+        val native = c === realm.promiseConstructor && promiseResolve === realm.promiseResolve
         while (true) {
             val next = Iteration.stepValue(rec)
             if (next === NotFound) {
-                if (kind != 3) {
-                    remaining[0]--
-                    if (remaining[0] == 0) finish()
-                }
+                all.done()
                 return cap.promise
             }
-            if (kind != 3) values.add(Undefined)
-            val nextPromise = Ops.call(promiseResolve, c, arrayOf(next))
-            val i = index
-            when (kind) {
-                0 -> {
-                    val called = BooleanArray(1)
-                    val onFul = NativeFunction(realm, "", 1, { _, _, a, _ ->
-                        if (!called[0]) {
-                            called[0] = true
-                            values[i] = a.arg(0)
-                            remaining[0]--
-                            if (remaining[0] == 0) finish()
-                        }
-                        Undefined
-                    })
-                    remaining[0]++
-                    Ops.invoke(nextPromise, "then", arrayOf(onFul, cap.reject))
-                }
-                1 -> {
-                    val called = BooleanArray(1)
-                    fun settle(status: String, key: String) = NativeFunction(realm, "", 1, { ff, _, a, _ ->
-                        if (!called[0]) {
-                            called[0] = true
-                            val o = JSObject(ff.realm.objectPrototype)
-                            o.createDataPropertyOrThrow("status", status)
-                            o.createDataPropertyOrThrow(key, a.arg(0))
-                            values[i] = o
-                            remaining[0]--
-                            if (remaining[0] == 0) finish()
-                        }
-                        Undefined
-                    })
-                    remaining[0]++
-                    Ops.invoke(nextPromise, "then", arrayOf(settle("fulfilled", "value"), settle("rejected", "reason")))
-                }
-                2 -> {
-                    val called = BooleanArray(1)
-                    val onRej = NativeFunction(realm, "", 1, { _, _, a, _ ->
-                        if (!called[0]) {
-                            called[0] = true
-                            values[i] = a.arg(0)
-                            remaining[0]--
-                            if (remaining[0] == 0) finish()
-                        }
-                        Undefined
-                    })
-                    remaining[0]++
-                    Ops.invoke(nextPromise, "then", arrayOf(cap.resolve, onRej))
-                }
-                else -> Ops.invoke(nextPromise, "then", arrayOf(cap.resolve, cap.reject))
+            val i = all.place()
+            val p = if (native) Promises.promiseResolve(realm, c, next) else Ops.call(promiseResolve, c, arrayOf(next))
+            if (native && p is JSPromise && Promises.plain(realm, p)) {
+                Promises.add(realm, p, Gathering(all, i))
+                continue
             }
-            index++
+            var called = false
+            fun element(fulfilled: Boolean) = NativeFunction(realm, "", 1, { _, _, a, _ ->
+                if (!called) {
+                    called = true
+                    all.settled(i, fulfilled, a.arg(0))
+                }
+                Undefined
+            })
+            val onFulfilled = if (kind == ALL || kind == ALL_SETTLED) element(true) else cap.resolve
+            Ops.invoke(p, "then", arrayOf(onFulfilled, if (kind == ALL_SETTLED || kind == ANY) element(false) else cap.reject))
         }
     }
+
+    private const val ALL = 0
+    private const val ALL_SETTLED = 1
+    private const val ANY = 2
+    private const val RACE = 3
 }
 
 internal object GlobalBuiltins {

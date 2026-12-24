@@ -1017,11 +1017,11 @@ object Rt {
     fun dynamicImport(f: Frame, spec: Any?, opts: Any?): Any? = f.realm.agent.moduleLoader.dynamicImport(f, spec, opts)
 
     @JvmStatic
-    fun promiseResolveForAwait(realm: Realm, v: Any?): Any? = Promises.promiseResolve(realm, realm.promiseConstructor, v)
+    fun promiseResolveForAwait(realm: Realm, v: Any?): Any? = Promises.awaited(realm, v)
 
     @JvmStatic
     fun promiseResolveOrNull(realm: Realm, v: Any?): Any? = try {
-        Promises.promiseResolve(realm, realm.promiseConstructor, v)
+        Promises.awaited(realm, v)
     } catch (e: JSException) {
         Promises.rejected(realm, e.value)
     }

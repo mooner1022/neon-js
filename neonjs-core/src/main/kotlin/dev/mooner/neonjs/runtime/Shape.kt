@@ -55,6 +55,9 @@ class Shape private constructor(
     /** The shape of this (shared) shape's objects once frozen (PropertyMap.freeze), or null until one was. */
     @JvmField var frozen: Shape? = null
 
+    /** Whether it is that of the results iterators give, `value` and `done` alone (Iteration.createIterResult; a program's literal, too). */
+    @JvmField var iterResult = false
+
     /**
      * Single transition (Shape) or a map of them (ConcurrentHashMap<TransitionKey, Shape>: [appended] reads it on any
      * thread).

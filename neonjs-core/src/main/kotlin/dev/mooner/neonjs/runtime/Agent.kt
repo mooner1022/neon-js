@@ -41,6 +41,8 @@ interface ModuleLoaderHooks {
 /** Frames Agent.framePool keeps at most, and arguments arrays of each length Agent.argsPool. */
 const val FRAME_POOL = 64
 const val ARGS_POOL = 16
+/** Frames Agent.asyncPool keeps at most. */
+const val ASYNC_POOL = 16
 /** Places of Agent.matchers (a power of two). */
 private const val MATCHERS = 16
 
@@ -62,6 +64,9 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
      */
     @JvmField val framePool = arrayOfNulls<Frame>(FRAME_POOL)
     @JvmField var framePoolSize = 0
+    /** The same of async functions that returned, whose frames have slots (Generators.call). */
+    @JvmField val asyncPool = arrayOfNulls<Frame>(ASYNC_POOL)
+    @JvmField var asyncPoolSize = 0
     /** Arguments arrays of 1 to 4 entries (by length) of returned calls, for the next calls (JitRt.call1 and the like). */
     @JvmField val argsPool = Array(5) { arrayOfNulls<Array<Any?>>(ARGS_POOL) }
     @JvmField val argsPoolSize = IntArray(5)

@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.vm
 
+import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.*
 
@@ -204,6 +205,14 @@ class AsyncGenRequest(@JvmField val mode: Int, @JvmField val value: Any?, @JvmFi
 class JSAsyncGenerator(proto: JSObject?, @JvmField var frame: Frame?) : JSObject(proto) {
     @JvmField var state = SUSPENDED_START
     @JvmField val queue = ArrayDeque<AsyncGenRequest>()
+    /** What waits for the AWAITs of [frame]; made at the first. */
+    internal var run: Run? = null
+
+    /** [realm] is that of the step that awaits: whose `next` started it. */
+    internal class Run(private val gen: JSAsyncGenerator, frame: Frame) : AwaitReaction(frame) {
+        lateinit var realm: Realm
+        override fun goOn() = Generators.asyncGenStep(realm, gen, frame)
+    }
 
     companion object {
         const val SUSPENDED_START = 0
@@ -216,9 +225,21 @@ class JSAsyncGenerator(proto: JSObject?, @JvmField var frame: Frame?) : JSObject
 
 object Generators {
 
-    /** Entry for generator / async function calls (after frame creation). */
+    /** A call of [fn], a generator or an async function. */
     @JvmStatic
-    fun start(frame: Frame): Any? {
+    fun call(fn: JSClosure, thisValue: Any?, args: Array<Any?>): Any? {
+        val code = fn.code
+        val realm = fn.realm
+        val agent = realm.agent
+        if (code.flags and CodeBlock.ASYNC != 0 && agent.asyncPoolSize > 0) {
+            val f = agent.asyncPool[--agent.asyncPoolSize]!!
+            f.restart(fn, code, realm, thisValue, args, fn.env)
+            return start(f)
+        }
+        return start(Frame(fn, code, realm, thisValue, args, Undefined, fn.env, null))
+    }
+
+    private fun start(frame: Frame): Any? {
         val code = frame.code
         val realm = frame.realm
         // the JIT's policy as for any call: its code, compiled when due, is what the frame starts and resumes in
@@ -254,11 +275,31 @@ object Generators {
     private fun asyncFunctionStart(frame: Frame): Any? {
         val realm = frame.realm
         val p = Promises.newPromise(realm)
-        asyncStep(frame, realm, p)
+        asyncStep(frame, realm, p, null)
         return p
     }
 
-    private fun asyncStep(frame: Frame, realm: Realm, p: JSPromise) {
+    private class AsyncFunctionRun(frame: Frame, private val promise: JSPromise) : AwaitReaction(frame) {
+        override fun goOn() = asyncStep(frame, frame.realm, promise, this)
+    }
+
+    /**
+     * An async function returned: its [frame] is for the next call of one (as calls of compiled code reuse theirs,
+     * Interpreter.invokeClosure, and under the same conditions). What waited for its AWAITs, and is done, alone held it.
+     */
+    private fun returned(frame: Frame, agent: Agent) {
+        if (!FRAME_POOLING || agent.debuggerHook != null || agent.asyncPoolSize == ASYNC_POOL || frame.slots.size > POOLED_SLOTS) return
+        val next = frame.next
+        frame.finish()
+        agent.asyncPool[agent.asyncPoolSize++] = frame
+        if (next != null) dev.mooner.neonjs.jit.JitRt.poolDirect(agent, next)
+    }
+
+    /** The most slots a frame kept for another call has. */
+    private const val POOLED_SLOTS = 64
+
+    /** Runs the body in [frame] to its next AWAIT ([run] waits for it, made at the first) or its end, which settles [p]. */
+    private fun asyncStep(frame: Frame, realm: Realm, p: JSPromise, run: AsyncFunctionRun?) {
         val r: Any?
         try {
             r = Interpreter.execute(frame)
@@ -272,15 +313,22 @@ object Generators {
             return
         }
         if (r === Interpreter.SUSPENDED) {
-            awaitThen(frame, realm) { asyncStep(frame, realm, p) }
+            (run ?: AsyncFunctionRun(frame, p)).await(realm)
             return
         }
+        returned(frame, realm.agent)
         Promises.resolvePromise(realm, p, r)
+    }
+
+    private class AsyncBodyRun(frame: Frame, private val realm: Realm, private val cap: PromiseCapability) : AwaitReaction(frame) {
+        override fun goOn() = runAsyncBody(frame, realm, cap, this)
     }
 
     /** Runs an async module body, settling [cap] when it completes. */
     @JvmStatic
-    fun runAsyncBody(frame: Frame, realm: Realm, cap: PromiseCapability) {
+    fun runAsyncBody(frame: Frame, realm: Realm, cap: PromiseCapability) = runAsyncBody(frame, realm, cap, null)
+
+    private fun runAsyncBody(frame: Frame, realm: Realm, cap: PromiseCapability, run: AsyncBodyRun?) {
         val r: Any?
         try {
             r = Interpreter.execute(frame)
@@ -294,27 +342,10 @@ object Generators {
             return
         }
         if (r === Interpreter.SUSPENDED) {
-            awaitThen(frame, realm) { runAsyncBody(frame, realm, cap) }
+            (run ?: AsyncBodyRun(frame, realm, cap)).await(realm)
             return
         }
         cap.resolveWith(Undefined)
-    }
-
-    /** Subscribes to the awaited promise of a suspended frame; [cont] re-runs the frame after resumption. */
-    @JvmStatic
-    fun awaitThen(frame: Frame, realm: Realm, cont: () -> Unit) {
-        val promise = frame.suspendValue as JSObject
-        frame.suspendValue = null
-        val pr = promise as? JSPromise ?: Promises.resolved(realm, promise)
-        Promises.thenHost(realm, pr, { v ->
-            prepareAwaitResume(frame, v, false)
-            cont()
-            Undefined
-        }, { e ->
-            prepareAwaitResume(frame, e, true)
-            cont()
-            Undefined
-        })
     }
 
     /** Pushes the await result onto the frame according to the await variant at [Frame.awaitPc]. */
@@ -392,7 +423,7 @@ object Generators {
         asyncGenStep(realm, gen, f)
     }
 
-    private fun asyncGenStep(realm: Realm, gen: JSAsyncGenerator, f: Frame) {
+    internal fun asyncGenStep(realm: Realm, gen: JSAsyncGenerator, f: Frame) {
         val frame = f
         while (true) {
             val r: Any?
@@ -410,7 +441,9 @@ object Generators {
             }
             if (r === Interpreter.SUSPENDED) {
                 if (frame.suspendKind == Frame.SUSPEND_AWAIT) {
-                    awaitThen(frame, realm) { asyncGenStep(realm, gen, frame) }
+                    val run = gen.run ?: JSAsyncGenerator.Run(gen, frame).also { gen.run = it }
+                    run.realm = realm
+                    run.await(realm)
                     return
                 }
                 // yield

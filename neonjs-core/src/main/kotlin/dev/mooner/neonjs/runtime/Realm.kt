@@ -41,6 +41,11 @@ class Realm(@JvmField val agent: Agent) {
     lateinit var asyncFromSyncIteratorPrototype: JSObject
     lateinit var promisePrototype: JSObject
     lateinit var promiseConstructor: JSObject
+    /** The original Promise.prototype.then and getter of Promise's @@species, and where they were last (vm.Promises.plain). */
+    internal lateinit var promiseThen: JSObject
+    @JvmField internal var promiseResolve: JSObject? = null
+    @JvmField internal var promiseSpeciesGetter: Any? = null
+    @JvmField internal var promiseSlots: dev.mooner.neonjs.vm.PromiseSlots? = null
 
     lateinit var objectConstructor: JSObject
     lateinit var functionConstructor: JSObject
@@ -92,6 +97,8 @@ class Realm(@JvmField val agent: Agent) {
 
     /** Where JSON.stringify reads the `toJSON` of the objects it writes, and how long the last text was. */
     @JvmField internal val toJSON = PropSite("toJSON")
+    /** Where the `then` of what promises are resolved with is read. */
+    @JvmField internal val then = PropSite("then")
     @JvmField internal var jsonLength = 16
     @JvmField var closeIpShape: Shape? = null
     @JvmField var closeOpShape: Shape? = null

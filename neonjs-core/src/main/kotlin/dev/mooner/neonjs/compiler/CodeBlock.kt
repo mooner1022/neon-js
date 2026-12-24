@@ -406,6 +406,26 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
      * heuristic only: the generated code checks its target at every call).
      */
     @JvmField var callFeedback: Array<CallFeedback?>? = null
+
+    /** 0 until asked, 1: a call can tell whether it was given a second argument, 2: it cannot ([seesSecondArgument]). */
+    private var secondArgument = 0
+
+    /** Whether a call of this code can tell if it was given a second argument: it has a parameter for it, or its arguments as a whole. */
+    fun seesSecondArgument(): Boolean {
+        if (secondArgument == 0) secondArgument = if (readsSecondArgument()) 1 else 2
+        return secondArgument == 1
+    }
+
+    private fun readsSecondArgument(): Boolean {
+        if (formalCount > 1 || flags and HAS_EVAL != 0) return true
+        var pc = 0
+        while (pc < code.size) {
+            val op = code[pc]
+            if (op == Op.CREATE_ARGUMENTS || op == Op.CREATE_REST || op in Op.ARGS_LENGTH..Op.SPREAD_ARGS || op == Op.LOAD_ARG && code[pc + 1] > 0) return true
+            pc += Op.length(code, pc)
+        }
+        return false
+    }
     /** Whether a call in JS code was seen to call this block most (else builtins do, with their arguments boxed). */
     @JvmField var calledAtSites = false
     /**

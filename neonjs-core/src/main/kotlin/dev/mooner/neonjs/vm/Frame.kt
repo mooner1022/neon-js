@@ -84,6 +84,22 @@ open class Frame(
         inlinePc = 0
     }
 
+    /** As [reuse], of a frame with slots ([finish]ed): made that of a new call of [fn], as the constructor makes it for the interpreter. */
+    fun restart(fn: JSClosure, code: CodeBlock, realm: Realm, thisValue: Any?, args: Array<Any?>, env: Env?) {
+        reuse(fn, code, realm, thisValue, args, Undefined, env)
+        if (slots.size < code.numRegs + code.maxStack) slots = VmFrame.slotsFor(code)
+        initSlots()
+    }
+
+    /** As [release], of a frame with slots, which it keeps empty for [restart]. */
+    fun finish() {
+        val s = slots
+        java.util.Arrays.fill(s, null)
+        release()
+        slots = s
+        ext?.clear()
+    }
+
     private fun ext(): FrameExt = ext ?: FrameExt().also { ext = it }
 
     // generator / async state
@@ -175,6 +191,24 @@ open class Frame(
         @JvmField var inlineFns: Array<JSClosure?>? = null
         @JvmField var inlinePcs: IntArray? = null
         @JvmField var inlineCount = 0
+
+        /** As new. */
+        fun clear() {
+            resumeMode = 0
+            suspendKind = 0
+            suspendValue = null
+            generator = null
+            awaitPc = 0
+            tailPending = false
+            homeObject = null
+            deoptCall = null
+            argumentsObject = null
+            pendingThrow = null
+            throwPc = 0
+            inlineFns = null
+            inlinePcs = null
+            inlineCount = 0
+        }
     }
 
     companion object {
