@@ -35,7 +35,7 @@ class DirectObjectsTest {
 
     @Test
     fun moreCalledAsStaticMethods() {
-        direct("function f(a, x) { return a.includes(x) + a.indexOf(x) + a.lastIndexOf(x) + a.at(-1) }", "f([1, 2], 2)", "arrayIncludes", "arrayIndexOf", "arrayLastIndexOf", "arrayAt")
+        direct("function f(a, x) { return a.includes(x) + a.indexOf(x) + a.lastIndexOf(x) + a.at(x - 3) }", "f([1, 2], 2)", "arrayIncludes", "arrayIndexOf", "arrayLastIndexOf", "arrayAt")
         direct("function f(a) { return Array.from(a.slice(1)).join('-') + a.slice(0, 1).join() }", "f([1, 2])", "arraySlice", "arrayFrom", "arrayJoin")
         direct("var h = Object.prototype.hasOwnProperty; function f(o, k) { return h.call(o, k) + o.hasOwnProperty(k) + Object.hasOwn(o, k) + o.propertyIsEnumerable(k) }", "f({ a: 1 }, 'a')", "hasOwn", "isEnumerable")
         direct("var t = Object.prototype.toString; function f(o) { return Object.getPrototypeOf(Object.create(o)) === o && t.call(o) }", "f({ a: 1 })", "prototypeOf", "create", "objectString")

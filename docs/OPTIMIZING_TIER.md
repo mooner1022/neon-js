@@ -845,7 +845,8 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
 - A method does what the builtin does for such values and nothing else that can be seen, so it is removed when its result
   is not used (`Math.random` is not). What it does not do for them, an error to throw or a string past what is made at
   once, it answers with null or a negative int: the code leaves before the call, and the interpreter calls the builtin.
-- `Math.min` and `max` of up to four arguments are made of `Math.min` and `max` of two.
+- `Math.min` and `max` of up to eight arguments are made of `Math.min` and `max` of two; the elements of a list spread there
+  are taken to be numbers.
 - Of objects, `CHECK_CLASS` asks for the class the builtin is for: `get`, `has`, `set` and `add` of Map and Set (with a
   key known to be a number or a string, looked up as it is; other keys through `BUILTIN`), WeakMap and WeakSet, `get` and
   `set` of DataView, the getters of Date, and `push` of one element, `pop` and `shift` of arrays that are plain.
@@ -864,6 +865,10 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
   species and prototype are as they were); `Object.create`, `getPrototypeOf` and `hasOwn`, `hasOwnProperty`,
   `propertyIsEnumerable` and the `toString` of Object.prototype; `delete` and `size` of Map and Set (`size` is a getter:
   the property cache notes which builtin's); `concat` of strings.
+- `a.at(k)` of a constant is the element itself, read as `a[k]` or `a[a.length - 1]` is. Where there was none, or a hole, the
+  method is called from then on.
+- `encodeURIComponent`, `encodeURI`, `decodeURIComponent` and `decodeURI` of a string: a table says which characters stay, and
+  the result is made in an array of chars of the length known before.
 - `includes(x)` of an array literal, or `indexOf(x)` whose result is only compared with 0 or -1, is a comparison with each
   element (`ONE_OF`, up to 16 elements): the literal is not made.
 - Objects of `Object.create(null)` share a tree of shapes, so a site that reads their properties sees one shape.
@@ -879,6 +884,11 @@ an entry of `for (const [k, v] of map)` 29 -> 9 and 176 -> 53. `includes` 29 -> 
 of a literal of three 46 -> 7 and 181 -> 18, `slice(1, 3)` 55 -> 35 and 240 -> 146, `at` 21 -> 0.7 and 91 -> 14,
 `Array.from(array)` 108 -> 56 and 322 -> 151, `hasOwnProperty` 31 -> 22 and 91 -> 42, `Object.create(null)` 61 -> 4 and
 380 -> 54, `getPrototypeOf` 19 -> 2.5 and 57 -> 7, `map.size` 17 -> 0.7 and 58 -> 3, `concat` 33 -> 19 and 160 -> 59.
+
+A list of arguments (`f.apply(t, list)`, `f(...list)`) of a plain or typed array is read at once, which runs no code
+(`builtins.ArgumentLists`), and `String.fromCharCode`, `Math.max` and `Math.min` read it where it is, no box made for an
+element. This holds in every tier. A character of `String.fromCharCode.apply(null, bytes)` 9.0 -> 0.7 on HotSpot and 58 -> 3 on ART;
+`Math.min(...five)` 28-37 -> 11 and 180 -> 63; `encodeURI` 98 -> 31 and 837 -> 114; `a.at(-1)` 15.7 -> 1.0 on ART.
 
 A block that only tests a value its predecessors give it is passed by those the outcome is known for
 (`GraphBuilder.threadBranches`): by the value (a number is not nullish), or by the same test made before (`a || b`). What
@@ -902,6 +912,11 @@ where the key does not change in it. Another key later exits once; the access is
 A template object (`TEMPLATE_OBJECT`) is made the first time and the same from then on, so it is taken once before a loop.
 
 ns, HotSpot and ART: `o[sym]` 12.5 -> 0.7 and 29.6 -> 1.0, a tagged template 10.2 -> 1.0 and 68.9 -> 1.0.
+
+An ordinary object by an int key (`o[i & 255] = i`, a dictionary of numbers) is asked for the entry of the int, for which no
+box is made (`Layout.findIndex`), and a number is written into the entry's cell as a store to a field does. A key
+the object does not have yet, an accessor, a constant or an exotic object takes the general steps. A store 18.7 -> 7.0 on
+HotSpot, 71 -> 27 on ART.
 
 ## Arrays of numbers
 

@@ -181,6 +181,25 @@ object Rt {
         return Ops.getV(realm, o, Ops.toPropertyKey(key))
     }
 
+    /**
+     * The entry of the own data property [key] (an array index) of [o], an ordinary object: one used as a dictionary of
+     * numbers. -1 where it has none, or [o] is any other value: the general steps' then.
+     */
+    @JvmStatic
+    fun entryToRead(o: Any?, key: Int): Int {
+        if (o !is JSObject || o.shape == null || o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET or JSObject.FOREIGN_ARRAY) != 0) return -1
+        val i = o.findIndex(key)
+        return if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) i else -1
+    }
+
+    /** [entryToRead], of a property an assignment to [o] writes (ordinarySet's first case). */
+    @JvmStatic
+    fun entryToWrite(o: Any?, key: Int): Int {
+        if (o !is JSObject || o.shape == null || o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_SET or JSObject.FOREIGN_ARRAY) != 0) return -1
+        val i = o.findIndex(key)
+        return if (i >= 0 && o.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) == Attr.WRITABLE) i else -1
+    }
+
     @JvmStatic
     fun putElem(realm: Realm, o: Any?, key: Any?, v: Any?, strict: Boolean) {
         if (key is Int && key >= 0) {
@@ -660,6 +679,7 @@ object Rt {
     fun arrayToArgs(arr: JSArray): Array<Any?> {
         val n = arr.length.toInt()
         if (n == 0) return EMPTY_ARGS
+        if (!arr.sparse && n <= arr.denseLen && !arr.holesIn(0, n)) return arr.boxes(0, n)
         val out = arrayOfNulls<Any?>(n)
         for (i in 0 until n) out[i] = arr.get(i, arr)
         return out

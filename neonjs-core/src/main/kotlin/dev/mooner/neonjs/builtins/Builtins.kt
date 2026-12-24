@@ -596,6 +596,10 @@ internal object FunctionBuiltins {
         proto.method(realm, "apply", 2) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Function.prototype.apply was called on ${Ops.describe(t)}, which is not a function")
             val arr = args.arg(1)
+            if (arr is JSObject && ArgumentLists.takes(t)) {
+                val n = Ops.lengthOfArrayLike(arr)
+                return@method ArgumentLists.call(t as NativeFunction, arr, n) ?: t.call(args.arg(0), Ops.listOfElements(arr, n))
+            }
             val list = if (arr === Undefined || arr === Null) EMPTY_ARGS else Ops.createListFromArrayLike(arr)
             (t as JSObject).call(args.arg(0), list)
         }.intrinsic = MathIntrinsic.FN_APPLY

@@ -1,5 +1,6 @@
 package dev.mooner.neonjs.jit
 
+import dev.mooner.neonjs.builtins.ArgumentLists
 import dev.mooner.neonjs.builtins.BufferOps
 import dev.mooner.neonjs.builtins.JSTypedArray
 import dev.mooner.neonjs.compiler.*
@@ -801,7 +802,7 @@ object JitRt {
         }
         return fnv.construct(args, fnv)
     }
-    @JvmStatic fun icallSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? = icall(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
+    @JvmStatic fun icallSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? = ofList(fnv, arr) ?: icall(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
     @JvmStatic fun inewSpread(fnv: Any?, arr: Any?, f: Frame, pc: Int): Any? = iconstruct(fnv, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
     @JvmStatic fun isuperCall(func: Any?, nt: Any?, args: Array<Any?>, f: Frame, pc: Int): Any? {
         f.inlinePc = pc
@@ -1288,6 +1289,8 @@ object JitRt {
         if (i >= 0 && i.toDouble() == key) {
             if (o is JSArray) return o.getIndexFast(i)
             if (o is JSTypedArray) return o.getIndex(i)
+            val e = Rt.entryToRead(o, i)
+            if (e >= 0) return (o.cast<JSObject>()).at(e)
         }
         return Rt.getElem(f.realm, o, Ops.num(key))
     }
@@ -1366,6 +1369,8 @@ object JitRt {
         if (key >= 0) {
             if (o is JSArray) return o.getIndexFast(key)
             if (o is JSTypedArray) return o.getIndex(key)
+            val e = Rt.entryToRead(o, key)
+            if (e >= 0) return (o.cast<JSObject>()).at(e)
             val v = foreignElementOrNotFound(o, key)
             if (v !== NotFound) return v
         }
@@ -1438,9 +1443,17 @@ object JitRt {
     // [setElemII] and the like for the optimizing tier's code, which reads elements without boxes too: an array that grows by
     // them has them unboxed from then on (JSArray.trySetNumber).
     @JvmStatic fun storeElemII(o: Any?, key: Int, v: Int, f: Frame): Int =
-        if (key >= 0 && o is JSArray && o.trySetNumber(key, v.toDouble())) v else setElemII(o, key, v, f)
+        if (key >= 0 && (if (o is JSArray) o.trySetNumber(key, v.toDouble()) else setEntry(o, key, v.toDouble()))) v else setElemII(o, key, v, f)
     @JvmStatic fun storeElemID(o: Any?, key: Int, v: Double, f: Frame): Double =
-        if (key >= 0 && o is JSArray && o.trySetNumber(key, v)) v else setElemID(o, key, v, f)
+        if (key >= 0 && (if (o is JSArray) o.trySetNumber(key, v) else setEntry(o, key, v))) v else setElemID(o, key, v, f)
+
+    /** Writes the number [v] to the own property [key] of an ordinary object, where it has one (as a store to a field does: number cells). */
+    private fun setEntry(o: Any?, key: Int, v: Double): Boolean {
+        val e = Rt.entryToWrite(o, key)
+        if (e < 0) return false
+        (o.cast<JSObject>()).putNumber(e, v)
+        return true
+    }
     @JvmStatic fun storeElemDI(o: Any?, key: Double, v: Int, f: Frame): Int {
         val i = key.toInt()
         return if (i.toDouble() == key) storeElemII(o, i, v, f) else setElemDI(o, key, v, f)
@@ -1452,8 +1465,12 @@ object JitRt {
 
     /** putElemIA's steps for the receivers [setElemII] and the like leave: typed arrays of BigInt types or immutable buffers, the rest. */
     private fun setElemBoxed(o: Any?, key: Int, v: Any, f: Frame) {
-        if (key >= 0 && o is JSTypedArray && !o.buffer.immutable) o.setIndex(key, v)
-        else Rt.putElem(f.realm, o, Ops.num(key), v, strict(f))
+        if (key >= 0) {
+            if (o is JSTypedArray && !o.buffer.immutable) return o.setIndex(key, v)
+            val e = Rt.entryToWrite(o, key)
+            if (e >= 0) return (o.cast<JSObject>()).put(e, v)
+        }
+        Rt.putElem(f.realm, o, Ops.num(key), v, strict(f))
     }
 
     /** [putElemDA] with an int32 key. */
@@ -1462,6 +1479,11 @@ object JitRt {
             if (o is JSArray && o.trySetIndexFast(key, v)) return v
             if (o is JSTypedArray && !o.buffer.immutable) {
                 o.setIndex(key, v)
+                return v
+            }
+            val e = Rt.entryToWrite(o, key)
+            if (e >= 0) {
+                (o.cast<JSObject>()).put(e, v)
                 return v
             }
         }
@@ -1541,7 +1563,11 @@ object JitRt {
         giveArgs(agent, fnv, args)
         return r
     }
-    @JvmStatic fun callSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? = call(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
+    @JvmStatic fun callSpread(fnv: Any?, thisV: Any?, arr: Any?, f: Frame, pc: Int): Any? =
+        ofList(fnv, arr) ?: call(fnv, thisV, Rt.arrayToArgs(arr.cast<JSArray>()), f, pc)
+
+    /** What builtin [fnv] gives for the elements of [arr], the array of a call's spread arguments, read there; null: to be called. */
+    private fun ofList(fnv: Any?, arr: Any?): Any? = if (ArgumentLists.takes(fnv)) ArgumentLists.call(fnv as NativeFunction, arr, arr.cast<JSArray>().length) else null
 
     // host methods read and called in place by the optimizing tier (JsIr.HOST_METHOD, HOST_CALL)
 

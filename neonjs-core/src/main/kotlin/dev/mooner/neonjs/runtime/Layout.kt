@@ -82,6 +82,29 @@ class Layout private constructor(
         }
     }
 
+    /** [find] of the array index [key], for which no box is made. */
+    fun findIndex(key: Int, n: Int): Int {
+        val ks = keys
+        val idx = index
+        if (idx == null) {
+            val hs = hashes
+            for (i in 0 until n) if (hs[i] == key) {
+                val k = ks[i]
+                if (k is Int && k == key) return i
+            }
+            return -1
+        }
+        val mask = idx.size - 1
+        var h = (if (seeded) mixed((SEED xor key) * -0x61c88647) else spread(key)) and mask
+        while (true) {
+            val e = idx[h]
+            if (e == 0) return -1
+            val k = ks[e - 1]
+            if (k is Int && k == key) return if (e <= n) e - 1 else -1
+            h = (h + 1) and mask
+        }
+    }
+
     /** Adds an entry (caller guarantees the key is absent). */
     fun add(key: Any, attrs: Int) {
         val i = used
@@ -170,6 +193,11 @@ class Layout private constructor(
             is Int -> h = (h xor key) * -0x61c88647
             else -> h = h xor (key as IdentityKey).hash
         }
+        return mixed(h)
+    }
+
+    private fun mixed(hash: Int): Int {
+        var h = hash
         h = (h xor (h ushr 16)) * -0x7a143595
         h = (h xor (h ushr 13)) * -0x3d4d51cb
         return h xor (h ushr 16)

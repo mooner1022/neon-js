@@ -316,11 +316,11 @@ internal object GlobalBuiltins {
         val numCtor = g.get("Number") as JSObject
         numCtor.defineOwn("parseFloat", pf, Attr.WC)
         numCtor.defineOwn("parseInt", pi, Attr.WC)
-        g.method(realm, "decodeURI", 1) { _, _, args, _ -> URICoding.decode(Ops.toString(args.arg(0)), ";/?:@&=+$,#") }
-        g.method(realm, "decodeURIComponent", 1) { _, _, args, _ -> URICoding.decode(Ops.toString(args.arg(0)), "") }
+        g.method(realm, "decodeURI", 1) { _, _, args, _ -> URICoding.decode(Ops.toString(args.arg(0)), URICoding.RESERVED) ?: throw JSException.uriError("URI malformed") }.intrinsic = Direct.DECODE_URI
+        g.method(realm, "decodeURIComponent", 1) { _, _, args, _ -> URICoding.decode(Ops.toString(args.arg(0)), URICoding.NONE) ?: throw JSException.uriError("URI malformed") }.intrinsic = Direct.DECODE_COMPONENT
         // (an encoding is up to 9 times as long as the string encoded)
-        g.method(realm, "encodeURI", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.encode(Ops.toString(args.arg(0)), ";/?:@&=+$,-_.!~*'()#")) }
-        g.method(realm, "encodeURIComponent", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.encode(Ops.toString(args.arg(0)), "-_.!~*'()")) }
+        g.method(realm, "encodeURI", 1) { f, _, args, _ -> URICoding.encode(Ops.toString(args.arg(0)), URICoding.URI, f.realm.agent) ?: throw JSException.uriError("URI malformed") }.intrinsic = Direct.ENCODE_URI
+        g.method(realm, "encodeURIComponent", 1) { f, _, args, _ -> URICoding.encode(Ops.toString(args.arg(0)), URICoding.COMPONENT, f.realm.agent) ?: throw JSException.uriError("URI malformed") }.intrinsic = Direct.ENCODE_COMPONENT
         // (up to 6 times as long)
         g.method(realm, "escape", 1) { f, _, args, _ -> f.realm.agent.checkedString(URICoding.escape(Ops.toString(args.arg(0)))) }
         g.method(realm, "unescape", 1) { _, _, args, _ -> URICoding.unescape(Ops.toString(args.arg(0))) }
@@ -403,33 +403,52 @@ internal object URICoding {
     private const val ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     private const val HEX = "0123456789ABCDEF"
 
-    fun encode(s: String, extra: String): String {
-        val sb = StringBuilder()
+    private fun set(chars: String) = BooleanArray(128).also { for (c in chars) it[c.code] = true }
+    /** What encodeURI and encodeURIComponent leave as it is, and the escapes decodeURI and decodeURIComponent do. */
+    @JvmField val URI = set(ALNUM + ";/?:@&=+$,-_.!~*'()#")
+    @JvmField val COMPONENT = set("$ALNUM-_.!~*'()")
+    @JvmField val RESERVED = set(";/?:@&=+$,#")
+    @JvmField val NONE = set("")
+
+    /** [s] with all but the characters [kept] escaped; null where it has half a surrogate pair. Its length is held to [agent]'s limit. */
+    fun encode(s: String, kept: BooleanArray, agent: Agent): String? {
+        val n = s.length
         var k = 0
-        while (k < s.length) {
-            val c = s[k]
-            if (ALNUM.indexOf(c) >= 0 || extra.indexOf(c) >= 0) {
-                sb.append(c)
-                k++
-                continue
+        while (k < n && s[k].code.let { it < 128 && kept[it] }) k++
+        if (k == n) return s
+        var out = CharArray(minOf(n * 2L + 16, n + 4096L).toInt())
+        s.toCharArray(out, 0, 0, k)
+        var m = k
+        while (k < n) {
+            // (four bytes at most)
+            if (m + 12 > out.size) {
+                agent.checkStringLength(m.toLong())
+                out = out.copyOf(minOf(out.size * 2L + 16, Int.MAX_VALUE - 16L).toInt())
             }
-            val cp: Int
-            if (c.isLowSurrogate()) throw JSException.uriError("URI malformed")
-            if (c.isHighSurrogate()) {
-                if (k + 1 >= s.length || !s[k + 1].isLowSurrogate()) throw JSException.uriError("URI malformed")
-                cp = Character.toCodePoint(c, s[k + 1])
-                k += 2
-            } else {
-                cp = c.code
-                k++
-            }
-            val bytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)
-            for (b in bytes) {
-                val v = b.toInt() and 0xFF
-                sb.append('%').append(HEX[v shr 4]).append(HEX[v and 15])
+            val c = s[k++]
+            val v = c.code
+            when {
+                v < 128 && kept[v] -> out[m++] = c
+                v < 0x80 -> m = escape(out, m, v)
+                v < 0x800 -> m = escape(out, escape(out, m, 0xC0 or (v shr 6)), 0x80 or (v and 0x3F))
+                !c.isSurrogate() -> m = escape(out, escape(out, escape(out, m, 0xE0 or (v shr 12)), 0x80 or (v shr 6 and 0x3F)), 0x80 or (v and 0x3F))
+                else -> {
+                    if (c.isLowSurrogate() || k >= n || !s[k].isLowSurrogate()) return null
+                    val p = Character.toCodePoint(c, s[k++])
+                    m = escape(out, escape(out, m, 0xF0 or (p shr 18)), 0x80 or (p shr 12 and 0x3F))
+                    m = escape(out, escape(out, m, 0x80 or (p shr 6 and 0x3F)), 0x80 or (p and 0x3F))
+                }
             }
         }
-        return sb.toString()
+        agent.checkStringLength(m.toLong())
+        return String(out, 0, m)
+    }
+
+    private fun escape(out: CharArray, at: Int, byte: Int): Int {
+        out[at] = '%'
+        out[at + 1] = HEX[byte shr 4]
+        out[at + 2] = HEX[byte and 15]
+        return at + 3
     }
 
     /** ASCII hex digit value or -1 (Character.digit would also accept non-ASCII digits such as U+0661). */
@@ -440,44 +459,49 @@ internal object URICoding {
         else -> -1
     }
 
-    fun decode(s: String, reserved: String): String {
-        val sb = StringBuilder()
-        var k = 0
+    /** [s] with its escapes undone, but for those of [reserved]; null where one is malformed. */
+    fun decode(s: String, reserved: BooleanArray): String? {
         val n = s.length
+        var k = s.indexOf('%')
+        if (k < 0) return s
+        // (never longer than it was)
+        val out = CharArray(n)
+        s.toCharArray(out, 0, 0, k)
+        var m = k
         while (k < n) {
             val c = s[k]
             if (c != '%') {
-                sb.append(c)
+                out[m++] = c
                 k++
                 continue
             }
             val start = k
-            if (k + 2 >= n) throw JSException.uriError("URI malformed")
+            if (k + 2 >= n) return null
             val h1 = hexVal(s[k + 1])
             val h2 = hexVal(s[k + 2])
-            if (h1 < 0 || h2 < 0) throw JSException.uriError("URI malformed")
+            if (h1 < 0 || h2 < 0) return null
             val b = (h1 shl 4) or h2
             k += 3
             if (b and 0x80 == 0) {
                 val ch = b.toChar()
-                if (reserved.indexOf(ch) >= 0) sb.append(s, start, k) else sb.append(ch)
+                if (reserved[b]) for (j in start until k) out[m++] = s[j] else out[m++] = ch
                 continue
             }
             val nBytes = when {
                 b and 0xE0 == 0xC0 -> 2
                 b and 0xF0 == 0xE0 -> 3
                 b and 0xF8 == 0xF0 -> 4
-                else -> throw JSException.uriError("URI malformed")
+                else -> return null
             }
             val octets = IntArray(nBytes)
             octets[0] = b
             for (j in 1 until nBytes) {
-                if (k + 2 >= n || s[k] != '%') throw JSException.uriError("URI malformed")
+                if (k + 2 >= n || s[k] != '%') return null
                 val a1 = hexVal(s[k + 1])
                 val a2 = hexVal(s[k + 2])
-                if (a1 < 0 || a2 < 0) throw JSException.uriError("URI malformed")
+                if (a1 < 0 || a2 < 0) return null
                 val bb = (a1 shl 4) or a2
-                if (bb and 0xC0 != 0x80) throw JSException.uriError("URI malformed")
+                if (bb and 0xC0 != 0x80) return null
                 octets[j] = bb
                 k += 3
             }
@@ -487,10 +511,10 @@ internal object URICoding {
                 else -> ((octets[0] and 0x07) shl 18) or ((octets[1] and 0x3F) shl 12) or ((octets[2] and 0x3F) shl 6) or (octets[3] and 0x3F)
             }
             val min = when (nBytes) { 2 -> 0x80; 3 -> 0x800; else -> 0x10000 }
-            if (cp !in min..0x10FFFF || cp in 0xD800..0xDFFF) throw JSException.uriError("URI malformed")
-            sb.appendCodePoint(cp)
+            if (cp !in min..0x10FFFF || cp in 0xD800..0xDFFF) return null
+            m += Character.toChars(cp, out, m)
         }
-        return sb.toString()
+        return String(out, 0, m)
     }
 
     fun escape(s: String): String {

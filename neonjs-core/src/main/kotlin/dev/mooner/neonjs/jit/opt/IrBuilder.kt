@@ -448,17 +448,19 @@ internal class IrBuilder(
 
     /**
      * A value checked as an int32 (CHECK_INT32) is held as an int, which pays only where it is used as one: a bitwise
-     * operand, an element key, a comparison with another int, an int phi. Where it is only used as a double, it would be
-     * widened at every use (in a loop, every iteration), so it is checked as a number instead, once. Returns whether a
-     * check changed (kinds are inferred again then).
+     * operand, an element key, an int phi, a comparison with what is an int in any case (a counter). Where it is only used
+     * as a double, it would be widened at every use (in a loop, every iteration), and two such values compare as well as the
+     * doubles they are, so it is checked as a number instead, once. Returns whether a check changed (kinds are inferred
+     * again then).
      */
     private fun preferDoubles(): Boolean {
         val asInt = HashSet<Value>()
+        val compares = ArrayList<Inst>()
         for (b in g.blocks) {
             for (p in b.phis) if (p.kind == JT.INT) asInt.addAll(p.inputs)
             for (i in b.insts) when {
                 JT.isBitwise(i.op) || i.op == Op.BNOT -> asInt.addAll(i.inputs)
-                JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) asInt.addAll(i.inputs)
+                JT.isCompare(i.op) -> if (i.inputs[0].kind == JT.INT && i.inputs[1].kind == JT.INT) compares.add(i)
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
                 i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> asInt.add(i.inputs[1])
                 i.op == JsIr.ELEM_STORE -> {
@@ -467,9 +469,11 @@ internal class IrBuilder(
                 }
             }
         }
+        fun free(v: Value) = v is Const || v is Inst && v.op == JsIr.CHECK_INT32 && v !in asInt
         // (what a conversion of a number gives is the number it takes: `k - x-- | 0` uses x's)
         do {
             var more = false
+            for (i in compares) if (!(free(i.inputs[0]) && free(i.inputs[1])) && asInt.addAll(i.inputs)) more = true
             for (b in g.blocks) for (i in b.insts) {
                 if ((i.op == Op.TO_NUMERIC || i.op == Op.TO_NUMBER) && i in asInt && asInt.add(i.inputs[0])) more = true
                 if (i.op == Ir.RESUME_SLOT && i.kind == JT.INT && i in asInt && g.resumed(i)?.let { asInt.add(it) } == true) more = true
@@ -1184,9 +1188,11 @@ internal class IrBuilder(
                 val top = stack.lastOrNull()
                 val bits = if (site?.hosted == true && op == Op.GET_ELEM) (code.dialectData as HostedSite).elements
                     else jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
-                if (top is Inst && top.pc == pc && top.block?.site == site) numberCheck(bits)?.let {
+                // (`a.at(k)`'s element is noted at the CALL's operand: [elementAt])
+                val element = op == Op.CALL && top is Inst && top.op == JsIr.ELEM_LOAD && top.pc == pc + 1
+                if (top is Inst && (top.pc == pc || element) && top.block?.site == site) numberCheck(bits)?.let {
                     // (where an element was another value than expected before, only what it is now)
-                    val check = if (op == Op.GET_ELEM && code.t2FailedAt(ElemForm.noted(code, pc))) JsIr.CHECK_NUMBER else it
+                    val check = if ((op == Op.GET_ELEM || element) && code.t2FailedAt(ElemForm.noted(code, top.pc))) JsIr.CHECK_NUMBER else it
                     val i = Inst(check, arrayOf(top), 0, 0, 0, pc, stmt)
                     i.state = state(pc + len)
                     i.hasResult = true
@@ -1549,6 +1555,10 @@ internal class IrBuilder(
                 if (id == MathIntrinsic.NUMBER_TO_STRING && (radix == 0 || (fn as? Inst)?.op != JsIr.STRING_SLOT || fn.c != 1)) return false
                 val before = state(pc)
                 add(cur, Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), id, 0, 0, pc, stmt)).state = before
+                // (a list's elements, taken to be numbers: what is made of them runs no code then)
+                if (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) for (k in args.indices) args[k].let {
+                    if (it is Inst && it.op == JsIr.ARRAY_ITEM) args[k] = add(cur, Inst(JsIr.CHECK_NUMBER, arrayOf(it), 0, 0, 0, pc, stmt)).also { c -> c.hasResult = true; c.state = before }
+                }
                 val r = when {
                     ofString -> {
                         val string = add(cur, Inst(JsIr.CHECK_STRING, arrayOf(thisV), 0, 0, 0, pc, stmt))
@@ -1583,6 +1593,7 @@ internal class IrBuilder(
 
         /** The CALL (or, [construct], the NEW) of [argc] arguments of builtin [id] of [Direct]: its static method, behind checks of what it takes. */
         private fun direct(at: At, id: Int, argc: Int, builtin: Int = id, construct: Boolean = false): Boolean {
+            if (id == Direct.ARRAY_AT && argc == 1 && elementAt(at)) return true
             with(at) {
                 val n = if (construct) argc + 1 else argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
@@ -1615,6 +1626,32 @@ internal class IrBuilder(
                 if (e.leaves) r.state = before
                 // (fill gives the array)
                 stack.add(if (r.hasResult) r else if (id == Direct.ARRAY_FILL) inputs[0] else dead())
+                return true
+            }
+        }
+
+        /**
+         * `a.at(k)` of a constant: the element, read as `a[k]` or `a[a.length - 1]` is. No element there, or a hole, leaves,
+         * noted at the operand of the CALL: then the builtin's method is called ([direct]); false.
+         */
+        private fun elementAt(at: At): Boolean {
+            with(at) {
+                if (stack.size < 3 || code.t2FailedAt(pc + 1)) return false
+                val k = (stack.last() as? Const)?.value as? Double ?: return false
+                if (Math.abs(k) > 1e6 || k != Math.rint(k)) return false
+                val (fn, array) = stack.subList(stack.size - 3, stack.size - 1).toList()
+                add(cur, before(Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), Direct.ARRAY_AT, 0, 0, pc, stmt)))
+                val numbers = numberCheck(jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0) != null
+                val form = if (numbers || code.t2FailedAt(ElemForm.noted(code, pc + 1))) ElemForm.EITHER else ElemForm.ARRAY
+                val key = if (k >= 0) Const(k + 0.0) else {
+                    val obj = add(cur, before(Inst(JsIr.ELEM_OBJ, arrayOf(array), ElemForm.ARRAY, 0, 0, pc + 1, stmt))).also { it.hasResult = true }
+                    val length = add(cur, before(Inst(JsIr.LENGTH, arrayOf(obj), 0, 0, 0, pc + 1, stmt))).also { it.hasResult = true }
+                    add(cur, before(Inst(Op.SUB, arrayOf(length, Const(-k)), 0, 0, 0, pc + 1, stmt))).also { it.hasResult = true }
+                }
+                val e = arrayElement(at, form, array, key, notedAt = pc + 1)
+                if (numbers) e.c = JsIr.ELEM_NUMBERS
+                repeat(3) { stack.removeAt(stack.size - 1) }
+                stack.add(e)
                 return true
             }
         }
@@ -1734,9 +1771,9 @@ internal class IrBuilder(
          * The element of array [o] at [k] read in place, or [v] written there, the array's elements being of [form]. What
          * takes numbers without boxes is found once the kinds are known ([unboxedElements]).
          */
-        private fun arrayElement(at: At, form: Int, o: Value, k: Value, v: Value? = null): Inst {
+        private fun arrayElement(at: At, form: Int, o: Value, k: Value, v: Value? = null, notedAt: Int = at.pc): Inst {
             with(at) {
-                fun made(op: Int, a: Int, vararg inputs: Value): Inst = add(cur, Inst(op, arrayOf(*inputs), a, 0, 0, pc, stmt)).also { it.hasResult = op != JsIr.ELEM_STORE }
+                fun made(op: Int, a: Int, vararg inputs: Value): Inst = add(cur, Inst(op, arrayOf(*inputs), a, 0, 0, notedAt, stmt)).also { it.hasResult = op != JsIr.ELEM_STORE }
                 val obj = before(made(JsIr.ELEM_OBJ, ElemForm.ARRAY, o))
                 val data = made(JsIr.ELEM_DATA, form, obj)
                 if (form != ElemForm.EITHER) before(data)
@@ -2826,8 +2863,8 @@ internal class IrBuilder(
                 id <= 0 || MathIntrinsic.callsThis(id) -> 0
                 !(if (construct) Direct.constructs(id) else Direct.calls(id)) -> 0
                 id >= Direct.FIRST || id == MathIntrinsic.NUMBER_TO_STRING && argc == 0 -> id
-                // (Math.max of three or four is of two, twice or three times)
-                (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) && argc in 2..4 -> id
+                // (Math.max of more than two is of two, and that and the next; as many as a list spread in place has)
+                (id == MathIntrinsic.MIN || id == MathIntrinsic.MAX) && argc in 2..MAX_SPREAD -> id
                 else -> if (MathIntrinsic.arity(id) == argc) id else 0
             }
         }

@@ -116,6 +116,13 @@ abstract class PropertyMap {
         return l.find(key, if (s.shared) s.size else l.used)
     }
 
+    /** [find] of the array index [key], for which no box is made. */
+    fun findIndex(key: Int): Int {
+        val s = shape!!
+        val l = s.layout!!
+        return l.findIndex(key, if (s.shared) s.size else l.used)
+    }
+
     /** Starts the map of an object without one, whose empty shape is [root] (null: a map of a shape of its own). */
     protected fun start(root: Shape?) {
         shape = when {

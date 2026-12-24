@@ -724,10 +724,15 @@ object Ops {
     @JvmStatic
     fun createListFromArrayLike(v: Any?, onlyPropertyKeys: Boolean = false): Array<Any?> {
         if (v !is JSObject) throw JSException.typeError("CreateListFromArrayLike called on non-object")
-        val len = lengthOfArrayLike(v)
-        if (len > 10_000_000) throw JSException.rangeError("Too many arguments")
+        return listOfElements(v, lengthOfArrayLike(v), onlyPropertyKeys)
+    }
+
+    /** [createListFromArrayLike] of [v], whose length was read. */
+    internal fun listOfElements(v: JSObject, len: Long, onlyPropertyKeys: Boolean = false): Array<Any?> {
+        if (len > dev.mooner.neonjs.builtins.ArgumentLists.MOST) throw JSException.rangeError("Too many arguments")
         val agent = Agent.current.get()
         if (len > 8192) agent?.reserveAllocation(len * 8)
+        if (!onlyPropertyKeys) dev.mooner.neonjs.builtins.ArgumentLists.of(v, len.toInt())?.let { return it }
         val out = arrayOfNulls<Any?>(len.toInt())
         for (i in 0 until len.toInt()) {
             if (i and 1023 == 1023) agent?.checkInterrupt()

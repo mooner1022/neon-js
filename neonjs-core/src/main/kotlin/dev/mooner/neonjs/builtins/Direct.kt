@@ -166,7 +166,11 @@ object Direct {
     const val SET_SIZE = 183
     const val STRING_CONCAT = 184
     const val ARRAY_FILL = 185
-    private const val LAST = 185
+    const val ENCODE_COMPONENT = 186
+    const val ENCODE_URI = 187
+    const val DECODE_COMPONENT = 188
+    const val DECODE_URI = 189
+    private const val LAST = 189
 
     /**
      * Whether [id] is a builtin's as a constructor, not as a function called (Number and String, whose ids are of calls).
@@ -283,6 +287,10 @@ object Direct {
         def(MAP_SIZE, "mapSize", "M:I?")
         def(SET_SIZE, "setSize", "M:I?")
         def(STRING_CONCAT, "concat", "SS:S?")
+        def(ENCODE_COMPONENT, "encodeComponent", "-S:S?")
+        def(ENCODE_URI, "encodeURI", "-S:S?")
+        def(DECODE_COMPONENT, "decodeComponent", "-S:S?")
+        def(DECODE_URI, "decodeURI", "-S:S?")
         for ((k, t) in VIEW_TYPES.withIndex()) {
             def(VIEW_GET + k, "get$t", "VN:D?", "VN*:D?")
             def(VIEW_SET + k, "set$t", "VNN:U?=", "VNN*:U?=")
@@ -688,6 +696,11 @@ object Direct {
     @JvmStatic fun setSize(m: JSMapObject): Int = if (!m.isSet) -1 else m.table.size
 
     @JvmStatic fun concat(a: String, b: String): String? = if (b.isEmpty()) a else if (a.length.toLong() + b.length > AT_ONCE) null else a + b
+    // (a character is three bytes at most, three characters each)
+    @JvmStatic fun encodeComponent(s: String): String? = if (s.length > AT_ONCE || over(s.length * 9)) null else URICoding.encode(s, URICoding.COMPONENT, Agent.current())
+    @JvmStatic fun encodeURI(s: String): String? = if (s.length > AT_ONCE || over(s.length * 9)) null else URICoding.encode(s, URICoding.URI, Agent.current())
+    @JvmStatic fun decodeComponent(s: String): String? = if (s.length > AT_ONCE) null else URICoding.decode(s, URICoding.NONE)
+    @JvmStatic fun decodeURI(s: String): String? = if (s.length > AT_ONCE) null else URICoding.decode(s, URICoding.RESERVED)
     @JvmStatic fun arrayShift(a: JSArray): Any? = ArrayBuiltins.shiftDense(a)
 
     // ------------------------------------------------------------------ DataView

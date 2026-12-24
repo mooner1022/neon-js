@@ -15,7 +15,7 @@ class EnvironmentsTest {
     @Test
     fun constantsLeaveLoops() {
         val src = "var f = (() => { const K = 3; let n = 0; function f(k, g) { var s = 0; for (var i = 0; i < k; i++) { g(i); s += K + n } return s } f.set = v => { n = v }; return f })()"
-        val ir = Programs.ir(src, "f", "f(9, encodeURI)")
+        val ir = Programs.ir(src, "f", "f(9, escape)")
         assertEquals(1, count(ir, "constant"), ir)
         assertTrue("constant" !in ir.substringAfter(" loop\n"), ir)
         assertTrue("EnvLoad" in ir.substringAfter(" loop\n"), ir)
@@ -24,7 +24,7 @@ class EnvironmentsTest {
     @Test
     fun aVariableIsReadOnce() {
         val src = "var f = (() => { let n = 1; return (a, g) => { var r = n + n * n; g(a); return r + n } })()"
-        val ir = Programs.ir(src, "f", "f(9, encodeURI)")
+        val ir = Programs.ir(src, "f", "f(9, escape)")
         assertEquals(2, count(ir, "EnvLoad"), ir)
         // what was stored is what is read
         val stored = Programs.ir("var f = (() => { var n = 1; return a => { n = a; return n + n } })()", "f", "f(9)")
