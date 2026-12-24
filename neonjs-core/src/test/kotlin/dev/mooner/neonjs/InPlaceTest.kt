@@ -49,6 +49,22 @@ class InPlaceTest {
         assertTrue("CharAt" in kept, kept)
     }
 
+    /** Characters past the end, once the code was made for those within: "" of charAt, equal to another, and undefined of `s[i]`. */
+    @Test
+    fun charactersThatAreNotThere() {
+        val src = """
+            function same(s, i, j) { return [s.charAt(i) === s.charAt(j), s.charAt(i) !== s.charAt(j), s.charAt(i) == s.charAt(j), s.charAt(i) != s.charAt(j), s.charAt(i) === s[j], s[i] === s[j]].map(Number).join('') }
+            function count(s, d) { var n = 0; for (var i = 0; i < 6; i++) if (s.charAt(i) === s.charAt(i + d)) n++; return n }
+            function none(s, i) { return s[i] === undefined ? 'none' : 'some' }
+            function nullish(s, i) { return s[i] == null ? 'none' : 'some' }
+            function past(s, i) { var r = 1; if (s[i] !== undefined) r = 2; for (var j = 0; j < 3; j++) r += j; return r }
+            for (var k = 0; k < 40; k++) { same('abba', k & 3, k + 1 & 3); count('abbaab', k % 3); none('abc', k % 3); nullish('abc', k % 3); past('abc', k % 3) }
+            [same('abba', 0, 3), same('abba', 0, 9), same('abba', 9, 0), same('abba', 7, 9), count('ab', 1), count('', 2), none('abc', 1), none('abc', 7), nullish('abc', 7), past('abc', 2), past('abc', 3)].join()
+        """.trimIndent()
+        val expected = "101011,010100,010100,101001,4,6,some,none,none,5,4"
+        for (mode in ExecutionMode.entries) assertEquals(expected, context(mode, 6).use { it.eval(src).asString() }, mode.name)
+    }
+
     /** `wrong + h * 65537 | 0` is not exact where the numbers may pass 2^53: checked, or a double. */
     @Test
     fun productsPastTheExactRangeDoNotWrap() {

@@ -588,7 +588,8 @@ internal class IrBuilder(
 
     /**
      * Characters (`s[i]`, `s.charAt(i)`) only compared with characters, constant ones or others such: as code units
-     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any).
+     * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any). Two of
+     * charAt are not compared so: where there is neither they are equal, the NaNs of their code units are not.
      * An exit whose state holds one makes the string. Returns whether there were any (the kinds are inferred again then).
      */
     private fun compareCharacters(): Boolean {
@@ -602,7 +603,8 @@ internal class IrBuilder(
         fun character(v: Value) = v in found || v is Const && (v.value as? String)?.length == 1
         fun compared(c: Inst) = uses[c]?.all {
             it is Inst && JT.isCompare(it.op) && character(it.inputs[0]) && character(it.inputs[1]) &&
-                (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE || it.inputs.all { v -> v is Const || (v as Inst).a == 1 })
+                if (it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE) it.inputs.any { v -> v is Const || (v as Inst).a == 1 }
+                else it.inputs.all { v -> v is Const || (v as Inst).a == 1 }
         } == true
         while (found.removeAll { !compared(it) }) Unit
         val strings = HashMap<Value, Value>()
