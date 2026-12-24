@@ -1308,8 +1308,7 @@ object JitRt {
         if (i >= 0 && i.toDouble() == key) {
             if (o is JSArray) return o.getIndexFast(i)
             if (o is JSTypedArray) return o.getIndex(i)
-            val e = Rt.entryToRead(o, i)
-            if (e >= 0) return (o.cast<JSObject>()).at(e)
+            return otherElem(o, i, f)
         }
         return Rt.getElem(f.realm, o, Ops.num(key))
     }
@@ -1388,12 +1387,17 @@ object JitRt {
         if (key >= 0) {
             if (o is JSArray) return o.getIndexFast(key)
             if (o is JSTypedArray) return o.getIndex(key)
-            val e = Rt.entryToRead(o, key)
-            if (e >= 0) return (o.cast<JSObject>()).at(e)
-            val v = foreignElementOrNotFound(o, key)
-            if (v !== NotFound) return v
+            return otherElem(o, key, f)
         }
         return Rt.getElem(f.realm, o, Ops.num(key))
+    }
+
+    /** `o[key]`, [key] >= 0, of what is no array and no typed array (apart: ART inlines the reads of those only into a small method). */
+    private fun otherElem(o: Any?, key: Int, f: Frame): Any? {
+        val e = Rt.entryToRead(o, key)
+        if (e >= 0) return (o.cast<JSObject>()).at(e)
+        val v = foreignElementOrNotFound(o, key)
+        return if (v !== NotFound) v else Rt.getElem(f.realm, o, Ops.num(key))
     }
 
     /** `o[key] = v` with a number key; the integer-index fast paths are Rt.putElem's. Returns [v]. */

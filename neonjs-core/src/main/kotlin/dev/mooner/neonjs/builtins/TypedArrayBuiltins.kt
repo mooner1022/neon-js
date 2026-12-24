@@ -58,11 +58,17 @@ class JSTypedArray internal constructor(
     /** TypedArrayGetElement: Undefined for invalid indices. */
     fun getIndex(i: Int): Any {
         if (i < 0 || i >= lengthOrOOB()) return Undefined
-        return BufferOps.load(buffer, byteOffset + (i shl type.shift), type)
+        val at = byteOffset + (i shl type.shift)
+        // (a Number without the call to [BufferOps.load]: ART makes it)
+        return if (type.isBigInt) BufferOps.load(buffer, at, type) else BufferOps.loadNumber(buffer, at, type)
     }
 
     /** TypedArraySetElement: converts [v] first (which may run user code), then stores if the index is valid. */
     fun setIndex(i: Int, v: Any?) {
+        if (v is Double && !type.isBigInt) {
+            if (i >= 0) setNumber(i, v)
+            return
+        }
         val num = type.coerce(v)
         if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
