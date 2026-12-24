@@ -46,4 +46,10 @@ function once(n) { var s = 0, last = null; for (var i = 0; i < n; i++) { if (i =
 log(once(30000));
 function many(n) { var c = [0, 0, 0, 0, 0, 0, 0, 0]; for (var i = 0; i < n; i++) { if (i > 3000) c[0]++; if (i > 6000) c[1]++; if (i > 9000) c[2]++; if (i > 12000) c[3]++; if (i > 15000) c[4]++; if (i > 18000) c[5]++; if (i > 21000) c[6]++; if (i > 24000) c[7]++; } return c; }
 log(many(30000), many(10), many(10000));
+function both(p, q) { return p && q; }
+function either(p, q) { return p ?? q; }
+// (a constant, or a variable that the loop has yet to say the value of)
+function known(c) { var n = 0; for (var i = 0; i < 4; i++) { n += 1; if (both(1, c)) { if (both('', c)) n += 100; } else n += 10; } return n; }
+function given(c) { var n = 0; for (var i = 0; i < 4; i++) { n += 1; if (either(null, c)) { if (either('', c)) n += 100; } else n += 10; } return n; }
+for (var f of [known, given]) { for (var i = 0; i < 3000; i++) f('x'); log([0, 'y', undefined, null, 1, NaN].map(f)); }
 out.join('\n');

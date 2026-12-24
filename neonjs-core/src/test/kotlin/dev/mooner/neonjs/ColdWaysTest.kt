@@ -18,7 +18,7 @@ class ColdWaysTest {
         val source = javaClass.getResource("/cold-ways.js")!!.readText()
         val expected = javaClass.getResource("/cold-ways.txt")!!.readText().trimEnd('\n')
         assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() })
-        Programs.assertAsTheInterpreter("cold-ways.js", 48, 6, 100, 390)
+        Programs.assertAsTheInterpreter("cold-ways.js", 50, 6, 100, 390)
     }
 
     private val tryIn = "function f(a) { var s = 0; for (var i = 0; i < a.length; i++) { try { var x = a[i]; if (x < 0) throw new Error('neg'); s += x; } catch (e) { s = -1; } } return s; }"

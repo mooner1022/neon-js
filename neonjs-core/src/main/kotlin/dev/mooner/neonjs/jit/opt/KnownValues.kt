@@ -85,6 +85,8 @@ internal object KnownValues {
             val x = work.removeLast()
             if (!seen.add(x)) continue
             if (seen.size > MAX_VALUES) return ALL
+            // (a loop's, while the graph is built: what reaches it is not known yet)
+            if (x is Phi && x.inputs.isEmpty()) return ALL
             if (x is Phi) work.addAll(x.inputs) else s = s or sort(x, guards)
             if (s == ALL) return s
         }
