@@ -89,6 +89,24 @@ class NumberArraysTest {
         read(2, "var x = b[1]; b.push(v); return x + b[1];")
     }
 
+    /**
+     * An array that may have boxes is asked to go without where numbers are stored to it, but only where nothing read of an
+     * array before is used after: of two that a loop writes, the first.
+     */
+    @Test
+    fun anArrayFoundWithBoxes() {
+        fun asked(src: String, warm: String) = Programs.ir(src, "f", warm, found = true).let { ir -> ir to ir.lines().count { "ElemNums" in it && "known=1" in it } }
+        val mixed = "(w & 1 ? [1, 2, 3] : [1, 'x', 3])"
+        val (ir, n) = asked("function f(a, n) { for (var i = 0; i < n; i++) a[i] = i * 0.5; return a; }", "f($mixed, 3)")
+        assertEquals(1, n, ir)
+        assertTrue(ir.indexOf("ElemNums") < ir.indexOf(" loop"), ir)
+        val (ir2, n2) = asked("function f(a, b, n) { for (var i = 0; i < n; i++) { a[i] = i * 0.5; b[i] = i * 0.25; } return a; }", "f($mixed, $mixed, 3)")
+        assertEquals(1, n2, ir2)
+        // (a constant has its box)
+        val (ir3, n3) = asked("function f(a, n) { for (var i = 0; i < n; i++) a[i] = 0; return a; }", "f($mixed, 3)")
+        assertEquals(0, n3, ir3)
+    }
+
     /** What push and pop ask of the array is asked before the loop. */
     @Test
     fun pushesAndPopsInALoop() {

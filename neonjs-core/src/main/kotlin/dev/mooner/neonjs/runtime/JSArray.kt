@@ -42,6 +42,9 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     }
 
     companion object {
+        /** `-Dneonjs.jit.eagerUnbox=true`: [wanted] at once, to test it. */
+        private val EAGER = System.getProperty("neonjs.jit.eagerUnbox") == "true"
+
         private val EMPTY = arrayOfNulls<Any?>(0)
         const val MAX_LENGTH = 4294967295L
         /** The longest array whose elements all get their room at the first one. */
@@ -152,9 +155,25 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         val n = DoubleArray(d.size)
         for (i in 0 until m) n[i] = d[i] as Double
         java.util.Arrays.fill(d, 0, m, Hole)
+        boxings = 0
         elems = EMPTY
         nums = n
         return n
+    }
+
+    /**
+     * [unbox] for code that has numbers to store, again and again: an array that has its elements in boxes for good is
+     * looked at once more after it was asked twice for each element. That pays for moving them there and back, and for the
+     * look, and an array that lives long is not held to what it was while its program started.
+     */
+    fun wanted(): DoubleArray? {
+        val had = nums
+        if (had != null) return had
+        // ([boxings] counts something else while they are unboxed)
+        if (++boxings / 2 <= denseLen + 8 && !EAGER || special and SPARSE != 0) return null
+        boxings = 0
+        special = special and (BOXED or 3 * REBOXED).inv()
+        return unbox()
     }
 
     /** [pushInit] of a number without a box: an array without elements has them unboxed, one that is full from here on. */
@@ -163,7 +182,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             if (denseLen == 0 && special and BOXED == 0) {
                 nums = DoubleArray(elems.size)
                 elems = EMPTY
-            } else if (denseLen != elems.size || unbox() == null) return pushInit(Ops.num(v))
+            } else if ((if (denseLen == elems.size) unbox() else wanted()) == null) return pushInit(Ops.num(v))
         }
         appendNumber(v)
         length = denseLen.toLong()

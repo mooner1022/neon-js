@@ -1,5 +1,6 @@
 package dev.mooner.neonjs
 
+import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.opt.IrBuilder
 import dev.mooner.neonjs.jit.opt.IrPrinter
@@ -7,6 +8,7 @@ import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import java.util.BitSet
 
 /** The test programs of the resources (each gives its lines of results), and the optimizing tier's IR. */
 internal object Programs {
@@ -38,9 +40,14 @@ internal object Programs {
         assertTrue(T2.failureReasons.keys.none { "VerifyError" in it }, T2.failureReasons.keys.toString())
     }
 
-    /** The IR of the function [f] (an expression) of [src] after [warm] ran 40 times. */
-    fun ir(src: String, f: String, warm: String): String = context(ExecutionMode.ADAPTIVE, 1 shl 30).use { ctx ->
+    /**
+     * The IR of the function [f] (an expression) of [src] after [warm] ran 40 times; with [found], as it is made again after
+     * each access of an array's elements found them with boxes or without, where the code took it for the other.
+     */
+    fun ir(src: String, f: String, warm: String, found: Boolean = false): String = context(ExecutionMode.ADAPTIVE, 1 shl 30).use { ctx ->
         ctx.eval("$src; for (var w = 0; w < 40; w++) { $warm }")
-        IrPrinter.print(IrBuilder((ctx.eval(f).raw as JSClosure).code, ints = true, elems = true).build())
+        val code = (ctx.eval(f).raw as JSClosure).code
+        if (found) code.t2Failed = BitSet().also { it.set(ElemForm.noted(code, 0), ElemForm.noted(code, code.code.size)) }
+        IrPrinter.print(IrBuilder(code, ints = true, elems = true).build())
     }
 }

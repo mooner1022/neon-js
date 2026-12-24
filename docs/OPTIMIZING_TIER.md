@@ -928,6 +928,11 @@ alone, without a hole, may have its elements unboxed: `JSArray.nums`, a `double[
   box for the one asked for, or through `dense`, which puts them all back in boxes (`box`).
 - An array that is given something else than a number has boxes for good (`BOXED`), and so has one that went back and forth
   four times (`REBOXED`): the moves cost a few times what making the array did, whatever the program does.
+- What a program did while it started is not held against an array that lives long: code that has numbers to store and finds
+  boxes asks for the elements without (`JSArray.wanted`), at a `push` and before the loops (`Unboxing`), and once it
+  asked twice for each element, whether all are numbers is looked at again. The cost is a part of what the stores cost.
+  Before a loop it asks only where nothing read of an array before is used after.
+- An array without elements has its first one, pushed by this tier's code, without a box if it is a number, a constant too.
 - `unbox` leaves holes in the old `Object[]`: code that took it before finds nothing in it and exits. So `unbox` may happen
   at a store that counts as one of an element only. `box` may not: what is taken for a read (`JsOps`: no `WRITES_ARRAY`,
   `RUNS_CODE` or `WRITES_HEAP`) uses `denseAt`, `boxes` and `part`.
@@ -944,7 +949,8 @@ ns an element, HotSpot and ART (redroid, API 30), before -> after: a number that
 8.91 -> 1.29, an int 2.32 -> 0.64 and 7.36 -> 1.03, `a[i] += x` 3.46 -> 0.59 and 7.58 -> 1.48, two elements swapped
 4.88 -> 1.13 and 5.24 -> 2.09, `push` of a number to a new array 9.68 -> 4.88 and 31.3 -> 14.5, `push` and `pop` 8.52 -> 0.39
 and 19.5 -> 2.1, `map` to numbers 3.69 -> 2.88 and 9.29 -> 4.52, `new Array(n).fill(0)` 1.15 -> 0.03 and 2.43 -> 2.27, a
-matrix product of arrays of arrays 2.85 -> 1.66 and 4.04 -> 3.31. A for-of of numbers 1.42 -> 0.99 on ART and as before on
+matrix product of arrays of arrays 2.85 -> 1.66 and 4.04 -> 3.31. A binary heap that lives as long as the
+program, a value put in and the least taken out, 135 -> 47 and 515 -> 125. A for-of of numbers 1.42 -> 0.99 on ART and as before on
 HotSpot.
 
 ## Private elements

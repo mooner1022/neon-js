@@ -101,5 +101,13 @@ function made(n, v) { return new Array(n).fill(v); }
 function blanks(f, k) { var a = k & 1 ? [1, 2, 3, 4] : made(4, k); f(a, 2); return a; }
 for (var k = 0; k < 400; k++) { blanks(blank, k); blanks(name, k); none(k & 1 ? [1, 2, 3] : made(3, k)); }
 h = filled(4, 7); log(blank(h, 2), h, name(h, 0), h, none(filled(3, 2)), none([1, 2, 3]));
+// arrays that live long: with boxes at first, asked again and again to go without; others read them in between
+function up(h, i) { while (i > 0) { var p = (i - 1) >> 1; if (h[p] <= h[i]) break; var t = h[p]; h[p] = h[i]; h[i] = t; i = p; } } function add(h, v) { h.push(v); up(h, h.length - 1); }
+function take(h) { var r = h[0], l = h.pop(); if (h.length) { h[0] = l; var i = 0; for (;;) { var c = 2 * i + 1; if (c >= h.length) break; if (c + 1 < h.length && h[c + 1] < h[c]) c++; if (h[i] <= h[c]) break; var t = h[i]; h[i] = h[c]; h[c] = t; i = c; } } return r; }
+var heap = [], other = [3, 'x', 1], total = 0; for (var k = 0; k < 900; k++) { add(heap, k * 7919 % 1009 * (k & 1 ? 1 : 0.5)); if (heap.length > 24) while (heap.length > 12) total += take(heap); if (k % 90 === 0) { total += heap.reduce((a, b) => a + b, 0); heap.forEach(v => { total -= v; }); } if (k % 300 === 7) { heap.push('s'); total += heap.pop().length; } }
+log(total, heap.length, heap.map(v => v * 2).join()); while (heap.length) total += take(heap); log(total, heap.length, take(heap), heap);
+function both(a, b, n) { for (var k = 0; k < n; k++) { a[k] = k * 0.5; for (var i = 0; i < n; i++) b[i] = a[i] * 0.5 + k; a[k] = b[k]; } return a[n - 1] + b[0]; } function same(a, n) { return both(a, a, n); }
+for (k = 0; k < 300; k++) { both(k & 1 ? [1, 2, 3, 4] : [1, 'x', 3, 4], k & 2 ? [1, 2, 3, 4] : [1, 2, null, 4], 4); same(other.length > 3 ? other : [1, 2, 'y', 4], 4); }
+var kept = [1, 'x', 3, 4]; for (k = 0; k < 120; k++) { total = both(kept, kept, 4); if (k % 25 === 3) kept[1] = 'x'; if (k % 40 === 5) total += kept.indexOf(3) + kept.length; } log(total, kept, both(kept, [1, 'q', 2], 3), kept);
 })();
 out.join('\n');

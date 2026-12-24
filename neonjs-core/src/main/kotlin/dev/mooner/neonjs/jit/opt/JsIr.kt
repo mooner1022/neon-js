@@ -180,7 +180,8 @@ object JsIr {
      * [Inst.c] of an ARRAY ELEM_LOAD: [ELEM_USED] where what takes the element exits for anything but an object, [ELEM_OBJECT]
      * where the load itself exits for a number; of an EITHER one: [ELEM_NUMBERS] where only numbers were seen there.
      * [Inst.known] [ELEM_WITHIN]: the key is known to be one of the dense elements', a hole's perhaps.
-     * (obj') ELEM_NUMS is an array's nums, DENSE_LEN how many elements it has there.
+     * (obj') ELEM_NUMS is an array's nums, with [Inst.known] 1 for code that stores numbers there (JSArray.wanted, [Unboxing]), DENSE_LEN how
+     * many elements it has there.
      */
     const val ELEM_OBJ = 2034
     const val ELEM_DATA = 2035

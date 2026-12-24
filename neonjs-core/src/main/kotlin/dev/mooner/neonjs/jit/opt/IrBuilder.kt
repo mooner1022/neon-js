@@ -350,6 +350,7 @@ internal class IrBuilder(
             }
             shareElems(kinds)
             fuseAdds(kinds)
+            Unboxing(g, kinds).run()
         }
     }
 
