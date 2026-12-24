@@ -2,7 +2,8 @@
 
 Measured on 2026-10-25 at commit fa1a7b0, on a desktop JVM; the optimizing tier (T2) again on 2026-10-26 at 56e316a. The benchmark is [`bench/compare.js`](../bench/compare.js)
 and the runner [`bench/compare.sh`](../bench/compare.sh). Android, NeonJS's main target, is measured on ART in
-the emulator: see [Android](#android).
+the emulator: see [Android](#android). What the optimizing tier does since is in a
+[section of its own](#the-optimizing-tier-december-2026).
 
 ## Setup
 
@@ -218,6 +219,30 @@ from unoptimized dx, which still gives each local a register.
   HotSpot.
 - **ART against HotSpot**, same CPU: NeonJS's adaptive mode takes 2–7x the time it takes on the desktop JVM (`regex`
   2.0x, `strings` 6.7x).
+
+## The optimizing tier, December 2026
+
+Measured on 2026-12-25, on another and slower machine than the tables above, which these numbers do not compare with: AMD
+Ryzen 3 PRO 4350G (4 cores, of which other services took one), Linux, Node.js 24.22.1, Temurin 24.0.2, and ART of an
+Android 11 container (x86_64) limited to two CPUs and a heap of 256 MB. Milliseconds per run of `bench/compare.js` at full
+size, at 05516636 (main then) → at 3ab8413d. The median of three processes; ART without T2: one process each.
+
+| workload | V8 | HotSpot, adaptive | HotSpot, adaptive + T2 | ART, adaptive | ART, adaptive + T2 |
+|---|---:|---:|---:|---:|---:|
+| sieve | 274 | 1,389 → 1,281 | 908 → 690 | 4,432 → 4,642 | 5,550 → 951 |
+| nbody | 377 | 9,918 → 8,722 | 2,702 → 878 | 41,600 → 35,407 | 8,330 → 1,514 |
+| binaryTrees | 164 | 1,148 → 796 | 946 → 386 | 3,679 → 2,464 | 2,464 → 858 |
+| polymorphic | 262 | 900 → 881 | 645 → 91 | 2,971 → 2,285 | 1,597 → 295 |
+| strings | 385 | 964 → 860 | 789 → 324 | 5,716 → 3,107 | 4,878 → 1,054 |
+| regex | 349 | 3,714 → 586 | 3,607 → 565 | 6,210 → 1,239 | 6,042 → 1,190 |
+| functional | 294 | 1,285 → 1,330 | 1,169 → 709 | 3,360 → 3,517 | 3,072 → 1,446 |
+| collections | 447 | 944 → 584 | 874 → 406 | 2,278 → 1,099 | 2,199 → 723 |
+| matmul | 277 | 6,417 → 3,515 | 6,644 → 344 | 37,863 → 19,762 | 41,576 → 703 |
+| json | 422 | 659 → 450 | 675 → 502 | 1,758 → 1,090 | 1,766 → 1,095 |
+| geometric mean, against V8 | 1 | 5.6x → 3.7x | 4.3x → 1.4x | 18.2x → 11.2x | 14.0x → 2.9x |
+
+- With T2 no workload takes ten times V8's: at most 2.5x on HotSpot (`sieve`) and 5.2x on ART (`binaryTrees`).
+- Without it, code on boxed numbers remains far behind: `nbody` 94x, `matmul` 71x and `sieve` 17x on ART.
 
 ## Reproducing
 
