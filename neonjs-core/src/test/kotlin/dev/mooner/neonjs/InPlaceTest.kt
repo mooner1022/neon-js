@@ -66,7 +66,7 @@ class InPlaceTest {
         val source = javaClass.getResource("/pairs.js")!!.readText()
         val expected = javaClass.getResource("/pairs.txt")!!.readText().trimEnd('\n')
         assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() }.trimEnd('\n'))
-        Programs.assertAsTheInterpreter("pairs.js", 120, 6, 110)
+        Programs.assertAsTheInterpreter("pairs.js", 240, 6, 110)
     }
 
     @Test

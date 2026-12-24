@@ -1953,6 +1953,10 @@ shrunk 2 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 2
 other elements 2 2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5 2.5 {}
 made sparse 'none' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'z' 'none'
 a view taken away 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none' 'none'
+thrown after 2 'caught sSyntaxError' '2.52' 'caught undefinedSyntaxError' NaN 'caught undefinedSyntaxError' 'undefined2'
+thrown after 2 'caught sSyntaxError' '2.52' 'caught undefinedSyntaxError' NaN 'caught undefinedSyntaxError' 'undefined2'
+thrown after a character 'a10' 'caught bSyntaxError1' 'c22' 'caught undefinedSyntaxError3' NaN 'caught undefinedSyntaxError5' 'undefined26'
+thrown after a character 'a10' 'caught bSyntaxError1' 'c22' 'caught undefinedSyntaxError3' NaN 'caught undefinedSyntaxError5' 'undefined26'
 again either 'number1' 1 'strings' 's' 'undefinedundefined' undefined 'number3' 3 'undefinedundefined' undefined 'undefinedundefined' undefined 'number1' 1
 again either 'number1.5' 1.5 'number2' 2 'undefinedundefined' undefined 'number3' 3 'undefinedundefined' undefined 'undefinedundefined' undefined 'number1.5' 1.5
 again unless 1 1 's' 's' 'undefinedundefinedtrue' undefined 3 3 'undefinedundefinedtrue' undefined 'undefinedundefinedtrue' undefined 1 1

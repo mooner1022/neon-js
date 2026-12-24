@@ -1,5 +1,6 @@
 package dev.mooner.neonjs
 
+import dev.mooner.neonjs.runtime.JSArray
 import dev.mooner.neonjs.runtime.JSObject
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -57,5 +58,23 @@ class PlainArraysTest {
                 }
             }
         }
+    }
+
+    /** A number right past the end is written in place where there is room, but not in an array that takes none (JSArray.trySetNumber). */
+    @Test
+    fun numbersAppended() {
+        fun appends(change: String): Boolean = Programs.context(ExecutionMode.ADAPTIVE, 1 shl 30).use { ctx ->
+            val l = ctx.eval("var l = []; for (var i = 0; i < 9; i++) l.push(i + 0.5); l").raw as JSArray
+            assertTrue(l.unbox()!!.size > 10, change)
+            ctx.eval(change)
+            val length = l.length
+            val done = l.trySetNumber(9, 7.0)
+            assertEquals(if (done) 10 else 9, l.denseLen, change)
+            assertEquals(if (done) maxOf(length, 10) else length, l.length, change)
+            done
+        }
+        for (plain in arrayOf("0", "l.length = 14", "l.x = 1")) assertTrue(appends(plain), plain)
+        for (not in arrayOf("Object.preventExtensions(l)", "Object.defineProperty(l, 'length', { writable: false })", "Object.defineProperty(Array.prototype, 9, { set(v) { }, configurable: true })",
+            "Object.prototype[9] = 1", "Object.setPrototypeOf(l, [1])")) assertFalse(appends(not), not)
     }
 }

@@ -16,6 +16,13 @@ for (var a in reads) for (var b in reads) for (var seen of [within, within.conca
   for (var p of within.concat(past, odd)) { var x = f(s, t, ...p).toString(36), y = g(s, t, ...p, o).toString(36); l += x + (x === y ? ' ' : '!' + y + ' '); }
   out.push(a + ' ' + b + ' ' + l + attempt(() => f(['a'], 'a', 0, 0)) + attempt(() => f('a', 5, 0, 0)) + JSON.stringify([o.c, o.d]));
 }
+// above and below only, or equal only: no other use of them
+for (var op of ops) for (var r of ['charAt', 'element']) {
+  var f = new Function('s', 't', 'i', 'j', 'return ' + reads[r]('s', 'i') + op + reads[r]('t', 'j') + ' // ' + id++), g = new Function('s', 't', 'i', 'j', 'return ' + reads[r]('s', 'i | 0') + op + reads.charAt('t', 'j | 0') + ' // ' + id++), l = '', m = '';
+  for (var i = 0; i < 230; i++) for (var h of [f, g]) h(s, t, ...within[i % 36]), h(s, t, ...past[i % past.length]);
+  for (var p of within.concat(past, odd)) l += +f(s, t, ...p), m += +g(s, t, ...p);
+  out.push(op + ' ' + l + ' ' + m);
+}
 // what an exit or a handler finds of them
 function held(s, t, i, j, v) { var c = s.charAt(i), d = t.charAt(j), r = 0; if (c === d) r = 1; if (c < d) r = 2; try { r = v * 2 + r; if (r > 90) throw r; } catch (e) { return [c, d, e]; } return c <= d ? r : [c, d, r]; }
 for (var i = 0; i < 230; i++) held(s, t, i % 6, i % 5, i % 40);
@@ -32,14 +39,18 @@ for (var name in forms) {
   for (var i = 0; i < 120; i++) f([1, 2, 3, 4, i], [5, 6, 7], [], {});
   for (var a of [[1, 2, 3, 4, 5], [1.5, 2, 2.5, 3, -0], [-0, -0], [0, NaN, 1, 1e300], [2147483648, -2147483648, 1, 2147483647], ['a', 'b'], [1, null, 3, undefined], [, 1], [1n, 2n]]) { var l = [], o = {}; out.push(name + ' ' + attempt(() => f(a, [5, 6, 7], l, o)) + ' ' + l.map(v => Object.is(v, -0) ? '-0' : typeof v + String(v)).join() + ' ' + l.length + ' ' + (Object.is(o.x, -0) ? '-0' : String(o.x))); }
 }
-// arrays that take no number more, or not as others do
-function add(l, i, v) { l[i] = v; return l; }
-for (var i = 0; i < 230; i++) { var l = []; for (var j = 0; j < 12; j++) add(l, j, j / 2); }
-var filled = () => { var l = []; for (var j = 0; j < 10; j++) add(l, j, j + 0.5); return l; }, shown = l => l.length + ':' + Array.prototype.map.call(l, v => v).join() + ':' + Object.keys(l).length;
+// arrays that take no number more, or not as others do: written by code that knows it is a number, and code that does not
+var adds = { any: (l, i, v) => { l[i] = v; return l; }, number: (l, i, v) => { l[i] = v * 1; return l; }, int: (l, i, v) => { l[i] = v | 0; return l; }, strict: (l, i, v) => { 'use strict'; l[i] = v * 1; return l; } }, add;
 class List extends Array { }
 var kinds = { plain: l => l, sealed: l => Object.seal(l), fixed: l => Object.preventExtensions(l), frozen: l => Object.freeze(l), length: l => Object.defineProperty(l, 'length', { writable: false }), longer: l => { l.length = 14; return l; }, shorter: l => { l.length = 4; return l; },
   bare: l => Object.setPrototypeOf(l, null), other: l => Object.setPrototypeOf(l, { get 10() { return 'g'; }, set 10(v) { out.push('set ' + v); } }), sub: l => Object.setPrototypeOf(l, List.prototype), readOnly: l => Object.setPrototypeOf(l, Object.defineProperty([], 10, { value: 'r', writable: false })), popped: l => { l.pop(); l.pop(); return l; }, hole: l => { delete l[9]; return l; } };
-for (var k in kinds) for (var v of [7, 'v']) { var r = [k]; for (var i of [10, 11, 13, 4, 9]) { var l = kinds[k](filled()); add(l, i, v); add(l, i + 1, 8.5); r.push(shown(l)); } out.push(r.join(' ')); }
-Object.defineProperty(Array.prototype, 10, { set(v) { out.push('proto ' + v); }, configurable: true }); out.push(shown(add(filled(), 10, 3))); delete Array.prototype[10]; Array.prototype.length = 0; out.push(shown(add(filled(), 10, 3)));
-Object.defineProperty(Object.prototype, 10, { value: 'q', writable: false, configurable: true }); out.push(shown(add(filled(), 10, 3))); delete Object.prototype[10]; out.push(shown(add(filled(), 10, 3)));
+var shown = l => l.length + ':' + Array.prototype.map.call(l, v => v).join() + ':' + Object.keys(l).length;
+for (var a in adds) {
+  add = eval('(' + adds[a] + ')');
+  for (var i = 0; i < 230; i++) { var l = []; for (var j = 0; j < 12; j++) add(l, j, j / 2); }
+  var filled = () => { var l = []; for (var j = 0; j < 10; j++) add(l, j, j + 0.5); return l; };
+  for (var k in kinds) for (var v of [7, 'v']) { var r = [a, k]; for (var i of [10, 11, 13, 4, 9]) { var l = kinds[k](filled()), e = attempt(() => { add(l, i, v); add(l, i + 1, 8.5); return ''; }); r.push(e + shown(l)); } out.push(r.join(' ')); }
+}
+Object.defineProperty(Array.prototype, 10, { set(v) { out.push('proto ' + v); }, configurable: true }); out.push(attempt(() => shown(add(filled(), 10, 3)))); delete Array.prototype[10]; Array.prototype.length = 0; out.push(attempt(() => shown(add(filled(), 10, 3))));
+Object.defineProperty(Object.prototype, 10, { value: 'q', writable: false, configurable: true }); out.push(attempt(() => shown(add(filled(), 10, 3)))); delete Object.prototype[10]; out.push(attempt(() => shown(add(filled(), 10, 3))));
 out.join('\n');

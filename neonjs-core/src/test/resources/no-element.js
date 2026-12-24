@@ -128,6 +128,10 @@ var shrunk = [1, 2, 3]; changes('shrunk', 'past', [shrunk, 1], () => { shrunk.le
 var unboxed = ['a', 2]; changes('other elements', 'past', [unboxed, 1], () => { unboxed.length = 0; unboxed.push(1.5, 2.5); }, () => { unboxed[1] = {}; });
 var far = [1, 2]; changes('made sparse', 'past', [far, 5000000], () => { far[5000000] = 'z'; }, () => { far.length = 2; });
 var view = new Uint8Array(4); changes('a view taken away', 'past', [view, 5], () => { view.buffer.transfer(); }, () => {});
+// what throws right after such a read, in the same handler
+var parse = JSON.parse, texts2 = ['1', '{', '[2]', ''];
+run('thrown after', function (a, i) { var r = 'x'; try { r = a[i]; r += parse(texts2[i & 3]); } catch (e) { r = 'caught ' + r + e.name; } return r; }, [0, 1, 2, 3, 4, 5, 6].map(i => [[1, 's', 2.5], i]), 300);
+run('thrown after a character', function (s, i) { var r = 'x'; try { r = s[i]; r += parse(texts2[i & 3]); } catch (e) { r = 'caught ' + r + e.name; } finally { r += i; } return r; }, [0, 1, 2, 3, 4, 5, 6].map(i => ['abc', i]), 300);
 // a hole at one read of an element, and the same read again where none was ever seen
 var again = {
   either: 'var x = a[i]; if (k) { var y = a[i]; return typeof y + y; } return x;', unless: 'var x = a[i]; if (x === undefined && k) { var y = a[i]; return typeof y + y + (y === x); } return x;',
