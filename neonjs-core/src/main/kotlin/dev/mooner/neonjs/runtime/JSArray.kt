@@ -317,7 +317,10 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     }
 
     private fun defineIndex(key: Any, desc: PropertyDescriptor): Boolean {
-        if (!sparse && key is Int) {
+        if (!sparse && key !is Int && extensible) {
+            // (an index past the ints, a string among the properties: an array that is not sparse has all it has in [dense])
+            toSparse()
+        } else if (!sparse && key is Int) {
             val exists = key < denseLen && dense[key] !== Hole
             val defaultAttrs = !desc.isAccessor &&
                     (if (exists) (!desc.hasWritable || desc.writable) && (!desc.hasEnumerable || desc.enumerable) && (!desc.hasConfigurable || desc.configurable)

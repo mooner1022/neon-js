@@ -24,7 +24,7 @@ class Layout private constructor(
     /** Number of live entries. */
     @JvmField var count = 0
 
-    /** True once an Int key was ever added (to speed up ownKeys ordering). */
+    /** True once an array index (an Int, or a string past the ints) was ever added as a key. */
     @JvmField var hasIndexKeys = false
     private var index: IntArray? = null
 
@@ -51,7 +51,7 @@ class Layout private constructor(
         // (part of a shared one: none is deleted)
         for (i in n until minOf(used, capacity)) l.keys[i] = null
         l.count = n
-        for (i in 0 until n) if (keys[i] is Int) l.hasIndexKeys = true
+        for (i in 0 until n) if (keys[i].let { it != null && PK.arrayIndex(it) >= 0 }) l.hasIndexKeys = true
         if (n > LINEAR) l.rebuildIndex(32)
         return l
     }
@@ -94,7 +94,7 @@ class Layout private constructor(
         keys[i] = key
         flags[i] = attrs
         hashes[i] = keyHash(key)
-        if (key is Int) hasIndexKeys = true
+        if (PK.arrayIndex(key) >= 0) hasIndexKeys = true
         count++
         used = i + 1
         val idx = index

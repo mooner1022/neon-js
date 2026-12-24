@@ -71,4 +71,21 @@ class ArrayMovesTest {
             }
         }
     }
+
+    /** Elements at indices past the ints, which an array keeps among its properties, are elements to its methods too; Node.js 24's results. */
+    @Test
+    fun indicesPastTheInts() {
+        val src = """
+            var a = new Array(1, 2, 3); a[4294967290] = 'e'; a[4294967294] = 2; a.length = 4294967295;
+            var r = [a.indexOf(2, 4294967290), a.indexOf(2, 1), a.lastIndexOf(2), a.includes(2, 4294967290), a.indexOf('e', 4294967280), a.at(-1), a.slice(-5).join('/')];
+            var b = [1, 2, 3]; b.length = 4294967295; r.push(b.indexOf(3, -4294967294), b.indexOf(2, 4294967290), b.includes(undefined, 4294967290), b.indexOf(2, 2147483649));
+            Array.prototype[4294967292] = 'P'; r.push(b.indexOf('P', 4294967290), b.includes('P', 4294967290), b.slice(-4).join('/')); delete Array.prototype[4294967292];
+            var c = [5, 6]; Object.defineProperty(c, '4294967293', { get() { return 9; }, configurable: true, enumerable: true }); r.push(c.length, c.indexOf(9, 4294967290), Object.keys(c).join('/'), c[0], c.pop(), c.length); c.length = 2; r.push(c.join('/'), c.push(7), c.join('/'), c.reverse().join('/'), c.splice(0, 1).join('/'), c.length);
+            var o = { 4294967290: 1, x: 2, 7: 3, 4294967295: 4 }; r.push(Object.keys(o).join('/')); var d = Object.freeze([1, 2]); try { 'use strict'; d[4294967290] = 1; } catch (e) { r.push(e.name); } r.push(d.length, d.indexOf(2));
+            r.join()
+        """
+        for (mode in ExecutionMode.entries) assertEquals(
+            "4294967294,1,4294967294,true,4294967290,2,e////2,2,-1,true,-1,4294967292,true,/P//,4294967294,4294967293,0/1/4294967293,5,9,4294967293,5/6,3," +
+                "5/6/7,7/6/5,7,2,7/4294967290/x/4294967295,2,1", run(mode, src), "$mode")
+    }
 }

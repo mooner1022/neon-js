@@ -36,7 +36,7 @@ class Shape private constructor(
      * which has one map. (Null for [UNCACHEABLE] alone, which no map has.) Only the thread that runs the context reads it.
      */
     @JvmField val layout: Layout?,
-    /** Whether an Int key is among those of a shared shape. */
+    /** Whether an array index (an Int, or a string past the ints) is among the keys of a shared shape. */
     @JvmField val hasIndexKeys: Boolean,
 ) {
     /**
@@ -135,7 +135,7 @@ class Shape private constructor(
         }
         l.add(key, attrs)
         tr.size++
-        val child = Shape(key, attrs, size + 1, tr, null, true, l, hasIndexKeys || key is Int)
+        val child = Shape(key, attrs, size + 1, tr, null, true, l, hasIndexKeys || PK.arrayIndex(key) >= 0)
         when (t) {
             null -> transitions = child
             is Shape -> {
