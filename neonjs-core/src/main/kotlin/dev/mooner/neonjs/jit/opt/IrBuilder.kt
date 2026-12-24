@@ -609,7 +609,9 @@ internal class IrBuilder(
      * (CHAR_CODE), no string made. `<` and its like only of `s[i]`, always one character (charAt's "" is below any) or none
      * (undefined is neither, nor equal to one: as NaN). Two that may both be none, "" or undefined, are not compared for
      * equality so: they are equal then.
-     * An exit whose state holds one makes the string. Returns whether there were any (the kinds are inferred again then).
+     * An exit whose state holds one makes the string. One that something else takes too is read once more as a code unit,
+     * for those of its uses that compare it with one constant character. Returns whether there were any (the kinds are
+     * inferred again then).
      */
     private fun compareCharacters(): Boolean {
         val found = LinkedHashSet<Inst>()
@@ -618,6 +620,7 @@ internal class IrBuilder(
         if (found.isEmpty()) return false
         val uses = users()
         val held = Held(g)
+        val all = found.toList()
         found.removeAll { it in held.fixed }
         fun character(v: Value) = v in found || v is Const && (v.value as? String)?.length == 1
         fun compared(c: Inst) = uses[c]?.all {
@@ -635,7 +638,34 @@ internal class IrBuilder(
             if (held.holds(c)) strings[c] = virtual(JsIr.HELD_CHAR, c.a, c, c)
         }
         held.replace(strings)
-        return found.isNotEmpty()
+        return comparedToo(all.filter { it !in found }, uses) || found.isNotEmpty()
+    }
+
+    /** As [compareCharacters], the comparisons with a constant character of characters ([of]) something else takes too. */
+    private fun comparedToo(of: List<Inst>, uses: Map<Value, List<Any>>): Boolean {
+        var any = false
+        for (c in of) {
+            val compared = uses[c]?.filter {
+                it is Inst && JT.isCompare(it.op) && it.inputs.any { v -> v is Const && (v.value as? String)?.length == 1 } &&
+                    (c.a != 0 || it.op == Op.SEQ || it.op == Op.SNE || it.op == Op.EQ || it.op == Op.NE)
+            }?.distinct()
+            if (compared.isNullOrEmpty()) continue
+            val code = Inst(JsIr.CHAR_CODE, c.inputs.copyOf(), c.a, c.b, c.c, c.pc, c.stmt)
+            code.hasResult = true
+            code.state = c.state
+            code.origin = c.origin
+            val b = c.block!!
+            code.block = b
+            b.insts.add(b.insts.indexOf(c) + 1, code)
+            for (u in compared) (u as Inst).inputs.let { inputs ->
+                for (k in inputs.indices) {
+                    if (inputs[k] === c) inputs[k] = code
+                    else ((inputs[k] as? Const)?.value as? String)?.let { inputs[k] = Const(it[0].code.toDouble()) }
+                }
+            }
+            any = true
+        }
+        return any
     }
 
     /**

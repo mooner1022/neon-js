@@ -2239,6 +2239,9 @@ internal class JsCodegen(
         exits.add(specExit(l, i))
     }
 
+    /** The character [v] is, a constant string of one; else null. */
+    private fun character(v: Value): Char? = ((v as? Const)?.value as? String)?.takeIf { it.length == 1 }?.get(0)
+
     /** A comparison of values that are not both numbers, nor one a number and the relation's helper its own: a boolean. */
     private fun compareAny(i: Inst) {
         val l = i.inputs[0]
@@ -2273,6 +2276,17 @@ internal class JsCodegen(
         if ((op == Op.EQ || op == Op.NE) && (nullish(l) || nullish(r))) {
             load(if (nullish(l)) r else l, JT.ANY)
             rt("looseNull", "($OBJ)Z")
+        } else if (JT.isCompare(op) && !strict && op != Op.EQ && op != Op.NE && (character(l) != null) != (character(r) != null)) {
+            // (a string and one character: by its first, no call for the order of any two strings)
+            val left = character(l)
+            load(if (left != null) r else l, JT.ANY)
+            iconst((left ?: character(r)!!).code)
+            rt(when (op) {
+                Op.LT -> if (left == null) "ltCharacter" else "gtCharacter"
+                Op.GT -> if (left == null) "gtCharacter" else "ltCharacter"
+                Op.LE -> if (left == null) "leCharacter" else "geCharacter"
+                else -> if (left == null) "geCharacter" else "leCharacter"
+            }, "(${OBJ}I)Z")
         } else {
             load(l, JT.ANY)
             load(r, JT.ANY)

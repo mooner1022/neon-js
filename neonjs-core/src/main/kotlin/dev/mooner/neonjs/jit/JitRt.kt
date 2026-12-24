@@ -1086,10 +1086,22 @@ object JitRt {
     @JvmStatic fun sneZ(a: Any?, b: Any?): Boolean = !Ops.strictEquals(a, b)
     @JvmStatic fun eqZ(a: Any?, b: Any?): Boolean = Ops.looseEquals(a, b)
     @JvmStatic fun neZ(a: Any?, b: Any?): Boolean = !Ops.looseEquals(a, b)
-    @JvmStatic fun ltZ(a: Any?, b: Any?): Boolean = if (a is Double && b is Double) a < b else Ops.lt(a, b)
-    @JvmStatic fun gtZ(a: Any?, b: Any?): Boolean = if (a is Double && b is Double) a > b else Ops.gt(a, b)
-    @JvmStatic fun leZ(a: Any?, b: Any?): Boolean = if (a is Double && b is Double) a <= b else Ops.le(a, b)
-    @JvmStatic fun geZ(a: Any?, b: Any?): Boolean = if (a is Double && b is Double) a >= b else Ops.ge(a, b)
+    @JvmStatic fun ltZ(a: Any?, b: Any?): Boolean =
+        if (a is Double && b is Double) a < b else if (a is String && b is String) a.compareTo(b) < 0 else Ops.lt(a, b)
+    @JvmStatic fun gtZ(a: Any?, b: Any?): Boolean =
+        if (a is Double && b is Double) a > b else if (a is String && b is String) a.compareTo(b) > 0 else Ops.gt(a, b)
+    @JvmStatic fun leZ(a: Any?, b: Any?): Boolean =
+        if (a is Double && b is Double) a <= b else if (a is String && b is String) a.compareTo(b) <= 0 else Ops.le(a, b)
+    @JvmStatic fun geZ(a: Any?, b: Any?): Boolean =
+        if (a is Double && b is Double) a >= b else if (a is String && b is String) a.compareTo(b) >= 0 else Ops.ge(a, b)
+
+    // the same with a string of the one character [c]: a string is above it by its first, or where that is it and there are more
+    private fun atLeast(a: String, c: Int) = a.length > 0 && a[0].code >= c
+    private fun above(a: String, c: Int) = a.length > 0 && (a[0].code > c || a[0].code == c && a.length > 1)
+    @JvmStatic fun ltCharacter(a: Any?, c: Int): Boolean = if (a is String) !atLeast(a, c) else Ops.lt(a, Ops.charString(c.toChar()))
+    @JvmStatic fun gtCharacter(a: Any?, c: Int): Boolean = if (a is String) above(a, c) else Ops.gt(a, Ops.charString(c.toChar()))
+    @JvmStatic fun leCharacter(a: Any?, c: Int): Boolean = if (a is String) !above(a, c) else Ops.le(a, Ops.charString(c.toChar()))
+    @JvmStatic fun geCharacter(a: Any?, c: Int): Boolean = if (a is String) atLeast(a, c) else Ops.ge(a, Ops.charString(c.toChar()))
 
     @JvmStatic fun eq(a: Any?, b: Any?): Any? = Ops.looseEquals(a, b)
     @JvmStatic fun ne(a: Any?, b: Any?): Any? = !Ops.looseEquals(a, b)

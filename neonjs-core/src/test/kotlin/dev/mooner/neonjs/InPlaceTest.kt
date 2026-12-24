@@ -46,7 +46,17 @@ class InPlaceTest {
         val ir = graph("function digits(s) { var n = 0; for (var i = 0; i < s.length; i++) { var c = s[i]; if (c >= '0' && c <= '9') n++ } return n }", "digits", "digits('a1b22')")
         assertTrue("CharCode" in ir && "CharAt" !in ir, ir)
         val kept = graph("function f(s) { var r = 0; for (var i = 0; i < s.length; i++) { var c = s[i]; if (c === 'x') r = c } return r }", "f", "f('axb')")
-        assertTrue("CharAt" in kept, kept)
+        // (compared as a code unit all the same)
+        assertTrue("CharAt" in kept && "CharCode" in kept, kept)
+    }
+
+    /** Characters and strings compared with one character by every operator, from both sides, with values of every kind; Node.js 24's results. */
+    @Test
+    fun comparedWithACharacter() {
+        val source = javaClass.getResource("/characters.js")!!.readText()
+        val expected = javaClass.getResource("/characters.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(source).asString() })
+        Programs.assertAsTheInterpreter("characters.js", 180, 6, 110)
     }
 
     /** Characters past the end, once the code was made for those within: "" of charAt, equal to another, and undefined of `s[i]`. */
