@@ -264,9 +264,12 @@ object Interpreter {
         if (!f.isCompiled) {
             // a generator's or an async function's frame (interpreted, as it suspends) whose code is compiled: it starts
             // or resumes there (docs/IR_NEUTRALITY.md, step 7)
-            val c = f.code.compiled
-            if (c != null && f.code.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
-                return executeSuspendable(f, c as dev.mooner.neonjs.jit.CompiledCode)
+            val cb = f.code
+            if (cb.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
+                // (resuming counts as a call: a loop that waits at every turn is never seen running long, and its function
+                // may be called once)
+                val c = cb.compiled ?: if (f.pc != 0) dev.mooner.neonjs.jit.Jit.prepare(cb, f.realm.agent) else null
+                if (c != null) return executeSuspendable(f, c as dev.mooner.neonjs.jit.CompiledCode)
             }
         }
         val r = execute(f, if (f.isCompiled) f.code.compiled as dev.mooner.neonjs.jit.CompiledCode else null)
