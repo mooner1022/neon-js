@@ -1207,8 +1207,13 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             emit(Op.NEW_OBJECT_LITERAL, const(dev.mooner.neonjs.runtime.ObjectLiteralSite(keys)), keys.size)
             return
         }
-        emit(Op.NEW_OBJECT)
         val needsHome = n.properties.any { it is Property && (it.method || it.kind != PropKind.INIT) }
+        val spread = n.properties.first() as? SpreadElement
+        if (spread != null && !needsHome) {
+            // (nothing sees the object before the source is evaluated)
+            expr(spread.argument)
+            emit(Op.SPREAD_OBJECT, const(dev.mooner.neonjs.runtime.SpreadSite()))
+        } else emit(Op.NEW_OBJECT)
         var homeReg = -1
         if (needsHome) {
             homeReg = allocReg()
@@ -1217,8 +1222,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
         for (p in n.properties) {
             if (p is SpreadElement) {
+                if (p === spread && !needsHome) continue
                 expr(p.argument)
-                emit(Op.COPY_DATA_PROPS)
+                emit(Op.COPY_DATA_PROPS, const(dev.mooner.neonjs.runtime.SpreadSite()))
                 continue
             }
             p as Property

@@ -1591,7 +1591,8 @@ object JitRt {
         Rt.defineMethod(o.cast<JSObject>(), key!!, fn.cast<JSFunction>(), op, enumerable == 1)
         return o
     }
-    @JvmStatic fun copyDataProps(t: Any?, s: Any?): Any? { Rt.copyDataProperties(t.cast<JSObject>(), s, null); return t }
+    @JvmStatic fun spreadObject(src: Any?, site: Any?, f: Frame): Any? = site.cast<SpreadSite>().create(f.realm.objectPrototype, src)
+    @JvmStatic fun copyDataProps(t: Any?, s: Any?, site: Any?): Any? { site.cast<SpreadSite>().add(t.cast<JSObject>(), s); return t }
     @JvmStatic fun copyDataPropsExcl(t: Any?, s: Any?, keys: Array<Any?>): Any? {
         Rt.copyDataProperties(t.cast<JSObject>(), s, keys)
         return t

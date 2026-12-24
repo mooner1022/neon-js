@@ -8,6 +8,24 @@ class LiteralsTest {
     @Test
     fun asTheInterpreter() = Programs.assertAsTheInterpreter("literals.js", 36)
 
+    /** Literals that start with a spread (runtime.SpreadSite); the results are Node.js 24's. */
+    @Test
+    fun spreads() {
+        Programs.assertAsTheInterpreter("spread-literals.js", 1100, 6, 40)
+        val expected = javaClass.getResource("/spread-literals.txt")!!.readText().trimEnd('\n')
+        assertEquals(expected, Programs.context(ExecutionMode.INTERPRETER, 1).use { it.eval(javaClass.getResource("/spread-literals.js")!!.readText()).asString() })
+    }
+
+    /** Such literals are made of the sources' properties: nothing copied by a call, and no object where only its properties are read. */
+    @Test
+    fun spreadsInPlace() {
+        for (literal in listOf("{ ...o, a: i }", "{ ...o, z: i, a: 1 }", "{ ...o, ...p }", "{ ...p, a: 0, ...o, a: i }", "{ ...{ ...o, a: i }, q: 1 }")) {
+            val ir = Programs.ir("var o = { a: 1, b: 2 }, p = { a: 3, c: 4 }; function f(n) { var s = 0; for (var i = 0; i < n; i++) { var r = $literal; s += r.a + r.b } return s }", "f", "f(9)")
+            val loop = loopOf(ir)
+            assertFalse("SPREAD_OBJECT" in loop || "COPY_DATA_PROPS" in loop || "DEFINE_FIELD" in loop || "NewInstance" in loop, "$literal\n$ir")
+        }
+    }
+
     private fun loopOf(ir: String) = ir.substring(ir.indexOf(" loop\n"))
 
     /** An argument left out is undefined, one given is not: the defaults' tests go, with what only the other way reached. */

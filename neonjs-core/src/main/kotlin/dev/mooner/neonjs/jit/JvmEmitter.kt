@@ -392,7 +392,8 @@ internal interface JsEmit : Emit {
             Op.DEFINE_FIELD -> { constant(a); rt("defineField", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.DEFINE_FIELD_ELEM -> rt("defineFieldElem", "($OBJ$OBJ$OBJ)$OBJ")
             Op.DEFINE_GETTER, Op.DEFINE_SETTER, Op.DEFINE_METHOD -> { iconst(op); iconst(a); rt("defineMethod", "($OBJ$OBJ${OBJ}II)$OBJ") }
-            Op.COPY_DATA_PROPS -> rt("copyDataProps", "($OBJ$OBJ)$OBJ")
+            Op.SPREAD_OBJECT -> { constant(a); frame(); rt("spreadObject", "($OBJ$OBJ$FRAME_D)$OBJ") }
+            Op.COPY_DATA_PROPS -> { constant(a); rt("copyDataProps", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.COPY_DATA_PROPS_EXCL -> { packArray(a); rt("copyDataPropsExcl", "($OBJ$OBJ$CONSTS_D)$OBJ") }
             Op.SET_PROTO -> rt("setProto", "($OBJ$OBJ)$OBJ")
             Op.SET_FUNCTION_NAME -> { mv.visitInsn(DUP2); iconst(a); consts(); rt("setFunctionName", "($OBJ${OBJ}I$CONSTS_D)V") }

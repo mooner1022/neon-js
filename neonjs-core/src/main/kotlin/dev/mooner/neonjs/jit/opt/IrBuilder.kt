@@ -1029,6 +1029,12 @@ internal class IrBuilder(
                     }
                 }
                 Op.NEW_OBJECT_LITERAL -> if (!literal(at)) generic(at)
+                Op.SPREAD_OBJECT -> if (!spreadLiteral(at)) generic(at)
+                Op.DEFINE_FIELD, Op.COPY_DATA_PROPS -> if (!literalField(at)) generic(at)
+                Op.SET_PROTO, Op.DEFINE_FIELD_ELEM -> {
+                    if (stack.size > 1) unknownFields(stack[stack.size - arity(bc, op, pc)])
+                    generic(at)
+                }
                 Op.GET_PRIVATE -> privateGet(at)
                 Op.PUT_PRIVATE -> privatePut(at)
                 Op.LOAD_GLOBAL -> {
@@ -2073,6 +2079,95 @@ internal class IrBuilder(
         }
 
         /**
+         * SPREAD_OBJECT (src -- obj) where the site saw sources of one shape: as the literal of its properties, read one by
+         * one. What it checks is before the instruction, which then runs no code.
+         */
+        private fun spreadLiteral(at: At): Boolean {
+            with(at) {
+                if (!speculate || !exits || code.t2FailedAt(pc) || stack.isEmpty()) return false
+                val copy = spreadCopy(code.constants[a], stack.last()) ?: return false
+                val to = copy.to ?: return false
+                if (copy.keys.size > MadeObjects.MAX_FIELDS || !to.cacheable) return false
+                val root = dev.mooner.neonjs.runtime.Shape.plainRoot(copy.roots) ?: return false
+                val shapes = arrayListOf(root)
+                for (key in copy.keys) shapes.add(shapes.last().appended(key!!, dev.mooner.neonjs.runtime.Attr.ALL) ?: return false)
+                if (shapes.last() !== to) return false
+                val proto = add(cur, before(Inst(JsIr.OBJECT_PROTO, NO_VALUES, g.dataIndex(copy.roots!!), 0, 0, pc, stmt)))
+                proto.hasResult = true
+                val values = spreadValues(at, copy)
+                val o = add(cur, Inst(JsIr.NEW_INSTANCE, arrayOf(proto), g.dataIndex(root), 0, 0, pc, stmt))
+                o.hasResult = true
+                for ((k, v) in values.withIndex())
+                    add(cur, Inst(JsIr.ADD_SLOT, arrayOf(o, v), g.dataIndex(shapes[k]), g.dataIndex(shapes[k + 1]), -1, pc, stmt))
+                madeShapes[o] = to
+                spreadKeys[o] = copy.keys.toMutableList()
+                stack.add(o)
+                return true
+            }
+        }
+
+        private fun unknownFields(o: Value) {
+            if (spreadKeys.remove(o) != null) madeShapes.remove(o)
+        }
+
+        /** What spread site [site] copies of [src], where that is known from the source's shape; else null. */
+        private fun spreadCopy(site: Any?, src: Value): dev.mooner.neonjs.runtime.SpreadSite.Copy? {
+            site as dev.mooner.neonjs.runtime.SpreadSite
+            val copy = site.copy ?: return null
+            val made = madeShapes[src]
+            if (if (made != null) copy.from !== made else site.changes > 1) return null
+            return copy.takeIf { it.plain && it.from.cacheable && it.slots.none { s -> JsIr.lazySlot(it.from, s) } }
+        }
+
+        /** The values of the properties of the source, which leaves the stack: read before the instruction, which has no effect then. */
+        private fun spreadValues(at: At, copy: dev.mooner.neonjs.runtime.SpreadSite.Copy): Array<Value> {
+            with(at) {
+                val src = stack.last()
+                val values = Array<Value>(copy.slots.size) {
+                    add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(src), g.dataIndex(copy.from), copy.slots[it], -1, pc, stmt))).also { v -> v.hasResult = true }
+                }
+                pop()
+                return values
+            }
+        }
+
+        /**
+         * DEFINE_FIELD (obj value -- obj) and COPY_DATA_PROPS (obj src -- obj) of a literal that [spreadLiteral] started, all of
+         * whose properties are known then (only the literal has the object): each property written, or added. False: as the
+         * instruction, after which they are not known any more.
+         */
+        private fun literalField(at: At): Boolean {
+            with(at) {
+                val o = stack.getOrNull(stack.size - 2) ?: return false
+                val keys = spreadKeys[o] ?: return false
+                val copy = if (op == Op.COPY_DATA_PROPS) spreadCopy(code.constants[a], stack.last()) else null
+                val new = if (op == Op.DEFINE_FIELD) arrayOf(code.constants[a]) else copy?.keys
+                val shapes = arrayListOf(madeShapes[o]!!)
+                if (new != null && !code.t2FailedAt(pc)) for (key in new) if (key !in keys) {
+                    shapes.add(shapes.last().appended(key!!, dev.mooner.neonjs.runtime.Attr.ALL)?.takeIf { it.cacheable } ?: break)
+                }
+                if (new == null || code.t2FailedAt(pc) || shapes.size - 1 != new.count { it !in keys } || keys.size + shapes.size - 1 > MadeObjects.MAX_FIELDS) {
+                    unknownFields(o)
+                    return false
+                }
+                // (what it checks of the object is so: only this code writes it)
+                val exit = state(pc)
+                val values = if (copy != null) spreadValues(at, copy) else arrayOf(pop())
+                var next = 1
+                for ((k, key) in new.withIndex()) {
+                    val slot = keys.indexOf(key)
+                    val shape = g.dataIndex(shapes[next - 1])
+                    val i = if (slot >= 0) Inst(JsIr.STORE_SLOT, arrayOf(o, values[k]), shape, slot, -1, pc, stmt)
+                    else Inst(JsIr.ADD_SLOT, arrayOf(o, values[k]), shape, g.dataIndex(shapes[next++]), -1, pc, stmt).also { keys.add(key) }
+                    if (k == 0) i.state = exit
+                    add(cur, i)
+                }
+                madeShapes[o] = shapes.last()
+                return true
+            }
+        }
+
+        /**
          * ITER_STEP (-- value; to its target where the iterator is done) of an iterator whose `next` is a function of the
          * program, with that built in place. Each of its returns goes on by itself: where it gives an object literal, `done`
          * and `value` are what that was made of, and it need not be made (MadeObjects); else ITER_RESULT_STEP reads them.
@@ -2664,6 +2759,9 @@ internal class IrBuilder(
     /** The keys of the object literals among them, in order: what each was given last where it is made. */
     private val literalKeys = HashMap<Value, Array<Any>>()
 
+    /** The keys of the literals that start with a spread, in the order of their slots, as they are built. */
+    private val spreadKeys = HashMap<Value, MutableList<Any?>>()
+
     /** The index of [shapes] in the code's data, one for all arrays of the same. */
     private fun shapesIndex(shapes: Array<*>): Int {
         val k = g.data.indexOfFirst { it is Array<*> && it.isArrayOf<dev.mooner.neonjs.runtime.Shape>() && it.contentEquals(shapes) }
@@ -2796,7 +2894,7 @@ internal class IrBuilder(
                 Op.DISPOSE_NEW, Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.GET_ENV, Op.DEBUGGER, Op.RESUME_MODE -> 0
                 Op.STORE_ENV, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.STORE_GLOBAL, Op.INIT_GLOBAL_LEX,
                 Op.INIT_THIS_ENV, Op.INIT_THIS_NAME, Op.SET_ENV, Op.PUSH_WITH, Op.GET_REF, Op.GET_PROP, Op.DELETE_PROP,
-                Op.TO_PROPERTY_KEY, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
+                Op.TO_PROPERTY_KEY, Op.SPREAD_OBJECT, Op.GET_SUPER_BASE, Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC,
                 Op.INC, Op.DEC, Op.TO_PART, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.ARGS_ELEM, Op.SPREAD_ARGS,
                 Op.ARRAY_HOLE, Op.NEW_ARRAY_OF, Op.HOSTED_COPY, Op.GET_ASYNC_ITERATOR, Op.DISPOSE_END, Op.FOR_IN_START, Op.CLASS_FINISH, Op.CLASS_STATIC_INIT -> 1
                 Op.HOSTED_SORTED, Op.PUT_REF, Op.PUT_PROP, Op.GET_ELEM, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL,

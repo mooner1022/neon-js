@@ -103,8 +103,12 @@ internal object Inlining {
     /** Scopes and closures: the environment is a value of the tier's graphs (Environments). */
     private val SCOPES = intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.MAKE_CLOSURE)
 
+    /** What object literals and rest patterns do besides [Op.NEW_OBJECT_LITERAL]: none reads the frame but for its realm. */
+    private val OBJECTS = intArrayOf(Op.SPREAD_OBJECT, Op.COPY_DATA_PROPS, Op.COPY_DATA_PROPS_EXCL, Op.DEFINE_FIELD, Op.DEFINE_FIELD_ELEM, Op.TO_PROPERTY_KEY, Op.SET_PROTO)
+
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
         for (op in SCOPES) a[op] = true
+        for (op in OBJECTS) a[op] = true
         for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
         for (op in ARGUMENTS) a[op] = true
         // (a call like any other there: the body it would replace has no frame of its own)
@@ -113,6 +117,7 @@ internal object Inlining {
 
     private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a ->
         for (op in SCOPES) a[op] = true
+        for (op in OBJECTS) a[op] = true
         for (op in intArrayOf(Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
         for (op in ARGUMENTS) a[op] = true
     }

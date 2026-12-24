@@ -1098,6 +1098,14 @@ An object literal of static keys is such an object too: `NEW_INSTANCE` of the re
 which exits where its plain objects start from other shapes than the site's did), then its properties added.
 `{}` is a literal without keys. The interpreter and the baseline make it as before (`ObjectLiteralSite`).
 
+A literal that starts with a spread, `{ ...state, sel: i }`, is one as well. Its first source makes the object
+(`SPREAD_OBJECT`), and the site (`SpreadSite`) keeps the shape of the sources it saw: ordinary objects, all of whose own
+properties are enumerable data ones with string keys. The tier checks the source for that shape, reads its slots and adds
+the properties one by one, so that an update that only few properties are read of makes no object. Later spreads and
+`key: value` pairs write or add to it (`DEFINE_FIELD`, `COPY_DATA_PROPS`) as long as all its keys are known; a computed key,
+`__proto__: v` or a source of another kind ends that, and the rest is done by the instructions. The baseline copies the
+values straight into the shape the site has for them.
+
 ## What is decided by what is known
 
 In a call built in place the arguments are the caller's values, often constants or left out. `KnownValues` says of a

@@ -1275,10 +1275,11 @@ object Interpreter {
                     s[sp] = null; s[sp + 1] = null
                     Rt.defineMethod(s[sp - 1] as JSObject, key!!, fnv as JSFunction, op, enumerable)
                 }
+                Op.SPREAD_OBJECT -> s[sp - 1] = (k[code[pc++]] as SpreadSite).create(realm.objectPrototype, s[sp - 1])
                 Op.COPY_DATA_PROPS -> {
                     val src = s[--sp]
                     s[sp] = null
-                    Rt.copyDataProperties(s[sp - 1] as JSObject, src, null)
+                    (k[code[pc++]] as SpreadSite).add(s[sp - 1] as JSObject, src)
                 }
                 Op.COPY_DATA_PROPS_EXCL -> {
                     val n = code[pc++]
