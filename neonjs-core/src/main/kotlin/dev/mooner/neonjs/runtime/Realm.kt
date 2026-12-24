@@ -55,6 +55,7 @@ class Realm(@JvmField val agent: Agent) {
     /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
     @JvmField val argumentsShapes = arrayOfNulls<Shape>(12)
     @JvmField internal var nativeSite: NativeSite? = null
+    @JvmField internal val codeCache = dev.mooner.neonjs.vm.CodeCache()
     /** The shape of a constructor's `prototype` object: `constructor` alone. */
     @JvmField var prototypeShape: Shape? = null
     /** The getter Array's @@species was made with (ArrayBuiltins.defaultSpecies). */
