@@ -224,8 +224,8 @@ internal class IrBuilder(
             }
         }
         if (stores.isEmpty() && loads.values.none { it }) return
-        fun array(i: Inst): Value? = ((i.inputs[0] as? Inst)?.inputs?.getOrNull(0) as? Inst)?.takeIf { it.op == JsIr.ELEM_OBJ }?.inputs?.get(0)
-        val unboxed = HashSet<Value>()
+        fun array(i: Inst): Any? = ((i.inputs[0] as? Inst)?.inputs?.getOrNull(0) as? Inst)?.takeIf { it.op == JsIr.ELEM_OBJ }?.inputs?.get(0)?.let { readAs(it, 0) }
+        val unboxed = HashSet<Any>()
         for (i in stores) if (i.inputs[2] !is Const) array(i)?.let { unboxed.add(it) }
         if (unboxed.isNotEmpty()) for (b in g.blocks) for (i in b.insts) if ((i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_STORE) && notedAt(i)) unboxed.remove(array(i))
         fun access(i: Inst, number: Boolean) {
@@ -259,6 +259,16 @@ internal class IrBuilder(
         val used = HashSet<Value>()
         for (b in g.blocks) for (i in b.insts) used.addAll(i.inputs)
         for (b in g.blocks) b.insts.removeAll { (it.op == JsIr.ELEM_DATA || it.op == JsIr.ELEM_NUMS || it.op == JsIr.DENSE_LEN) && it !in used }
+    }
+
+    /**
+     * What tells [v] from other values as the program reads it: `p.data` and `m[y]` of two accesses, most likely one array, which
+     * takes both to find its elements in one form (a store that unboxes them takes away what a load of another form holds).
+     */
+    private fun readAs(v: Value, depth: Int): Any = when {
+        v is Const -> v.value ?: v
+        v !is Inst || depth == MOST_READS || g.ops.info(v.op).flagsOf(v) and (OpInfo.REMOVABLE or OpInfo.ALLOCATES) != OpInfo.REMOVABLE -> v
+        else -> listOf(v.op, v.a, v.b, v.c, v.inputs.map { readAs(it, depth + 1) })
     }
 
     /** Whether element access [i] was noted before to find an array's elements in another form ([ElemForm.noted]). */
@@ -3127,6 +3137,8 @@ internal class IrBuilder(
         /** The most elements of an array spread, or given to `apply`, that are a call's arguments in place. */
         const val MAX_SPREAD = 8
         private val NO_REGS = IntArray(0)
+        /** How far [readAs] looks. */
+        private const val MOST_READS = 6
         /** What else is read of an array for its elements, or of a typed one ([shareElems]). */
         private val LOADED = setOf<Any>(JsIr.TYPED_LENGTH, JsIr.DENSE_LEN, JsIr.ELEM_NUMS)
         /** `-Dneonjs.jit.appends=false`: no string is appended to in place ([Appends]), to compare. */

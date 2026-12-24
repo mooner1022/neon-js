@@ -80,6 +80,23 @@ class ElementAccessTest {
             "[[new Int8Array(new ArrayBuffer(1, { maxByteLength: 2 })), 0]]")) assertEquals(ElemForm.NONE, form(other), other)
     }
 
+    /** A store that has an array's elements unboxed takes them from no load of the same array that found them boxed. */
+    @Test
+    fun anArrayReadAndWrittenIsFoundInOneForm() {
+        for ((body, arg) in listOf(
+            "for (var i = 0; i < 4; i++) p.data[i] = (p.data[i] + i + p.n) % 26; return p.data.join()" to "{ data: [0, 0, 0, 0], n: k }",
+            "for (var y = 0; y < 2; y++) for (var x = 0; x < 3; x++) p[y][x] = p[y][x] * 0.5 + k; return p[0].join() + p[1].join()" to "[[k, 1, 2], [3, 4, k]]",
+            "last = p; for (var i = 0; i < 4; i++) last[i] = last[i] + k / 2; return last.join()" to "[k, 1, 2, 3]",
+        )) context(ExecutionMode.ADAPTIVE, 6).use { ctx ->
+            val src = "let last = null; function f(p, k) { $body } var r = ''; for (var k = 0; k < 60; k++) r += f($arg, k) + ';'; r"
+            val got = ctx.eval(src).asString()
+            assertEquals(context(ExecutionMode.INTERPRETER, 1).use { it.eval(src).asString() }, got)
+            val code = (ctx.eval("f").raw as JSClosure).code
+            assertTrue(code.compiled is dev.mooner.neonjs.jit.opt.T2Code, body)
+            assertNull(code.t2Failed, "$body: ${code.t2Failed}")
+        }
+    }
+
     /** Loops over arrays of every kind, warmed up and then given others: detached, shrunk, frozen, out of range... */
     @Test
     fun asTheInterpreter() {
