@@ -1096,6 +1096,19 @@ header, as of any check before a loop; after the 4th the function is compiled ag
 (`Failures.setLate`), and neither the place's speculation nor `t2Recompiles` counts it. After 4 such compilations of a
 function (`Failures.early`, `-Dneonjs.jit.t2MostEarly=N`) none is moved in it.
 
+us for 3,072 calls (768 for the last) before, after, and with node 24:
+
+| loop                                           | HotSpot    | ART        | node |
+|------------------------------------------------|------------|------------|------|
+| `scene[k].hit(o, d)`, two classes              | 49.9, 22.0 | 171, 90    | 15.2 |
+| the same with `for-of`                         | 50.2, 24.7 | 163, 75    | 20.5 |
+| the same, the nearest hit kept                 | 56.3, 25.4 | 180, 94    | 22.0 |
+| shading: `add`, `mul`, `normal` of two, `dot`  | 61.3, 13.1 | 142, 39    | 11.9 |
+
+Whole programs take 0.76 to 0.87 of the time where this matters (a ray tracer, a bytecode interpreter, the game of life, a
+sieve, deltablue; HotSpot, a JVM each) and 0.44 to 0.79 on ART (without deltablue, the same there); of 33 others none is
+measurably slower.
+
 ## Captured numbers
 
 A number written to a captured variable again and again (`n += x` in a function that closes over `n`) made a box each time.
@@ -1264,6 +1277,15 @@ once before the loop. The place is one that dominates every use, in no loop the 
 an entry at a loop runs again; every way to it has to see one state of the object, or the object is made earlier. An exit
 before it holds a virtual object (`HELD_OBJECT`) of the state at that exit, made by `JitRt.heldObject` when the exit is
 taken. The records of the calls such an exit is in (`InlineSite`) are copied with it, the object replaced in them too.
+
+Where the program goes on with one of several (`c ? new P(1, 2) : new P(3, 4)`, or the results of two classes' methods at one
+call), a phi took them, and each had to be made for it. `jit.opt.MergedObjects`, before the other passes, makes one object
+there in their place, its properties phis of theirs: where all are of one shape, nothing but that phi has them, and each is
+another whenever the program comes there (one made before a loop and taken in it is the same each time round). Whether it
+is made at all is then `MadeObjects`' question, as of any other. The prototypes of the two may be read in two ways (a
+closure's `P`, the global one) and are one all the same, for the shapes a prototype's objects start from are its alone:
+`Licm` takes the first for both once both are read before the loop (`OpTable.alike`), so what is asked of it leaves the
+loop too.
 
 An object literal of static keys is such an object too: `NEW_INSTANCE` of the realm's Object.prototype (`OBJECT_PROTO`,
 which exits where its plain objects start from other shapes than the site's did), then its properties added.

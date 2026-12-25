@@ -77,6 +77,11 @@ internal object JsOps : OpTable {
         else -> OpInfo.EARLY_NEVER
     }
 
+    /** (the shapes a prototype's objects start from are its alone) */
+    override fun alike(a: Inst, b: Inst): Boolean = rootsOf(a).let { it >= 0 && it == rootsOf(b) }
+
+    private fun rootsOf(i: Inst) = if (i.op == JsIr.CTOR_PROTO) i.c else if (i.op == JsIr.OBJECT_PROTO) i.a else -1
+
     override fun asks(i: Inst, g: Graph): Pair<Any, Any?>? = when (i.op) {
         JsIr.LOAD_SLOT, JsIr.STORE_SLOT, JsIr.SLOT_CELL, JsIr.CHECK_SHAPE, JsIr.CHECK_ABSENT, JsIr.CTOR_PROTO, JsIr.ADD_SLOT -> "what" to g.data[i.a]
         JsIr.LOAD_SLOTS, JsIr.STORE_SLOTS -> "what" to (g.data[i.a] as JsIr.SlotCases).shapes.map { g.data[it] }

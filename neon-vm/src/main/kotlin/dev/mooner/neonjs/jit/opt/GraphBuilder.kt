@@ -107,7 +107,10 @@ abstract class GraphBuilder(
         refineKinds(kinds)
         if (speculate && dropHandlers(start, kinds)) kinds.infer(g)
         removeDeadCode(kinds)
-        if (speculate && !suspends) Licm.run(g, kinds)
+        if (speculate && !suspends) Licm.run(g, kinds) { p, v ->
+            replaced[p] = v
+            resolveAll()
+        }
         if (speculate) forgetEntries()
         val facts = if (speculate) g.dialect.facts(g, kinds) else null
         if (facts != null && Facts.run(g, facts) { i, v -> replaced[i] = v }) {

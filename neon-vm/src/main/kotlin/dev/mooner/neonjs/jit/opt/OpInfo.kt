@@ -161,6 +161,9 @@ interface OpTable {
      */
     fun asks(i: Inst, g: Graph): Pair<Any, Any?>? = null
 
+    /** Whether two instructions' results, each past its own checks, are one value: a phi of them is any of them. */
+    fun alike(a: Inst, b: Inst): Boolean = false
+
     /** Whether every input of [i] is a number. */
     fun numeric(i: Inst, kinds: Kinds): Boolean = i.inputs.all { kinds.system.isNumeric(kinds.of(it)) }
 

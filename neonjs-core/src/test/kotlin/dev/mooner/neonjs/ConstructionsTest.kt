@@ -53,13 +53,13 @@ class ConstructionsTest {
         assertTrue(blocks.single { "NewInstance" in it }.let { "CALL" in it || "encodeURI" in it }, ir)
     }
 
-    /** One made before a loop that writes it is made, and so is one that is one of two. */
+    /** One made before a loop that writes it is made; one that is one of two is not (MergedObjects). */
     @Test
     fun anObjectOfSeveralStatesIsMade() {
         val written = ir("function f(n) { var p = new P(0, 1); for (var i = 0; i < n; i++) p.x += i; return p.x }", "f(20)")
         assertEquals(1, written.count("NewInstance"), written)
         val either = ir("function f(a) { var p = a % 2 ? new P(a, 1) : new P(a, 2); return p.x + p.y }", "f(w)")
-        assertEquals(2, either.count("NewInstance"), either)
+        assertEquals(0, either.count("NewInstance"), either)
     }
 
     /** What instances start with may change after the code was compiled; every exit makes the objects it holds once. */

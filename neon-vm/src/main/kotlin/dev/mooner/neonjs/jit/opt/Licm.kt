@@ -24,9 +24,9 @@ internal object Licm {
     /** The most instructions moved out of one loop from blocks it may not get to: each costs where the loop does not. */
     private val MOST = Integer.getInteger("neonjs.jit.t2EarlyChecks", 96)
 
-    fun run(g: Graph, kinds: Kinds) {
+    fun run(g: Graph, kinds: Kinds, replace: (Phi, Value) -> Unit) {
         // inner loops first (later in reverse post order): what leaves them can then leave the loops around them
-        for (h in g.blocks.filter { it.loopHeader }.asReversed()) hoist(g, h, kinds)
+        for (h in g.blocks.filter { it.loopHeader }.asReversed()) hoist(g, h, kinds, replace)
         for ((k, b) in g.blocks.withIndex()) b.id = k
     }
 
@@ -55,7 +55,7 @@ internal object Licm {
      */
     fun natural(h: Block, body: Set<Block>): Boolean = body.none { it !== h && it.preds.isEmpty() }
 
-    private fun hoist(g: Graph, h: Block, kinds: Kinds) {
+    private fun hoist(g: Graph, h: Block, kinds: Kinds, replace: (Phi, Value) -> Unit) {
         val regs = h.entryRegs ?: return
         if (h.entryDepth != 0 || h.catchEntry) return
         val index = HashMap<Block, Int>()
@@ -205,6 +205,11 @@ internal object Licm {
         }
         for (b in body.sortedBy { index[it] }) {
             val each = b in always
+            // (what came of either way, from what is before the loop now)
+            if (b !== h) for (p in b.phis.toList()) {
+                val v = p.inputs[0]
+                if (v is Inst && !inside(v) && p.inputs.all { it is Inst && !inside(it) && (it === v || ops.alike(v, it)) }) replace(p, v)
+            }
             val it = b.insts.iterator()
             while (it.hasNext()) {
                 val i = it.next()

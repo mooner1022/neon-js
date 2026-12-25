@@ -103,6 +103,7 @@ internal class IrBuilder(
     override fun simplify() {
         frameHasIt()
         checkedAlready()
+        MergedObjects(g, { i, v -> replaced[i] = v }, ::resolveAll).run()
         throughPrototypes()
         if (ints && ArrayLoops(g, cb.enteredAtLoops, dead(), ::newHome) { i, v -> replaced[i] = v }.run()) {
             resolveAll()
