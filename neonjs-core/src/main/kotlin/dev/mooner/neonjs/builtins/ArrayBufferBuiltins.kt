@@ -229,7 +229,7 @@ internal object BufferOps {
      * Whether [s], a buffer's store, holds elements of type [t] as such: what an array of that type may read and write
      * in place, element by element (else its bytes: [JSArrayBuffer.data]).
      */
-    private fun holds(s: Any, t: ElementType): Boolean = when (t) {
+    internal fun holds(s: Any, t: ElementType): Boolean = when (t) {
         ElementType.FLOAT64 -> s is DoubleArray
         ElementType.FLOAT32 -> s is FloatArray
         ElementType.INT32, ElementType.UINT32 -> s is IntArray

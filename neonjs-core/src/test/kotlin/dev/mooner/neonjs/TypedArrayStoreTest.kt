@@ -1,6 +1,7 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.builtins.JSTypedArray
+import dev.mooner.neonjs.compiler.ElemForm
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -27,6 +28,20 @@ class TypedArrayStoreTest {
         assertTrue(store("f.subarray(1)") is DoubleArray, "a view of the same type reads the elements")
         assertTrue(store("new Uint8Array(f.buffer)[0]; f") is ByteArray, "a view of another type takes the bytes")
         assertEquals("2,2,1.5,1", ctx.eval("String(f)").toString())
+    }
+
+    /** What an element access notes of a view of another type is what the buffer holds from that access on, not before it. */
+    @Test
+    fun formsOfViews() = run { ctx ->
+        val types = listOf("Int8", "Uint8", "Uint8Clamped", "Int16", "Uint16", "Int32", "Uint32", "Float32", "Float64", "BigInt64", "BigUint64")
+        for (made in types) for (viewed in types) for (part in listOf("", ", 8", ", 0, 1")) for (load in listOf(true, false)) {
+            val what = "${viewed}Array of a ${made}Array's buffer$part, load=$load"
+            val view = ctx.eval("var v = new ${viewed}Array(new ${made}Array(16).buffer$part); v").raw as JSTypedArray
+            val before = ElemForm.of(view, 0.0, load)
+            ctx.eval(if (load) "v[0]" else "v[0] = ${if ("Big" in viewed) "1n" else "1"}")
+            assertEquals(ElemForm.of(view, 0.0, load), before, what)
+            assertNotEquals(ElemForm.NONE, before, what)
+        }
     }
 
     private companion object {

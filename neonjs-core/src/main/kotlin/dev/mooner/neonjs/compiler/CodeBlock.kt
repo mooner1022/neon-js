@@ -287,7 +287,11 @@ internal object ElemForm {
         if (o !is dev.mooner.neonjs.builtins.JSTypedArray || o.elemCode == 0) return NONE
         val n = o.fixedLength
         val at = if (load && (i < 0 || i >= n)) OPEN else 0
-        return at or when (val s = o.buffer.store) {
+        val s = o.buffer.store
+        // (elements of another type: the access makes bytes of them)
+        if (s !is ByteArray && !dev.mooner.neonjs.builtins.BufferOps.holds(s, o.type))
+            return at or o.elemCode or (if (o.buffer.byteLength() == n shl o.type.shift) 0 else PART)
+        return at or when (s) {
             is ByteArray -> o.elemCode or (if (s.size == n shl o.type.shift) 0 else PART)
             is DoubleArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
             is LongArray -> o.elemCode or NATIVE or (if (s.size == n) 0 else PART)
