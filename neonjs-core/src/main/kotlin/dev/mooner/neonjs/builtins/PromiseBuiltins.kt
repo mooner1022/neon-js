@@ -17,8 +17,8 @@ internal object PromiseBuiltins {
                 // (the function that rejects is not made for an executor that cannot see it)
                 if (executor is JSClosure && !executor.code.seesSecondArgument()) executor.call(Undefined, arrayOf(c.resolve))
                 else (executor as JSObject).call(Undefined, arrayOf(c.resolve, c.reject))
-            } catch (e: JSException) {
-                c.rejectWith(e.value)
+            } catch (e: Throwable) {
+                c.rejectWith(Rt.thrownValue(e, f.realm))
             }
             p
         }
@@ -55,9 +55,10 @@ internal object PromiseBuiltins {
             if (t !is JSObject) typeErr("Promise.try called on non-object")
             val r = try {
                 Ops.call(args.arg(0), Undefined, if (args.size > 1) args.copyOfRange(1, args.size) else EMPTY_ARGS)
-            } catch (e: JSException) {
+            } catch (e: Throwable) {
+                val thrown = Rt.thrownValue(e, f.realm)
                 val cap = Promises.newPromiseCapability(f.realm, t)
-                cap.rejectWith(e.value)
+                cap.rejectWith(thrown)
                 return@method cap.promise
             }
             // a returned promise of the same constructor is not wrapped
@@ -113,22 +114,23 @@ internal object PromiseBuiltins {
         try {
             promiseResolve = c.get("resolve", c)
             if (!Ops.isCallable(promiseResolve)) typeErr("Promise resolve is not a function")
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return cap.promise
         }
         val rec: IteratorRecord
         try {
             rec = Iteration.getIterator(realm, iterable, false)
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return cap.promise
         }
         try {
             return performCombinator(realm, rec, c, cap, promiseResolve, kind)
-        } catch (e: JSException) {
+        } catch (t: Throwable) {
+            val thrown = Rt.thrownValue(t, realm)
             if (!rec.done) Iteration.closeOnThrow(rec)
-            cap.rejectWith(e.value)
+            cap.rejectWith(thrown)
             return cap.promise
         }
     }
@@ -141,8 +143,8 @@ internal object PromiseBuiltins {
         try {
             promiseResolve = c.get("resolve", c)
             if (!Ops.isCallable(promiseResolve)) typeErr("Promise resolve is not a function")
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return cap.promise
         }
         if (promises !is JSObject) {
@@ -152,8 +154,8 @@ internal object PromiseBuiltins {
         }
         try {
             performKeyed(realm, promises, c, cap, promiseResolve, settled)
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
         }
         return cap.promise
     }

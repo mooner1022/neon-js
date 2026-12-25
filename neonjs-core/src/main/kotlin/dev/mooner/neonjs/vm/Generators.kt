@@ -303,13 +303,8 @@ object Generators {
         val r: Any?
         try {
             r = Interpreter.execute(frame)
-        } catch (e: JSException) {
-            Promises.rejectPromise(realm, p, e.value)
-            return
-        } catch (t: TerminationException) {
-            throw t
         } catch (t: Throwable) {
-            Promises.rejectPromise(realm, p, Rt.catchValue(t, realm, null, 0))
+            Promises.rejectPromise(realm, p, Rt.thrownValue(t, realm))
             return
         }
         if (r === Interpreter.SUSPENDED) {
@@ -332,13 +327,8 @@ object Generators {
         val r: Any?
         try {
             r = Interpreter.execute(frame)
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
-            return
-        } catch (t: TerminationException) {
-            throw t
         } catch (t: Throwable) {
-            cap.rejectWith(Rt.catchValue(t, realm, null, 0))
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return
         }
         if (r === Interpreter.SUSPENDED) {
@@ -432,7 +422,7 @@ object Generators {
             } catch (e: TerminationException) {
                 throw e
             } catch (t: Throwable) {
-                val v = if (t is JSException) t.value else Rt.catchValue(t, realm, null, 0)
+                val v = Rt.thrownValue(t, realm)
                 gen.state = JSAsyncGenerator.COMPLETED
                 gen.frame = null
                 completeStep(realm, gen, true, v, true)
@@ -491,9 +481,10 @@ object Generators {
         val promise: JSObject
         try {
             promise = Promises.promiseResolve(realm, realm.promiseConstructor, next.value)
-        } catch (e: JSException) {
+        } catch (t: Throwable) {
+            val thrown = Rt.thrownValue(t, realm)
             gen.state = JSAsyncGenerator.COMPLETED
-            completeStep(realm, gen, true, e.value, true)
+            completeStep(realm, gen, true, thrown, true)
             drainQueue(realm, gen)
             return
         }
@@ -548,8 +539,8 @@ object AsyncFromSyncIterator {
                         rec.done = false
                         try {
                             Iteration.closeNormal(rec)
-                        } catch (e: JSException) {
-                            cap.rejectWith(e.value)
+                        } catch (t: Throwable) {
+                            cap.rejectWith(Rt.thrownValue(t, realm))
                             return cap.promise
                         }
                         cap.rejectWith(realm.newError(ErrorKind.TYPE, "The iterator does not provide a 'throw' method"))
@@ -559,8 +550,8 @@ object AsyncFromSyncIterator {
                 }
             }
             if (result !is JSObject) throw JSException.typeError("Iterator result ${Ops.toDisplayString(result)} is not an object")
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return cap.promise
         }
         continuation(realm, result, cap, rec, which != 1)
@@ -573,19 +564,20 @@ object AsyncFromSyncIterator {
         try {
             done = Ops.toBoolean(result.get("done", result))
             value = result.get("value", result)
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
             return
         }
         val wrapper: JSObject
         try {
             wrapper = Promises.promiseResolve(realm, realm.promiseConstructor, value)
-        } catch (e: JSException) {
+        } catch (t: Throwable) {
+            val thrown = Rt.thrownValue(t, realm)
             if (!done && closeOnRejection) {
                 rec.done = false
                 Iteration.closeOnThrow(rec)
             }
-            cap.rejectWith(e.value)
+            cap.rejectWith(thrown)
             return
         }
         val onFul = NativeFunction(realm, "", 1, { _, _, a, _ -> Iteration.createIterResult(realm, a.arg(0), done) })

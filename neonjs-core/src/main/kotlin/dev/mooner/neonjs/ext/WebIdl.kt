@@ -5,6 +5,8 @@ import dev.mooner.neonjs.builtins.JSDataView
 import dev.mooner.neonjs.builtins.JSTypedArray
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.vm.Promises
+import dev.mooner.neonjs.vm.Rt
 
 /**
  * A web interface as WebIDL's ECMAScript binding defines it: an interface object that must be called with `new` (and
@@ -26,11 +28,9 @@ internal class WebInterface private constructor(@JvmField val realm: Realm, @Jvm
      */
     fun promiseOperation(name: Any, length: Int, impl: NativeImpl): NativeFunction = operation(name, length) { f, t, a, nt ->
         try {
-            dev.mooner.neonjs.vm.Promises.promiseResolve(f.realm, f.realm.promiseConstructor, impl.invoke(f, t, a, nt))
-        } catch (e: JSException) {
-            val p = dev.mooner.neonjs.vm.Promises.newPromise(f.realm)
-            dev.mooner.neonjs.vm.Promises.rejectPromise(f.realm, p, e.value)
-            p
+            Promises.promiseResolve(f.realm, f.realm.promiseConstructor, impl.invoke(f, t, a, nt))
+        } catch (e: Throwable) {
+            Promises.rejected(f.realm, Rt.thrownValue(e, f.realm))
         }
     }
 

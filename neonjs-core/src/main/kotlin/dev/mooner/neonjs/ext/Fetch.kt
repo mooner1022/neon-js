@@ -12,6 +12,7 @@ import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.JSPromise
 import dev.mooner.neonjs.vm.Promises
+import dev.mooner.neonjs.vm.Rt
 
 /**
  * `Request`, `Response` and `fetch` (Fetch Standard), outside a browser: there is no origin, CORS, cache, cookie
@@ -379,8 +380,8 @@ internal object Fetch {
             val request = try {
                 Idl.required(a, 1, "fetch")
                 newRequest(f.realm, f.realm.intrinsic("%Request.prototype%"), a[0], a.arg(1))
-            } catch (e: JSException) {
-                Promises.rejectPromise(f.realm, p, e.value)
+            } catch (e: Throwable) {
+                Promises.rejectPromise(f.realm, p, Rt.thrownValue(e, f.realm))
                 return@globalOperation p
             }
             FetchRun(f.realm, transport, request, p).start()

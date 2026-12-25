@@ -2,6 +2,7 @@ package dev.mooner.neonjs.ext
 
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.vm.HostException
 
 /**
  * `Event`, `CustomEvent` and `EventTarget` of the DOM Standard, for targets outside any tree: an event is dispatched to
@@ -435,6 +436,8 @@ internal object Events {
             } catch (x: JSException) {
                 val v = x.value
                 realm.agent.enqueueJob { throw JSException(v) }
+            } catch (x: HostException) {
+                realm.agent.enqueueJob { throw x }
             } finally {
                 e.inPassiveListener = false
             }

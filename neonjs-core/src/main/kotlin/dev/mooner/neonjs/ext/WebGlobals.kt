@@ -12,6 +12,7 @@ import dev.mooner.neonjs.builtins.method
 import dev.mooner.neonjs.builtins.rangeErr
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.vm.Iteration
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -291,12 +292,10 @@ object WebGlobals {
             }
             try {
                 Ops.call(t.fn, Undefined, t.args)
-            } catch (e: JSException) {
-                // like the web platform: an exception does not end the interval
-                if (!t.cancelled) schedule(t, t.interval)
-                throw e
             } catch (e: Throwable) {
-                stop(t)
+                // like the web platform: an exception (the script's or the host's) does not end the interval
+                if (!Iteration.catchable(e)) stop(t)
+                else if (!t.cancelled) schedule(t, t.interval)
                 throw e
             }
             if (!t.cancelled) schedule(t, t.interval)

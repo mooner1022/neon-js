@@ -577,12 +577,17 @@ object Iteration {
             val ret = Ops.getMethod(it, "return")
             if (ret === Undefined) return
             Ops.call(ret, it, EMPTY_ARGS)
-        } catch (_: JSException) {
-            // ignored
-        } catch (_: StackOverflowError) {
-            // (the end of the evaluation, as Rt.catchValue makes it, whatever completion was pending)
-            throw Rt.stackOverflow()
+        } catch (t: Throwable) {
+            ignore(t)
         }
+    }
+
+    /** The completion [t] gives way to one that was pending; what ends the evaluation does so whatever was pending. */
+    private fun ignore(t: Throwable) {
+        if (catchable(t)) return
+        // (as Rt.catchValue makes it)
+        if (t is StackOverflowError) throw Rt.stackOverflow()
+        throw t
     }
 
     /**
@@ -618,7 +623,8 @@ object Iteration {
             return try {
                 val ret = Ops.getMethod(it, "return")
                 if (ret === Undefined) NotFound else Ops.call(ret, it, EMPTY_ARGS)
-            } catch (_: JSException) {
+            } catch (t: Throwable) {
+                ignore(t)
                 NotFound
             }
         }

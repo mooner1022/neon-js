@@ -127,15 +127,9 @@ private class ThenReaction(
             ok = true
             try {
                 v = (handler as JSObject).call(Undefined, arrayOf(value))
-            } catch (e: JSException) {
+            } catch (t: Throwable) {
                 ok = false
-                v = e.value
-            } catch (e: HostException) {
-                // (as a catch clause sees it: an error of the script's, not an exception out of the job)
-                ok = false
-                v = realm.agent.hostExceptionToJS(e, realm)
-            } catch (_: StackOverflowError) {
-                throw Rt.stackOverflow()
+                v = Rt.thrownValue(t, realm)
             }
         }
         if (derived != null) Promises.settle(home!!, derived, ok, v)
@@ -266,12 +260,8 @@ object Promises {
         val then: Any?
         try {
             then = PropCache.get(resolution, realm.then)
-        } catch (e: JSException) {
-            rejectPromise(realm, promise, e.value)
-            return
-        } catch (e: HostException) {
-            // (as in ThenReaction; thrown out of the job, it would leave the promise pending for good)
-            rejectPromise(realm, promise, realm.agent.hostExceptionToJS(e, realm))
+        } catch (t: Throwable) {
+            rejectPromise(realm, promise, Rt.thrownValue(t, realm))
             return
         }
         if (!Ops.isCallable(then)) {
@@ -286,13 +276,8 @@ object Promises {
         val c = PromiseCapability(realm, promise)
         try {
             then.call(thenable, arrayOf(c.resolve, c.reject))
-        } catch (e: JSException) {
-            c.rejectWith(e.value)
-        } catch (e: HostException) {
-            // (as in ThenReaction)
-            c.rejectWith(realm.agent.hostExceptionToJS(e, realm))
-        } catch (_: StackOverflowError) {
-            throw Rt.stackOverflow()
+        } catch (t: Throwable) {
+            c.rejectWith(Rt.thrownValue(t, realm))
         }
     }
 
@@ -383,10 +368,8 @@ object Promises {
         if (v is JSPromise) return promiseResolve(realm, realm.promiseConstructor, v)
         val then = try {
             PropCache.get(v, realm.then)
-        } catch (e: JSException) {
-            return rejected(realm, e.value)
-        } catch (e: HostException) {
-            return rejected(realm, realm.agent.hostExceptionToJS(e, realm))
+        } catch (t: Throwable) {
+            return rejected(realm, Rt.thrownValue(t, realm))
         }
         if (!Ops.isCallable(then)) return v
         val p = newPromise(realm)

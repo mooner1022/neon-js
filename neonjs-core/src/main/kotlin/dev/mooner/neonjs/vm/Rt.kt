@@ -980,6 +980,14 @@ object Rt {
     }
 
     /**
+     * The value of the throw completion [t] is to native code that goes on after it as the specifications say (a promise
+     * rejected, an iterator closed): the script's exceptions and the host's alike. What no script catches (a limit, a
+     * fault of the engine) is thrown on.
+     */
+    @JvmStatic
+    fun thrownValue(t: Throwable, realm: Realm): Any? = if (t is JSException) t.value else catchValue(t, realm, null, 0)
+
+    /**
      * Gives an error thrown in frame [f] at [pc] its stack trace: errors without one get it now; errors the engine
      * raised in the current step of [f] (see JSErrorObject.capturedAt) get it again with the exact pc. An error that
      * was created earlier, caught by native code and rethrown later (a rejected promise awaited) keeps its stack.
@@ -1065,8 +1073,8 @@ object Rt {
     @JvmStatic
     fun promiseResolveOrNull(realm: Realm, v: Any?): Any? = try {
         Promises.awaited(realm, v)
-    } catch (e: JSException) {
-        Promises.rejected(realm, e.value)
+    } catch (t: Throwable) {
+        Promises.rejected(realm, thrownValue(t, realm))
     }
 
     @JvmStatic

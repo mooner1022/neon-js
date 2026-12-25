@@ -40,7 +40,7 @@ internal class ArrayFromAsync private constructor(
             block()
         } catch (t: Throwable) {
             if (t is TerminationException) throw t
-            Promises.rejectPromise(realm, promise, DisposeCapability.thrownValue(realm, t))
+            Promises.rejectPromise(realm, promise, Rt.thrownValue(t, realm))
         }
     }
 
@@ -118,7 +118,7 @@ internal class ArrayFromAsync private constructor(
     /** AsyncIteratorClose(rec, ThrowCompletion(t)): awaits the result of return() but always rejects with [t]. */
     private fun closeAndReject(rec: IteratorRecord, t: Throwable) {
         if (t is TerminationException) throw t
-        val error = DisposeCapability.thrownValue(realm, t)
+        val error = Rt.thrownValue(t, realm)
         val inner = Iteration.asyncCloseCall(rec, true)
         if (inner === NotFound) Promises.rejectPromise(realm, promise, error)
         else awaitValue(realm, inner, { Promises.rejectPromise(realm, promise, error) }, { Promises.rejectPromise(realm, promise, error) })

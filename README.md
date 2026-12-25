@@ -393,7 +393,9 @@ ctx.defineModule("host:db", mapOf("query" to queryFunction, "version" to 2))   /
     error also has the exception's methods (`e.getMessage()`, `e.getCause()`, `e.getStackTrace()`), as the policy
     shows them for its class.
 - A host function (`setFunction`, `createFunction`) that throws, a checked exception included, throws such an
-  Error too.
+  Error too. JS treats it as any exception: in a promise's executor or reaction it rejects the promise (so
+  `eval("new Promise(() => hostFunction())")` returns the rejected promise), and the exception is the `cause` of
+  what `await()` throws.
 - Uncaught JS errors surface in the host as `NeonException` with `guestValue`, the JS stack trace (`jsStack`) and where the error arose: `sourceName`, `line`
   and `column`. That is the parser's position for a syntax error (`NeonSyntaxException`), the innermost frame where
   an error object was created, and the `throw` for any other value. `line` is 0 when no JS code was running (a sandbox

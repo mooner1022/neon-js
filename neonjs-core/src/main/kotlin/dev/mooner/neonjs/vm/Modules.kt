@@ -699,7 +699,7 @@ object Modules {
             if (!module.asyncEvaluation) cap.resolveWith(Undefined)
         } catch (t: Throwable) {
             if (t is TerminationException) throw t
-            val v = if (t is JSException) t.value else Rt.catchValue(t, realm, null, 0)
+            val v = Rt.thrownValue(t, realm)
             for (x in stack) {
                 x.status = ModuleRecord.Status.EVALUATED
                 x.hasError = true
@@ -803,7 +803,7 @@ object Modules {
                     x.executeModule(null)
                 } catch (t: Throwable) {
                     if (t is TerminationException) throw t
-                    asyncRejected(x, if (t is JSException) t.value else Rt.catchValue(t, x.realm, null, 0))
+                    asyncRejected(x, Rt.thrownValue(t, x.realm))
                     continue
                 }
                 x.asyncEvaluation = false
@@ -900,12 +900,12 @@ object Modules {
                         cap.rejectWith(e)
                         Undefined
                     })
-                } catch (e: JSException) {
-                    cap.rejectWith(e.value)
+                } catch (t: Throwable) {
+                    cap.rejectWith(Rt.thrownValue(t, realm))
                 }
             }
-        } catch (e: JSException) {
-            cap.rejectWith(e.value)
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
         }
         return cap.promise
     }

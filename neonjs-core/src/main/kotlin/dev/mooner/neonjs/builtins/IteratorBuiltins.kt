@@ -58,8 +58,8 @@ internal object IteratorBuiltins {
                     val onFul = NativeFunction(f.realm, "", 1, { _, _, _, _ -> Undefined })
                     Promises.performThen(f.realm, p as JSPromise, onFul, Undefined, cap)
                 }
-            } catch (e: JSException) {
-                cap.rejectWith(e.value)
+            } catch (e: Throwable) {
+                cap.rejectWith(Rt.thrownValue(e, f.realm))
             }
             cap.promise
         }

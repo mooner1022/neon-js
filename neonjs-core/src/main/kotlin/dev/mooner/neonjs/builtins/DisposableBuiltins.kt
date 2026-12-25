@@ -116,7 +116,7 @@ class DisposeCapability {
                     Ops.call(syncMethod, thisArg, EMPTY_ARGS)
                     Promises.resolvePromise(f.realm, p, Undefined)
                 } catch (t: Throwable) {
-                    Promises.rejectPromise(f.realm, p, thrownValue(f.realm, t))
+                    Promises.rejectPromise(f.realm, p, Rt.thrownValue(t, f.realm))
                 }
                 p
             })
@@ -129,7 +129,7 @@ class DisposeCapability {
             // would run the script's code after a limit or a fault of the engine)
             if (!dev.mooner.neonjs.vm.Iteration.catchable(t)) throw t
             if (completion == null) return t
-            return JSException(newSuppressedError(realm, thrownValue(realm, t), thrownValue(realm, completion)))
+            return JSException(newSuppressedError(realm, Rt.thrownValue(t, realm), Rt.thrownValue(completion, realm)))
         }
 
         /** A newly created SuppressedError with non-enumerable "error" and "suppressed" properties. */
@@ -141,10 +141,6 @@ class DisposeCapability {
             if (realm.agent.topFrame != null) realm.agent.captureStack(e)
             return e
         }
-
-        /** The JS value of a throw completion represented by [t]. */
-        @JvmStatic
-        fun thrownValue(realm: Realm, t: Throwable): Any? = if (t is JSException) t.value else Rt.catchValue(t, realm, null, 0)
     }
 }
 
@@ -218,7 +214,7 @@ internal fun awaitValue(realm: Realm, value: Any?, onFulfilled: (Any?) -> Unit, 
         Promises.promiseResolve(realm, realm.promiseConstructor, value) as JSPromise
     } catch (t: Throwable) {
         if (t is TerminationException) throw t
-        onRejected(DisposeCapability.thrownValue(realm, t))
+        onRejected(Rt.thrownValue(t, realm))
         return
     }
     Promises.thenHost(realm, promise, { v -> onFulfilled(v); Undefined }, { e -> onRejected(e); Undefined })
@@ -287,7 +283,7 @@ internal object DisposableBuiltins {
                     t.disposed = true
                     t.capability.disposeAllAsync(f.realm, null) { error ->
                         if (error == null) Promises.resolvePromise(f.realm, p, Undefined)
-                        else Promises.rejectPromise(f.realm, p, DisposeCapability.thrownValue(f.realm, error))
+                        else Promises.rejectPromise(f.realm, p, Rt.thrownValue(error, f.realm))
                     }
                 }
                 p
