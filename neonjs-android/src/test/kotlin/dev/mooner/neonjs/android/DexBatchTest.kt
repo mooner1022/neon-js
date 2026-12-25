@@ -122,7 +122,9 @@ class DexBatchTest {
 
         // a new definer, as after a restart: everything comes from the directory
         val loaders = FakeLoaders()
-        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).codeDefiner(DexCodeDefiner(dir, 26, conv, loaders)).console(null).build()
+        // (on this thread: a block being compiled as the context closes would be stored while the directory is deleted)
+        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false)
+            .codeDefiner(DexCodeDefiner(dir, 26, conv, loaders)).console(null).build()
         val again = JvmCompiler.compileAll(blocks(), engine.codeDefiner!!)
         assertTrue(again.all { it != null })
         assertEquals(2, conv.calls.get(), "nothing converted again")
