@@ -281,7 +281,8 @@ internal object JSONBuiltins {
                 if (i >= s.length || s[i] !in '0'..'9') err()
                 while (i < s.length && s[i] in '0'..'9') i++
             }
-            if (simple) return if (neg) (if (v == 0L) -0.0 else -v.toDouble()) else v.toDouble()
+            // (small ones without a box each: what is parsed is kept)
+            if (simple) return if (!neg) Ops.num(v) else if (v == 0L) -0.0 else Ops.num(-v)
             return Decimals.read(s, st, i)
         }
 

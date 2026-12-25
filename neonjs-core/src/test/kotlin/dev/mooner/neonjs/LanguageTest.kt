@@ -442,4 +442,11 @@ class LanguageTest {
             r.join(' | ')""",
             "50:26 | 50:5 | 2 | 1 | 0 | 3:end | f | 1:5")
     }
+
+    @Test
+    fun parsedNumbersAreThemselves() = NeonEngine.builder().build().newContext().use { c ->
+        assertEquals("true,-1,1023,1024,-1024,-1025,123456789012345,-0.5,1,0", c.eval("""
+            const v = JSON.parse('[-0, -1, 1023, 1024, -1024, -1025, 123456789012345, -0.5, 1, 0]');
+            [Object.is(v[0], -0) && !Object.is(v[9], -0), ...v.slice(1)].join()""").toString())
+    }
 }
