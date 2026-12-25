@@ -245,6 +245,9 @@ JVM bytecode again, one class per T2 compile, defined by the same `CodeDefiner` 
   many places with a register file of values, the copies were 308,000 of the instructions and are 24,000, and the
   code is a quarter smaller (5.0 to 3.8 MB in classes of 40 to 280 KB). On ART wasm's small functions are left out:
   their loops were a fifth slower with shared locals (Mandelbrot 0.21 ms for 0.17, an interpreter's loop 5.5 for 4.5).
+- A check whose result is its input (`CHECK_CLASS`, `APPENDABLE`, `ELEM_OBJ`) has the input's local (`IrCodegen.itself`). With
+  one of its own, each check moved out of a loop took a register all through it: 1,000 rounds of a loop that writes 100
+  bytes of a `Uint8Array` 260 -> 170 us on ART.
 - Exits are emitted after the body, outside every exception range. To keep the main method small, the code that
   boxes a FrameState's values and calls `Deopt.resume` lives in a static method of the class per exit (or per shared
   FrameState), called with the raw values: the main method only passes them. HotSpot does not compile methods over

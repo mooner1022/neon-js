@@ -413,6 +413,12 @@ abstract class IrCodegen(
      */
     protected open val storesLast: Boolean get() = false
 
+    /**
+     * The input that [i]'s result is, a check's: it has that one's local. Each local of its own would be held in a register
+     * all through a loop that the check was moved out of. Null: a value of its own.
+     */
+    protected open fun itself(i: Inst): Value? = null
+
     /** The graph's phis and instructions, each at its number ([Value.id]). */
     private val values = ArrayList<Value>()
 
@@ -441,10 +447,20 @@ abstract class IrCodegen(
                 last.remove(v)
             }
         }
+        val same = HashMap<Inst, Value>()
+        for (b in g.blocks) for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in local) {
+            var v: Value = itself(i) ?: continue
+            v = same[v] ?: v
+            // (one with a local that is used again after it has none to give)
+            if (v is Const || v in last || v in local || v.kind != i.kind) continue
+            same[i] = v
+            last.remove(i)
+        }
         for (b in g.blocks) {
             for (p in b.phis) if (p !in local) local[p] = slotFor(p.kind)
-            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last && i !in local) local[i] = slotFor(i.kind)
+            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last && i !in local && i !in same) local[i] = slotFor(i.kind)
         }
+        for ((i, v) in same) local[i] = local[v] ?: throw JitBailout("v${v.id}, which v${i.id} is, has no local")
         val base = next
         var end = base
         for (b in g.blocks) {

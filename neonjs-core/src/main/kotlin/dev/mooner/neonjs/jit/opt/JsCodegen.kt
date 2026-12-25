@@ -1078,6 +1078,12 @@ internal class JsCodegen(
     private val numberCalls: List<Inst> = if (!DirectCalls.ENABLED || g.baselineCode) emptyList()
         else forms.duals().filter { it.op == Op.CALL }
 
+    override fun itself(i: Inst): Value? {
+        if (i.op != JsIr.CHECK_CLASS && i.op != JsIr.APPENDABLE && i.op != JsIr.ELEM_OBJ) return null
+        // (one of those held as numbers beside their locals has no object there)
+        return i.inputs[0].takeIf { it !is Inst || it.op != Op.CALL && (it.op != JsIr.PARAM || g.direct < 0 || it.a >= g.direct || g.numbers shr it.a and 1 == 0) }
+    }
+
     override fun loadDual(v: Value, d: Int, want: Byte) {
         mv.visitVarInsn(DLOAD, d)
         mv.visitVarInsn(ALOAD, local[v]!!)
@@ -1322,6 +1328,7 @@ internal class JsCodegen(
             mv.visitTypeInsn(CHECKCAST, ARRAY)
             mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "appendable", "()Z", false)
             mv.visitJumpInsn(IFEQ, exit)
+            if (local[i] == local[i.inputs[0]]) return
             load(i.inputs[0], JT.ANY)
             return done(i, JT.ANY)
         }
