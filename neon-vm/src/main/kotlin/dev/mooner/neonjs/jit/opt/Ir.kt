@@ -73,6 +73,8 @@ class Graph(
      * (Deopt.tierUp), as the baseline compiler's code does (JitInput.tierUp).
      */
     @JvmField var tierUp = false
+    /** Whether the code's loops leave it now and then to enter it again ([T2.REENTER]). */
+    @JvmField var reenters = false
     /** Whether a loop was copied on a closure test (Unswitch): T2 builds the graph again without that where it is too large. */
     @JvmField var unswitched = false
     /** Whether the graph is made into a baseline (T2.compileBaselines): its class is shared by its bytes. */

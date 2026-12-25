@@ -99,6 +99,23 @@ object T2 {
         }
     }
 
+    /**
+     * Whether loops of the tier's speculating code leave it now and then and enter it again at once (VmDeopt.reenter;
+     * `-Dneonjs.jit.reenter=true|false`; on where the platform is ART). ART compiles a method that is called once and runs
+     * long while it runs, for the loop it is in, and that code is not what it makes of the method for the next call: every
+     * loop counts as one that may be entered anywhere, so nothing is moved out of it and its values are in memory at each
+     * turn. Such a loop ran 2 to 4 times as long as in the code of the next call, which the activation never got to
+     * (docs/OPTIMIZING_TIER.md, "Loops that run on"). HotSpot's code for a loop that runs is as good as any.
+     */
+    @JvmField @Volatile var REENTER: Boolean =
+        System.getProperty("neonjs.jit.reenter")?.toBoolean() ?: (System.getProperty("java.vm.name") == "Dalvik")
+
+    /**
+     * Testing: with `-Dneonjs.jit.reenterStress=N` (3 without a value), loops look at each turn whether to leave the code to
+     * enter it again, and one look in N says so.
+     */
+    @JvmField @Volatile var REENTER_STRESS: Int = System.getProperty("neonjs.jit.reenterStress")?.let { it.toIntOrNull() ?: 3 } ?: 0
+
     /** Methods split and the regions they were split into; those that could not be, by reason. */
     @JvmField val splits = AtomicLong()
     @JvmField val splitRegions = AtomicLong()
@@ -178,7 +195,7 @@ object T2 {
         // Debugging: `-Dneonjs.jit.t2Stats` prints the counters when the process exits
         if (System.getProperty("neonjs.jit.t2Stats") != null) Runtime.getRuntime().addShutdownHook(Thread {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
-                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} for calls=$forCalls for loops=$forLoops reasons=$failureReasons")
+                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} entered again=${dev.mooner.neonjs.jit.VmDeopt.reentries} for calls=$forCalls for loops=$forLoops reasons=$failureReasons")
             System.err.println("T2 baselines=$baselines the only code=$baselinesWhole (not, for an entry: $baselinesNotWhole)" +
                 " shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
@@ -515,6 +532,7 @@ object T2 {
 
     private fun build(cb: CodeUnit, unswitch: Boolean, baseline: Boolean): Graph {
         val g = Dialects.of(cb).build(cb, stressExits = Jit.DEOPT_STRESS > 0, unswitch = unswitch, baseline = baseline)
+        g.reenters = !baseline && Dialects.of(cb).speculates && (REENTER || REENTER_STRESS > 0)
         if (PRINT != null && cb.name.contains(PRINT)) System.err.println("T2 ${cb.name}:\n${IrPrinter.print(g)}")
         if (VERIFY) IrVerifier.verify(g)
         return g

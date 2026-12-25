@@ -1189,8 +1189,9 @@ abstract class GraphBuilder(
                 s.site?.values()?.forEach { use(it) }
             }
         }
-        // (a move to the tier's code at a header passes its registers: one whose every use was decided is read there)
-        if (g.tierUp) for (b in g.blocks) if (b.site == null) b.entryRegs?.forEach { use(it) }
+        // (a move to the tier's code at a header passes its registers, as does one that enters the same code again: one
+        // whose every use was decided is read there)
+        if (g.tierUp || speculate && (T2.REENTER || T2.REENTER_STRESS > 0)) for (b in g.blocks) if (b.site == null) b.entryRegs?.forEach { use(it) }
         while (work.isNotEmpty()) {
             val p = work.removeLast()
             for (v in p.inputs) use(v)

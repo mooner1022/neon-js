@@ -17,6 +17,7 @@ const val CODE_UNIT = "dev/mooner/neonjs/compiler/CodeUnit"
 const val CODE_UNIT_D = "Ldev/mooner/neonjs/compiler/CodeUnit;"
 const val VM_RT = "dev/mooner/neonjs/jit/VmRt"
 const val VM_DEOPT = "dev/mooner/neonjs/jit/VmDeopt"
+const val COMPILED_CODE = "dev/mooner/neonjs/jit/CompiledCode"
 
 const val L_FRAME = 1
 const val L_CONSTS = 2

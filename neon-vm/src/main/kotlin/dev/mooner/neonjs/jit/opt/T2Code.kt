@@ -13,6 +13,25 @@ import dev.mooner.neonjs.vm.VmFrame
  */
 abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: CodeUnit) : CompiledCode {
     @JvmField var deopts = 0
+
+    /** How often a loop of the code looked whether to leave it ([reenter]), and the time that says yes. */
+    private var looks = 0L
+    private var leaveAt = 2L
+
+    /**
+     * Whether a loop of the code, a few thousand turns after the last look, is to leave it and enter it again ([T2.REENTER]):
+     * at the second look of the code's activations, and then each time half as many again have been made as there were. So a
+     * loop that runs on is in the method the platform compiled whole at the latest half as long again after it was there as
+     * the code had run until then, and leaves the code a few dozen times in an hour.
+     */
+    fun reenter(): Boolean {
+        val stress = T2.REENTER_STRESS
+        if (stress > 0) return ++looks % stress == 0L
+        if (++looks < leaveAt) return false
+        leaveAt = looks + maxOf(1L, looks shr 1)
+        return true
+    }
+
     /** Exits by speculation (indexed as [data]), made when the first is taken; whether the code gave way already. */
     @JvmField var specExits: IntArray? = null
     @JvmField var reverted = false

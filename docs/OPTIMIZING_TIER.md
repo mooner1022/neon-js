@@ -1621,10 +1621,52 @@ us for a loop of 2,000 turns before the change of the program and after it, and 
 A ray tracer's loop over a scene with `for-of` went from 403 to 50 us, the whole program from 2.8 to 1.4 ms a run, a
 parser's from 544 to 278 us; of 17 other programs none is measurably slower (HotSpot, a JVM each).
 
+## Loops that run on
+
+ART compiles a method that is called once and runs long while it runs, for the loop it is in (on-stack replacement), and
+that code is not the code it makes of the method for the next call. In it every loop counts as one that may be entered
+anywhere: nothing is moved out of a loop, and its values are in memory at each turn. The activation stays in that code
+until it returns, so a program whose work is one call of a function, or a loop of the script itself, never got to the code
+that ART had made of the same method meanwhile. HotSpot's code for a loop that runs is as good as any.
+
+- A loop of the tier's speculating code leaves it now and then and enters it again at once (`T2.REENTER`,
+  `VmDeopt.reenter`): the registers of the loop's header go into the frame, the method returns, and it is called again
+  with the frame at that header, as code compiled while a loop runs is entered. The new call runs what ART has made of
+  the whole method.
+- Where the interrupt check is made (every 4,096 back edges, `IrCodegen.reenterCheck`), the code asks `T2Code.reenter`
+  whether it is time: at the second look of the code's activations, and then each time half as many again have been made as
+  there were. The code leaves a few dozen times in an hour, and a loop is in the good code at the latest half as long
+  again after that was there as it had run until then. The turns between two checks are as they were.
+- A loop around others looks when half of the budget is gone, since the turns of those in it use up the same budget and
+  they may have no entry of their own (those of calls compiled inlined).
+- An activation that started in the code goes on from `VmDeopt.reenter`, under it, once; from then on the code returns
+  `VmRt.REENTER` to where it was called with the frame (`Jit.reenter`), so that activations do not nest. Code that
+  suspends is given back its frame by what runs it (`Interpreter.executeSuspendable`).
+- A header with an entry is left through that entry, so nothing new is taken for granted there. One without (an object that
+  is not made lives across it, "Objects made by `new`"; the operand stack holds something) is not left.
+- It is on where the platform is ART, and off on HotSpot, whose code is unchanged (`-Dneonjs.jit.reenter=true|false`).
+  `-Dneonjs.jit.reenterStress=N` looks at every turn and leaves at one in N, on either.
+
+One call of a few seconds on ART (x86-64, API 30), us per unit of work in its last third:
+
+| program       | as it was | entering again | node |
+|---------------|-----------|----------------|------|
+| n-body        | 1,172     | 517            | 89   |
+| Mandelbrot    | 155       | 26             | 14   |
+| small VM      | 2,923     | 1,331          | 551  |
+| matrices      | 3,395     | 901            | 353  |
+| CRC           | 509       | 252            | 130  |
+| text          | 221       | 75             | 26   |
+| objects       | 1,911     | 1,608          | 196  |
+| game          | 444       | 173            | 43   |
+
+Programs that call their functions again and again were there already: of 41, warmed up for 1.2 s, none changed by more
+than the runs of one build differ.
+
 ## Testing
 
 - Modes: `-Dneonjs.jit.tier2`, `-Dneonjs.jit.t2Stress` (P1), `-Dneonjs.jit.deoptStress=N`, combined with Test262's
-  `--mode compiled|adaptive` and `-Dneonjs.jit.osrStress`. The runner prints deoptimization counts next to the OSR line.
+  `--mode compiled|adaptive`, `-Dneonjs.jit.osrStress` and `-Dneonjs.jit.reenterStress=N`. The runner prints deoptimization counts next to the OSR line.
   `-Dneonjs.jit.t2Print=name` prints the IR of each block compiled whose name contains `name`; `-Dneonjs.jit.t2Stats`
   prints the tier's counters (blocks compiled, exits, tier-ups) when the process exits; `-Dneonjs.jit.t2Verify` checks
   every graph;

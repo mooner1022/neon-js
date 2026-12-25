@@ -125,6 +125,24 @@ object Jit {
     }
 
     private fun enter(c: CompiledCode, f: VmFrame): Any? {
+        val r = enterOnce(c, f)
+        return if (r === VmRt.REENTER) reenter(c, f) else r
+    }
+
+    /**
+     * Gives [f], a loop of which left [c] to be entered again ([VmRt.REENTER]), to it, as often as that happens. Returns as
+     * [CompiledCode.run] of an interpreted frame does, [VmRt.DEOPTED] also where the code took it no more (it had it at
+     * this loop's header a moment ago, with the same registers: not expected).
+     */
+    fun reenter(c: CompiledCode, f: VmFrame): Any? {
+        var r: Any?
+        do r = enterOnce(c, f) while (r === VmRt.REENTER)
+        if (r !== VmRt.NO_OSR) return r
+        (c as? dev.mooner.neonjs.jit.opt.T2Code)?.declined(f.pc)
+        return VmRt.DEOPTED
+    }
+
+    private fun enterOnce(c: CompiledCode, f: VmFrame): Any? {
         val first = f.pc == 0 && f.unit.flags and (CodeUnit.GENERATOR or CodeUnit.ASYNC) != 0
         if (first) f.pc = VmRt.LOOP_AT_START
         try {

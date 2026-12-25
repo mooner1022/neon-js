@@ -26,6 +26,16 @@ object VmRt {
     @JvmField val DEOPTED = Any()
 
     /**
+     * Returned by [CompiledCode.run] given an interpreted frame, when a loop left the code to be entered again at once
+     * ([VmDeopt.reenter]): the frame is at the loop's header. [Jit] does so; nothing else sees it but what runs code that
+     * suspends.
+     */
+    @JvmField val REENTER = Any()
+
+    /** Whether a loop of [code] is to leave it now and enter it again (T2Code.reenter). */
+    @JvmStatic fun reenter(code: Any?): Boolean = (code as dev.mooner.neonjs.jit.opt.T2Code).reenter()
+
+    /**
      * Whether register [r] of an interpreted frame's [slots] holds [v]: the same object, number (NaN is NaN, -0 is not 0)
      * or string.
      */

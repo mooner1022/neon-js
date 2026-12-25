@@ -306,7 +306,8 @@ object Interpreter {
         agent.topFrame = f
         try {
             val r = try {
-                c.run(f)
+                // (a loop that leaves the code to enter it again)
+                c.run(f).let { if (it === dev.mooner.neonjs.jit.VmRt.REENTER) dev.mooner.neonjs.jit.Jit.reenter(c, f) else it }
             } catch (e: Throwable) {
                 throw dev.mooner.neonjs.jit.JitRt.leaveCompiled(e, f)
             }

@@ -57,6 +57,8 @@ abstract class IrCodegen(
         val label: Label, val state: FrameState, val counted: Boolean, val spec: Int = -1, val suspend: Inst? = null,
         /** A move to a later version of the code at a loop header (Graph.tierUp), with the header's registers. */
         val tierUp: Boolean = false,
+        /** A loop that leaves the code to enter it again (Graph.reenters), with the registers of its header. */
+        val reenter: Boolean = false,
     )
 
     /** The exit of a speculation [i] makes (counted, and noted where it failed: T2Code.exit). */
@@ -341,13 +343,16 @@ abstract class IrCodegen(
             m.visitEnd()
             return
         }
-        if (e.tierUp) {
-            // (at a loop header of the function compiled) the later version goes on, from the header's registers
+        if (e.tierUp || e.reenter) {
+            // (at a loop header of the function compiled) the later version goes on, from the header's registers, or this one
             hidden()
             m.visitVarInsn(ALOAD, L_FRAME)
             em.iconst(s.pc)
             array(slotsOf(s))
-            m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "tierUp", "(${VM_FRAME_D}I$CONSTS_D)$OBJ", false)
+            if (e.reenter) {
+                m.visitVarInsn(ALOAD, 0)
+                m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "reenter", "(${VM_FRAME_D}I${CONSTS_D}L$COMPILED_CODE;)$OBJ", false)
+            } else m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "tierUp", "(${VM_FRAME_D}I$CONSTS_D)$OBJ", false)
             m.visitInsn(ARETURN)
             m.visitMaxs(0, 0)
             m.visitEnd()
@@ -450,6 +455,8 @@ abstract class IrCodegen(
                 used.addAll(i.inputs)
                 i.state?.let { s -> used.addAll(s.values); s.site?.let { used.addAll(it.values()) } } // an exit reads them
             }
+            // a loop that leaves the code to enter it again passes its header's registers
+            if (g.reenters && b.site == null && b.loopHeader) b.entryRegs?.let { used.addAll(it) }
             // a move to the tier's code at a loop header passes the header's registers as each back edge gives them
             if (g.tierUp && b.site == null && b.loopHeader) b.entryRegs?.let { regs -> for (p in b.preds) used.addAll(edgeRegs(p, b, regs)) }
         }
@@ -574,7 +581,7 @@ abstract class IrCodegen(
         mv.visitVarInsn(ASTORE, L_CONSTS)
         loadAgent()
         mv.visitVarInsn(ASTORE, L_AGENT)
-        iconst(4096)
+        iconst(BUDGET)
         mv.visitVarInsn(ISTORE, L_BUDGET)
         // homes start with a value of their kind (the verifier wants them assigned where a handler reads them)
         for ((r, k) in homeKind) {
@@ -975,19 +982,58 @@ abstract class IrCodegen(
             for (p in s.phis) if (!there(p)) load(p.inputs[k], p.kind)
             for (p in s.phis.asReversed()) if (!there(p)) store(p)
         }
-        if (back && !tierUp) interruptCheck(label[s]!!)
+        if (back && !tierUp) {
+            if (g.reenters && reenterable(s)) reenterCheck(s) else interruptCheck(label[s]!!)
+        }
         mv.visitJumpInsn(GOTO, label[s])
     }
 
-    /** The interrupt check at the end of a back edge to [header]: jumps there itself but where its budget ran out. */
-    private fun interruptCheck(header: Label) {
+    /**
+     * The interrupt check at the end of a back edge to [header]: jumps there itself but where its budget is down to [to]
+     * (at least that: it has run out, or the turns since the last check are worth one here).
+     */
+    private fun interruptCheck(header: Label, to: Int = 0) {
         mv.visitIincInsn(L_BUDGET, -1)
         mv.visitVarInsn(ILOAD, L_BUDGET)
-        mv.visitJumpInsn(IFGT, header)
+        if (to == 0) mv.visitJumpInsn(IFGT, header) else {
+            iconst(to)
+            mv.visitJumpInsn(IF_ICMPGT, header)
+        }
         mv.visitVarInsn(ALOAD, L_AGENT)
         mv.visitMethodInsn(INVOKEVIRTUAL, agentClass, "checkInterrupt", "()V", false)
-        iconst(4096)
+        iconst(BUDGET)
         mv.visitVarInsn(ISTORE, L_BUDGET)
+    }
+
+    /** Whether a loop at header [s] may leave the code and enter it again there: it has an entry, and the header's registers. */
+    private fun reenterable(s: Block): Boolean =
+        s.site == null && s.entryDepth == 0 && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0 &&
+            s.entryRegs.let { regs -> regs != null && regs.all { it is Const || local[it] != null } }
+
+    /** The headers of loops with other loops in them, whatever call those are of. */
+    private val outer: Set<Block> by lazy {
+        g.blocks.filterTo(HashSet()) { h ->
+            h.loopHeader && Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! }).any { it !== h && it.loopHeader }
+        }
+    }
+
+    /** The exits that leave the code to enter it again at a loop's header, by that. */
+    private val reentries = HashMap<Block, Label>()
+
+    /**
+     * The end of a back edge to loop header [s], the header's phis assigned: the interrupt check, and where it is made,
+     * whether the loop is to leave the code and enter it again (T2Code.reenter). Turns of loops in this one use up the same
+     * budget, and those of calls compiled inlined have no entry to leave for: a loop around others looks as soon as half
+     * of it is gone, or it would hardly ever be its turn.
+     */
+    private fun reenterCheck(s: Block) {
+        interruptCheck(label[s]!!, if (T2.REENTER_STRESS > 0) BUDGET else if (s in outer) BUDGET / 2 else 0)
+        mv.visitVarInsn(ALOAD, 0)
+        mv.visitMethodInsn(INVOKESTATIC, VM_RT, "reenter", "($OBJ)Z", false)
+        mv.visitJumpInsn(IFEQ, label[s])
+        mv.visitJumpInsn(GOTO, reentries.getOrPut(s) {
+            Label().also { exits.add(Exit(it, FrameState(s.pc, s.entryRegs!!.clone(), null), counted = false, reenter = true)) }
+        })
     }
 
     protected fun trivialEdge(b: Block, s: Block) = s.phis.isEmpty() && index[s]!! > index[b]!!
@@ -1010,7 +1056,7 @@ abstract class IrCodegen(
         mv.visitJumpInsn(IFGT, ok)
         mv.visitVarInsn(ALOAD, L_AGENT)
         mv.visitMethodInsn(INVOKEVIRTUAL, agentClass, "checkInterrupt", "()V", false)
-        iconst(4096)
+        iconst(BUDGET)
         mv.visitVarInsn(ISTORE, L_BUDGET)
         frame()
         mv.visitVarInsn(ALOAD, 0)
@@ -1229,6 +1275,9 @@ abstract class IrCodegen(
         fun bodyDesc(g: Graph) = "($VM_FRAME_D" + paramsDesc(g.direct, g.numbers) + ")" + (if (g.numResult) "D" else OBJ)
 
         const val SUPER = "dev/mooner/neonjs/jit/opt/T2Code"
+
+        /** The back edges between two interrupt checks. */
+        private const val BUDGET = 4096
         private const val INIT_D = "([Ljava/lang/Object;$CODE_UNIT_D)V"
 
         /**

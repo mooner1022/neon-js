@@ -19,7 +19,8 @@ internal object Programs {
     }
 
     /**
-     * Program [name] gives the interpreter's results, at least [lines] of them, in both tiers, wherever an exit is taken,
+     * Program [name] gives the interpreter's results, at least [lines] of them, in both tiers, wherever an exit is taken or a loop
+     * leaves its code to enter it again,
      * its functions compiled after so many ([thresholds]) calls and rounds of loops.
      */
     fun assertAsTheInterpreter(name: String, lines: Int, vararg thresholds: Int = intArrayOf(6)) {
@@ -34,8 +35,12 @@ internal object Programs {
                 Jit.DEOPT_STRESS = stress
                 for (t in thresholds) assertEquals(expected, run(ExecutionMode.ADAPTIVE, t), "deoptStress=$stress, threshold $t")
             }
+            Jit.DEOPT_STRESS = saved
+            T2.REENTER_STRESS = 2
+            for (t in thresholds) assertEquals(expected, run(ExecutionMode.ADAPTIVE, t), "reenterStress, threshold $t")
         } finally {
             Jit.DEOPT_STRESS = saved
+            T2.REENTER_STRESS = 0
         }
         assertTrue(T2.failureReasons.keys.none { "VerifyError" in it || "gives kind" in it }, T2.failureReasons.keys.toString())
     }

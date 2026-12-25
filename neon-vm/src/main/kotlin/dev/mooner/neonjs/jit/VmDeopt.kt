@@ -38,6 +38,29 @@ object VmDeopt {
         return if (entered) VmRt.DEOPTED else dialect.interpret(f)
     }
 
+    /** Loops that left their code to enter it again ([reenter]). */
+    @JvmField val reentries = AtomicLong()
+
+    /**
+     * Continues [f], one of whose loops left [code] at the header [pc] with the registers [values], in the same code: the
+     * activation calls it anew, and so runs what the platform made of the method meanwhile (T2Code.reenter). The first
+     * time in an activation that started in the code from here, under it; from then on, and in one the interpreter gave the
+     * code, from where that is done ([VmRt.REENTER]): activations do not nest, however long the loop runs. Returns the
+     * frame's result, or [VmRt.REENTER].
+     */
+    @JvmStatic
+    fun reenter(f: VmFrame, pc: Int, values: Array<Any?>, code: CompiledCode): Any? {
+        reentries.incrementAndGet()
+        val entered = !f.isCompiled
+        val dialect = Dialects.of(f.unit)
+        dialect.dropInlined(f)
+        write(f, values)
+        f.pc = pc
+        if (entered) return VmRt.REENTER
+        val r = Jit.reenter(code, f)
+        return if (r === VmRt.DEOPTED) dialect.interpret(f) else r
+    }
+
     /** Among the values of an exit taken as an activation enters a loop: the register stays as the frame has it. */
     @JvmField val KEEP: Any = Any()
 

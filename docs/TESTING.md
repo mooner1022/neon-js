@@ -29,8 +29,9 @@ same ones in every run, spread over every directory. Each runs in
 - the interpreter;
 - compiled mode with `t2Stress` (every block compiled by T1, then by T2 at once);
 - the same with `deoptStress` (exits taken one time in three, so every exit's state is used);
-- adaptive mode with `t2Stress` and `osrStress` (every loop entered compiled after its first iteration), with and
-  without `deoptStress`;
+- adaptive mode with `t2Stress` and `osrStress` (every loop entered compiled after its first iteration), and with
+  `deoptStress` and `reenterStress` too (loops leave their code one turn in three to enter it again, as they now and then
+  do on ART);
 - compiled mode with `irBaseline` (every baseline made by the optimizing tier's pipeline without speculations, T1's
   only where it has none: what a language without a compiler of its own runs, docs/IR_NEUTRALITY.md §5), which must
   take no exit at all, and with `baselineCheck`: every baseline generated even where a graph of the same identity has
@@ -122,5 +123,5 @@ docs/LINT.md.
 - `--timeout MS`, `--threads N`, `--known FILE`, `--intl`, `--staging`, `--out FILE`, `-v`.
 
 The JIT's own switches are JVM properties, given in `JAVA_OPTS`: `-Dneonjs.jit.t2Stress`, `-Dneonjs.jit.deoptStress[=N]`,
-`-Dneonjs.jit.osrStress`, `-Dneonjs.jit.t2Speculate=false`, `-Dneonjs.jit.dump=DIR`, `-Dneonjs.jit.t2Print=name`,
+`-Dneonjs.jit.osrStress`, `-Dneonjs.jit.reenterStress[=N]`, `-Dneonjs.jit.t2Speculate=false`, `-Dneonjs.jit.dump=DIR`, `-Dneonjs.jit.t2Print=name`,
 `-Dneonjs.jit.t2Verify`, `-Dneonjs.jit.t2Stats`, `-Dneonjs.jit.t2Trace` (docs/OPTIMIZING_TIER.md, "Testing").
