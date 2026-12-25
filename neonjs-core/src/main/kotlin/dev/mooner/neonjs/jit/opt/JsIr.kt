@@ -321,6 +321,11 @@ object JsIr {
     const val ELEM_PRESENT = 2116
     /** (key, count): whether the key, a number, is one of 0 until count (one with a fraction between them too). */
     const val ELEM_IN = 2117
+    /**
+     * (array, key, value) `array[key] = value` of an [APPENDABLE] array, the key one of its elements or the next after them
+     * ([ElemForm.OPEN] of a store); an exit to [Inst.state], before the instruction, for any other.
+     */
+    const val ELEM_NEXT = 2121
     const val BIG_COPY = -1
     const val BIG_UNSIGNED = -2
     const val BIG_SIGNED = -3
@@ -637,6 +642,7 @@ object JsIr {
         ELEM_ABSENT -> "ElemAbsent"
         ELEM_PRESENT -> "ElemPresent"
         ELEM_IN -> "ElemIn"
+        ELEM_NEXT -> "ElemNext"
         HELD_BIG -> "HeldBig"
         ARRAY_STEP -> "ArrayStep"
         NEXT_INDEX -> "NextIndex"

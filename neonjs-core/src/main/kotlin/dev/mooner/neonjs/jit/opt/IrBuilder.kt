@@ -483,6 +483,7 @@ internal class IrBuilder(
                 JsIr.intArith(i.op) && i.kind == JT.INT -> asInt.addAll(i.inputs)
                 i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> asInt.add(i.inputs[1])
                 i.op == JsIr.ELEM_IN -> asInt.add(i.inputs[0])
+                i.op == JsIr.ELEM_NEXT -> asInt.add(i.inputs[1])
                 i.op == JsIr.ELEM_STORE -> {
                     asInt.add(i.inputs[1])
                     if (ElemForm.isInteger(i.a)) asInt.add(i.inputs[2])
@@ -525,6 +526,7 @@ internal class IrBuilder(
             JT.isBitwise(i.op) || i.op == Op.BNOT -> i.inputs.forEach { demand(it) }
             i.op == Op.GET_ELEM || i.op == Op.PUT_ELEM || i.op == Op.TO_KEY_FOR_BASE || i.op == JsIr.ELEM_LOAD || i.op == JsIr.ELEM_KEY || i.op == JsIr.CHAR_AT || i.op == JsIr.CHAR_CODE -> demand(i.inputs[1])
             i.op == JsIr.ELEM_IN -> demand(i.inputs[0])
+            i.op == JsIr.ELEM_NEXT -> demand(i.inputs[1])
             i.op == JsIr.ELEM_STORE -> {
                 demand(i.inputs[1])
                 if (ElemForm.isInteger(i.a)) demand(i.inputs[2])
@@ -1247,6 +1249,8 @@ internal class IrBuilder(
                     val form = elemForm(pc, pc)
                     if (form == 0) {
                         if (!keyed(at) && !forInValue(at)) generic(at)
+                    } else if (op == Op.PUT_ELEM && form and ElemForm.OPEN != 0) {
+                        nextElement(at)
                     } else if (form and (ElemForm.OPEN or ElemForm.HOLES) != 0) {
                         openElement(at, form)
                         return false
@@ -2056,6 +2060,20 @@ internal class IrBuilder(
                     p.inputs.add(Const(Undefined))
                 })
                 cur = end
+            }
+        }
+
+        /** PUT_ELEM where the interpreter saw arrays written right after their last elements too ([ElemForm.OPEN]). */
+        private fun nextElement(at: At) {
+            with(at) {
+                if (stack.size < 3) throw JitBailout("operand stack underflow at $pc")
+                val (o, key, v) = stack.subList(stack.size - 3, stack.size).toList()
+                val before = state(pc)
+                fun made(op: Int, a: Int, vararg inputs: Value): Inst =
+                    add(cur, Inst(op, arrayOf(*inputs), a, 0, 0, ElemForm.opened(code, pc), stmt)).also { it.hasResult = op != JsIr.ELEM_NEXT; it.state = before }
+                made(JsIr.ELEM_NEXT, 0, made(JsIr.APPENDABLE, 0, made(JsIr.ELEM_OBJ, ElemForm.ARRAY, o)), key, v)
+                repeat(3) { pop() }
+                stack.add(v)
             }
         }
 

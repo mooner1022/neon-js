@@ -280,7 +280,7 @@ internal object ElemForm {
         }
         if (o is dev.mooner.neonjs.runtime.JSArray) {
             val form = if (o.nums != null) NUMS else ARRAY
-            if (i !in 0 until o.denseLen) return if (load && !o.sparse) form or OPEN else NONE
+            if (i !in 0 until o.denseLen) return if ((load || i == o.denseLen) && !o.sparse) form or OPEN else NONE
             return if (form == NUMS || o.elems[i] !== dev.mooner.neonjs.runtime.Hole) form else if (load) ARRAY or HOLES else NONE
         }
         if (o is CharSequence) return if (!load) NONE else if (i >= 0 && i < o.length) STRING else STRING or OPEN

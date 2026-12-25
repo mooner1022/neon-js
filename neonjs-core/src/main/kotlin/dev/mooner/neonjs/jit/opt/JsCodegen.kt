@@ -22,6 +22,7 @@ private const val GLOBAL_ENV = "dev/mooner/neonjs/runtime/GlobalEnv"
 private const val GLOBAL_BINDING = "dev/mooner/neonjs/runtime/GlobalBinding"
 private const val NATIVE = "dev/mooner/neonjs/runtime/NativeFunction"
 private const val ARRAY = "dev/mooner/neonjs/runtime/JSArray"
+private const val ROOM = "dev/mooner/neonjs/runtime/ArrayRoom"
 private const val TYPED = "dev/mooner/neonjs/builtins/JSTypedArray"
 private const val BUFFER = "dev/mooner/neonjs/builtins/JSArrayBuffer"
 private const val HOST_INVOKER = "dev/mooner/neonjs/interop/HostInvoker"
@@ -348,6 +349,7 @@ internal class JsCodegen(
                 return
             }
             JsIr.ELEM_IN -> return elemIn(i)
+            JsIr.ELEM_NEXT -> return nextElement(i)
             JsIr.MATH -> return math(i)
             JsIr.NEW_THIS -> {
                 // (a class's field initializers run code: the position first)
@@ -1995,9 +1997,25 @@ internal class JsCodegen(
         load(i.inputs[0], JT.ANY)
         mv.visitTypeInsn(CHECKCAST, ARRAY)
         load(value, if (number) JT.NUM else JT.ANY)
-        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, if (number) "(L$ARRAY;D)D" else e.descriptor, false)
+        val room = if (roomOf(i.inputs[0])) "L$ROOM;" else ""
+        mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, "(L$ARRAY;" + (if (number) "D" else OBJ) + "$room)D", false)
         result(i, e)
         mv.visitLabel(end)
+    }
+
+    /** The [ArrayRoom] of each array made here that is added to: its index in the code's data. */
+    private val rooms = HashMap<Value, Int>()
+
+    /** Pushes the [ArrayRoom] of array [v] where this code makes it; false: it is made elsewhere, and nothing is pushed. */
+    private fun roomOf(v: Value): Boolean {
+        var a = v
+        while (a is Inst && (a.op == JsIr.APPENDABLE || a.op == JsIr.CHECK_CLASS || a.op == JsIr.ELEM_OBJ)) a = a.inputs[0]
+        if (a !is Inst || a.op != Op.NEW_ARRAY && a.op != JsIr.ARRAY_LITERAL) return false
+        mv.visitVarInsn(ALOAD, dataLocal)
+        iconst(rooms.getOrPut(a) { g.dataIndex(dev.mooner.neonjs.runtime.ArrayRoom()) })
+        mv.visitInsn(AALOAD)
+        mv.visitTypeInsn(CHECKCAST, ROOM)
+        return true
     }
 
     /** [push] in place, to elements without boxes ([number]) or with: [end] after it, [slow] where there is no room or they are not so. */
@@ -3430,6 +3448,70 @@ internal class JsCodegen(
             JsIr.ELEM_LOAD -> if (typed) elemLoad(i, exit) else arrayLoad(i, exit)
             JsIr.ELEM_STORE -> if (typed) elemStore(i, exit) else arrayStore(i, exit)
         }
+        exits.add(specExit(exit, i))
+    }
+
+    /** JsIr.ELEM_NEXT: in place where there is room for the element, or it is there, else [JSArray.putNext]. */
+    private fun nextElement(i: Inst) {
+        val exit = Label()
+        val end = Label()
+        val slow = Label()
+        val value = i.inputs[2]
+        val k = elemIndex(i.inputs[1], exit)
+        // (a constant's box is there: no reason to have the elements without)
+        val number = JT.isNum(kindOf(value)) && value !is Const
+        val a = temp()
+        val d = temp()
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, ARRAY)
+        mv.visitVarInsn(ASTORE, a)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, if (number) "nums" else "elems", if (number) "[D" else CONSTS_D)
+        mv.visitVarInsn(ASTORE, d)
+        if (number) {
+            mv.visitVarInsn(ALOAD, d)
+            mv.visitJumpInsn(IFNULL, slow)
+        }
+        // (one after the last only: what is there already may be a hole, or a loop's that never gets past the end)
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
+        mv.visitJumpInsn(IF_ICMPNE, slow)
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitVarInsn(ALOAD, d)
+        mv.visitInsn(ARRAYLENGTH)
+        mv.visitJumpInsn(IF_ICMPGE, slow)
+        mv.visitVarInsn(ALOAD, d)
+        mv.visitVarInsn(ILOAD, k)
+        load(value, if (number) JT.NUM else JT.ANY)
+        mv.visitInsn(if (number) DASTORE else AASTORE)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitInsn(ICONST_1)
+        mv.visitInsn(IADD)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "denseLen", "I")
+        // (`new Array(n)` has its length before its elements)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitFieldInsn(GETFIELD, ARRAY, "length", "J")
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitInsn(I2L)
+        mv.visitInsn(LCMP)
+        mv.visitJumpInsn(IFGT, end)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitVarInsn(ILOAD, k)
+        mv.visitInsn(ICONST_1)
+        mv.visitInsn(IADD)
+        mv.visitInsn(I2L)
+        mv.visitFieldInsn(PUTFIELD, ARRAY, "length", "J")
+        mv.visitJumpInsn(GOTO, end)
+        mv.visitLabel(slow)
+        mv.visitVarInsn(ALOAD, a)
+        mv.visitVarInsn(ILOAD, k)
+        load(value, if (number) JT.NUM else JT.ANY)
+        if (!roomOf(i.inputs[0])) mv.visitInsn(ACONST_NULL)
+        mv.visitMethodInsn(INVOKEVIRTUAL, ARRAY, "putNext", if (number) "(IDL$ROOM;)Z" else "(I${OBJ}L$ROOM;)Z", false)
+        mv.visitJumpInsn(IFEQ, exit)
+        mv.visitLabel(end)
         exits.add(specExit(exit, i))
     }
 

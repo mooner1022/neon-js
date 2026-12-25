@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.Agent
+import dev.mooner.neonjs.runtime.ArrayRoom
 import dev.mooner.neonjs.runtime.AsciiOrder
 import dev.mooner.neonjs.runtime.EnumCache
 import dev.mooner.neonjs.runtime.JSArray
@@ -692,6 +693,17 @@ object Direct {
     @JvmStatic fun arrayPush(a: JSArray, v: Double): Double {
         if (!a.lengthWritable || a.sparse || !a.extensible || a.length != a.denseLen.toLong() || !a.protoChainClean()) return LEAVE
         a.pushNumber(v)
+        return a.denseLen.toDouble()
+    }
+    /** ... of an array made at the place [room] is of. */
+    @JvmStatic fun arrayPush(a: JSArray, v: Any?, room: ArrayRoom): Double {
+        if (!a.lengthWritable || a.sparse || !a.extensible || a.length != a.denseLen.toLong() || !a.protoChainClean()) return LEAVE
+        a.pushInit(v, room)
+        return a.denseLen.toDouble()
+    }
+    @JvmStatic fun arrayPush(a: JSArray, v: Double, room: ArrayRoom): Double {
+        if (!a.lengthWritable || a.sparse || !a.extensible || a.length != a.denseLen.toLong() || !a.protoChainClean()) return LEAVE
+        a.pushNumber(v, room)
         return a.denseLen.toDouble()
     }
     @JvmStatic fun arrayPop(a: JSArray): Any? = ArrayBuiltins.popDense(a)

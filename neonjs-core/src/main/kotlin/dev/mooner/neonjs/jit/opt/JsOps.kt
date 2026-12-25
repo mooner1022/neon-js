@@ -64,7 +64,9 @@ internal object JsOps : OpTable {
     override fun earlyOf(i: Inst): Int = when (i.op) {
         JsIr.LOAD_SLOT, JsIr.LOAD_SLOTS, JsIr.SLOT_CELL, JsIr.STRING_SLOT, JsIr.CHECK_CHAIN, JsIr.CHECK_ABSENT, JsIr.CTOR_PROTO, JsIr.CHECK_IS,
         JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, Ir.CHECK_CLOSURE, JsIr.CHECK_INTRINSIC, JsIr.CHECK_EPOCH,
-        JsIr.GLOBAL_BINDING, JsIr.ELEM_OBJ, JsIr.ELEM_LOAD -> OpInfo.EARLY_CHECK
+        JsIr.GLOBAL_BINDING, JsIr.ELEM_OBJ, JsIr.ELEM_LOAD, JsIr.CHECK_CLASS -> OpInfo.EARLY_CHECK
+        // (its input an array as ELEM_OBJ or CHECK_CLASS gives it: wherever that is made, it is one)
+        JsIr.APPENDABLE -> OpInfo.EARLY_CHECK
         JsIr.LENGTH -> if (JsIr.isString(i.inputs[0])) OpInfo.EARLY_VALUE else OpInfo.EARLY_CHECK
         // (as values: what makes them says what they are)
         JsIr.CELL_LOAD, JsIr.ELEM_DATA, JsIr.ELEM_LEN, JsIr.ELEM_OFF, JsIr.DENSE_LEN, JsIr.ELEM_NUMS, JsIr.TYPED_LENGTH, JsIr.ENV_PARENT, JsIr.ACCESSOR,
@@ -89,6 +91,7 @@ internal object JsOps : OpTable {
         JsIr.CHECK_STRING -> "what" to "string"
         Ir.CHECK_CLOSURE -> "function" to g.data[i.a]
         JsIr.CHECK_INTRINSIC -> "function" to i.a
+        JsIr.CHECK_CLASS -> "class" to i.a
         JsIr.CHECK_IS -> "which" to g.data[i.a]
         JsIr.ELEM_OBJ -> "elements" to ElemForm.isArray(i.a)
         else -> null
@@ -377,6 +380,7 @@ internal object JsOps : OpTable {
             }
         })
         def(JsIr.ELEM_STORE, WRITES_ELEMENT)
+        def(JsIr.ELEM_NEXT, OpInfo.WRITES_ARRAY)
         // (a host object's bound method: made once per object, nothing else)
         def(JsIr.HOST_METHOD, REMOVABLE)
 

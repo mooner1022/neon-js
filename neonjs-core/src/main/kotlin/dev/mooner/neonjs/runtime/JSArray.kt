@@ -61,6 +61,12 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
         /** The longest array whose elements all get their room at the first one. */
         private const val FIRST_MOST = 1024L
 
+        /** The room an array without elements gets for its first. */
+        const val FIRST_ROOM = 8
+
+        /** How much room is made for elements where [size] is full. */
+        fun roomAfter(size: Int): Int = if (size < 64) maxOf(FIRST_ROOM, size * 2) else size + (size shr 1) + 1
+
         @JvmStatic
         fun of(proto: JSObject?, values: Array<Any?>): JSArray {
             val a = JSArray(proto)
@@ -184,7 +190,10 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
      * cost is that of making it. Returns [nums]. The boxes' old place is emptied: compiled code that still has it finds
      * holes there, and leaves.
      */
-    fun unbox(): DoubleArray? {
+    fun unbox(): DoubleArray? = unbox(elems.size)
+
+    /** [unbox] into an array with room for [room] elements. */
+    private fun unbox(room: Int): DoubleArray? {
         val had = nums
         if (had != null || special and (SPARSE or BOXED) != 0) return had
         val d = elems
@@ -193,8 +202,8 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             special = special or BOXED
             return null
         }
-        if (d.size >= 8192) Agent.current.get()?.reserveAllocation(d.size * 8L)
-        val n = DoubleArray(d.size)
+        if (room >= 8192) Agent.current.get()?.reserveAllocation(room * 8L)
+        val n = DoubleArray(room)
         for (i in 0 until m) n[i] = d[i] as Double
         java.util.Arrays.fill(d, 0, m, Hole)
         boxings = 0
@@ -219,36 +228,43 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     }
 
     /** [pushInit] of a number without a box: an array without elements has them unboxed, one that is full from here on. */
-    fun pushNumber(v: Double) {
+    fun pushNumber(v: Double, room: ArrayRoom? = null) {
         if (nums == null) {
             if (denseLen == 0 && special and BOXED == 0) {
-                nums = DoubleArray(elems.size)
+                nums = DoubleArray(if (elems.size == 0) moreRoom(0, room) else elems.size)
                 elems = EMPTY
-            } else if ((if (denseLen == elems.size) unbox() else wanted()) == null) return pushInit(Ops.num(v))
+            } else if ((if (denseLen == elems.size) unbox(moreRoom(denseLen, room)) else wanted()) == null) return pushInit(Ops.num(v), room)
         }
-        appendNumber(v)
+        appendNumber(v, room)
         length = denseLen.toLong()
     }
 
-    private fun appendNumber(v: Double) {
+    private fun appendNumber(v: Double, room: ArrayRoom?) {
         var n = nums!!
         if (denseLen == n.size) {
-            n = n.copyOf(roomAfter(n.size))
+            n = n.copyOf(moreRoom(n.size, room))
             nums = n
         }
         n[denseLen++] = v
     }
 
-    /** How much room is made for elements where [size] is full. */
-    private fun roomAfter(size: Int): Int =
+    /** How much room is made for elements where [size] is full, in an array made at the place [room] is of. */
+    private fun moreRoom(size: Int, room: ArrayRoom?): Int {
         // (the first of an array made with a length, `new Array(n)`: the rest are likely to follow)
-        if (size == 0) (if (length in 1..FIRST_MOST) length.toInt() else 8) else if (size < 64) size * 2 else size + (size shr 1) + 1
+        if (size == 0 && length in 1..FIRST_MOST) return length.toInt()
+        if (room != null) {
+            // (the first, or the first after those of a literal)
+            if (size < FIRST_ROOM) return maxOf(room.first(), if (size < FIRST_ROOM / 2) FIRST_ROOM else 2 * FIRST_ROOM)
+            room.outgrew(size)
+        }
+        return roomAfter(size)
+    }
 
     /**
      * [trySetIndexFast] of a number without a box. One that goes past the end where there is no more room takes the elements
      * out of their boxes as they are moved, an array's first with them.
      */
-    fun trySetNumber(i: Int, v: Double): Boolean {
+    fun trySetNumber(i: Int, v: Double, room: ArrayRoom? = null): Boolean {
         val n = nums
         if (n != null) {
             if (i < denseLen) {
@@ -263,13 +279,20 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
                 return true
             }
         }
-        return setNumber(i, v)
+        return setNumber(i, v, room)
     }
 
-    private fun setNumber(i: Int, v: Double): Boolean {
-        nums ?: (if (i == denseLen && i == elems.size) unbox() else null) ?: return trySetIndexFast(i, Ops.num(v))
+    /**
+     * `a[i] = v` of an [appendable] array where [i] is one of its elements or the next after them (compiled code's
+     * JsIr.ELEM_NEXT, which does the most common of it in place); false: another store, and nothing done.
+     */
+    fun putNext(i: Int, v: Any?, room: ArrayRoom?): Boolean = i >= 0 && i <= denseLen && trySetIndexFast(i, v, room)
+    fun putNext(i: Int, v: Double, room: ArrayRoom?): Boolean = i >= 0 && i <= denseLen && trySetNumber(i, v, room)
+
+    private fun setNumber(i: Int, v: Double, room: ArrayRoom?): Boolean {
+        nums ?: (if (i == denseLen && i == elems.size) unbox(moreRoom(i, room)) else null) ?: return trySetIndexFast(i, Ops.num(v), room)
         if (i != denseLen || !extensible || !lengthWritable || !protoChainClean()) return false
-        appendNumber(v)
+        appendNumber(v, room)
         if (denseLen.toLong() > length) length = denseLen.toLong()
         return true
     }
@@ -334,7 +357,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     }
 
     /** Direct element store; returns false if the slow path must be used. */
-    fun trySetIndexFast(i: Int, v: Any?): Boolean {
+    fun trySetIndexFast(i: Int, v: Any?, room: ArrayRoom? = null): Boolean {
         if (sparse) return false
         if (i < denseLen) {
             if (nums != null) {
@@ -350,7 +373,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             return true
         }
         if (i == denseLen && extensible && lengthWritable && protoChainClean()) {
-            appendDense(v)
+            appendDense(v, room)
             if (denseLen.toLong() > length) length = denseLen.toLong()
             return true
         }
@@ -382,17 +405,23 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
     /** Whether there is a hole at [i], one of the first [denseLen]. */
     fun isHole(i: Int): Boolean = nums == null && elems[i] === Hole
 
-    private fun appendDense(v: Any?) {
+    private fun appendDense(v: Any?, room: ArrayRoom? = null) {
         if (nums != null) {
-            if (v is Double) return appendNumber(v)
+            if (v is Double) return appendNumber(v, room)
             box(true)
         }
-        if (denseLen == elems.size) elems = elems.copyOf(roomAfter(elems.size))
-        elems[denseLen++] = v
+        val n = denseLen
+        if (n == elems.size) {
+            val d = arrayOfNulls<Any?>(moreRoom(n, room))
+            System.arraycopy(elems, 0, d, 0, n)
+            elems = d
+        }
+        elems[n] = v
+        denseLen = n + 1
     }
 
     /** Pushes during array construction (literals, Array.from on fresh arrays). */
-    fun pushInit(v: Any?) {
+    fun pushInit(v: Any?, room: ArrayRoom? = null) {
         if (sparse) {
             val idx = length
             ensureProps().add(PK.fromIndex(idx), v, Attr.ALL)
@@ -400,7 +429,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
             return
         }
         if (denseLen.toLong() == length) {
-            appendDense(v)
+            appendDense(v, room)
             length = denseLen.toLong()
         } else {
             defineOwnProperty(PK.fromIndex(length), PropertyDescriptor.data(v, Attr.ALL))
