@@ -347,7 +347,8 @@ up to three levels deep (small ones six), behind a guard (the closure's code blo
 fails. An exit (`FrameState` on the instruction) is a private method of the generated class (a `T2Code`) that boxes
 the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 16 exits,
 or 4 of one speculation, the block's baseline runs again while the block is compiled again without the speculations that
-failed, three times at most (`CodeBlock.t2Off` then). The inlined calls the code is in are one number in the frame
+failed, three times at most (`CodeBlock.t2Off` then), or with them made on the shapes the caches hold now, where the program
+changed a prototype or declared a global for good (`Grounds`). The inlined calls the code is in are one number in the frame
 (`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is on by
 default (`optimizingTier(false)` of the engine's builder and `-Dneonjs.jit.tier2=false` turn it off); without it, it still
 makes the compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is
@@ -522,7 +523,7 @@ Whether the arrays of a realm do as they were made to is asked at each `for...of
 `concat` and push past the end: Array.prototype's `Symbol.iterator` and `constructor`, the iterator's `next`, `return`
 nowhere among its prototypes, Array's species, no `Symbol.isConcatSpreadable`, no element in a prototype. The answer is one
 bit of Array.prototype (`PlainArrays`, `JSObject.INTACT`), found out once. The five objects it depends on are watched
-(`PropertyMap.watch`): they have shapes of their own, no cache holds a write of theirs, and any change of their properties
+(`PropertyMap.watch`) from when the realm is set up: they have shapes of their own, no cache holds a write of theirs, and any change of their properties
 takes the bit back, a getter's change in place too; the next question finds out again. Elements of Array.prototype
 itself are looked at each time. Before, each question compared the shapes and values of up to five objects, a fifth of the
 time of a program that joins small arrays on ART.

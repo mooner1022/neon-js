@@ -83,7 +83,11 @@ class Realm(@JvmField val agent: Agent) {
     private fun settle() {
         val all = building
         building = null
-        if (all != null) for (o in all) o.settle()
+        if (all == null) return
+        for (o in all) o.settle()
+        // (before any code has a shape of theirs: the first loop over an array gave Object.prototype another one, which every
+        // speculation on a prototype chain failed for)
+        PlainArrays.watch(this)
     }
 
     /** Whether [o], one of the realm's own, is being set up: its properties are defined without a shape for each from here on. */

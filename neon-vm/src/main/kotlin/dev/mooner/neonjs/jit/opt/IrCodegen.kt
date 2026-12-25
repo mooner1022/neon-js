@@ -62,8 +62,12 @@ abstract class IrCodegen(
     /** The exit of a speculation [i] makes (counted, and noted where it failed: T2Code.exit). */
     protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!, cold: Boolean = false, loop: Boolean = false): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
-        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc, cold, loop)))
+        val grounds = if (onGrounds(i)) g.grounds[code]?.get(i.pc) else null
+        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc, cold, loop, grounds)))
     }
+
+    /** Whether [i] checks what its place's [Grounds] say (Graph.grounds), and nothing else. */
+    protected open fun onGrounds(i: Inst): Boolean = false
     protected val exits = ArrayList<Exit>()
 
     /** The exit methods, in the order of [exits]: written to the class before `run` ([Emitted]). */

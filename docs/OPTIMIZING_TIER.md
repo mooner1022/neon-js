@@ -349,8 +349,8 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
     loop gets it too. T1 classes are unchanged with the tier off.
   - deopt feedback: an exit where a speculation failed notes its pc on the code block it was made in
     (`CodeBlock.t2Failed`); after 16 exits the code gives way to the baseline and the block is compiled again without
-    those speculations (3 times at most, then it stays at the baseline). A callback site that gets another function
-    loses its inlined call, not the tier.
+    those speculations (3 times at most, then it stays at the baseline), but for those whose caches moved on ("What the
+    code was made on, moved on"). A callback site that gets another function loses its inlined call, not the tier.
   - representation: a value the profile saw as int32s only stays an int where something uses it as one (bitwise,
     element keys, int comparisons, int phis); elsewhere it is checked as a double once, instead of being widened at
     every use (on ART: hoisted loads 14 -> 2.8 ms).
@@ -1489,6 +1489,46 @@ bench/compare.js one time in fifteen at 1/30 of the other on ART).
 ns a turn, loops one after another in a function called the second time: a sum over an array 36 → 5 on ART, fields of objects
 100 → 17, a `Float64Array` 103 → 2.7, characters of a string 78 → 4.7, `for-of` 53 → 3; on HotSpot, at the eighth call, the
 `Float64Array` 25 → 0.7, characters 24 → 2.8.
+
+### What the code was made on, moved on
+
+A speculation on a shape can fail because the program does something else there, or because it changed for good what the
+code was made on: a method added to a prototype, a static property to a class, a global variable declared by a later script.
+The two were one bit, so after the second kind the place was left without the speculation for as long as the program ran,
+in every function the code there is compiled into: a `new Vec` whose fields are added by calls is an object that has to be made.
+
+- `Grounds` is what a speculation was made on: the entries of a property's cache (`PropGrounds`), of a global variable's
+  (`GlobalGrounds`), or what a constructor's instances start as (`InstanceGrounds`). The builder notes them by pc
+  (`Graph.rely`), an exit of a check of theirs has them (`Speculation.grounds`), and `Failures` (`CodeUnit.t2Failed`)
+  keeps those that failed.
+- The baseline and the interpreter go on filling the caches. The next compilation makes the speculation again if the cache
+  holds something that has not failed yet, and no more shapes than it did. A receiver that moved on itself (a function
+  added to a namespace) leaves its old shape in the cache beside the new one: where there was one, the new one is tried
+  alone, once.
+- A failure counts from the second on the same grounds. The first exit comes before the interpreter has filled the cache:
+  a function compiled in between was left without the speculation, and no exit would have told (1 run of 15).
+- A block is compiled again so 8 times at most (`Failures.moved`, `-Dneonjs.jit.t2MostMoved=N`), apart from `t2Recompiles`,
+  and 8 different grounds are tried at a place. After that a place that fails is left alone, and global variables are not
+  speculated on: each one declared fails every site of such a function in turn. Grounds that come back (two contexts that
+  run one script in turn) are not tried twice.
+- `Object.prototype` and the four other objects that tell whether arrays do as they were made to (`PlainArrays`) get the
+  shape they are watched with when the realm is set up. The first `for-of`, spread or `map` of a program gave them another
+  one before, and all code with a prototype chain in it failed.
+
+us for a loop of 2,000 turns before the change of the program and after it, and after it as it was:
+
+| loop                             | the change                  | HotSpot   | as it was | ART       | as it was |
+|----------------------------------|-----------------------------|-----------|-----------|-----------|-----------|
+| `a.sub(b).dot(b)`, two `new Vec` | a method added to `Vec`     | 3.8, 4.0  | 136       | 5.0, 4.7  | 693       |
+| `new V(i).x`                     | a static property added     | 1.7, 1.7  | 30        | 2.5, 2.1  | 130       |
+| a getter of a class              | a property of its prototype | 1.9, 1.9  | 44        | 3.0, 2.0  | 134       |
+| `instanceof`                     | one of `Function.prototype` | 1.7, 1.6  | 23        | 2.1, 2.0  | 61        |
+| `charCodeAt`                     | one of `String.prototype`   | 1.5, 2.0  | 27        | 3.0, 2.5  | 101       |
+| a global variable read           | another one declared        | 2.0, 2.3  | 12        | 2.5, 2.6  | 62        |
+| `util.add(i, util.k)`            | a function added to `util`  | 3.1, 2.2  | 2.6       | 3.1, 2.6  | 15        |
+
+A ray tracer's loop over a scene with `for-of` went from 403 to 50 us, the whole program from 2.8 to 1.4 ms a run, a
+parser's from 544 to 278 us; of 17 other programs none is measurably slower (HotSpot, a JVM each).
 
 ## Testing
 

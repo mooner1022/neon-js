@@ -60,10 +60,10 @@ open class CodeUnit(@JvmField val name: String) {
     @JvmField var dialectData: Any? = null
     /**
      * The pcs where a speculation of the optimizing tier failed (an exit taken), which its next compilations of this
-     * unit, or of units inlining it, do not make again (bit [code].size: the parameters); and how many times the unit
-     * was compiled again because of them.
+     * unit, or of units inlining it, do not make again (at [code].size: the parameters), but for what has moved on since
+     * ([jit.opt.Grounds]); and how many times the unit was compiled again because of them.
      */
-    @JvmField var t2Failed: java.util.BitSet? = null
+    @JvmField @Volatile var t2Failed: dev.mooner.neonjs.jit.opt.Failures? = null
     @JvmField var t2Recompiles = 0
     /**
      * How many times it was compiled again because a way was taken that had never been ([jit.opt.Speculation.cold]): not among
@@ -75,6 +75,11 @@ open class CodeUnit(@JvmField val name: String) {
 
     /** Whether a speculation of the optimizing tier at [pc] failed before ([t2Failed]). */
     fun t2FailedAt(pc: Int): Boolean = t2Failed?.get(pc) ?: false
+
+    /** [t2Failed], made where there is none. */
+    fun failures(): dev.mooner.neonjs.jit.opt.Failures =
+        t2Failed ?: synchronized(this) { t2Failed ?: dev.mooner.neonjs.jit.opt.Failures().also { t2Failed = it } }
+
     @JvmField var invocationCount = 0
     /**
      * What is left of [dev.mooner.neonjs.jit.Jit.LOOP_WORK] until the interpreter credits its loops toward compiling

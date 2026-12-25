@@ -48,6 +48,14 @@ class Graph(
     @JvmField var hidden = 0
     /** Objects the code needs at run time (T2Code.data), each once. */
     @JvmField val data = ArrayList<Any?>()
+    /** What the builder took from the language's caches at the pcs of each unit, to speculate on ([Grounds]). */
+    @JvmField val grounds = HashMap<CodeUnit, HashMap<Int, Grounds>>()
+
+    /** What is speculated at [pc] of [code] from here on is made on [on]. */
+    fun rely(code: CodeUnit, pc: Int, on: Grounds) {
+        grounds.getOrPut(code) { HashMap() }[pc] = on
+    }
+
     /**
      * Whether the code's frames are interpreted ones from their start (a generator's, an async function's: they suspend):
      * the entry dispatch sends pc 0 to the start, never to a loop header there (Ir.SUSPEND).

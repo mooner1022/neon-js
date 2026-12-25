@@ -3548,6 +3548,13 @@ internal class JsCodegen(
         }
     }
 
+    override fun onGrounds(i: Inst): Boolean = when (i.op) {
+        JsIr.LOAD_SLOT, JsIr.STORE_SLOT, JsIr.ADD_SLOT, JsIr.ADD_SLOTS, JsIr.LOAD_SLOTS, JsIr.STORE_SLOTS, JsIr.SLOT_CELL, JsIr.STRING_SLOT,
+        JsIr.CHECK_SHAPE, JsIr.CHECK_CHAIN, JsIr.CHECK_ABSENT, JsIr.CTOR_PROTO,
+        JsIr.CHECK_EPOCH, JsIr.GLOBAL_BINDING, JsIr.LOAD_GLOBAL_LEX, JsIr.STORE_GLOBAL_LEX -> true
+        else -> false
+    }
+
     /** The exit of element access [i], or of the check of what it read, for an array in another form ([ElemForm.noted]). */
     private fun elemExit(l: Label, i: Inst): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code

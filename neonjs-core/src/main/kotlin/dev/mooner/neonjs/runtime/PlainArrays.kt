@@ -21,12 +21,19 @@ object PlainArrays {
         return s and JSObject.INTACT != 0 || s and JSObject.BROKEN == 0 && look(realm)
     }
 
+    /** From here on a change of one of the five of [realm] is told; each gets a shape of its own ([PropertyMap.watch]). */
+    internal fun watch(realm: Realm) {
+        if (realm.arrayValues == null || realm.arraySpeciesGetter == null) return
+        val a = realm.arrayPrototype
+        if (a.special and JSObject.WATCHED != 0) return
+        val by = WeakReference(a)
+        for (o in arrayOf(realm.arrayConstructor, realm.arrayIteratorPrototype, realm.iteratorPrototype, realm.objectPrototype, a)) o.ensureProps().watch(by)
+    }
+
     private fun look(realm: Realm): Boolean {
         if (realm.arrayValues == null || realm.arraySpeciesGetter == null) return false
+        watch(realm)
         val a = realm.arrayPrototype
-        val by = WeakReference(a)
-        val of = arrayOf(a, realm.arrayConstructor, realm.arrayIteratorPrototype, realm.iteratorPrototype, realm.objectPrototype)
-        for (o in of) o.ensureProps().watch(by)
         val intact = intact(realm)
         a.special = a.special or if (intact) JSObject.INTACT else JSObject.BROKEN
         return intact

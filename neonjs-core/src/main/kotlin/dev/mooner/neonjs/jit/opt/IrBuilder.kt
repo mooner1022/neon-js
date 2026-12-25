@@ -1156,7 +1156,7 @@ internal class IrBuilder(
                     return true
                 }
                 Op.GET_PROP -> {
-                    val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA, stack.last())
+                    val ic = if (code.t2FailedAt(pc)) null else monomorphic(code, pc, code.constants[a], PropCache.DATA, stack.last())
                     if (ic == null && (getter(at) || builtinGetter(at) || absent(at))) return false
                     if (ic == null && typedLength(at, code.constants[a])) return false
                     if (ic == null && stringMethod(at, code.constants[a])) return false
@@ -1202,7 +1202,7 @@ internal class IrBuilder(
                 Op.GET_PRIVATE -> privateGet(at)
                 Op.PUT_PRIVATE -> privatePut(at)
                 Op.LOAD_GLOBAL -> {
-                    val ic = if (speculate && !code.t2FailedAt(pc)) (code.constants[a] as? GlobalSite)?.cache else null
+                    val ic = if (speculate) globalAt(at) else null
                     if (ic == null) inst(op, NO_VALUES, result = true)
                     else {
                         // the binding, or the global object's slot, the cache saw; anything else leaves before the
@@ -2076,11 +2076,12 @@ internal class IrBuilder(
         /** GET_PROP of property site [site] where it reads String.prototype's own of a string, or Number.prototype's of a number (a method; false: not so). */
         private fun stringMethod(at: At, site: Any?): Boolean {
             with(at) {
-                val e = (site as? PropSite)?.entry ?: return false
+                val e = (site as? PropSite ?: return false).entry ?: return false
                 if (!speculate || !exits || code.t2FailedAt(pc) || e.link != null || e.kind != PropCache.DATA) return false
                 val chain = e.chain
                 val number = e.shape.ownerClass === java.lang.Double::class.java
                 if (!number && e.shape.ownerClass !== CharSequence::class.java || chain == null || chain.size != 1 || !chain[0].cacheable) return false
+                g.rely(code, pc, PropGrounds(site, e))
                 val s = add(cur, before(Inst(if (number) JsIr.CHECK_NUMBER else JsIr.CHECK_STRING, arrayOf(stack.last()), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
                 val m = add(cur, before(Inst(JsIr.STRING_SLOT, arrayOf(s), g.dataIndex(chain[0]), e.slot, if (number) 1 else 0, pc, stmt)))
                 m.hasResult = true
@@ -2104,8 +2105,9 @@ internal class IrBuilder(
                 val site = code.constants[a] as dev.mooner.neonjs.runtime.InstanceOfSite
                 if (!exits || code.t2FailedAt(pc) || stack.size < 2) return false
                 val ordinary = site.ordinary ?: return false
-                val h = monomorphic(site.handler, PropCache.DATA) ?: return false
-                val p = monomorphic(site.prototype, PropCache.DATA) ?: return false
+                val h = monomorphic(code, pc, site.handler, PropCache.DATA) ?: return false
+                val p = monomorphic(code, pc, site.prototype, PropCache.DATA) ?: return false
+                g.rely(code, pc, PropGrounds(site.handler, h, PropGrounds(site.prototype, p)))
                 // (the shape is that of functions alone, by their class; the handler is read, not the shape's for good: one
                 // function's may be another realm's)
                 if (h.shape !== p.shape) return false
@@ -2158,7 +2160,7 @@ internal class IrBuilder(
         private fun typedLength(at: At, site: Any?): Boolean {
             with(at) {
                 if ((site as? PropSite)?.key != "length" || !exits || code.t2FailedAt(pc)) return false
-                val e = monomorphic(site, PropCache.GETTER) ?: return false
+                val e = monomorphic(code, pc, site, PropCache.GETTER) ?: return false
                 if (e.chain == null || e.shape.ownerClass !== dev.mooner.neonjs.builtins.JSTypedArray::class.java) return false
                 val obj = stack.last()
                 val get = add(cur, before(Inst(JsIr.LOAD_SLOT, arrayOf(obj), g.dataIndex(e.shape), e.slot, g.dataIndex(e.chain), pc, stmt)))
@@ -2175,7 +2177,7 @@ internal class IrBuilder(
         private fun builtinGetter(at: At): Boolean {
             with(at) {
                 if (!exits || code.t2FailedAt(pc)) return false
-                val e = monomorphic(code.constants[a], PropCache.GETTER, stack.last()) ?: return false
+                val e = monomorphic(code, pc, code.constants[a], PropCache.GETTER, stack.last()) ?: return false
                 val method = (if (Direct.gets(e.builtin)) Direct.entry(e.builtin, 0, CharArray(1)) else null) ?: return false
                 val load = add(cur, loadSlot(at, stack.last(), e)).also { it.hasResult = true }
                 val fn = add(cur, Inst(JsIr.ACCESSOR, arrayOf(load), 0, 0, 0, pc, stmt)).also { it.hasResult = true }
@@ -2268,7 +2270,7 @@ internal class IrBuilder(
          */
         private fun superProp(at: At) {
             with(at) {
-                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code.constants[a], PropCache.DATA)
+                val ic = if (code.t2FailedAt(pc)) null else monomorphic(code, pc, code.constants[a], PropCache.DATA)
                 if (ic == null || stack.size < 2) return generic(at)
                 val chain = ic.chain
                 val load = before(Inst(JsIr.LOAD_SLOT, arrayOf(stack.last()), g.dataIndex(ic.shape), ic.slot,
@@ -2299,6 +2301,7 @@ internal class IrBuilder(
                 val inputs = if (newTarget == null) arrayOf(fn) else arrayOf(fn, newTarget)
                 return add(b, Inst(JsIr.NEW_THIS, inputs, elements, 0, 0, pc, stmt)).also { it.hasResult = true }
             }
+            g.rely(code, pc, InstanceGrounds(maker, from))
             val proto = add(b, Inst(JsIr.CTOR_PROTO, arrayOf(newTarget ?: fn), g.dataIndex(from.shape), from.slot, g.dataIndex(from.roots), pc, stmt))
             proto.hasResult = true
             proto.state = before
@@ -2565,7 +2568,7 @@ internal class IrBuilder(
             with(at) {
                 if (!exits || code.t2FailedAt(pc)) return false
                 val obj = stack.lastOrNull() ?: return false
-                val e = monomorphic(code.constants[a], PropCache.ABSENT, obj) ?: return false
+                val e = monomorphic(code, pc, code.constants[a], PropCache.ABSENT, obj) ?: return false
                 val chain = e.chain?.takeIf { it.isNotEmpty() }
                 if (obj is Inst && obj.op == JsIr.NEW_INSTANCE && chain != null) {
                     add(cur, before(Inst(JsIr.CHECK_SHAPE, arrayOf(obj), g.dataIndex(e.shape), 0, 0, pc, stmt)))
@@ -2826,7 +2829,7 @@ internal class IrBuilder(
             with(at) {
                 if (!exits || code.t2FailedAt(pc)) return false
                 if (stack.size < (if (kind == PropCache.GETTER) 1 else 2)) return false
-                val e = monomorphic(code.constants[a], kind, stack[stack.size - (if (kind == PropCache.GETTER) 1 else 2)]) ?: return false
+                val e = monomorphic(code, pc, code.constants[a], kind, stack[stack.size - (if (kind == PropCache.GETTER) 1 else 2)]) ?: return false
                 val target = e.target ?: return false
                 val n = if (kind == PropCache.GETTER) 1 else 2
                 if (!inlines(target, false) || stack.size < n) return false
@@ -2863,7 +2866,8 @@ internal class IrBuilder(
                 val site = code.constants[a] as? PropSite ?: return false
                 val failed = code.t2FailedAt(pc) || !exits
                 if (!speculate || site.fills > PropCache.MAX_POLY) return false
-                val seen = generateSequence(site.entry) { it.link }.toList()
+                val first = site.entry ?: return false
+                val seen = generateSequence(first) { it.link }.toList()
                 val store = op == Op.PUT_PROP
                 if (seen.size < (if (failed) 1 else 2) || seen.any { e ->
                         e.kind != (if (store) PropCache.STORE else PropCache.DATA) || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
@@ -2874,6 +2878,7 @@ internal class IrBuilder(
                     IntArray(seen.size) { k -> seen[k].chain?.takeIf { it.isNotEmpty() }?.let { shapesIndex(it) } ?: -1 },
                     IntArray(seen.size) { seen[it].slot }, a)
                 val v = if (store) stack.last() else null
+                g.rely(code, pc, PropGrounds(site, first))
                 val i = Inst(if (store) JsIr.STORE_SLOTS else JsIr.LOAD_SLOTS, if (v != null) arrayOf(stack[stack.size - 2], v) else arrayOf(stack.last()),
                     g.dataIndex(cases), if (failed) 1 else 0, 0, pc, stmt)
                 if (!failed) before(i)
@@ -2896,6 +2901,16 @@ internal class IrBuilder(
 
         private var globalObject: Inst? = null
 
+        /**
+         * What the cache of the global variable's site at [at] holds, to speculate on; null where that failed before, or the
+         * program went on declaring others: each is another shape of the global object, and fails every site's in turn.
+         */
+        private fun globalAt(at: At): GlobalIC? {
+            val site = code.constants[at.a] as? GlobalSite ?: return null
+            if (code.t2FailedAt(at.pc) || (g.code.t2Failed?.moved ?: 0) >= Failures.MOST_MOVED) return null
+            return site.cache?.also { g.rely(code, at.pc, GlobalGrounds(site, it)) }
+        }
+
         /** What holds the global variable of cache entry [ic]: its binding, or the global object, where no lexical variable hides it. */
         private fun globalHolder(at: At, ic: GlobalIC): Inst {
             with(at) {
@@ -2917,7 +2932,7 @@ internal class IrBuilder(
         /** STORE_GLOBAL (v --) of a variable the site's cache saw, which can be written; else as the instruction. */
         private fun storeGlobal(at: At) {
             with(at) {
-                val ic = if (speculate && exits && !code.t2FailedAt(pc)) (code.constants[a] as? GlobalSite)?.cache else null
+                val ic = if (speculate && exits) globalAt(at) else null
                 if (ic == null || (if (ic.shape == null) ic.constant else JsIr.lazySlot(ic.shape, ic.slot))) return generic(at)
                 val to = globalHolder(at, ic)
                 add(cur, before(
@@ -2935,14 +2950,14 @@ internal class IrBuilder(
             with(at) {
                 val obj = stack.getOrNull(stack.size - n)
                 if (obj == null || code.t2FailedAt(pc)) return false
-                val ic = monomorphic(site, PropCache.STORE, obj)
+                val ic = monomorphic(code, pc, site, PropCache.STORE, obj)
                 if (ic != null) {
                     // a writable own data property of the shape the cache saw
                     if (JsIr.lazySlot(ic.shape, ic.slot)) return false
                     add(cur, before(Inst(JsIr.STORE_SLOT, arrayOf(obj, stack.last()), g.dataIndex(ic.shape), ic.slot, -1, pc, stmt)))
                 } else {
                     // a new own property, through the transition the cache saw
-                    val add = monomorphic(site, PropCache.ADD, obj) ?: return false
+                    val add = monomorphic(code, pc, site, PropCache.ADD, obj) ?: return false
                     var chain = add.chain
                     if (chain != null && obj is Inst && obj.op == JsIr.NEW_INSTANCE) {
                         // (an object made here: its prototypes checked by themselves, once for all such)
@@ -2970,8 +2985,8 @@ internal class IrBuilder(
                 val n = if (op == Op.PUT_ELEM) 3 else 2
                 if (!speculate || !exits || s === KeyedSite.SEVERAL || code.t2FailedAt(pc) || stack.size < n) return false
                 val obj = stack[stack.size - n]
-                val load = if (op == Op.GET_ELEM) monomorphic(s.site, PropCache.DATA, obj) ?: return false else null
-                val put = if (load != null) null else monomorphic(s.site, PropCache.STORE, obj) ?: monomorphic(s.site, PropCache.ADD, obj) ?: return false
+                val load = if (op == Op.GET_ELEM) monomorphic(code, pc, s.site, PropCache.DATA, obj) ?: return false else null
+                val put = if (load != null) null else monomorphic(code, pc, s.site, PropCache.STORE, obj) ?: monomorphic(code, pc, s.site, PropCache.ADD, obj) ?: return false
                 if (put != null && put.kind == PropCache.STORE && JsIr.lazySlot(put.shape, put.slot)) return false
                 val key = stack[stack.size - n + 1]
                 if (key !is Const || key.value !== s.key) add(cur, before(Inst(JsIr.CHECK_IS, arrayOf(key), g.dataIndex(s.key), 0, 0, pc, stmt)))
@@ -3324,12 +3339,15 @@ internal class IrBuilder(
      * The entry of property site [site] (a PropSite) when it is monomorphic, or that for [obj]'s shape where that is known
      * ([madeShapes]), with the one [kind] the optimizing tier
      * compiles: an own or inherited data property to read (DATA), a writable own data property to write (STORE), a new
-     * own property to add (ADD).
+     * own property to add (ADD). What is made of it at [pc] of [code] is made on what the cache holds (Graph.rely).
      */
-    private fun monomorphic(site: Any?, kind: Int, obj: Value? = null): PropIC? {
+    private fun monomorphic(code: dev.mooner.neonjs.compiler.CodeUnit, pc: Int, site: Any?, kind: Int, obj: Value? = null): PropIC? {
         if (!speculate || site !is PropSite) return null
         var e = site.entry ?: return null
         val shape = madeShapes[obj]
+        // (the last of two, where the first failed: PropGrounds)
+        if (shape == null && e.link != null && e.link!!.link == null && code.t2Failed?.hasMoved(pc) == true) e = e.withLink(null)
+        g.rely(code, pc, PropGrounds(site, e))
         if (shape != null) {
             while (e.shape !== shape) e = e.link ?: return null
             return if (e.kind == kind && shape.cacheable) e else null

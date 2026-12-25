@@ -205,7 +205,8 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
         /**
          * An exit of [code] running [f] (its resumer) where the speculation [data] names (a [Speculation]) failed: it is
          * noted on its code block, and past [DEOPT_LIMIT] exits (or [SPEC_LIMIT] of this one) the block's baseline runs
-         * new activations again (Jit.revert) while the block is compiled again, without the speculations that failed.
+         * new activations again (Jit.revert) while the block is compiled again, without the speculations that failed, or
+         * with them made on what the caches hold now ([Grounds]: the exits before had the interpreter fill them).
          */
         @JvmStatic
         fun exit(code: T2Code, f: VmFrame, pc: Int, values: Array<Any?>, inner: Any?, spec: Int): Any? {
@@ -227,9 +228,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
 
         private fun failed(code: T2Code, f: VmFrame, spec: Int) {
             val s = code.data[spec] as Speculation
-            if (!s.loop) synchronized(s.code) {
-                (s.code.t2Failed ?: java.util.BitSet().also { s.code.t2Failed = it }).set(s.pc)
-            }
+            if (!s.loop) s.code.failures().add(s.pc, s.grounds)
             val counts = code.specExits ?: IntArray(code.data.size).also { code.specExits = it }
             val n = ++counts[spec]
             if (T2.TRACE) T2.trace(code.block, "exit $n of ${code.javaClass.simpleName.substringBefore('/')} at ${s.code.name}:${s.pc}${if (s.loop) " (loop)" else if (s.cold) " (way)" else ""}")
@@ -241,7 +240,11 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
                 val cold = s.cold && b.t2Cold < MOST_COLD
                 if (cold) b.t2Cold++
                 if (s.loop) b.t2Loops++
-                if (!cold && !s.loop && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
+                val moved = s.grounds?.now()?.same(s.grounds) == false
+                val again = moved && b.failures().moved < Failures.MOST_MOVED
+                if (again) b.failures().moved++
+                else if (moved) s.code.failures().add(s.pc, s.grounds, last = true)
+                if (!cold && !s.loop && !again && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
                 else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit, code.atLoops) }
             }
         }
@@ -266,11 +269,13 @@ fun interface Resumer {
 /**
  * A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters; the one after: what
  * suspended activations resume with, [Graph.resumeKinds]). [cold]: that the program goes on the way it always went there;
- * [loop]: that it does not get to a loop there, which the code leaves out ([Ir.LEAVE]).
+ * [loop]: that it does not get to a loop there, which the code leaves out ([Ir.LEAVE]). [grounds]: what it was made on,
+ * where that may move on.
  */
 class Speculation(
     @JvmField val code: dev.mooner.neonjs.compiler.CodeUnit,
     @JvmField val pc: Int,
     @JvmField val cold: Boolean = false,
-    @JvmField val loop: Boolean = false
+    @JvmField val loop: Boolean = false,
+    @JvmField val grounds: Grounds? = null
 )
