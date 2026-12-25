@@ -541,7 +541,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             val gv = t.guestValue
             if (gv != null && gv.context === this) JSException(gv.raw) else HostException(t)
         }
-        is JSException, is TerminationException -> t
+        is JSException, is HostException, is TerminationException -> t
         // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an internal one
         is Exception -> HostException(t)
         is StackOverflowError -> {

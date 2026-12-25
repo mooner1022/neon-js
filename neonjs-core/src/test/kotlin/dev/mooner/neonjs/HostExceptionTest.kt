@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -79,6 +81,33 @@ class HostExceptionTest {
             }
             // with no promise in between it reaches the host as before
             assertSame(thrown, assertThrows<NeonException> { c.eval("[1].map(read)") }.cause)
+        }
+    }
+
+    class Members {
+        var future: CompletableFuture<Int>? = null
+        val ints = IntArray(1)
+        fun run(r: Runnable) = r.run()
+        fun take(f: CompletableFuture<Int>) { future = f }
+    }
+
+    /** An exception that goes through the host's own code, and JS under it, is still the one that was thrown. */
+    @Test
+    fun throughTheHostsCode() {
+        NeonEngine.builder().console(null).hostAccess(HostAccess.ALL).build().newContext().use { c ->
+            val h = Members()
+            c["h"] = h
+            c.setFunction("read") { throw IllegalStateException("no file") }
+            c.setFunction("call") { it[0].to<Runnable>().run() }
+            for (code in listOf("h.run(read)", "h.run(() => read())", "h.run(() => h.run(read))", "h.ints[0] = { valueOf: read }", "h.ints.fill({ valueOf: read })", "call(() => read())")) {
+                assertEquals("java.lang.IllegalStateException: no file", c.eval("(() => { try { $code } catch (e) { return String(e) } })()").asString(), code)
+                assertTrue(assertThrows<NeonException>(code) { c.eval(code) }.cause is IllegalStateException, code)
+            }
+            // a future made of a promise ends when its value does not convert
+            c.eval("h.take(Promise.resolve({ valueOf: read }))")
+            c.runJobs()
+            val e = assertThrows<ExecutionException> { h.future!!.get(5, TimeUnit.SECONDS) }
+            assertTrue(e.cause!!.cause is IllegalStateException, "$e")
         }
     }
 

@@ -6,6 +6,7 @@ import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.HostException
 import dev.mooner.neonjs.vm.JSPromise
 import dev.mooner.neonjs.vm.Promises
+import dev.mooner.neonjs.vm.Rt
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
@@ -219,8 +220,8 @@ class HostBridge @JvmOverloads constructor(
         fun complete(x: Any?) {
             try {
                 f.complete(toHost(x, elementType))
-            } catch (e: JSException) {
-                f.completeExceptionally(gate.rejectionToHost(e.value))
+            } catch (t: Throwable) {
+                f.completeExceptionally(gate.rejectionToHost(Rt.thrownValue(t, realm)))
             }
         }
         val p: JSPromise = when (v) {
@@ -1196,7 +1197,8 @@ class HostBridge @JvmOverloads constructor(
     }
 
     fun hostError(t: Throwable): Throwable = when (t) {
-        is JSException, is TerminationException -> t
+        // (a HostException: thrown under a call the host's member made into JS, and by the host's code there)
+        is JSException, is HostException, is TerminationException -> t
         // a fault under a call the host's member made into a context (a nested eval): still a fault here, not a host
         // exception the script catches
         is NeonEngineFaultException -> EngineFaultException(t.cause ?: t)
