@@ -269,6 +269,10 @@ object Promises {
         } catch (e: JSException) {
             rejectPromise(realm, promise, e.value)
             return
+        } catch (e: HostException) {
+            // (as in ThenReaction; thrown out of the job, it would leave the promise pending for good)
+            rejectPromise(realm, promise, realm.agent.hostExceptionToJS(e, realm))
+            return
         }
         if (!Ops.isCallable(then)) {
             fulfillPromise(realm, promise, resolution)
@@ -381,6 +385,8 @@ object Promises {
             PropCache.get(v, realm.then)
         } catch (e: JSException) {
             return rejected(realm, e.value)
+        } catch (e: HostException) {
+            return rejected(realm, realm.agent.hostExceptionToJS(e, realm))
         }
         if (!Ops.isCallable(then)) return v
         val p = newPromise(realm)

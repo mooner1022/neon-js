@@ -78,7 +78,7 @@ class EngineFaultTest {
 
     private companion object {
         /** How many places [PROGRAM] has. */
-        const val PLACES = 22
+        const val PLACES = 25
 
         /** Whatever a script could do after an exception at one of its places it writes to `log`; without one, nothing. */
         val PROGRAM = """
@@ -119,6 +119,9 @@ class EngineFaultTest {
                 Promise.resolve({ then(f) { f(at(18)) } }).catch(e => log.push('caught ' + e));
                 waits(19);
                 (async () => { for await (var x of (async function* () { yield at(21) })()) s += x })().catch(e => log.push('caught ' + e));
+                Promise.resolve(1).then(() => ({ get then() { return at(22) } })).catch(e => log.push('caught ' + e));
+                (async () => { await null; return { get then() { return at(23) } } })().catch(e => log.push('caught ' + e));
+                (async () => { await null; try { await { get then() { return at(24) } } } catch (e) { log.push('caught ' + e) } })();
                 return s;
             }
         """
