@@ -320,8 +320,10 @@ the frame, and returning SUSPENDED. Compiled code does the same, so that either 
   (`Graph.resumed`; `KindSystem.resumeKind`: JavaScript's numbers, int32s and booleans), checked where the activation
   enters: the interpreter, or an earlier version of the code, may have suspended it with something else. The baseline goes
   on with that one (`T2Code.resumeDeclined`), and the code made after some of them reads any value there. A slot that still
-  holds the value is not written again. The environment of a function without scopes of its own stays in the frame, so it is
-  read again before the block (`IrCodegen.fromFrame`); any other value kept across a suspension is a bailout.
+  holds the value is not written again; an activation that came into the code at a loop on the way has in its slots what
+  the registers were at the loop's header, so the register has to be the same there (`IrCodegen.stillIn`). The
+  environment of a function without scopes of its own stays in the frame, so it is read again before the block
+  (`IrCodegen.fromFrame`); any other value kept across a suspension is a bailout.
 - **What a graph that suspends does not get.** LICM and Unswitch would put values before a loop, or copy it, where a
   resumption does not make them again: such graphs skip both. The facts after guards start empty where an activation
   resumes (anything may have changed while it was suspended).

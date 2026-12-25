@@ -324,8 +324,9 @@ abstract class IrCodegen(
             m.visitVarInsn(ASTORE, slots)
             hidden()
             val held = slotsOf(s)
+            val headers = headersBefore(e.suspend.block!!)
             for ((k, v) in held.withIndex()) {
-                if (stillIn(k, v)) continue
+                if (stillIn(k, v, headers)) continue
                 m.visitVarInsn(ALOAD, slots)
                 em.iconst(k)
                 value(v)
@@ -369,16 +370,31 @@ abstract class IrCodegen(
 
     /**
      * Whether slot [k] of the frame still holds [v] at a suspension: read from there where the activation resumed (nothing
-     * writes the slots until it suspends again), or register [k]'s value around a loop, each way in the same.
+     * writes the slots until it suspends again), or register [k]'s value around a loop, each way in the same. An activation
+     * that came into the code at one of [headers], the loops on the way to the suspension, has in the slots what the
+     * registers were there: register [k] has to have been the same then.
      */
-    private fun stillIn(k: Int, v: Value): Boolean {
+    private fun stillIn(k: Int, v: Value, headers: List<Block>): Boolean {
         val seen = HashSet<Value>()
         fun still(x: Value): Boolean = when (x) {
-            is Inst -> x.op == Ir.RESUME_SLOT && x.a == k && x.b == 0
+            is Inst -> x.op == Ir.RESUME_SLOT && x.a == k && x.b == 0 && (x in seen || seen.add(x))
             is Phi -> !seen.add(x) || x.block.entryRegs.let { it == null || it.getOrNull(k) === x } && x.inputs.all { still(it) }
             else -> false
         }
-        return still(v)
+        return still(v) && headers.all { it.entryRegs!![k] in seen }
+    }
+
+    /** The headers of loops of the function compiled from which [b] is reached without a suspension between. */
+    private fun headersBefore(b: Block): List<Block> {
+        val seen = HashSet<Block>()
+        val work = ArrayDeque(listOf(b))
+        while (work.isNotEmpty()) {
+            val x = work.removeLast()
+            if (!seen.add(x) || x.resumeEntry) continue
+            work.addAll(x.preds)
+            if (x.catchEntry) for (y in g.blocks) if (y.raises === x) work.add(y)
+        }
+        return seen.filter { it.loopHeader && it.site == null && it.entryRegs != null }
     }
 
     /** State [s] of the function compiled at the outermost of the calls [s] is in. */
