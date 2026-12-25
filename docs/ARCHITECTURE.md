@@ -189,9 +189,9 @@ instead of calling a helper: HotSpot compiles a boolean helper inlined into a lo
 times slower. Values are boxed where paths with different kinds meet and before every instruction that is not
 specialised. The rules that keep this sound:
 
-- No speculation in this tier (T1; the optimizing tier planned in `docs/OPTIMIZING_TIER.md` speculates under rules of
-  its own). Kinds come from what instructions produce (number constants, arithmetic results), never from
-  profiles; no check is removed because of a kind and nothing deoptimizes. A wrong kind could only surface as a JVM
+- No speculation in this tier (T1; the optimizing tier, `docs/OPTIMIZING_TIER.md`, speculates under rules of its own).
+  Kinds come from what instructions produce (number constants, arithmetic results), never from profiles; no check is
+  removed because of a kind and nothing deoptimizes. A wrong kind could only surface as a JVM
   `ClassCastException` (every unbox is a `checkcast`, and every double taken as an INT goes through `exactInt`, which
   throws unless it is an int32 and not -0) or a verifier error, never as one value read as another.
 - A closed list of instructions is specialised; every other instruction gets Object operands and the same code as
@@ -334,7 +334,7 @@ that instruction: unboxed registers whose kind there is a number, and every stac
 or `int` without a number in it there is passed as `undefined`, since no load reads it before a store (every load of
 such a register sees a number on every path) and registers are invisible outside the function.
 
-Optimizing tier (`jit/opt/`, being built: docs/OPTIMIZING_TIER.md). `IrBuilder` turns a code block into a control
+Optimizing tier (`jit/opt/`: docs/OPTIMIZING_TIER.md). `IrBuilder` turns a code block into a control
 flow graph in SSA form (`Ir.kt`): registers and operand stack slots become values, with a phi for each of them at every
 merge, then phis merging one value are replaced by it and unused ones dropped; `Kinds` gives every value the kind
 T1's type analysis would, by the same rules; `IrVerifier` checks terminators, predecessors and dominance. `IrCodegen`
@@ -348,9 +348,9 @@ fails. An exit (`FrameState` on the instruction) is a private method of the gene
 the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 16 exits,
 or 4 of one speculation, the block's baseline runs again while the block is compiled again without the speculations that
 failed, three times at most (`CodeBlock.t2Off` then). The inlined calls the code is in are one number in the frame
-(`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is off by
-default (`optimizingTier(true)` of the engine's builder, `-Dneonjs.jit.tier2=true`); without it, it still makes the
-compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is
+(`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is on by
+default (`optimizingTier(false)` of the engine's builder and `-Dneonjs.jit.tier2=false` turn it off); without it, it still
+makes the compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is
 installed and installs the result over it (`Jit.install`); Test262 passes that way in every mode, with
 `-Dneonjs.jit.deoptStress` too.
 

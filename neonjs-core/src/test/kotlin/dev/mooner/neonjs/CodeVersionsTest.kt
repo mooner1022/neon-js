@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Test
  * can change to a later version and back.
  */
 class CodeVersionsTest {
-    private fun context() = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false).console(null).build().newContext()
+    // without the optimizing tier, which installs versions of its own
+    private fun context() = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).optimizingTier(false).backgroundCompilation(false).console(null).build().newContext()
 
     private fun codeOf(ctx: NeonContext, fn: String): CodeBlock = (ctx.eval(fn).raw as JSClosure).code
 

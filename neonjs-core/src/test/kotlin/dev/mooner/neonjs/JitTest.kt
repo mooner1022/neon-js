@@ -142,7 +142,8 @@ class JitTest {
     fun contextsOfAnEngineShareCompiledCode() {
         val d = CountingDefiner()
         // on the calling thread: g is inlined into the script, so nothing would wait for its own class otherwise
-        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false).codeDefiner(d).console(null).build()
+        // (the optimizing tier's code, made for what one context saw, is that context's)
+        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).optimizingTier(false).backgroundCompilation(false).codeDefiner(d).console(null).build()
         val src = "function g(x) { return x * 2 } g(21)"
         engine.newContext().use { assertEquals(42, it.eval(src).asInt()) }
         val afterFirst = d.defined.get()

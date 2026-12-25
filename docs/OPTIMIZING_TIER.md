@@ -1,9 +1,29 @@
 # Optimizing tier (T2): design and plan
 
-Status (2026-10-23): P0, P1 and P2 done; P3 under way (number and shape speculation, exception handlers and iteration,
-and a first tier-up: `NeonEngine.Builder.optimizingTier`). Test262 passes in every mode with `-Dneonjs.jit.t2Stress`,
-with and without `-Dneonjs.jit.deoptStress`. Nothing here is enabled by default; `RuntimeConfig.tier2` (default off)
-gates every part that costs anything.
+Status (2026-12-25): on by default (`NeonEngine.Builder.optimizingTier`, `RuntimeConfig.tier2`, `-Dneonjs.jit.tier2=false`
+to turn it off), in adaptive and in compiled mode. Test262 passes in every mode with `-Dneonjs.jit.t2Stress`, with and
+without `-Dneonjs.jit.deoptStress`. The sections up to "Direct calls" are the plan as it was written in October, when the
+tier was off by default.
+
+What it costs, measured when it was turned on (Ryzen 3 PRO 4350G; HotSpot, JDK 24, and ART, redroid API 30):
+
+- **Warming up.** The tier's code replaces the baseline's while the platform's JIT has not compiled it yet, so programs of
+  much code get less done at first. Runs of five programs after 1 s with the tier and without it, and when it is ahead:
+
+  | program   | HotSpot, 1 s | ahead after | ART, 1 s     | ahead after |
+  |-----------|--------------|-------------|--------------|-------------|
+  | raytrace  | 175 / 110    | 0.2 s (1)   | 144 / 93     | 0.2 s       |
+  | parser    | 390 / 707    | 2.2 s       | 329 / 548    | 2.2 s       |
+  | deltablue | 340 / 604    | 1.4 s       | 649 / 495    | 1.0 s       |
+  | csv       | 12064 / 8566 | 0.8 s       | 4675 / 2097  | 0.2 s       |
+  | template  | 6087 / 6913  | 2.6 s       | 2998 / 2781  | 0.8 s       |
+
+  (1) and level with it around 2 s, while the code of its largest function is compiled.
+- **Loading** an 874 KB library: the same within the noise on HotSpot, 0.65 s for 0.61 on ART.
+- **Compiling in the background**: 0.7 s of CPU more on HotSpot for a script of 10 lines, 2 s for the library, and 2 to
+  3 MB of metaspace.
+- **Contexts**: the tier's code belongs to a context, so an engine that runs a script in one new context after another
+  compiles it for each: 100 contexts took 1.85 s for 1.62 (medians of four), and twice the CPU time (9.9 s for 4.9).
 
 This document is the plan for a second compiler tier that speculates on profiled types, inlines deeply, removes
 allocations and hoists loads, and deoptimizes to the interpreter when a speculation fails. It complements
@@ -785,7 +805,7 @@ Sizes are rough; each phase ends with its exit criteria met and a push.
 - **P5: tiering and tuning** (~1.5K). T1 -> T2 counters, OSR from T1 into T2 at loop headers, background T2 queue,
   thresholds, profiling T1 if compiled mode needs it, the builder option, Android measurement. Exit: StarLight's
   NeonBench and the user's benchmark gain on ART, first run included; default stays off until a release cycle has
-  run with it.
+  run with it. (It has been on since 2026-12-25, before such a cycle.)
 
 Total about 15K lines over several months; P0 and P1 are pure infrastructure with no speed-up of their own.
 

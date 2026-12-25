@@ -30,8 +30,8 @@ class InliningTest {
         function all() { return Array.prototype.map.call(arguments, show).join(' '); }
     """.trimIndent() + "\n"
 
-    private fun run(code: String, mode: ExecutionMode, policy: SandboxPolicy? = null, threshold: Int = 2): String {
-        val b = NeonEngine.builder().executionMode(mode).console(null)
+    private fun run(code: String, mode: ExecutionMode, policy: SandboxPolicy? = null, threshold: Int = 2, t2: Boolean = true): String {
+        val b = NeonEngine.builder().executionMode(mode).optimizingTier(t2).console(null)
         if (mode == ExecutionMode.ADAPTIVE) b.jitThreshold(threshold).backgroundCompilation(false)
         if (policy != null) b.sandbox(policy)
         return b.build().newContext().use { it.eval(prelude + code).asString() }
@@ -50,11 +50,15 @@ class InliningTest {
 
     /**
      * As [same], against compiled code without inlining: where compiled code and the interpreter already differ (the
-     * position of an error raised inside an operator, e.g. by valueOf: compiled code records the expression's).
+     * position of an error raised inside an operator, e.g. by valueOf: compiled code records the expression's). Code of
+     * the optimizing tier leaves such an operator to the interpreter, or runs it as compiled code does.
      */
     private fun sameAsCompiled(code: String) {
         val inlined = JvmCompiler.inlinedCalls.get()
-        assertEquals(run(code, ExecutionMode.COMPILED), run(code, ExecutionMode.ADAPTIVE), "adaptive: $code")
+        val compiled = run(code, ExecutionMode.COMPILED, t2 = false)
+        assertEquals(compiled, run(code, ExecutionMode.ADAPTIVE, t2 = false), "adaptive: $code")
+        val optimized = run(code, ExecutionMode.ADAPTIVE)
+        assertTrue(optimized == compiled || optimized == run(code, ExecutionMode.INTERPRETER), "optimizing tier: $optimized: $code")
         assertTrue(JvmCompiler.inlinedCalls.get() > inlined, "nothing inlined: $code")
     }
 

@@ -12,7 +12,7 @@ in a [section of its own](#the-optimizing-tier-december-2026), measured on anoth
 |---|---|
 | Machine | AMD Ryzen 7 9800X3D (8 cores, 16 threads), 31 GB, Windows 11 |
 | JVM (NeonJS, Rhino) | Temurin 25.0.2, default heap, `-Xss16m` |
-| NeonJS | 8928fe95, CLI (`neonjs --interpreter / --compiled / --adaptive`); T2: `--adaptive` with `-Dneonjs.jit.tier2=true` |
+| NeonJS | 8928fe95, CLI (`neonjs --interpreter / --compiled / --adaptive`); T2: `--adaptive` with `-Dneonjs.jit.tier2=true` (the default since 2026-12-25; `false` gives what is called adaptive here) |
 | V8 | Node.js 25.9.0 (V8 14.1.146.11) |
 | Rhino | 1.9.1 (`rhino-all`), `-version 200`; interpreted `-opt -1`, compiled `-opt 9` |
 
@@ -104,7 +104,7 @@ in the table's order.
   numeric code: 27x on `nbody`, 15x on `matmul` in compiled mode and 23x in adaptive mode. It is narrowest where the
   work happens in built-ins: `json` 1.5x, `collections` 2.0x, `strings` 2.0x. V8 also reaches its speed within the
   warm-up run, while the JVM engines need their whole run and a JVM start.
-- **The optimizing tier (T2)**, off by default, speeds up the shape- and type-dependent workloads over adaptive mode:
+- **The optimizing tier (T2)**, off by default then, speeds up the shape- and type-dependent workloads over adaptive mode:
   `nbody` 3.8x, `sieve` 1.8x, `polymorphic` 1.5x, `binaryTrees` 1.2x. The others are within 14% of adaptive mode. Its
   geometric mean is 0.78x of adaptive mode's time (0.88x without `nbody`).
 - **Adaptive against compiled mode** is the same within 11%, except for `matmul`, where adaptive mode takes 3,086 ms
