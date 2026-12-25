@@ -2,8 +2,8 @@ if (v) return 1; return 2 : 1,2,2,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = 
 if (!v) return 1; return 2 : 2,1,1,1,1,1,1,2,2,1,2,2,1,2,2,2,2,2,2,2,2,2,2 = = = = = = = = = = = =
 return v ? 1 : 2 : 1,2,2,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
 return String(v && 7) : 7,false,undefined,null,0,0,NaN,7,7,,7,7,0,7,7,7,7,7,7,7,7,7,7 = = = = = = = = = = = =
-return String(v || 7) : true,7,7,7,7,7,7,1,0.5,7,a,ababab0,7,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
-return String(v ?? 7) : true,false,7,7,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+return String(v || 7) : true,7,7,7,7,7,7,1,0.5,7,a,ababab0,7,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
+return String(v ?? 7) : true,false,7,7,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
 return !!v : true,false,false,false,false,false,false,true,true,false,true,true,false,true,true,true,true,true,true,true,true,true,true = = = = = = = = = = = =
 var n = 0; while (v) { if (++n > 2) break } return n : 3,0,0,0,0,0,0,3,3,0,3,3,0,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
 var n = 0; do { n++ } while (v && n < 3); return n : 3,1,1,1,1,1,1,3,3,1,3,3,1,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
@@ -13,16 +13,16 @@ return v == null ? 1 : 2 : 2,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2 = = = =
 return v != null ? 1 : 2 : 1,1,2,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
 return String(v?.length) : undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,0,1,7,undefined,undefined,undefined,undefined,0,0,undefined,undefined,undefined,undefined,undefined = = = = = = = = = = = =
 return String(v?.x?.y) : undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined = = = = = = = = = = = =
-var [x = 5] = [v]; return String(x) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
-var { p = 5 } = { p: v }; return String(p) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+var [x = 5] = [v]; return String(x) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
+var { p = 5 } = { p: v }; return String(p) : true,false,5,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
 return (v && w) ? 1 : 2 : 2,2,2,2,2,2,2,2,1,2,2,1,2,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
 return (v || w) ? 1 : 2 : 1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
 return (v ?? w) ? 1 : 2 : 1,2,1,2,2,2,2,1,1,2,1,1,2,1,1,1,1,1,1,1,1,1,1 = = = = = = = = = = = =
 return v ? (w ? 1 : 2) : (w ? 3 : 4) : 2,3,3,4,3,3,3,2,1,3,2,1,3,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
-v ||= 3; return String(v) : true,3,3,3,3,3,3,1,0.5,3,a,ababab0,3,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+v ||= 3; return String(v) : true,3,3,3,3,3,3,1,0.5,3,a,ababab0,3,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
 v &&= 3; return String(v) : 3,false,undefined,null,0,0,NaN,3,3,,3,3,0,3,3,3,3,3,3,3,3,3,3 = = = = = = = = = = = =
-v ??= 3; return String(v) : true,false,3,3,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
-return (function (a = 9) { return String(a) })(v) : true,false,9,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Thu Jan 01 1970 09:00:00 GMT+0900 (Korean Standard Time),[object Object] = = = = = = = = = = = =
+v ??= 3; return String(v) : true,false,3,3,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
+return (function (a = 9) { return String(a) })(v) : true,false,9,null,0,0,NaN,1,0.5,,a,ababab0,0,1,Symbol(Symbol.iterator),[object Object],,function () {},false,0,/x/,Invalid Date,[object Object] = = = = = = = = = = = =
 for (; v;) { if (w) return 1; return 2 } return 3 : 2,3,3,3,3,3,3,2,1,3,2,1,3,2,2,1,1,1,1,1,2,2,1 = = = = = = = = = = = =
 loop true 780 720
 loop false -4 -64

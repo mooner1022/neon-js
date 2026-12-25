@@ -2,7 +2,7 @@
 var out = [], id = 0;
 var kinds = {
   true: true, false: false, undefined: undefined, null: null, zero: 0, minusZero: -0, nan: NaN, one: 1, half: 0.5, empty: '', text: 'a', rope: 'ab'.repeat(3) + id,
-  big0: 0n, big1: 1n, sym: Symbol.iterator, object: {}, array: [], fn: function () {}, boxedFalse: new Boolean(false), boxed0: new Number(0), regexp: /x/, date: new Date(0), proxy: new Proxy({}, {}),
+  big0: 0n, big1: 1n, sym: Symbol.iterator, object: {}, array: [], fn: function () {}, boxedFalse: new Boolean(false), boxed0: new Number(0), regexp: /x/, date: new Date(NaN), proxy: new Proxy({}, {}),
 };
 var names = Object.keys(kinds);
 var forms = [
