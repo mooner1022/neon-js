@@ -188,6 +188,9 @@ internal object CollatorBuiltins {
 
     /** CompareStrings */
     fun compareStrings(c: JSIntlCollator, x: String, y: String): Double {
+        // (long ones are read to their ends, below or by the collator's normalization)
+        val length = x.length.toLong() + y.length
+        if (length >= 4096) Agent.current.get()?.work(length)
         if (c.ascii) {
             val r = AsciiOrder.compare(x, y)
             if (r != AsciiOrder.UNKNOWN) return r.toDouble()

@@ -514,6 +514,8 @@ internal object ObjectBuiltins {
         val proto = realm.arrayPrototype
         val slots = e.slots
         val out = arrayOfNulls<Any>(slots.size)
+        // (an entry is an array of its own)
+        if (out.size >= 256) realm.agent.work(out.size * (if (kind == 2) 32L else 2L))
         if (kind == 0) {
             // (clone is a native call on ART)
             System.arraycopy(e.keys, 0, out, 0, out.size)

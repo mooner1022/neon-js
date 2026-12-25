@@ -391,6 +391,7 @@ internal object StringBuiltins {
             val ss = Ops.toString(search)
             val fnReplace = Ops.isCallable(replace)
             val rv = if (fnReplace) "" else Ops.toString(replace)
+            if (s.length >= 4096) f.realm.agent.work(s.length.toLong())
             val pos = s.indexOf(ss)
             if (pos < 0) s
             else {
@@ -604,6 +605,8 @@ internal object StringBuiltins {
 
     /** The parts of [s] between the places where [r], not empty, is in it, the first [limit] (not 0) of them. */
     fun split(realm: Realm, s: String, r: String, limit: Long): JSArray {
+        val agent = realm.agent
+        if (s.length >= 4096) agent.work(s.length.toLong())
         // (one character: String.indexOf(int), which ART compiles as an intrinsic)
         val c = if (r.length == 1) r[0].code else -1
         @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
@@ -613,7 +616,11 @@ internal object StringBuiltins {
         var p = 0
         while (true) {
             val q = if (n + 1L > limit) -1 else if (c >= 0) js.indexOf(c, p) else js.indexOf(r, p)
-            if (n == parts.size) parts = parts.copyOf(n * 2)
+            if (n == parts.size) {
+                agent.reserveAllocation(n * 8L)
+                parts = parts.copyOf(n * 2)
+            }
+            agent.workStep(n)
             val e = if (q < 0) s.length else q
             parts[n++] = if (e - p == 1) Ops.charString(s[p]) else if (e == p) "" else s.substring(p, e)
             if (q < 0 || n >= limit) break

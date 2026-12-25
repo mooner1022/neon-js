@@ -406,11 +406,20 @@ object Direct {
     @JvmStatic fun includes(s: String, x: String): Boolean = find(s, x, 0) >= 0
     @JvmStatic fun includes(s: String, x: String, from: Double): Boolean = find(s, x, clamp(from, s.length)) >= 0
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    @JvmStatic fun startsWith(s: String, x: String): Boolean = (s as java.lang.String).startsWith(x)
+    @JvmStatic fun startsWith(s: String, x: String): Boolean {
+        scanned(x)
+        return (s as java.lang.String).startsWith(x)
+    }
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    @JvmStatic fun startsWith(s: String, x: String, from: Double): Boolean = (s as java.lang.String).startsWith(x, clamp(from, s.length))
+    @JvmStatic fun startsWith(s: String, x: String, from: Double): Boolean {
+        scanned(x)
+        return (s as java.lang.String).startsWith(x, clamp(from, s.length))
+    }
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
-    @JvmStatic fun endsWith(s: String, x: String): Boolean = (s as java.lang.String).endsWith(x)
+    @JvmStatic fun endsWith(s: String, x: String): Boolean {
+        scanned(x)
+        return (s as java.lang.String).endsWith(x)
+    }
 
     @JvmStatic fun codePointAt(s: String, at: Double): Int {
         val p = Ops.integerPart(at)
@@ -504,10 +513,16 @@ object Direct {
         return StringBuilder(s.length - x.length + by.length).append(s, 0, p).append(by).append(s, p + x.length, s.length).toString()
     }
 
-    @JvmStatic fun localeCompare(s: String, x: String): Double = StringBuiltins.localeCompare(s, x)
+    @JvmStatic fun localeCompare(s: String, x: String): Double {
+        scanned(s)
+        scanned(x)
+        return StringBuiltins.localeCompare(s, x)
+    }
     /** (without a locale; strings its collator is not known to order as [AsciiOrder] does: the function itself) */
     @JvmStatic fun intlCompare(s: String, x: String, f: NativeFunction): Double {
         if (f.slot0 === AsciiOrder) {
+            scanned(s)
+            scanned(x)
             val r = AsciiOrder.compare(s, x)
             if (r != AsciiOrder.UNKNOWN) return r.toDouble()
         }
