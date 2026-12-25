@@ -50,10 +50,12 @@ class CheckChars(private val s: String) : CharSequence {
 
 private class CountingConverter(private val inner: DexConverter) : DexConverter {
     val calls = AtomicInteger()
+    val names = java.util.concurrent.ConcurrentLinkedQueue<String>()
     override val id: String get() = inner.id
     override val classFileVersion: Int get() = inner.classFileVersion
     override fun toDex(classes: List<GeneratedClass>, minSdk: Int): ByteArray {
         calls.incrementAndGet()
+        for (c in classes) names.add(c.name)
         return inner.toDex(classes, minSdk)
     }
 }
@@ -287,6 +289,9 @@ private fun missingClassBytes(name: String, superName: String, ok: String, bad: 
     return cw.toByteArray()
 }
 
+/** What names of the optimizing tier's classes start with; its baselines' go on with `base$` and a hash of their code. */
+private const val OPTIMIZED = $$"dev.mooner.neonjs.jit.T2$"
+
 private fun cacheDirectory(dir: File): String {
     dir.deleteRecursively()
     val src = "function sq(x) { return x * x } function cube(x) { return x * x * x } [sq(7), cube(3)].join()"
@@ -302,8 +307,13 @@ private fun cacheDirectory(dir: File): String {
     val e2 = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false)
         .codeDefiner(DexCodeDefiner(dir, 26, second)).console(null).build()
     e2.newContext().use { check(it.eval(src).asString() == "49,27") { "second run" } }
-    check(second.calls.get() == 0) { "${second.calls.get()} conversions on the second run" }
-    return "${first.calls.get()} conversions, then 0 from ${dexFiles.size} cached dex files"
+    // (but the optimizing tier's classes, made for what the context saw: they are converted each time and not kept)
+    fun kept(c: CountingConverter) = c.names.filterNot { it.startsWith(OPTIMIZED) && !it.startsWith("${OPTIMIZED}base$") }
+    check(kept(first).isNotEmpty()) { "nothing converted to keep" }
+    check(kept(second).isEmpty()) { "converted on the second run: ${kept(second)}" }
+    val after = dir.listFiles { f -> f.name.endsWith(".dex") }!!
+    check(after.size == dexFiles.size) { "${after.size - dexFiles.size} more dex files after the second run" }
+    return "${first.calls.get()} conversions, then ${second.calls.get()} (the optimizing tier's) and the rest from ${dexFiles.size} cached dex files"
 }
 
 /**

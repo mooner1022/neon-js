@@ -672,10 +672,11 @@ Google's Maven repository (`google()`), which Android builds already use. The ja
 
 The engine needs API 26+ (`java.time`, `java.lang.invoke`, `InMemoryDexClassLoader`). Adding `neonjs-android` is
 enough; to also keep converted code across launches, pass a cache directory:
-`NeonEngine.builder().codeDefiner(DexCodeDefiner(context.codeCacheDir))` (dex files are stored read-only, as Android
-14+ requires for dynamically loaded code). The jars carry their R8/ProGuard rules (the engine is kept as is, because
-generated code calls it by name). Loading code generated at run time is dynamic code loading in Google Play's sense:
-check the policies that apply to how your app obtains its scripts.
+`NeonEngine.builder().codeDefiner(DexCodeDefiner(context.codeCacheDir))` (dex files are stored read-only, as Android 14+
+requires for dynamically loaded code; the optimizing tier's code, made for what one run saw, is not kept). The jars
+carry their R8/ProGuard rules (the engine is kept as is, because generated code calls it by name). Loading code
+generated at run time is dynamic code loading in Google Play's sense: check the policies that apply to how your app
+obtains its scripts.
 
 Measured on a Galaxy Z Fold7 (Android 17, API 37) with the CLI dexed by d8, AOT-compiled with dex2oat (as an
 installed app is) and run through `app_process` with the screen on:

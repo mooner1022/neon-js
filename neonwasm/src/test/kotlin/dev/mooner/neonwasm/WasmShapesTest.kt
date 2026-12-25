@@ -48,6 +48,11 @@ class WasmShapesTest {
             return by.define(name, bytes, parent)
         }
 
+        override fun defineOnce(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
+            count(name)
+            return by.defineOnce(name, bytes, parent)
+        }
+
         override fun defineAll(classes: List<GeneratedClass>, parent: ClassLoader): List<Class<*>> {
             for (c in classes) count(c.name)
             return by.defineAll(classes, parent)

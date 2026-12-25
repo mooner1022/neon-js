@@ -20,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
  *  - With a [cacheDir] (pass `context.codeCacheDir`), converted dex files are kept and reused across launches
  *    (generated class files are deterministic): each class file's hash points to the dex file that holds it, which
  *    saves the conversion for code compiled before. Dex files are made read-only, as Android 14+ requires for
- *    dynamically loaded code. Where in-memory loading is unavailable, `dalvik.system.DexClassLoader` loads them.
+ *    dynamically loaded code. Where in-memory loading is unavailable, `dalvik.system.DexClassLoader` loads them. The
+ *    optimizing tier's classes ([defineOnce]) differ from run to run and are not kept.
  */
 class DexCodeDefiner internal constructor(
     private val cacheDir: File?,
@@ -40,6 +41,11 @@ class DexCodeDefiner internal constructor(
 
     override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> =
         defineAll(listOf(GeneratedClass(name, bytes)), parent)[0]
+
+    /** In memory, with a [cacheDir] too: files of it would pile up there, launch after launch, and never be read. */
+    override fun defineOnce(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> =
+        if (cacheDir == null || !loaders.hasInMemory) define(name, bytes, parent)
+        else loaders.inMemory(dexOf(listOf(GeneratedClass(name, bytes))), parent)!!.loadClass(name)
 
     /**
      * Whether ART compiles [method]: by the dex code [converter] makes of it, which must stay within ART's limit (10,000

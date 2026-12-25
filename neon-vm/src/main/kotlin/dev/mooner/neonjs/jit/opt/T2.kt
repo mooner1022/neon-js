@@ -193,7 +193,7 @@ object T2 {
             if (cb.t2Off) throw JitBailout("deoptimized too often")
             val (g, c) = generate(cb, definer, baseline = false)
             val code = try {
-                instantiate(definer.define(c.name, c.bytes, loaderOf(cb)), g, cb, definer)
+                instantiate(definer.defineOnce(c.name, c.bytes, loaderOf(cb)), g, cb, definer)
             } catch (e: Throwable) {
                 throw defineFailed(c.name, e)
             }

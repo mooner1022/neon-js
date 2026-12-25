@@ -27,6 +27,13 @@ interface CodeDefiner {
     fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*>
 
     /**
+     * [define] for a class no other run of the program makes again: the optimizing tier's, made for the shapes and values
+     * one context saw and named by a counter. A definer that keeps classes across runs (DexCodeDefiner's cache
+     * directory) has nothing to gain from keeping it.
+     */
+    fun defineOnce(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> = define(name, bytes, parent)
+
+    /**
      * Defines [classes] (distinct names, none referring to another) together; element i of the result is the class
      * of `classes[i]`. Definers whose unit of definition is costly (a dex file and a class loader on Android)
      * override this to define a batch at once; if it throws, the caller defines the classes one by one.
