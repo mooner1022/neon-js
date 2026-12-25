@@ -73,7 +73,12 @@ class OrderedTable(private val hasValues: Boolean) {
         return -1
     }
 
-    fun find(k: Any?): Int = canon(k).let { find(it, hash(it)) }
+    fun find(k: Any?): Int = when (k) {
+        is JSObject -> search(hashOf(k)) { it === k }
+        is String -> findString(k)
+        is Double -> findNumber(k)
+        else -> canon(k).let { find(it, hash(it)) }
+    }
 
     fun get(k: Any?): Any? {
         val i = find(k)
@@ -84,42 +89,77 @@ class OrderedTable(private val hasValues: Boolean) {
 
     fun has(k: Any?): Boolean = find(k) >= 0
 
-    // Of keys known to be numbers or strings, as they are.
+    // Of keys known to be ints, numbers or strings, as they are, called by compiled code (JsCodegen.keyed): each finds its
+    // entry in its own body, for ART makes a call of each method called that is more than a few instructions long.
 
-    private fun find(k: Double): Int {
-        if (seeded) return find(k as Any?)
-        val i = k.toInt()
-        val h = mixed(if (i.toDouble() == k) i else k.hashCode())
+    /** The entry whose hash is [h] and whose key is [same], or -1. */
+    private inline fun search(h: Int, same: (Any?) -> Boolean): Int {
         val links = links
         var e = buckets[h and (buckets.size - 1)] - 1
         while (e >= 0) {
-            if (links[2 * e] == h) {
-                val key = keys[e]
-                if (key is Double) {
-                    val d: Double = key
-                    if (d == k || d != d && k != k) return e
-                }
-            }
+            if (links[2 * e] == h && same(keys[e])) return e
             e = links[2 * e + 1] - 1
         }
         return -1
     }
 
-    private fun find(k: String): Int = find(k, if (seeded) seededHash(k) else mixed(k.hashCode()))
+    private inline fun hashOf(k: JSObject): Int = if (seeded) seededHash(k) else mixed(k.hashCode())
+    private inline fun hashOf(k: String): Int = if (seeded) seededHash(k) else mixed(k.hashCode())
+    private inline fun hashOf(k: Int): Int = if (seeded) seededHash(k.toDouble()) else mixed(k)
+    private inline fun hashOf(k: Double): Int {
+        val i = k.toInt()
+        // (-0 is the key 0)
+        return if (seeded) seededHash(k + 0.0) else mixed(if (i.toDouble() == k) i else k.hashCode())
+    }
 
-    fun get(k: Double): Any? = find(k).let { if (it < 0) Undefined else valueAt(it) }
-    fun get(k: String): Any? = find(k).let { if (it < 0) Undefined else valueAt(it) }
-    fun has(k: Double): Boolean = find(k) >= 0
-    fun has(k: String): Boolean = find(k) >= 0
+    private inline fun sameNumber(key: Any?, k: Double): Boolean {
+        if (key !is Double) return false
+        val d: Double = key
+        return d == k || d != d && k != k
+    }
+
+    /** (one character without String.equals, whose call takes ART longer than all the rest) */
+    private inline fun sameString(key: Any?, k: String): Boolean {
+        if (key === k) return true
+        if (key !is String) return false
+        val n = key.length
+        return n == k.length && (n == 0 || key[0] == k[0] && (n == 1 || key == k))
+    }
+
+    private fun findNumber(k: Double): Int = search(hashOf(k)) { sameNumber(it, k) }
+    private fun findString(k: String): Int = search(hashOf(k)) { sameString(it, k) }
+
+    fun get(k: Int): Any? {
+        val i = search(hashOf(k)) { it is Double && it == k.toDouble() }
+        return if (i < 0) Undefined else values[i]
+    }
+    fun get(k: Double): Any? {
+        val i = search(hashOf(k)) { sameNumber(it, k) }
+        return if (i < 0) Undefined else values[i]
+    }
+    fun get(k: String): Any? {
+        val i = search(hashOf(k)) { sameString(it, k) }
+        return if (i < 0) Undefined else values[i]
+    }
+    fun has(k: Int): Boolean = search(hashOf(k)) { it is Double && it == k.toDouble() } >= 0
+    fun has(k: Double): Boolean = search(hashOf(k)) { sameNumber(it, k) } >= 0
+    fun has(k: String): Boolean = search(hashOf(k)) { sameString(it, k) } >= 0
 
     /** As [set]; the number is boxed where it is added. */
+    fun set(k: Int, v: Any?) {
+        val h = hashOf(k)
+        val i = search(h) { it is Double && it == k.toDouble() }
+        if (i < 0) append(Ops.num(k), h, v) else if (hasValues) values[i] = v
+    }
     fun set(k: Double, v: Any?) {
-        val i = find(k)
-        if (i < 0) set(k as Any?, v) else if (hasValues) values[i] = v
+        val h = hashOf(k)
+        val i = search(h) { sameNumber(it, k) }
+        if (i < 0) append(Ops.num(k + 0.0), h, v) else if (hasValues) values[i] = v
     }
     fun set(k: String, v: Any?) {
-        val i = find(k)
-        if (i < 0) set(k as Any?, v) else if (hasValues) values[i] = v
+        val h = hashOf(k)
+        val i = search(h) { sameString(it, k) }
+        if (i < 0) append(k, h, v) else if (hasValues) values[i] = v
     }
 
     /** Sets the value of [k] (a Set's: adds [k], whatever [v] is). */

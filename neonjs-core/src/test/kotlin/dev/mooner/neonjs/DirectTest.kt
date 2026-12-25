@@ -1,6 +1,7 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.builtins.Direct
+import dev.mooner.neonjs.builtins.OrderedTable
 import dev.mooner.neonjs.builtins.GlobalBuiltins
 import dev.mooner.neonjs.builtins.StringBuiltins
 import dev.mooner.neonjs.jit.Jit
@@ -45,7 +46,10 @@ class DirectTest {
     @Test
     fun entriesAreMethods() {
         val methods = Direct::class.java.methods.filter { Modifier.isStatic(it.modifiers) }.map { it.name + org.objectweb.asm.Type.getMethodDescriptor(it) }.toSet()
-        for (e in Direct.entries) assertTrue(e.method + e.descriptor in methods, "$e ${e.descriptor}")
+        for (e in Direct.entries) if (!Direct.keyed(e.id)) assertTrue(e.method + e.descriptor in methods, "$e ${e.descriptor}")
+        // (Map's and Set's of a key: a method of their table for each kind of key)
+        val table = OrderedTable::class.java.methods.map { it.name + org.objectweb.asm.Type.getMethodDescriptor(it) }.toSet()
+        for (k in listOf("I", "D", "Ljava/lang/String;", "Ljava/lang/Object;")) for (m in listOf("get($k)Ljava/lang/Object;", "has($k)Z", "set(${k}Ljava/lang/Object;)V")) assertTrue(m in table, m)
         assertEquals(Direct.entries.indices.toList(), Direct.entries.map { it.index })
     }
 

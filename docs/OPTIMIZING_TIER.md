@@ -882,9 +882,8 @@ a number...), about 60 builtins of String, Number, Math, Date, Object, Array and
   once, it answers with null or a negative int: the code leaves before the call, and the interpreter calls the builtin.
 - `Math.min` and `max` of up to eight arguments are made of `Math.min` and `max` of two; the elements of a list spread there
   are taken to be numbers.
-- Of objects, `CHECK_CLASS` asks for the class the builtin is for: `get`, `has`, `set` and `add` of Map and Set (with a
-  key known to be a number or a string, looked up as it is; other keys through `BUILTIN`), WeakMap and WeakSet, `get` and
-  `set` of DataView, the getters of Date, and `push` of one element, `pop` and `shift` of arrays that are plain.
+- Of objects, `CHECK_CLASS` asks for the class the builtin is for: `get`, `has`, `set` and `add` of Map and Set ("Small
+  operations"), WeakMap and WeakSet, `get` and `set` of DataView, the getters of Date, and `push` of one element, `pop` and `shift` of arrays that are plain.
 - `Object.keys`, `values`, `entries` and `freeze` of any object (what they leave for: a proxy, a host object, a getter),
   `subarray` of a typed array, `test` of a regexp and the Intl module's `localeCompare`, which get the function called for its
   realm (`F` in the place of `this`, `@` after the arguments). `freeze`, `subarray` and `test` count as writes to the heap.
@@ -950,8 +949,55 @@ on HotSpot, 27.5 -> 6.3 on ART).
 `o[k]` in `for (k in o)` is given the loop's iterator (`forInValue`): it knows the slot of the key it gave last, which holds
 for any object of the shape enumerated. Six keys read that way went from 282 to 196 ns on ART.
 
-A value compared by `===` with a constant string, as a `switch` does, is compared by `String.equals` in place: a chain of
-four cases 8 on HotSpot, as before, and 29 -> 9 on ART.
+## Small operations
+
+What programs do most is a few machine instructions, and there a call too many is most of the cost. ART makes a call of each
+method that the compiled one names once that is past about 1,000 instructions, as code of this tier soon is.
+
+- A value compared by `===` with a constant string, as a `switch` does, is compared in place. `String.equals` takes ART 8 ns
+  and HotSpot next to nothing, so on ART a constant of up to four characters is compared by its length and characters alone,
+  a longer one by its length, first and last character before `equals`; on HotSpot only one of a single character is
+  (`TextComparison`; `-Dneonjs.jit.byCharacter=4` gives HotSpot ART's code, for tests). Two strings neither of which is
+  a constant are told apart by length and first character first (`JitRt.strictEq`).
+- `get`, `has`, `set` and `add` of Map and Set call the method of the table (`OrderedTable`) for the kind of key: an int, a
+  number, a string, or a value of any kind. Each finds the entry in its own body, and one that adds the key does so by the
+  hash it has. The class and which of the two it is are asked before the call.
+- What `map.get(k)` or `a[i]` gave is a number or undefined, and programs ask which (`(m.get(k) || 0) + 1`, `v === undefined ? 1 :
+  v + 1`, `if (v != null && v > best)`). Where the profile saw nothing else and the program asked, arithmetic and comparisons
+  after that check for a number, with an exit, and are made without a box. One that fails is noted at a place of its own
+  (`ElemForm.opened`) and is the generic instruction from then on.
+- `a[a.length] = x`, `r[i] = x` in a loop that fills `r`: a site whose stores went right after the last element
+  (`ElemForm.OPEN` of a store) is `ELEM_NEXT`, a comparison, a store and the new length as `push` in place is. An element that is
+  there already, or one with no room, is `JSArray.putNext`'s; a store elsewhere exits once.
+- The checks of the class and of `APPENDABLE` leave a loop as the others do ("On ways a loop does not always take").
+
+### Room for elements
+
+An array grows by moving to one twice as large, and one of 25 numbers was in 8, 16 and 32: half of what filling it cost on
+ART, which takes an allocation by its bytes. Each place in the program that makes an array which this tier's code adds to has an
+`ArrayRoom`: of every 72 arrays made there eight are watched, from the room for eight elements on, and the others start with the
+room that at least seven of those eight went on to need, up to about 1,100. A place whose arrays are small, or of any size, has
+them start with room for eight, as any does. Of the arrays that start with more than 128 only 16 go by before it looks again.
+
+ns an operation, HotSpot and ART (redroid, API 30), before -> after, and node 24 on the same machine:
+
+| | HotSpot | ART | node |
+|---|---|---|---|
+| `t === '+' \|\| t === '-'` | 7.6 -> 4.7 | 25.1 -> 7.8 | 1.3 |
+| `switch` of four words | 6.1 -> 6.4 | 22.9 -> 8.5 | 1.5 |
+| `a[i] === a[j]` of strings | 5.7 -> 5.9 | 20.3 -> 9.8 | 1.9 |
+| `set.has(int)` | 10.1 -> 2.1 | 43.3 -> 7.7 | 4.3 |
+| `set.has(string)` | 10.1 -> 5.5 | 39.6 -> 14.2 | 5.2 |
+| `set.has(object)` | 11.8 -> 8.0 | 41.7 -> 13.2 | 4.8 |
+| `map.get(int)` | 11.2 -> 2.4 | 56.0 -> 10.6 | 3.8 |
+| `map.get(string)` | 12.6 -> 8.2 | 34.4 -> 16.2 | 13.1 |
+| `map.set(int, int)` of a key there | 9.4 -> 8.7 | 15.6 -> 13.9 | 7.4 |
+| `m.set(w, (m.get(w) \|\| 0) + 1)` | 23.4 -> 21.1 | 91.8 -> 46.7 | 14.3 |
+| `if (!s.has(x)) s.add(x)` | 11.7 -> 9.1 | 36.5 -> 24.0 | 10.0 |
+| `r[i] = x` of a new array, 25 numbers | 6.2 -> 3.7 | 29.6 -> 12.0 | 3.7 |
+| `r[r.length] = x`, 1,000 | 5.9 -> 4.8 | 25.3 -> 11.3 | 7.0 |
+| `r.push(int)`, 25 | 4.5 -> 2.5 | 20.0 -> 12.5 | 3.9 |
+| `r.push(int)`, 1,000 | 6.1 -> 3.1 | 16.0 -> 9.4 | 7.4 |
 
 ## Elements by one key
 
@@ -991,7 +1037,7 @@ alone, without a hole, may have its elements unboxed: `JSArray.nums`, a `double[
 - Loads are of three forms: `ARRAY` (boxes; an array of numbers exits once), `NUMS`, and `EITHER`, which looks at each
   access. A site whose array was of the other form is noted (`ElemForm.noted`) and is `EITHER` from then on.
 - `push(x)` and `pop()` of an array `APPENDABLE` says yes to (asked before the loop where nothing in it changes that) are a
-  comparison, a store and the new lengths, in place; `Direct.arrayPush` grows it.
+  comparison, a store and the new lengths, in place; `Direct.arrayPush` grows it ("Room for elements").
 - An element read again, or read where it was just stored, is that value (`KnownShapes.Element`) until an element that may
   be the same is written: one of another form or at an index a constant apart is not. An element read by a key that does not
   change in a loop is read before it (`OpInfo.HOIST_ELEMENT`: a row, `a[i]` in a matrix product), where every store in the

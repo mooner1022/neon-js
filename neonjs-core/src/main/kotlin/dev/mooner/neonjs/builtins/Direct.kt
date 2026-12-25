@@ -261,11 +261,12 @@ object Direct {
         def(FROUND, "fround", "-N:D")
         def(CLZ32, "clz32", "-N:I")
         def(HYPOT, "hypot", "-NN:D")
-        def(MAP_GET, "mapGet", "MN:O?", "MS:O?")
-        def(MAP_HAS, "mapHas", "MN:Z?", "MS:Z?")
-        def(MAP_SET, "mapSet", "MN*:O?=", "MS*:O?=")
-        def(SET_HAS, "setHas", "MN:Z?", "MS:Z?")
-        def(SET_ADD, "setAdd", "MN:O?=", "MS:O?=")
+        // (methods of the table, by the kind of the key: JsCodegen.keyed)
+        def(MAP_GET, "get", "MN:O?", "MS:O?", "M*:O?")
+        def(MAP_HAS, "has", "MN:Z?", "MS:Z?", "M*:Z?")
+        def(MAP_SET, "set", "MN*:O?=", "MS*:O?=", "M**:O?=")
+        def(SET_HAS, "has", "MN:Z?", "MS:Z?", "M*:Z?")
+        def(SET_ADD, "set", "MN:O?=", "MS:O?=", "M*:O?=")
         def(WEAK_GET, "weakGet", "W*:O?")
         def(WEAK_HAS, "weakHas", "W*:Z?")
         def(WEAK_SET, "weakSet", "W**:O?=")
@@ -335,6 +336,9 @@ object Direct {
      */
     /** The entry of [TEST_LITERAL]. */
     val testLiteral: Entry get() = byId[TEST_LITERAL - FIRST]!![0]
+
+    /** Whether builtin [id] is one of Map or Set with a key: a method of [OrderedTable], by the key's kind. */
+    fun keyed(id: Int): Boolean = id in MAP_GET..SET_ADD
 
     fun entry(id: Int, argc: Int, kinds: CharArray): Entry? {
         for (e in byId.getOrNull(id - FIRST) ?: return null) {
@@ -656,17 +660,6 @@ object Direct {
     @JvmStatic fun entries(f: NativeFunction, o: JSObject): Any? = own(f, o, 2)
     @JvmStatic fun freeze(o: JSObject): Any? =
         if (o.javaClass === JSObject::class.java && o.special and JSObject.SPECIAL_ALL == 0 && Builtins.setIntegrityLevel(o, true)) o else null
-
-    @JvmStatic fun mapGet(m: JSMapObject, k: Double): Any? = if (m.isSet) null else m.table.get(k)
-    @JvmStatic fun mapGet(m: JSMapObject, k: String): Any? = if (m.isSet) null else m.table.get(k)
-    @JvmStatic fun mapHas(m: JSMapObject, k: Double): Int = if (m.isSet) -1 else if (m.table.has(k)) 1 else 0
-    @JvmStatic fun mapHas(m: JSMapObject, k: String): Int = if (m.isSet) -1 else if (m.table.has(k)) 1 else 0
-    @JvmStatic fun mapSet(m: JSMapObject, k: Double, v: Any?): Any? = if (m.isSet) null else { m.table.set(k, v); m }
-    @JvmStatic fun mapSet(m: JSMapObject, k: String, v: Any?): Any? = if (m.isSet) null else { m.table.set(k, v); m }
-    @JvmStatic fun setHas(m: JSMapObject, k: Double): Int = if (!m.isSet) -1 else if (m.table.has(k)) 1 else 0
-    @JvmStatic fun setHas(m: JSMapObject, k: String): Int = if (!m.isSet) -1 else if (m.table.has(k)) 1 else 0
-    @JvmStatic fun setAdd(m: JSMapObject, k: Double): Any? = if (!m.isSet) null else { m.table.set(k, null); m }
-    @JvmStatic fun setAdd(m: JSMapObject, k: String): Any? = if (!m.isSet) null else { m.table.set(k, null); m }
 
     @JvmStatic fun weakGet(w: JSWeakCollection, k: Any?): Any? = if (w.isSet) null else if (CollectionBuiltins.canBeHeldWeakly(k)) w.table.get(k!!) else Undefined
     @JvmStatic fun weakHas(w: JSWeakCollection, k: Any?): Int = if (w.isSet) -1 else if (CollectionBuiltins.canBeHeldWeakly(k) && w.table.has(k!!)) 1 else 0

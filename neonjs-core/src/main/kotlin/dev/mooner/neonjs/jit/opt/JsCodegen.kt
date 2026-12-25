@@ -23,6 +23,7 @@ private const val GLOBAL_BINDING = "dev/mooner/neonjs/runtime/GlobalBinding"
 private const val NATIVE = "dev/mooner/neonjs/runtime/NativeFunction"
 private const val ARRAY = "dev/mooner/neonjs/runtime/JSArray"
 private const val ROOM = "dev/mooner/neonjs/runtime/ArrayRoom"
+private const val TABLE = "dev/mooner/neonjs/builtins/OrderedTable"
 private const val TYPED = "dev/mooner/neonjs/builtins/JSTypedArray"
 private const val BUFFER = "dev/mooner/neonjs/builtins/JSArrayBuffer"
 private const val HOST_INVOKER = "dev/mooner/neonjs/interop/HostInvoker"
@@ -46,6 +47,15 @@ private const val SHAPE_D = "L$SHAPE;"
 private const val PMAP_D = "L$PMAP;"
 private const val NUMBER_CELL = "$PMAP\$NumberCell"
 private const val SUPER = IrCodegen.SUPER
+
+/** How a value is compared with a constant string ([JsCodegen.equalsText]). */
+internal object TextComparison {
+    /**
+     * The longest string compared by its length and characters alone; from 2 on longer ones are so at first. String.equals
+     * takes ART ten times as long as a few characters, HotSpot about as long as two (`-Dneonjs.jit.byCharacter=N`).
+     */
+    @JvmField var BY_CHARACTER: Int = Integer.getInteger("neonjs.jit.byCharacter", if (System.getProperty("java.vm.name") == "Dalvik") 4 else 1)
+}
 
 /**
  * JavaScript's code in the optimizing tier ([IrCodegen]): each instruction gets the baseline's code for its kinds (the
@@ -1917,6 +1927,7 @@ internal class JsCodegen(
             pop(i, null)
             return
         }
+        if (Direct.keyed(e.id)) return keyed(i, e)
         var n = 0
         for (c in e.params) when (c) {
             'S' -> {
@@ -1937,6 +1948,45 @@ internal class JsCodegen(
         }
         mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/builtins/Direct", e.method, e.descriptor, false)
         result(i, e)
+    }
+
+    /** [direct] of a builtin of Map or Set: the method of its table for a key of the kind it has. */
+    private fun keyed(i: Inst, e: Direct.Entry) {
+        val exit = Label()
+        val map = Direct.className('M')
+        val m = temp()
+        val key = i.inputs[1]
+        val k = kindOf(key)
+        load(i.inputs[0], JT.ANY)
+        mv.visitTypeInsn(CHECKCAST, map)
+        mv.visitVarInsn(ASTORE, m)
+        mv.visitVarInsn(ALOAD, m)
+        mv.visitFieldInsn(GETFIELD, map, "isSet", "Z")
+        mv.visitJumpInsn(if (e.id == Direct.SET_HAS || e.id == Direct.SET_ADD) IFEQ else IFNE, exit)
+        exits.add(specExit(exit, i))
+        mv.visitVarInsn(ALOAD, m)
+        mv.visitFieldInsn(GETFIELD, map, "table", "L$TABLE;")
+        load(key, if (JT.isNum(k)) k else JT.ANY)
+        val type = if (JT.isNum(k)) (if (k == JT.INT) "I" else "D") else if (JsIr.isString(key)) "Ljava/lang/String;" else OBJ
+        if (JsIr.isString(key)) mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+        when (e.id) {
+            Direct.MAP_GET -> {
+                mv.visitMethodInsn(INVOKEVIRTUAL, TABLE, e.method, "($type)$OBJ", false)
+                done(i, JT.ANY)
+            }
+            Direct.MAP_HAS, Direct.SET_HAS -> {
+                mv.visitMethodInsn(INVOKEVIRTUAL, TABLE, e.method, "($type)Z", false)
+                done(i, JT.BOOL)
+            }
+            else -> {
+                if (e.id == Direct.MAP_SET) load(i.inputs[2], JT.ANY) else mv.visitInsn(ACONST_NULL)
+                mv.visitMethodInsn(INVOKEVIRTUAL, TABLE, e.method, "($type$OBJ)V", false)
+                if (local[i] != null) {
+                    mv.visitVarInsn(ALOAD, m)
+                    done(i, JT.ANY)
+                }
+            }
+        }
     }
 
     /**
@@ -2213,11 +2263,40 @@ internal class JsCodegen(
         load(v, JT.ANY)
         mv.visitTypeInsn(INSTANCEOF, "java/lang/String")
         mv.visitJumpInsn(IFEQ, slow)
-        load(text, JT.ANY)
-        mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+        val no = Label()
+        val s = temp()
+        val c = (text as Const).value as String
+        val most = TextComparison.BY_CHARACTER
         load(v, JT.ANY)
-        mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "equals", "($OBJ)Z", false)
-        mv.visitJumpInsn(GOTO, end)
+        mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+        mv.visitVarInsn(ASTORE, s)
+        val looks = c.length <= most || most > 1
+        if (looks) {
+            mv.visitVarInsn(ALOAD, s)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "length", "()I", false)
+            iconst(c.length)
+            mv.visitJumpInsn(IF_ICMPNE, no)
+        }
+        for (k in if (c.length <= most) c.indices.toList() else if (most > 1) listOf(0, c.length - 1) else emptyList()) {
+            mv.visitVarInsn(ALOAD, s)
+            iconst(k)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "charAt", "(I)C", false)
+            iconst(c[k].code)
+            mv.visitJumpInsn(IF_ICMPNE, no)
+        }
+        if (c.length <= most) mv.visitJumpInsn(GOTO, yes)
+        else {
+            load(text, JT.ANY)
+            mv.visitTypeInsn(CHECKCAST, "java/lang/String")
+            mv.visitVarInsn(ALOAD, s)
+            mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "equals", "($OBJ)Z", false)
+            mv.visitJumpInsn(GOTO, end)
+        }
+        if (looks) {
+            mv.visitLabel(no)
+            iconst(0)
+            mv.visitJumpInsn(GOTO, end)
+        }
         mv.visitLabel(yes)
         iconst(1)
         mv.visitJumpInsn(GOTO, end)
@@ -4067,7 +4146,7 @@ internal class JsCodegen(
         mv.visitLabel(end)
     }
 
-    /** [truth] of a value of any kind: `true`, `false` and objects in place, the rest by JitRt.truthy. */
+    /** [truth] of a value of any kind: `true`, `false`, numbers and objects in place, the rest by JitRt.truthy. */
     private fun truthOf(v: Value) {
         val t = temp()
         load(v, JT.ANY)
@@ -4083,6 +4162,17 @@ internal class JsCodegen(
                 mv.visitFieldInsn(GETSTATIC, "java/lang/Boolean", name, "Ljava/lang/Boolean;")
                 mv.visitJumpInsn(IF_ACMPEQ, to)
             }
+            // (a number before an object: one class compared, where the other goes through those above a value's own)
+            val object_ = Label()
+            mv.visitVarInsn(ALOAD, t)
+            mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+            mv.visitJumpInsn(IFEQ, object_)
+            mv.visitVarInsn(ALOAD, t)
+            unboxNum()
+            truth(JT.NUM)
+            mv.visitJumpInsn(IFNE, yes)
+            mv.visitJumpInsn(GOTO, no)
+            mv.visitLabel(object_)
             mv.visitVarInsn(ALOAD, t)
             mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
             mv.visitJumpInsn(IFEQ, other)

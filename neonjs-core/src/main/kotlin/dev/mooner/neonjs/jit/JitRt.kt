@@ -226,8 +226,12 @@ object JitRt {
         return v
     }
 
-    @JvmStatic fun truthy(v: Any?): Boolean =
-        if (v is Boolean) v else if (v is JSObject) v.special and JSObject.HTMLDDA == 0 else Ops.toBoolean(v)
+    @JvmStatic fun truthy(v: Any?): Boolean {
+        if (v is Boolean) return v
+        if (v is String) return v.length != 0
+        if (v === Undefined || v === Null) return false
+        return if (v is JSObject) v.special and JSObject.HTMLDDA == 0 else Ops.toBoolean(v)
+    }
     @JvmStatic fun isNullish(v: Any?): Boolean = v === Undefined || v === Null
     @JvmStatic fun isUndefined(v: Any?): Boolean = v === Undefined
     @JvmStatic fun toIntIndex(v: Any?): Int = (v.cast<Double>()).toInt()
@@ -617,7 +621,15 @@ object JitRt {
     }
 
     /** `===`, and `==` with null or undefined, of values of any kind, as the optimizing tier branches on them. */
-    @JvmStatic fun strictEq(a: Any?, b: Any?): Boolean = a === b && a !is Double || Ops.strictEquals(a, b)
+    @JvmStatic fun strictEq(a: Any?, b: Any?): Boolean {
+        // (strings by their lengths and first characters: ART makes each of the calls Ops.strictEquals takes to String.equals)
+        if (a is String && b is String) {
+            if (a === b) return true
+            val n = a.length
+            return n == b.length && (n == 0 || a[0] == b[0] && (n == 1 || a == b))
+        }
+        return a === b && a !is Double || Ops.strictEquals(a, b)
+    }
     /** As includes compares them. */
     @JvmStatic fun sameValueZero(a: Any?, b: Any?): Boolean = a === b || Ops.sameValueZero(a, b)
     @JvmStatic fun sameNumber(a: Double, b: Double): Boolean = a == b || a != a && b != b

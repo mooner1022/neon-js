@@ -1116,10 +1116,12 @@ internal class IrBuilder(
                 Op.JUMP_IF_NOT_UNDEFINED -> {
                     val never = coldAt(pc)
                     if (never >= 0) {
+                        stack.lastOrNull()?.let { if (it in sometimes) asked.add(it) }
                         oneWay(at, never != a)
                         return true
                     }
                     val cond = pop()
+                    if (cond in sometimes) asked.add(cond)
                     end()
                     if (a == pc + len) {
                         goto(cur, blockAt[a]!!)
@@ -1271,6 +1273,8 @@ internal class IrBuilder(
                     else jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0
                 // (`a.at(k)`'s element is noted at the CALL's operand: [elementAt])
                 val element = op == Op.CALL && top is Inst && top.op == JsIr.ELEM_LOAD && top.pc == pc + 1
+                if (top is Inst && top.pc == pc && top.block?.site == site && bits and ValueProfile.NULLISH != 0)
+                    numberCheck(bits and ValueProfile.NULLISH.inv())?.let { sometimes[top] = it }
                 if (top is Inst && (top.pc == pc || element) && top.block?.site == site) numberCheck(bits)?.let {
                     // (where an element was another value than expected before, only what it is now)
                     val check = if ((op == Op.GET_ELEM || element) && code.t2FailedAt(ElemForm.noted(code, top.pc))) JsIr.CHECK_NUMBER else it
@@ -1693,7 +1697,6 @@ internal class IrBuilder(
                 val id = intrinsicAt(pc, argc)
                 if (id == 0) return false
                 if (id >= Direct.FIRST) return direct(at, id, argc)
-                // (Map and Set by a key known to be a number or a string: as it is)
                 val keyed = when (id) {
                     MathIntrinsic.MAP_GET -> Direct.MAP_GET
                     MathIntrinsic.MAP_HAS -> Direct.MAP_HAS
@@ -1703,7 +1706,7 @@ internal class IrBuilder(
                     else -> 0
                 }
                 if (id == MathIntrinsic.ARRAY_PUSH && direct(at, Direct.ARRAY_PUSH, argc, id)) return true
-                if (keyed != 0 && stack.size > argc && stack[stack.size - argc].let { JsIr.isString(it) || JsIr.likelyNumber(it) } && direct(at, keyed, argc, id)) return true
+                if (keyed != 0 && direct(at, keyed, argc, id)) return true
                 val n = argc + 2
                 if (stack.size < n) throw JitBailout("operand stack underflow at $pc")
                 val fn = stack[stack.size - n]
@@ -1764,7 +1767,7 @@ internal class IrBuilder(
                 val ops = Array(argc + 1) { stack[stack.size - argc - 1 + it] }
                 val kinds = CharArray(argc + 1) {
                     val v = ops[it]
-                    if (JsIr.isString(v)) 'S' else if (JsIr.likelyBigInt(v)) 'B' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const) '?' else 0.toChar()
+                    if (JsIr.isString(v)) 'S' else if (JsIr.likelyBigInt(v)) 'B' else if (JsIr.likelyNumber(v)) 'N' else if (v is Const || it == 1 && Direct.keyed(id)) '?' else 0.toChar()
                 }
                 val e = Direct.entry(id, argc, kinds) ?: return false
                 val before = state(pc)
@@ -2229,9 +2232,43 @@ internal class IrBuilder(
                 // result is not an int32 (not where that failed before)
                 val before = if (speculate && ints && JsIr.intArith(op) && !code.t2FailedAt(pc)) state(pc) else null
                 val inputs = Array(n) { stack[stack.size - n + it] }
+                if (asked.isNotEmpty() && speculate && exits && takesNumbers(op) && inputs.none { JsIr.isString(it) }) numbers(at, inputs)
                 repeat(n) { stack.removeAt(stack.size - 1) }
                 inst(op, inputs, result = pushes(op)).state = before
             }
+        }
+
+        private fun takesNumbers(op: Int) = JsIr.intArith(op) || JT.isBitwise(op) || op == Op.DIV || op == Op.LT || op == Op.GT || op == Op.LE || op == Op.GE || op == Op.BNOT ||
+            op == Op.TO_NUMERIC || op == Op.TO_NUMBER
+
+        /**
+         * Those of [inputs], operands of arithmetic, that were numbers or nothing where they were made, and which the program
+         * asked for that before (`(m.get(k) || 0) + 1`, `v === undefined ? 1 : v + 1`): numbers here, or an exit before
+         * the instruction, noted at a place of its own.
+         */
+        private fun numbers(at: At, inputs: Array<Value>) {
+            with(at) {
+                val place = ElemForm.opened(code, pc)
+                if (code.t2FailedAt(place)) return
+                for ((k, v) in inputs.withIndex()) {
+                    val check = known(v, 0) ?: continue
+                    if (check != 0) inputs[k] = add(cur, Inst(check, arrayOf(v), 0, 0, 0, place, stmt)).also { it.hasResult = true; it.state = state(pc) }
+                }
+            }
+        }
+
+        /** The check of [v], one of [asked] or a phi of those and numbers; 0 for a number; null for anything else. */
+        private fun known(v: Value, depth: Int): Int? {
+            if (v in asked) return sometimes[v]
+            if (JsIr.likelyNumber(v)) return 0
+            if (v !is Phi || depth > 2) return null
+            var check = 0
+            for (x in givenTo(v).ifEmpty { return null }) {
+                val c = if (x === v) 0 else known(x, depth + 1) ?: return null
+                if (c != 0 && check != JsIr.CHECK_NUMBER) check = c
+                if (c == 0 && (x as? Const)?.value.let { it is Double && it != it.toInt().toDouble() }) check = JsIr.CHECK_NUMBER
+            }
+            return check
         }
 
         /**
@@ -3104,6 +3141,8 @@ internal class IrBuilder(
                 fun typeOfNamed(x: Value, name: Value) = (x as? Inst)?.takeIf { t ->
                     t.op == Op.TYPEOF && name is Const && name.value is String && (t.block!!.site === site || regs.none { it === t })
                 }
+                fun nullish(v: Value) = v is Const && (v.value === dev.mooner.neonjs.runtime.Undefined || v.value === Null)
+                if (l in sometimes && nullish(r)) asked.add(l) else if (r in sometimes && nullish(l)) asked.add(r)
                 val t = typeOfNamed(l, r) ?: typeOfNamed(r, l)
                 val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
                 repeat(2) { stack.removeAt(stack.size - 1) }
@@ -3341,6 +3380,11 @@ internal class IrBuilder(
      * checked all the same: a property added on one way only makes this another object's.
      */
     private val madeShapes = HashMap<Value, dev.mooner.neonjs.runtime.Shape>()
+
+    /** Values that were numbers or, sometimes, undefined or null, with the check for the numbers ([numberCheck]). */
+    private val sometimes = HashMap<Value, Int>()
+    /** Those of [sometimes] that the program tested for being undefined, null or falsy, where the code was built so far. */
+    private val asked = HashSet<Value>()
 
     /** The keys of the object literals among them, in order: what each was given last where it is made. */
     private val literalKeys = HashMap<Value, Array<Any>>()

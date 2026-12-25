@@ -742,6 +742,12 @@ abstract class GraphBuilder(
         /** The state on the edge from [p] to [b]. */
         private fun stateOn(p: Block, b: Block): Array<Value> = edgeOut[p]?.takeIf { it.first === b }?.second ?: stateOut[p]!!
 
+        /** What [p], a phi of this body, is given by the ways to its block that are built. */
+        protected fun givenTo(p: Phi): List<Value> {
+            val k = p.block.phis.indexOf(p)
+            return if (k < 0) emptyList() else p.block.preds.mapNotNull { if (it in stateOut) stateOn(it, p.block).getOrNull(k) else null }
+        }
+
         private fun fillPhis(b: Block) {
             if (b.phis.isEmpty()) return
             val depth = b.phis.size - nregs

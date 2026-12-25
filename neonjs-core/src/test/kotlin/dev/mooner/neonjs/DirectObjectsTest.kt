@@ -21,7 +21,7 @@ class DirectObjectsTest {
         direct("function f(v, i) { v.setInt32(i, i * 2, true); return v.getInt32(i, true) + v.getUint8(i) }", "f(new DataView(new ArrayBuffer(8)), 1)", "setInt32", "getInt32", "getUint8")
         direct("function f(d) { return d.getHours() + d.getUTCDate() + d.getTime() }", "f(new Date(5))", "getHours", "getUTCDate", "getTime")
         direct("var key = {}, weak = new WeakMap; function f(w, k) { w.set(k, 1); return w.has(k) && w.get(k) }", "f(weak, key)", "weakSet", "weakHas", "weakGet")
-        direct("var m = new Map; function f(m, i) { var k = i * 2; m.set(k, 1); return m.has(k) && m.get(k) }", "f(m, 3)", "mapSet", "mapHas", "mapGet")
+        direct("var m = new Map; function f(m, i) { var k = i * 2; m.set(k, 1); return m.has(k) && m.get(k) }", "f(m, 3)", "set", "has", "get")
         direct("function f(a, i) { a.push(i); a.push(i); return a.shift() + a.pop() }", "f([], 3)", "arrayPush", "arrayShift", "arrayPop")
     }
 
