@@ -129,6 +129,17 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
         const val HOIST_OBJECT_LOAD = 8
         /** A load of an array's length or of what holds its elements: as [HOIST_LOAD], and out of a loop that writes no array. */
         const val HOIST_ARRAY_LOAD = 10
+        /** Not moved out of a loop that may not get to it. */
+        const val EARLY_NEVER = 0
+        /** It checks all it takes for granted, and leaves where that is not so. */
+        const val EARLY_CHECK = 1
+        /** What it takes for granted its inputs are, wherever they came from. */
+        const val EARLY_VALUE = 2
+        /** It takes for granted that its first input is the function a CHECK_CLOSURE asks for: with that check. */
+        const val EARLY_CLOSURE = 3
+        /** It reads what is there once the program got to it: out of a loop that writes nothing it reads. */
+        const val EARLY_QUIET = 4
+
         /** A load of an element: as [HOIST_ARRAY_LOAD], and out of a loop whose writes of elements all leave it ([keeps]). */
         const val HOIST_ELEMENT = 11
     }
@@ -140,6 +151,15 @@ open class OpInfo(@JvmField val name: String, @JvmField val flags: Int, @JvmFiel
  */
 interface OpTable {
     fun info(op: Int): OpInfo
+
+    /** How LICM may move [i] out of a loop that does not run it each time round ([OpInfo.EARLY_NEVER] and the others). */
+    fun earlyOf(i: Inst): Int = OpInfo.EARLY_NEVER
+
+    /**
+     * What a check moved so asks of its first input: a kind of question and the answer that passes. A loop with two answers to
+     * one question looks at values of both sorts there (a `typeof` before each, say): neither is asked before it.
+     */
+    fun asks(i: Inst, g: Graph): Pair<Any, Any?>? = null
 
     /** Whether every input of [i] is a number. */
     fun numeric(i: Inst, kinds: Kinds): Boolean = i.inputs.all { kinds.system.isNumeric(kinds.of(it)) }

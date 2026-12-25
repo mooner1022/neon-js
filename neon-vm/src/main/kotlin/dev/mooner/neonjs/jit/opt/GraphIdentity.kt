@@ -120,7 +120,7 @@ internal object GraphIdentity {
                 out.writeInt(i.pc)
                 out.writeInt(i.stmt)
                 out.writeByte(i.kind.toInt())
-                out.writeInt((if (i.hasResult) 1 else 0) or (if (i.virtual) 2 else 0) or (if (i.wraps) 4 else 0))
+                out.writeInt((if (i.hasResult) 1 else 0) or (if (i.virtual) 2 else 0) or (if (i.wraps) 4 else 0) or (if (i.early) 8 else 0))
                 out.writeInt(i.known)
                 values(i.inputs)
                 state(i.state)

@@ -348,7 +348,8 @@ fails. An exit (`FrameState` on the instruction) is a private method of the gene
 the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 16 exits,
 or 4 of one speculation, the block's baseline runs again while the block is compiled again without the speculations that
 failed, three times at most (`CodeBlock.t2Off` then), or with them made on the shapes the caches hold now, where the program
-changed a prototype or declared a global for good (`Grounds`). The inlined calls the code is in are one number in the frame
+changed a prototype or declared a global for good (`Grounds`), or with a check asked in its place that had moved before a
+loop which did not get to it (`Inst.early`). The inlined calls the code is in are one number in the frame
 (`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is on by
 default (`optimizingTier(false)` of the engine's builder and `-Dneonjs.jit.tier2=false` turn it off); without it, it still
 makes the compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is

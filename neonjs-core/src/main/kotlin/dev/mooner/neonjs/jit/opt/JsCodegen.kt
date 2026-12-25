@@ -3558,6 +3558,7 @@ internal class JsCodegen(
     /** The exit of element access [i], or of the check of what it read, for an array in another form ([ElemForm.noted]). */
     private fun elemExit(l: Label, i: Inst): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
+        if (i.early) return specExit(l, i)
         val at = ElemForm.noted(code, i.pc)
         return Exit(l, i.state!!, counted = true, spec = g.dataIndex(Speculation(code, if (code.t2FailedAt(at)) i.pc else at)))
     }

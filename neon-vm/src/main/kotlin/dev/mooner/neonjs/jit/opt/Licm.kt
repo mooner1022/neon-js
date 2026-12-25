@@ -8,6 +8,11 @@ package dev.mooner.neonjs.jit.opt
  * - Moved: shape-guarded slot loads, global loads, number checks, closure guards, closure environments and `this` bound
  *   without allocating, loads of the header's own environment, and arithmetic of numbers, from the
  *   blocks that run on every iteration (those dominating every back edge).
+ * - From the other blocks, up to [MOST] of a loop, those that check all they take for granted ([OpTable.earlyOf]): of two
+ *   ways a loop takes in turn (a call of two classes' methods inlined, say), neither runs each time round, and what both
+ *   ask of the values from outside was asked each time. Not where what decides on the way is the same all through the
+ *   loop (`if (o) o.x`: it may never be taken), nor of a value of which two things are asked. One that fails before the
+ *   loop is asked where it was from then on ([Failures.setLate]).
  * - Loads move only out of loops whose instructions cannot run code of their own nor write anything but slots through
  *   a shape ([clean]): there, shapes do not change, so a slot load stays only where the loop stores into the same slot
  *   of the same shape, and an environment load where the loop stores into any environment.
@@ -16,6 +21,9 @@ package dev.mooner.neonjs.jit.opt
  *   registers it loads (IrCodegen.osrEntries).
  */
 internal object Licm {
+    /** The most instructions moved out of one loop from blocks it may not get to: each costs where the loop does not. */
+    private val MOST = Integer.getInteger("neonjs.jit.t2EarlyChecks", 96)
+
     fun run(g: Graph, kinds: Kinds) {
         // inner loops first (later in reverse post order): what leaves them can then leave the loops around them
         for (h in g.blocks.filter { it.loopHeader }.asReversed()) hoist(g, h, kinds)
@@ -139,11 +147,73 @@ internal object Licm {
             FrameState(h.pc, Array(regs.size) { enter(regs[it]) }, h.site?.let { StateCopies().site(h.entrySite ?: it, ::enter) })
         }
         fun inside(v: Value) = (v is Inst && v.block in body) || (v is Phi && v.block in body)
-        for (b in body.filter { b -> latches.all { dominates(b, it) } }.sortedBy { index[it] }) {
+        val always = body.filterTo(HashSet()) { b -> latches.all { dominates(b, it) } }
+        var most = if ((g.code.t2Failed?.early ?: 0) < Failures.MOST_EARLY) MOST else 0
+        // whether v is the same all through the loop, computed in it or not (a load still in it is of what the loop writes)
+        fun same(v: Value, depth: Int = 0): Boolean = !inside(v) || v is Inst && depth < 8 && v.inputs.isNotEmpty() &&
+            ops.info(v.op).let { it.hoistOf(v) < OpInfo.HOIST_LOAD && it.flagsOf(v) and OpInfo.ALLOCATES == 0 } &&
+            ops.clean(v, kinds) && ops.quiet(v, kinds) && v.inputs.all { same(it, depth + 1) }
+        /** Whether the loop goes from [d] round without getting to [b]. */
+        fun passes(d: Block, b: Block): Boolean {
+            val seen = hashSetOf(d, b)
+            val work = ArrayDeque(d.succs.filter { it in body && it !== h })
+            while (work.isNotEmpty()) {
+                val x = work.removeLast()
+                if (!seen.add(x)) continue
+                if (x in latches) return true
+                work.addAll(x.succs.filter { it in body && it !== h })
+            }
+            return d in latches
+        }
+        // whether what decides that b runs may change from one time round to the next
+        val decided = HashMap<Block, Boolean>()
+        fun varies(b: Block): Boolean = decided.getOrPut(b) {
+            var d = idom[b]
+            while (d != null && d in body) {
+                val t = d.term
+                if ((t.op == Ir.BRANCH || t.op == Ir.SWITCH) && same(t.inputs[0]) && passes(d, b)) return@getOrPut false
+                if (d in always) break
+                d = idom[d].takeIf { it !== d }
+            }
+            d != null
+        }
+        fun late(i: Inst, b: Block) = (i.origin ?: b.site?.code ?: g.code).let { it.t2Failed?.isLate(i.place(it)) == true }
+        // what the loop asks of each value (one of the loop may have moved out by the time); null where the answers differ
+        val asked by lazy(LazyThreadSafetyMode.NONE) {
+            val of = HashMap<Value, HashMap<Any, Any?>?>()
+            for (b in body + e) for (i in b.insts) {
+                val v = i.inputs.firstOrNull() ?: continue
+                if (i.state == null) continue
+                val (q, a) = ops.asks(i, g) ?: continue
+                if (v in of && of[v] == null) continue
+                val m = of.getOrPut(v) { HashMap() }!!
+                if (late(i, b) || q in m && m[q] != a) of[v] = null else m[q] = a
+            }
+            of
+        }
+        /** Whether [i], [movable] and of invariant inputs, may run before the loop though [b] may not run in it. */
+        fun early(i: Inst, b: Block): Boolean {
+            val how = ops.earlyOf(i)
+            if (how == OpInfo.EARLY_NEVER || most <= 0 || i.known != 0 || i.relied || late(i, b) || !varies(b)) return false
+            return when (how) {
+                // (a constant still asked about is none that passes: a call without the argument, on a way it does not take)
+                OpInfo.EARLY_CHECK -> i.state != null && (i.inputs.isEmpty() || i.inputs[0] !is Const && (ops.asks(i, g) == null || asked[i.inputs[0]] != null))
+                OpInfo.EARLY_CLOSURE -> e.insts.any { it.op == Ir.CHECK_CLOSURE && it.inputs[0] === i.inputs[0] }
+                OpInfo.EARLY_QUIET -> !opaque && !envStores && !envChanges
+                else -> true
+            }
+        }
+        for (b in body.sortedBy { index[it] }) {
+            val each = b in always
             val it = b.insts.iterator()
             while (it.hasNext()) {
                 val i = it.next()
                 if (i.isTerminator || i.virtual || !movable(i, b) || i.inputs.any { v -> inside(v) }) continue
+                if (!each) {
+                    if (!early(i, b)) continue
+                    most--
+                    i.early = true
+                }
                 it.remove()
                 if (i.origin == null) i.origin = b.site?.code ?: g.code
                 i.block = e

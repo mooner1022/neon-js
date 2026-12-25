@@ -1076,6 +1076,26 @@ of the error where it is not initialized.
 
 So a shape is checked once for `this.a`, `this.b` and `this.a` again, and for the constants of a module.
 
+### On ways a loop does not always take
+
+What `Licm` moved stood in blocks that run on every turn. Of a call of two classes' methods, both compiled in place, neither
+does, so all that both ask of the arguments, the prototypes and the functions they call was asked at every call: a loop over
+a scene of two classes took 3 times what it took over one. Checks and loads in such blocks move too (`Inst.early`):
+
+- Only what checks all it takes for granted, and leaves where that is not so, or takes only its inputs for what they are
+  (`OpTable.earlyOf`). A closure's environment moves with the check of the closure, a variable read without a check only
+  where the loop writes none.
+- Not from a way decided by what is the same all through the loop: `if (options) options.rate` may never be taken.
+- Not of a value of which the loop asks two things (that it is a number here, an object of some shape there:
+  `OpTable.asks`), nor of a constant: a check of one that is still there does not pass (an argument left out, asked by a
+  callee that another call of the same function has).
+- 96 of a loop at most (`-Dneonjs.jit.t2EarlyChecks=N`; 0: none).
+
+One that fails says nothing of the place it is from, which the program may not have come to. The exit is to the loop's
+header, as of any check before a loop; after the 4th the function is compiled again with that one left where it is
+(`Failures.setLate`), and neither the place's speculation nor `t2Recompiles` counts it. After 4 such compilations of a
+function (`Failures.early`, `-Dneonjs.jit.t2MostEarly=N`) none is moved in it.
+
 ## Captured numbers
 
 A number written to a captured variable again and again (`n += x` in a function that closes over `n`) made a box each time.

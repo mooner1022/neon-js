@@ -228,7 +228,7 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
 
         private fun failed(code: T2Code, f: VmFrame, spec: Int) {
             val s = code.data[spec] as Speculation
-            if (!s.loop) s.code.failures().add(s.pc, s.grounds)
+            if (!s.loop && !s.early) s.code.failures().add(s.pc, s.grounds)
             val counts = code.specExits ?: IntArray(code.data.size).also { code.specExits = it }
             val n = ++counts[spec]
             if (T2.TRACE) T2.trace(code.block, "exit $n of ${code.javaClass.simpleName.substringBefore('/')} at ${s.code.name}:${s.pc}${if (s.loop) " (loop)" else if (s.cold) " (way)" else ""}")
@@ -243,8 +243,12 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
                 val moved = s.grounds?.now()?.same(s.grounds) == false
                 val again = moved && b.failures().moved < Failures.MOST_MOVED
                 if (again) b.failures().moved++
-                else if (moved) s.code.failures().add(s.pc, s.grounds, last = true)
-                if (!cold && !s.loop && !again && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
+                else if (s.early) {
+                    // (asked where the program may not have: from now on where it does)
+                    s.code.failures().setLate(s.pc)
+                    b.failures().early++
+                } else if (moved) s.code.failures().add(s.pc, s.grounds, last = true)
+                if (!cold && !s.loop && !again && !s.early && ++b.t2Recompiles > RECOMPILES) b.t2Off = true
                 else code.definer?.let { T2.submit(b, it, f.agent.config.backgroundJit, code.atLoops) }
             }
         }
@@ -270,12 +274,13 @@ fun interface Resumer {
  * A speculation an exit stands for: made at [pc] of [code] (pc [CodeUnit.code].size: the parameters; the one after: what
  * suspended activations resume with, [Graph.resumeKinds]). [cold]: that the program goes on the way it always went there;
  * [loop]: that it does not get to a loop there, which the code leaves out ([Ir.LEAVE]). [grounds]: what it was made on,
- * where that may move on.
+ * where that may move on. [early]: made before a loop that may not get to it ([Inst.early]).
  */
 class Speculation(
     @JvmField val code: dev.mooner.neonjs.compiler.CodeUnit,
     @JvmField val pc: Int,
     @JvmField val cold: Boolean = false,
     @JvmField val loop: Boolean = false,
-    @JvmField val grounds: Grounds? = null
+    @JvmField val grounds: Grounds? = null,
+    @JvmField val early: Boolean = false
 )

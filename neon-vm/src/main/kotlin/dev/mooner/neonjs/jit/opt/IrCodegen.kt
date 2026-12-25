@@ -63,7 +63,7 @@ abstract class IrCodegen(
     protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!, cold: Boolean = false, loop: Boolean = false): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
         val grounds = if (onGrounds(i)) g.grounds[code]?.get(i.pc) else null
-        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc, cold, loop, grounds)))
+        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, i.place(code), cold, loop, grounds, i.early)))
     }
 
     /** Whether [i] checks what its place's [Grounds] say (Graph.grounds), and nothing else. */

@@ -61,6 +61,34 @@ internal object JsOps : OpTable {
             (i.a == 1 || kinds.system.isNumeric(kinds.of(i.inputs[1])))
         else super.numeric(i, kinds)
 
+    override fun earlyOf(i: Inst): Int = when (i.op) {
+        JsIr.LOAD_SLOT, JsIr.LOAD_SLOTS, JsIr.SLOT_CELL, JsIr.STRING_SLOT, JsIr.CHECK_CHAIN, JsIr.CHECK_ABSENT, JsIr.CTOR_PROTO, JsIr.CHECK_IS,
+        JsIr.CHECK_NUMBER, JsIr.CHECK_INT32, JsIr.CHECK_STRING, Ir.CHECK_CLOSURE, JsIr.CHECK_INTRINSIC, JsIr.CHECK_EPOCH,
+        JsIr.GLOBAL_BINDING, JsIr.ELEM_OBJ, JsIr.ELEM_LOAD -> OpInfo.EARLY_CHECK
+        JsIr.LENGTH -> if (JsIr.isString(i.inputs[0])) OpInfo.EARLY_VALUE else OpInfo.EARLY_CHECK
+        // (as values: what makes them says what they are)
+        JsIr.CELL_LOAD, JsIr.ELEM_DATA, JsIr.ELEM_LEN, JsIr.ELEM_OFF, JsIr.DENSE_LEN, JsIr.ELEM_NUMS, JsIr.TYPED_LENGTH, JsIr.ENV_PARENT, JsIr.ACCESSOR,
+        JsIr.GLOBAL_OBJECT, JsIr.DATA, Op.LOAD_THIS, Op.LOAD_FUNCTION, Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.NEG, Op.BAND, Op.BOR, Op.BXOR, Op.SHL, Op.SAR,
+        Op.SHR, Op.BNOT, Op.TO_NUMERIC, Op.TO_NUMBER -> OpInfo.EARLY_VALUE
+        JsIr.CLOSURE_ENV, JsIr.CLOSURE_HOME, JsIr.INLINE_THIS -> OpInfo.EARLY_CLOSURE
+        // (a variable not asked whether it is initialized may be so by the time the program is there)
+        JsIr.ENV_LOAD -> if (i.c and JsIr.ENV_CHECKED != 0) OpInfo.EARLY_CHECK else OpInfo.EARLY_QUIET
+        JsIr.LOAD_GLOBAL_LEX -> if (i.state != null) OpInfo.EARLY_CHECK else OpInfo.EARLY_QUIET
+        else -> OpInfo.EARLY_NEVER
+    }
+
+    override fun asks(i: Inst, g: Graph): Pair<Any, Any?>? = when (i.op) {
+        JsIr.LOAD_SLOT, JsIr.STORE_SLOT, JsIr.SLOT_CELL, JsIr.CHECK_SHAPE, JsIr.CHECK_ABSENT, JsIr.CTOR_PROTO, JsIr.ADD_SLOT -> "what" to g.data[i.a]
+        JsIr.LOAD_SLOTS, JsIr.STORE_SLOTS -> "what" to (g.data[i.a] as JsIr.SlotCases).shapes.map { g.data[it] }
+        JsIr.CHECK_NUMBER, JsIr.CHECK_INT32 -> "what" to "number"
+        JsIr.CHECK_STRING -> "what" to "string"
+        Ir.CHECK_CLOSURE -> "function" to g.data[i.a]
+        JsIr.CHECK_INTRINSIC -> "function" to i.a
+        JsIr.CHECK_IS -> "which" to g.data[i.a]
+        JsIr.ELEM_OBJ -> "elements" to ElemForm.isArray(i.a)
+        else -> null
+    }
+
     override fun operandText(i: Inst): String = when {
         i.op < Op.COUNT && Op.operands[i.op] > 0 -> " ${i.a}" + (if (Op.operands[i.op] > 1) " ${i.b}" else "")
         i.op == JsIr.PARAM || i.op == JsIr.CHECK_TDZ || i.op == JsIr.HOST_CALL || i.op == JsIr.HOST_GET || i.op == JsIr.PREDICATE || i.op == JsIr.CHAR_AT || i.op == JsIr.BUILTIN || i.op == JsIr.HELD_NUMBER || i.op == JsIr.NUMBER_STRING || i.op == JsIr.ARRAY_ITEM || i.op == JsIr.ARRAY_REST || i.op == JsIr.HELD_ITERATOR || i.op == JsIr.ACCESSOR -> " ${i.a}"

@@ -263,6 +263,11 @@ class Inst(
      * a check that repeats it), and no input tells: it stays, whether its result is used or not ([rely]).
      */
     @JvmField var relied = false
+    /** Where a speculation it makes is noted that failed, [code] being the code it is of ([Speculation.pc]). */
+    fun place(code: CodeUnit): Int = if (pc < 0) code.code.size else pc
+
+    /** LICM moved it out of a loop that may not have got to it ([OpTable.earlyOf]): what it checks may not have been asked. */
+    @JvmField var early = false
     /** For INLINE_ENTER and INLINE_EXIT: the call they enter and leave. */
     @JvmField var callee: InlineSite? = null
 

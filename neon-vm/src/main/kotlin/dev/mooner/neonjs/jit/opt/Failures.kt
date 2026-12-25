@@ -33,6 +33,19 @@ class Failures {
         @JvmField var times = 1
     }
 
+    /** The checks LICM is not to move out of loops that may not get to them ([Inst.early]): one did, and failed there. */
+    private var late: BitSet? = null
+    /** How many times the unit was compiled again for one of them. */
+    @JvmField var early = 0
+
+    @Synchronized
+    fun isLate(pc: Int): Boolean = late?.get(pc) == true
+
+    @Synchronized
+    fun setLate(pc: Int) {
+        (late ?: BitSet().also { late = it }).set(pc)
+    }
+
     /** How many times the unit was compiled again because what its code was made on had moved on. */
     @JvmField var moved = 0
 
@@ -66,6 +79,9 @@ class Failures {
     override fun toString() = "$at${tried?.keys?.let { " on grounds: $it" } ?: ""}"
 
     companion object {
+        /** How many times a unit is compiled again for checks moved out of loops that did not get to them, before none is. */
+        @JvmField val MOST_EARLY = Integer.getInteger("neonjs.jit.t2MostEarly", 4)
+
         /**
          * How many times a unit is compiled again because its code's grounds moved on, and how many of them are tried at one
          * place: a program that changes its prototypes for good settles after a few, one that never stops is not followed.
