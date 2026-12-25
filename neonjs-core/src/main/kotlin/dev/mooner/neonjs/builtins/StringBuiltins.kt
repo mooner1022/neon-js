@@ -436,6 +436,8 @@ internal object StringBuiltins {
                 sb.append(s, end, pp)
                 val repl = if (fnReplace) Ops.toString((replace as JSObject).call(Undefined, arrayOf(ss, pp.toDouble(), s)))
                 else getSubstitution(f.realm, ss, s, pp, emptyList(), Undefined, rv)
+                agent.work((repl.length + pp - end).toLong())
+                if (repl.length >= 65536) agent.checkStringLength(sb.length.toLong() + repl.length)
                 sb.append(repl)
                 end = pp + ss.length
                 if (i and 1023 == 1023) {
@@ -586,8 +588,13 @@ internal object StringBuiltins {
     /** String.prototype.localeCompare of two strings (without Intl). */
     fun localeCompare(s: String, that: String): Double {
         val q = AsciiOrder.compare(s, that)
-        val c = if (q != AsciiOrder.UNKNOWN) q
-        else collator.compare(java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFC), java.text.Normalizer.normalize(that, java.text.Normalizer.Form.NFC))
+        if (q != AsciiOrder.UNKNOWN) return q.toDouble()
+        val agent = Agent.current()
+        val a = normalize(agent, s, java.text.Normalizer.Form.NFC)
+        val b = normalize(agent, that, java.text.Normalizer.Form.NFC)
+        // (not charged: the collator stops where the strings first differ, so what it will read isn't known
+        // before it is called, and a loop of comparisons ends at the time limit without a charge)
+        val c = collator.compare(a, b)
         return (if (c < 0) -1 else if (c > 0) 1 else 0).toDouble()
     }
 
@@ -639,8 +646,11 @@ internal object StringBuiltins {
 
     /** GetSubstitution(matched, str, position, captures, namedCaptures, replacementTemplate) */
     fun getSubstitution(realm: Realm, matched: String, str: String, position: Int, captures: List<Any?>, namedCaptures: Any?, template: String): String {
-        val sb = StringBuilder()
         val agent = realm.agent
+        // the template is scanned once per match: a long one made replaceAll quadratic with no check inside
+        agent.work(template.length.toLong())
+        if (template.indexOf('$') < 0) return template
+        val sb = StringBuilder()
         // checked before appending: the expansion of a short template can be huge ($& / $1 repeated)
         fun room(extra: Int) {
             val total = sb.length.toLong() + extra

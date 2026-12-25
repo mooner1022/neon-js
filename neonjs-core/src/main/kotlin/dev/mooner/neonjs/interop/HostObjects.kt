@@ -92,13 +92,24 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
 
     private fun isArrayLike() = info.arrayLike
 
+    /**
+     * [block], a call of the host object's own code where no member is invoked (a List's `get`, an Iterator's `next`):
+     * what it throws is the host's exception ([HostBridge.hostError]), as a method's is, not a fault of the engine.
+     * Only that call goes in it, nothing of the engine's.
+     */
+    private inline fun <R> host(block: () -> R): R = try {
+        block()
+    } catch (t: Throwable) {
+        throw bridge.hostError(t)
+    }
+
     private fun length(): Int = when (target) {
-        is List<*> -> target.size
+        is List<*> -> host { target.size }
         else -> java.lang.reflect.Array.getLength(target)
     }
 
     private fun element(i: Int): Any? = when (target) {
-        is List<*> -> target[i]
+        is List<*> -> host { target[i] }
         else -> java.lang.reflect.Array.get(target, i)
     }
 
@@ -212,12 +223,12 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
     /** The iterator of an Iterable or Iterator that is not array-like. */
     private fun iteratorFunction(): JSObject = NativeFunction(bridge.realm, "[Symbol.iterator]", 0, { f, _, _, _ ->
         val it: Iterator<Any?> = when (target) {
-            is Iterable<*> -> target.iterator()
+            is Iterable<*> -> host { target.iterator() }
             else -> target as Iterator<*>
         }
         val o = JSObject(f.realm.iteratorPrototype)
         o.defineOwn("next", NativeFunction(f.realm, "next", 0, { nf, _, _, _ ->
-            if (it.hasNext()) Iteration.createIterResult(nf.realm, bridge.toJS(it.next()), false)
+            if (host { it.hasNext() }) Iteration.createIterResult(nf.realm, bridge.toJS(host { it.next() }), false)
             else Iteration.createIterResult(nf.realm, Undefined, true)
         }), Attr.WC)
         o
@@ -274,7 +285,13 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
     } catch (_: UnsupportedOperationException) {
         false
     } catch (e: IllegalArgumentException) {
+        // (a List's own refusal is its exception; an array's is the value's type)
+        if (target is List<*>) throw bridge.hostError(e)
         throw JSException.typeError("Cannot store ${Ops.describe(value)} in a ${target.javaClass.componentType.name} array: ${e.message}")
+    } catch (e: JSException) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw bridge.hostError(e)
     }
 
     /**
@@ -342,6 +359,10 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
         true
     } catch (_: UnsupportedOperationException) {
         false
+    } catch (e: JSException) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw bridge.hostError(e)
     }
 
     /** As [ForeignBuffer] says: [ArrayBufferBuiltins.overHostBuffer] of a ByteBuffer the policy shows as a buffer. */
@@ -491,12 +512,14 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
         if (isMap() && (key is String && !isMember(key) || key is Int)) {
             val name = key.toString()
             @Suppress("UNCHECKED_CAST") val m = target as MutableMap<Any?, Any?>
-            if (!m.containsKey(name)) return true
             return try {
+                if (!containsKey(m, name)) return true
                 m.remove(name)
                 true
             } catch (_: UnsupportedOperationException) {
                 false
+            } catch (e: RuntimeException) {
+                throw bridge.hostError(e)
             }
         }
         return !hasOwnProperty(key)
@@ -510,7 +533,9 @@ class HostObject(@JvmField val bridge: HostBridge, @JvmField val target: Any, @J
         }
         if (isMap()) {
             var n = 0
-            for (k in (target as Map<*, *>).keys) {
+            val keys = host { (target as Map<*, *>).keys.iterator() }
+            while (host { keys.hasNext() }) {
+                val k = host { keys.next() }
                 if (k is String && !isMember(k)) out.add(PK.fromString(k))
                 if (++n and 1023 == 0) bridge.realm.agent.checkInterrupt()
             }

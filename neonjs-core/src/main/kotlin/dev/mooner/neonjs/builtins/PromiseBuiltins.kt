@@ -410,16 +410,26 @@ internal object URICoding {
     @JvmField val RESERVED = set(";/?:@&=+$,#")
     @JvmField val NONE = set("")
 
+    /** Units of work charged per character coded, once per [CHUNK] of them: up to 12 characters are appended for it. */
+    private const val CHAR_WORK = 16L
+    private const val CHUNK = 4096
+
     /** [s] with all but the characters [kept] escaped; null where it has half a surrogate pair. Its length is held to [agent]'s limit. */
     fun encode(s: String, kept: BooleanArray, agent: Agent): String? {
         val n = s.length
+        if (n >= CHUNK) agent.work(n.toLong())
         var k = 0
         while (k < n && s[k].code.let { it < 128 && kept[it] }) k++
         if (k == n) return s
+        var mark = k + CHUNK
         var out = CharArray(minOf(n * 2L + 16, n + 4096L).toInt())
         s.toCharArray(out, 0, 0, k)
         var m = k
         while (k < n) {
+            if (k >= mark) {
+                agent.work(CHUNK * CHAR_WORK)
+                mark = k + CHUNK
+            }
             // (four bytes at most)
             if (m + 12 > out.size) {
                 agent.checkStringLength(m.toLong())
@@ -462,13 +472,20 @@ internal object URICoding {
     /** [s] with its escapes undone, but for those of [reserved]; null where one is malformed. */
     fun decode(s: String, reserved: BooleanArray): String? {
         val n = s.length
+        val agent = if (n >= CHUNK) Agent.current.get() else null
+        agent?.work(n.toLong())
         var k = s.indexOf('%')
         if (k < 0) return s
+        var mark = k + CHUNK
         // (never longer than it was)
         val out = CharArray(n)
         s.toCharArray(out, 0, 0, k)
         var m = k
         while (k < n) {
+            if (k >= mark) {
+                agent?.work(CHUNK * CHAR_WORK)
+                mark = k + CHUNK
+            }
             val c = s[k]
             if (c != '%') {
                 out[m++] = c
@@ -519,6 +536,7 @@ internal object URICoding {
 
     fun escape(s: String): String {
         val ok = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./"
+        if (s.length >= 1024) Agent.current.get()?.work(s.length * CHAR_WORK)
         val sb = StringBuilder()
         for (c in s) {
             if (ok.indexOf(c) >= 0) sb.append(c)
@@ -529,6 +547,7 @@ internal object URICoding {
     }
 
     fun unescape(s: String): String {
+        if (s.length >= 1024) Agent.current.get()?.work(s.length * CHAR_WORK)
         val sb = StringBuilder()
         var k = 0
         val n = s.length

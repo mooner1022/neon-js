@@ -37,6 +37,34 @@ class SimdTest {
             0x7F80FF017FFF8000L, 0x80007FFF00FF807FuL.toLong(), 0x7FC000003F800000L, 0x7FF8000000000000L,
             0xFFF0000000000000uL.toLong(), 0x7FF0000000000001L, 0xC0000000BF800000uL.toLong(), 0x00000020FFFFFFE1L,
         )
+
+        /**
+         * The arithmetic of two float operands, by its lanes' bits. Where both operands of a lane are NaNs, wasm leaves
+         * open which quiet NaN the result is, and the JVM chooses: an addition returns its first operand's payload or
+         * its second's as the JVM's interpreter or one of its compilers runs it, so two calls of one function can
+         * differ there (and did, when the function was compiled between them).
+         */
+        val EITHER_NAN = Regex("f(32|64)(Add|Sub|Mul|Div|Min|Max)")
+        const val QUIET32 = 0x7FC00000
+        const val QUIET64 = 0x7FF8000000000000L
+
+        /**
+         * The result [r] of one of [EITHER_NAN] on [x] and [y], lanes of [bits] bits: a lane whose operands are both
+         * NaNs is the canonical NaN where it is a quiet one, and every other lane is as it is.
+         */
+        fun eitherNaN(r: Long, x: Long, y: Long, bits: Int): Long {
+            if (bits == 64) {
+                val both = Double.fromBits(x).isNaN() && Double.fromBits(y).isNaN()
+                return if (both && r and QUIET64 == QUIET64) QUIET64 else r
+            }
+            var out = r
+            for (shift in intArrayOf(0, 32)) {
+                val both = Float.fromBits((x ushr shift).toInt()).isNaN() && Float.fromBits((y ushr shift).toInt()).isNaN()
+                val quiet = (r ushr shift).toInt() and QUIET32 == QUIET32
+                if (both && quiet) out = (out and (0xFFFFFFFFL shl shift).inv()) or (QUIET32.toLong() shl shift)
+            }
+            return out
+        }
     }
 
     /**
@@ -55,6 +83,8 @@ class SimdTest {
             val types = params.map { if (it == 'I') Int::class.javaPrimitiveType!! else Long::class.javaPrimitiveType!! }.toTypedArray()
             val named = ops.getDeclaredMethod(name, *types)
             assertEquals(if (d.endsWith(")I")) Int::class.javaPrimitiveType else Long::class.javaPrimitiveType, named.returnType, name)
+            // (0 where two calls return the same bits, whatever the operands)
+            val lanes = EITHER_NAN.matchEntire(name)?.groupValues?.get(1)?.toInt() ?: 0
             for (x in WORDS) for (y in WORDS) {
                 val dispatched: Any = when (kind) {
                     Simd.W1 -> SimdOps.w1(sub, x)
@@ -69,28 +99,14 @@ class SimdTest {
                     else -> throw AssertionError("0x${Integer.toHexString(sub)}: a function for kind $kind")
                 }
                 val args = arrayOf<Any>(x, y).copyOf(params.length).mapIndexed { k, v -> if (params[k] == 'I') (v as Long).toInt() else v }
-                val direct = named.invoke(null, *args.toTypedArray())
-                if (!sameNaNs(name, direct, dispatched)) assertEquals(direct, dispatched, "$name($x, $y)")
+                val called = named.invoke(null, *args.toTypedArray())
+                if (lanes == 0) assertEquals(called, dispatched, "$name($x, $y)")
+                else assertEquals(eitherNaN(called as Long, x, y, lanes), eitherNaN(dispatched as Long, x, y, lanes), "$name($x, $y)")
             }
             checked++
         }
         // (of the 236 instructions, those a function computes a word of: the rest are moves, constants and accesses)
         assertEquals(205, checked)
-    }
-
-    /**
-     * Whether the words [a] and [b], results of the function [name], differ only in lanes that are a NaN in both. Of two
-     * NaN operands the JVM's arithmetic keeps the one or the other, as the method ran interpreted or compiled (its
-     * compilers swap the operands of a sum), and wasm allows either (§4.3.3).
-     */
-    private fun sameNaNs(name: String, a: Any?, b: Any?): Boolean {
-        if (a !is Long || b !is Long) return false
-        fun nan32(w: Long, k: Int) = java.lang.Float.intBitsToFloat((w ushr (32 * k)).toInt()).isNaN()
-        return when {
-            name.startsWith("f32") -> (0..1).all { (a ushr (32 * it)).toInt() == (b ushr (32 * it)).toInt() || nan32(a, it) && nan32(b, it) }
-            name.startsWith("f64") -> java.lang.Double.longBitsToDouble(a).isNaN() && java.lang.Double.longBitsToDouble(b).isNaN()
-            else -> false
-        }
     }
 
     /** What the tables say of an instruction is of one kind of instruction: no lane, access or scalar where it has none. */

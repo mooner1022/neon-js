@@ -942,7 +942,8 @@ internal object RegExpBuiltins {
         val n = prog.captureCount
         val m = newMatcher(realm, prog, s)
         val replacement = if (fn == null) ReplacementTemplate(template, n - 1, prog.groupNames) else null
-        val acc = CharBuffer(realm.agent, s.length)
+        val agent = realm.agent
+        val acc = CharBuffer(agent, s.length)
         var end = 0 // what is replaced ends, in s
         // the positions of each match, kept for [fn]: it runs when all are found (without it, only the last's are)
         var caps = IntArray(2 * n)
@@ -951,9 +952,10 @@ internal object RegExpBuiltins {
         while (li <= s.length && guardStack { m.match(li.toInt()) }) {
             val start = startOf(m, li.toInt())
             val e = m.end(0)
+            agent.tick()
             if (fn != null && used != 0) {
                 if (used + 2 * n > caps.size) {
-                    realm.agent.reserveAllocation(caps.size * 8L)
+                    agent.reserveAllocation(caps.size * 8L)
                     caps = caps.copyOf(caps.size * 2)
                 }
             } else used = 0
@@ -972,6 +974,7 @@ internal object RegExpBuiltins {
         if (global) setLastIndex(rx, 0)
         if (used == 0) return s
         if (fn != null) for (at in 0 until used step 2 * n) {
+            agent.workStep(at / (2 * n))
             acc.append(s, end, caps[at])
             val r = Ops.toString(fn.call(Undefined, replacerArguments(s, prog, caps, at)))
             acc.append(r, 0, r.length)

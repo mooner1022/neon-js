@@ -236,6 +236,30 @@ class SecurityLimitsTest {
     }
 
     @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun stringCodingAndReplacingStopAtTheTimeLimit() {
+        val capped = SandboxPolicy.builder().maxExecutionTime(500).maxStringLength(1 shl 20).build()
+        for (code in listOf(
+            "var s = '%'.repeat(3e5); for (;;) encodeURIComponent(s)",
+            "var s = '%41'.repeat(3e5); for (;;) decodeURIComponent(s)",
+            "var s = '\"'; for (;;) { try { s = JSON.stringify(s) } catch (e) {} }",
+            "'x'.repeat(10000).replaceAll('x', 'y'.repeat(100000))",
+            "var re = /a*?/g, s = 'a'.repeat(5e5); for (;;) s.replace(re, 'b')",
+            "var a = 'a'.repeat(1e6), b = 'a'.repeat(1e6 - 1) + 'b'; for (;;) a.localeCompare(b)",
+            "var s = 'é'.repeat(1e6); for (;;) new TextEncoder().encode(s)",
+            "var s = '😀'.repeat(5e5), d = new Uint8Array(2e6); for (;;) new TextEncoder().encodeInto(s, d)",
+            "var b = new TextEncoder().encode('é'.repeat(5e5)); for (;;) new TextDecoder().decode(b)",
+            "var s = 'é'.repeat(3e5); for (;;) escape(s)",
+        )) assertEndsWithin(2000, code, capped, web = true)
+        ctx(timeLimit(10_000), web = true).use { c ->
+            val r = c.eval("""[encodeURIComponent('a b%é'), decodeURIComponent('%41%20%C3%A9'), 'xax'.replaceAll('x', '[$&]'), 'xax'.replaceAll('x', 'yy'),
+                'aaa'.replace(/a*?/g, '-'), JSON.stringify('q"\\'), 'a'.localeCompare('b'), new TextDecoder().decode(new TextEncoder().encode('é€😀')).length,
+                Object.values(new TextEncoder().encodeInto('😀'.repeat(3), new Uint8Array(10)))].join('|')""").asString()
+            assertEquals("a%20b%25%C3%A9|A é|[x]a[x]|yyayy|-a-a-a-|\"q\\\"\\\\\"|-1|4|4,8", r)
+        }
+    }
+
+    @Test
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun aStoppedScriptLeavesNothingPending() {
         val policy = SandboxPolicy.builder().maxExecutionTime(500).build()
@@ -270,6 +294,25 @@ class SecurityLimitsTest {
             assertEquals(100, c.eval(made.replace("MAKE", "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1e9)")).asInt())
             // together with the timers
             assertEquals(0, c.eval(made.replace("MAKE", "setTimeout(() => {}, 1e9)")).asInt())
+        }
+    }
+
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun clonesRealmsAndRegistriesStopAtTheTimeLimit() {
+        for (code in listOf(
+            "var a = new Array(1e6).fill('xxxxxxxxxx'); for (;;) structuredClone(a)",
+            "var m = new Map(); for (var i = 0; i < 3e5; i++) m.set(i, 'v'); for (;;) structuredClone(m)",
+            "for (;;) new ShadowRealm()",
+            "var fr = new FinalizationRegistry(function () {}); var toks = []; for (var i = 0; i < 30000; i++) { var t = {}; toks.push(t); fr.register({}, 1, t); } for (;;) for (var i = 0; i < 30000; i++) fr.unregister(toks[i])",
+        )) assertEndsWithin(1500, code, web = true)
+        // a blocking wait wakes at the deadline, not at its next 50 ms poll; the best of a few runs, so one slow
+        // run (a GC pause, a busy machine) doesn't fail it. The limit falls between two polls: at a multiple of 50 ms
+        // the poll itself comes at the deadline
+        val waits = List(5) { ctx(timeLimit(225)).use { c -> timed(c, "Atomics.wait(new Int32Array(new SharedArrayBuffer(16)), 0, 0)") } }
+        assertTrue(waits.min() < 245, "took $waits ms")
+        ctx(timeLimit(10_000), web = true).use { c ->
+            assertEquals("3,x,true", c.eval("var o = { a: [1, 2, 3], m: new Map([[1, 'x']]) }; o.self = o; var c = structuredClone(o); [c.a.length, c.m.get(1), c.self === c].join()").asString())
         }
     }
 

@@ -71,7 +71,9 @@ class DirectTest {
 
     /** Strings of ASCII letters and digits compare in place as java.text.Collator has them. */
     @Test
-    fun localeCompareIsTheCollators() {
+    fun localeCompareIsTheCollators() = context(ExecutionMode.INTERPRETER, 1).use { it.agent.enter { compareWords() } }
+
+    private fun compareWords() {
         val collator = java.text.Collator.getInstance(java.util.Locale.ROOT)
         val rnd = java.util.Random(7)
         val chars = "abcxyzABCXYZ019" + "-_ ."

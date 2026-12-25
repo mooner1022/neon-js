@@ -130,6 +130,10 @@ private class ThenReaction(
             } catch (e: JSException) {
                 ok = false
                 v = e.value
+            } catch (e: HostException) {
+                // (as a catch clause sees it: an error of the script's, not an exception out of the job)
+                ok = false
+                v = realm.agent.hostExceptionToJS(e, realm)
             } catch (_: StackOverflowError) {
                 throw Rt.stackOverflow()
             }
@@ -139,12 +143,13 @@ private class ThenReaction(
     }
 }
 
-/** A reaction of the engine's own, which settles nothing: an error of the program that it lets out is dropped. */
+/** A reaction of the engine's own, which settles nothing: an error of the program or the host that it lets out is dropped. */
 abstract class HostReaction : PromiseReaction() {
     final override fun react(realm: Realm, fulfilled: Boolean, value: Any?) {
         try {
             settled(fulfilled, value)
         } catch (_: JSException) {
+        } catch (_: HostException) {
         } catch (_: StackOverflowError) {
             throw Rt.stackOverflow()
         }
@@ -279,6 +284,9 @@ object Promises {
             then.call(thenable, arrayOf(c.resolve, c.reject))
         } catch (e: JSException) {
             c.rejectWith(e.value)
+        } catch (e: HostException) {
+            // (as in ThenReaction)
+            c.rejectWith(realm.agent.hostExceptionToJS(e, realm))
         } catch (_: StackOverflowError) {
             throw Rt.stackOverflow()
         }

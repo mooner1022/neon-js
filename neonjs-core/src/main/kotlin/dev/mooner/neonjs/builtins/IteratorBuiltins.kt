@@ -711,7 +711,7 @@ internal object IteratorBuiltins {
             try {
                 Iteration.closeNormal(iters[i])
             } catch (t: Throwable) {
-                if (t is TerminationException) throw t
+                if (!Iteration.catchable(t)) throw t
                 pending = t
             }
         }
@@ -720,7 +720,7 @@ internal object IteratorBuiltins {
 
     /** IteratorCloseAll(iters, ThrowCompletion(t)): errors from return() are ignored. */
     fun closeAllAndThrow(iters: List<IteratorRecord>, t: Throwable): Nothing {
-        if (t is TerminationException) throw t
+        if (!Iteration.catchable(t)) throw t
         for (i in iters.indices.reversed()) Iteration.closeOnThrow(iters[i])
         throw t
     }

@@ -147,6 +147,10 @@ object Rt {
         return Ops.toPropertyKey(key)
     }
 
+    // Compiled code's loops call this for `a[i] += x` and for keys of unknown type, and HotSpot inlines a hot method
+    // of up to 325 bytes of bytecode only (-XX:FreqInlineSize): what is not an array's or a typed array's own read
+    // is in getElemOfObject and getElemOfPrimitive, to keep this one under that
+    // (MethodSizeTest.elementReadsAndWritesStayInlinable).
     @JvmStatic
     fun getElem(realm: Realm, o: Any?, key: Any?): Any? {
         // compound assignments (`a[i] += x`) pass the key already converted by TO_KEY_FOR_BASE: an Int index
@@ -162,23 +166,33 @@ object Rt {
             val i = key.toInt()
             if (i >= 0 && i.toDouble() == key) return o.getIndex(i)
         }
-        if (o is JSObject) {
-            // a host List or array's element, without the property key and `length` lookups
-            if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) {
-                val i = key.toInt()
-                if (i.toDouble() == key) {
-                    val v = foreignElementOrNotFound(o, i)
-                    if (v !== NotFound) return v
-                }
-            }
-            val pk = if (key is String) PK.fromString(key) else Ops.toPropertyKey(key)
-            // an own data property of an ordinary object (one used as a dictionary), without the general steps' calls
-            if (o.shape != null && o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET) == 0) {
-                val i = o.find(pk)
-                if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) return o.at(i)
-            }
-            return o.get(pk, o)
+        return if (o is JSObject) getElemOfObject(o, key) else getElemOfPrimitive(realm, o, key)
+    }
+
+    /** [getElem] of an object by a key that is no index of its dense elements. */
+    private fun getElemOfObject(o: JSObject, key: Any?): Any? {
+        if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) return getForeignElem(o, key)
+        val pk = if (key is String) PK.fromString(key) else Ops.toPropertyKey(key)
+        // an own data property of an ordinary object (one used as a dictionary), without the general steps' calls
+        if (o.shape != null && o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET) == 0) {
+            val i = o.find(pk)
+            if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) return o.at(i)
         }
+        return o.get(pk, o)
+    }
+
+    /** [getElem] of a host List or array's element, without the property key and `length` lookups. */
+    private fun getForeignElem(o: JSObject, key: Double): Any? {
+        val i = key.toInt()
+        if (i.toDouble() == key) {
+            val v = foreignElementOrNotFound(o, i)
+            if (v !== NotFound) return v
+        }
+        return o.get(Ops.toPropertyKey(key), o)
+    }
+
+    /** [getElem] of a value that is no object. */
+    private fun getElemOfPrimitive(realm: Realm, o: Any?, key: Any?): Any? {
         if (o === Undefined || o === Null) {
             throw JSException.typeError("Cannot read properties of ${Ops.toDisplayString(o)} (reading '${if (key is JSSymbol) key.toString() else Ops.toDisplayString(key)}')")
         }
@@ -958,7 +972,9 @@ object Rt {
             is InterruptedException -> throw InterruptedExecutionException("interrupted")
             else -> {
                 if (realm.agent.config.propagateInternalErrors) throw t
-                return realm.newError(ErrorKind.ERROR, "Internal error: $t").also { it.defineOwn("name", "InternalError", Attr.WC) }
+                // a bug of the engine: the end of the evaluation, not an error the script catches and goes on after
+                // (its message showed the engine's class names to the script, too)
+                throw EngineFaultException(t)
             }
         }
     }
@@ -1150,3 +1166,9 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
 
 /** Thrown by host (interop) code; converted to a JS error when caught by JS. */
 class HostException(val hostCause: Throwable) : RuntimeException(hostCause.toString(), hostCause)
+
+/**
+ * An [Error] (not a [VirtualMachineError]) thrown by a host function, such as a failed assertion in a callback. It is
+ * the host's, not a fault of the engine: it ends the evaluation, and the context's guard rethrows [error] itself.
+ */
+class HostError(val error: Error) : TerminationException(error.toString(), error)
