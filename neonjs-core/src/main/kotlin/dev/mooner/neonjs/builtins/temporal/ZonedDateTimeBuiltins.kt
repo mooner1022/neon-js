@@ -7,13 +7,15 @@ import dev.mooner.neonjs.runtime.*
 import java.math.BigInteger
 
 internal object ZonedDateTimeBuiltins {
+    private val CALENDAR = CalendarGetters.of(CalendarGetters.KIND_DATE, { t, n -> thisZ(t, n).calendar }, { t, n -> dtOf(thisZ(t, n)).date })
+
     private fun thisZ(t: Any?, name: String): JSTemporalZonedDateTime =
         t as? JSTemporalZonedDateTime ?: tTypeErr("Temporal.ZonedDateTime.prototype.$name called on incompatible receiver")
 
     private fun dtOf(z: JSTemporalZonedDateTime): IsoDateTime = TZ.isoDateTimeFor(z.timeZone, z.epochNs)
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_ZONED] = proto
         val ctor = makeCtor(realm, "ZonedDateTime", 2, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.ZonedDateTime requires 'new'")
@@ -33,7 +35,7 @@ internal object ZonedDateTimeBuiltins {
             a.epochNs.compareTo(b.epochNs).coerceIn(-1, 1).toDouble()
         }
         proto.defineOwn(JSSymbol.toStringTag, "Temporal.ZonedDateTime", Attr.CONFIGURABLE)
-        CalendarGetters.install(realm, proto, CalendarGetters.KIND_DATE, { t, n -> thisZ(t, n).calendar }, { t, n -> dtOf(thisZ(t, n)).date })
+        CALENDAR.installOn(proto, realm)
         installGetters(realm, proto)
         installMethods(realm, proto)
         installConversions(realm, proto)

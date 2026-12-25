@@ -7,7 +7,7 @@ class RawJSONObject(@JvmField val raw: String) : JSObject(null)
 
 internal object JSONBuiltins {
     fun install(realm: Realm) {
-        val json = JSObject(realm.objectPrototype)
+        val json = BuiltinObject(realm, realm.objectPrototype)
         realm.global("JSON", json)
         json.value(JSSymbol.toStringTag, "JSON", Attr.CONFIGURABLE)
         json.method(realm, "parse", 2) { f, _, args, _ ->
@@ -696,7 +696,7 @@ internal object JSONBuiltins {
 
 internal object ReflectBuiltins {
     fun install(realm: Realm) {
-        val r = JSObject(realm.objectPrototype)
+        val r = BuiltinObject(realm, realm.objectPrototype)
         realm.global("Reflect", r)
         r.value(JSSymbol.toStringTag, "Reflect", Attr.CONFIGURABLE)
         fun target(v: Any?): JSObject = v as? JSObject ?: typeErr("Reflect method called on non-object")

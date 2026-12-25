@@ -17,7 +17,7 @@ class IcuIntlProvider : IntlProvider {
 
 internal object IntlInstaller {
     fun install(realm: Realm) {
-        val intl = JSObject(realm.objectPrototype)
+        val intl = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl%"] = intl
         intl.defineOwn(JSSymbol.toStringTag, "Intl", Attr.CONFIGURABLE)
         intl.method(realm, "getCanonicalLocales", 1) { f, _, args, _ ->

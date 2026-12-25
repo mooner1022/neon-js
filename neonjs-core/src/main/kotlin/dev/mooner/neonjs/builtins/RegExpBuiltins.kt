@@ -36,6 +36,8 @@ class JSRegExp(proto: JSObject?) : JSObject(proto) {
  * from, so that the builtins can tell when reading them would run no user code (RegExpBuiltins.pristine).
  */
 internal class RegExpPrototype(proto: JSObject, @JvmField val realm: Realm) : JSObject(proto) {
+    override val home: Realm get() = realm
+
     /** The intrinsic values of RegExpBuiltins.KEYS: an accessor's getter, a method's function. */
     @JvmField var originals: Array<Any?> = arrayOfNulls(0)
     /** %RegExp%[Symbol.species]'s intrinsic getter. */
@@ -158,7 +160,7 @@ internal object RegExpBuiltins {
             f.realm.agent.checkedString(escape(s.toString()))
         }
 
-        val exec = proto.method(realm, "exec", 1) { f, t, args, _ ->
+        val exec = proto.function(realm, "exec", 1) { f, t, args, _ ->
             val r = t as? JSRegExp ?: typeErr("RegExp.prototype.exec called on incompatible receiver ${Ops.describe(t)}")
             builtinExec(f.realm, r, Ops.toString(args.arg(0)))
         }
@@ -226,7 +228,7 @@ internal object RegExpBuiltins {
         }
 
         // %RegExpStringIteratorPrototype%
-        val rsip = JSObject(realm.iteratorPrototype)
+        val rsip = BuiltinObject(realm, realm.iteratorPrototype)
         realm.intrinsics["%RegExpStringIteratorPrototype%"] = rsip
         rsip.method(realm, "next", 0) { f, t, _, _ -> iteratorNext(f.realm, t) }
         rsip.value(JSSymbol.toStringTag, "RegExp String Iterator", Attr.CONFIGURABLE)
@@ -417,9 +419,9 @@ internal object RegExpBuiltins {
         ctor.defineAccessor(name, g, Undefined, Attr.CONFIGURABLE)
     }
 
-    private fun installLegacyStatics(realm: Realm, ctor: JSObject) {
+    private val INPUT = NativeDefs {
         for (name in listOf("input", $$"$_")) {
-            ctor.accessor(realm, name, { f, t, _, _ ->
+            accessor(name, { f, t, _, _ ->
                 staticsFor(f, t, name).input ?: emptySlot(name)
             }, { f, t, args, _ ->
                 val st = staticsFor(f, t, name)
@@ -427,6 +429,17 @@ internal object RegExpBuiltins {
                 Undefined
             })
         }
+    }
+
+    private val GROUPS = NativeDefs {
+        for (k in 1..9) {
+            val name = "$" + k
+            getter(name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
+        }
+    }
+
+    private fun installLegacyStatics(realm: Realm, ctor: JSObject) {
+        INPUT.installOn(ctor, realm)
         for ((name, k) in listOf("lastMatch" to 0, "$&" to 0, "lastParen" to 10, "$+" to 10)) {
             legacyGetter(realm, ctor, name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
         }
@@ -436,10 +449,7 @@ internal object RegExpBuiltins {
         for (name in listOf("rightContext", "$'")) {
             legacyGetter(realm, ctor, name) { f, t, _, _ -> staticsFor(f, t, name).rightContext() ?: emptySlot(name) }
         }
-        for (k in 1..9) {
-            val name = "$" + k
-            ctor.getter(realm, name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
-        }
+        GROUPS.installOn(ctor, realm)
     }
 
     // ------------------------------------------------------------------ construction

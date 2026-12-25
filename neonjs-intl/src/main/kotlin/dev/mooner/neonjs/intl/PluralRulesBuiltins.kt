@@ -29,7 +29,7 @@ internal object PluralRulesBuiltins {
     private val COMPACT_DISPLAYS = arrayOf("short", "long")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.PluralRules.prototype%"] = proto
         val ctor = makeCtor(realm, "PluralRules", 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.PluralRules requires 'new'")

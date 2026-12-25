@@ -6,7 +6,7 @@ import dev.mooner.neonjs.runtime.*
 /** Intl.DateTimeFormat (ECMA-402 §11) and Date.prototype.toLocale{,Date,Time}String (§21.4). */
 internal object DateTimeFormatBuiltins {
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.DateTimeFormat.prototype%"] = proto
         val ctor = makeCtor(realm, "DateTimeFormat", 0, proto) { f, t, args, nt ->
             val dtf = DtfCreate.create(f.realm, nt ?: f, args.arg(0), args.arg(1), "any", "date")

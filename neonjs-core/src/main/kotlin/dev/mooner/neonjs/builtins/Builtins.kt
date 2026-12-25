@@ -5,24 +5,43 @@ import dev.mooner.neonjs.vm.*
 
 // ====================================================================== DSL helpers
 
-/** Defines a builtin method (writable, configurable, non-enumerable by default). */
-internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeFunction {
+/** Defines a builtin method (writable, configurable, non-enumerable by default), whose function is made when it is read. */
+internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeDef =
+    defineOnce(realm, NativeDef.method(name, length, impl), attrs)
+
+/** [method] with its function, which the caller has a use for. */
+internal fun JSObject.function(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeFunction {
     val f = NativeFunction(realm, name, length, impl)
+    realm.setUp(this)
     defineOwn(name, f, attrs)
     return f
 }
 
-internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeFunction {
+internal fun JSObject.getterFunction(realm: Realm, name: Any, impl: NativeImpl): NativeFunction {
     val f = NativeFunction(realm, name, 0, impl, namePrefix = "get")
+    realm.setUp(this)
     defineAccessor(name, f, Undefined, Attr.CONFIGURABLE)
     return f
 }
 
-internal fun JSObject.accessor(realm: Realm, name: Any, get: NativeImpl, set: NativeImpl): Pair<NativeFunction, NativeFunction> {
-    val g = NativeFunction(realm, name, 0, get, namePrefix = "get")
-    val s = NativeFunction(realm, name, 1, set, namePrefix = "set")
-    defineAccessor(name, g, s, Attr.CONFIGURABLE)
-    return g to s
+internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeDef = accessor(realm, name, impl, null)
+
+internal fun JSObject.accessor(realm: Realm, name: Any, get: NativeImpl, set: NativeImpl?): NativeDef =
+    defineOnce(realm, NativeDef.accessor(name, get, set), Attr.CONFIGURABLE or Attr.ACCESSOR)
+
+/** Defines the property [def] names of this object, one of [realm]'s own, as what [def] makes: when it is read, where it can be. */
+fun JSObject.define(realm: Realm, def: NativeDef, attrs: Int) {
+    if (realm.setUp(this) && home != null) defineLater(def.name, def, attrs) else defineMade(def.name, def.make(realm), attrs)
+}
+
+/** [define] of a definition made for this object alone, whose [NativeDef.intrinsic] the caller may set yet. */
+fun JSObject.defineOnce(realm: Realm, def: NativeDef, attrs: Int): NativeDef {
+    if (realm.setUp(this) && home != null) defineLater(def.name, def, attrs) else defineMade(def.name, def.makeNow(realm), attrs)
+    return def
+}
+
+private fun JSObject.defineMade(name: Any, v: Any, attrs: Int) {
+    if (v is Accessor) defineAccessor(name, v.getter, v.setter, attrs) else defineOwn(name, v, attrs)
 }
 
 internal fun JSObject.value(name: Any, v: Any?, attrs: Int = Attr.WC) = defineOwn(name, v, attrs)
@@ -60,47 +79,51 @@ object Builtins {
     @JvmStatic
     fun install(realm: Realm) {
         realm.enter {
-            val objProto = JSObject(null)
-            objProto.special = objProto.special or JSObject.IMMUTABLE_PROTO
-            realm.objectPrototype = objProto
-            val fnProto = NativeFunction(realm, "", 0, { _, _, _, _ -> Undefined }, proto = objProto)
-            realm.functionPrototype = fnProto
-            val global = JSObject(objProto)
-            realm.globalObject = global
-            realm.globalEnv = GlobalEnv(realm, global, global)
-            realm.throwTypeError = makeThrowTypeError(realm)
-
-            ObjectBuiltins.install(realm)
-            FunctionBuiltins.install(realm)
-            ErrorBuiltins.install(realm)
-            SymbolBuiltins.install(realm)
-            BooleanBuiltins.install(realm)
-            NumberBuiltins.install(realm)
-            MathBuiltins.install(realm)
-            BigIntBuiltins.install(realm)
-            IteratorBuiltins.install(realm)
-            ArrayBuiltins.install(realm)
-            StringBuiltins.install(realm)
-            GeneratorBuiltins.install(realm)
-            PromiseBuiltins.install(realm)
-            GlobalBuiltins.install(realm)
-            JSONBuiltins.install(realm)
-            ReflectBuiltins.install(realm)
-            CollectionBuiltins.install(realm)
-            DisposableBuiltins.install(realm)
-            ModuleSourceBuiltins.install(realm)
-            ShadowRealms.install(realm)
-            RegExpBuiltins.install(realm)
-            ArrayBufferBuiltins.install(realm)
-            TypedArrayBuiltins.install(realm)
-            DataViewBuiltins.install(realm)
-            AtomicsBuiltins.install(realm)
-            DateBuiltins.install(realm)
-            dev.mooner.neonjs.builtins.temporal.TemporalBuiltins.install(realm)
-            // last, so the provider can replace the locale-sensitive methods of every builtin (Date, %TypedArray%, ...)
-            if (realm.agent.config.intl) IntlSupport.provider?.install(realm)
-            for (ext in extensions) ext(realm)
+            realm.settingUp { installAll(realm) }
         }
+    }
+
+    private fun installAll(realm: Realm) {
+        val objProto = BuiltinObject(realm, null)
+        objProto.special = objProto.special or JSObject.IMMUTABLE_PROTO
+        realm.objectPrototype = objProto
+        val fnProto = NativeFunction(realm, "", 0, { _, _, _, _ -> Undefined }, proto = objProto)
+        realm.functionPrototype = fnProto
+        val global = BuiltinObject(realm, objProto)
+        realm.globalObject = global
+        realm.globalEnv = GlobalEnv(realm, global, global)
+        realm.throwTypeError = makeThrowTypeError(realm)
+
+        ObjectBuiltins.install(realm)
+        FunctionBuiltins.install(realm)
+        ErrorBuiltins.install(realm)
+        SymbolBuiltins.install(realm)
+        BooleanBuiltins.install(realm)
+        NumberBuiltins.install(realm)
+        MathBuiltins.install(realm)
+        BigIntBuiltins.install(realm)
+        IteratorBuiltins.install(realm)
+        ArrayBuiltins.install(realm)
+        StringBuiltins.install(realm)
+        GeneratorBuiltins.install(realm)
+        PromiseBuiltins.install(realm)
+        GlobalBuiltins.install(realm)
+        JSONBuiltins.install(realm)
+        ReflectBuiltins.install(realm)
+        CollectionBuiltins.install(realm)
+        DisposableBuiltins.install(realm)
+        ModuleSourceBuiltins.install(realm)
+        ShadowRealms.install(realm)
+        RegExpBuiltins.install(realm)
+        ArrayBufferBuiltins.install(realm)
+        TypedArrayBuiltins.install(realm)
+        DataViewBuiltins.install(realm)
+        AtomicsBuiltins.install(realm)
+        DateBuiltins.install(realm)
+        dev.mooner.neonjs.builtins.temporal.TemporalBuiltins.install(realm)
+        // last, so the provider can replace the locale-sensitive methods of every builtin (Date, %TypedArray%, ...)
+        if (realm.agent.config.intl) IntlSupport.provider?.install(realm)
+        for (ext in extensions) ext(realm)
     }
 
     /**
@@ -356,7 +379,7 @@ internal object ObjectBuiltins {
             d != null && d.enumerable
         }.intrinsic = Direct.IS_ENUMERABLE
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> Ops.invoke(t, "toString", EMPTY_ARGS) }
-        val toStr = proto.method(realm, "toString", 0) { _, t, _, _ -> objectToString(t) }
+        val toStr = proto.function(realm, "toString", 0) { _, t, _, _ -> objectToString(t) }
         toStr.intrinsic = Direct.OBJECT_STRING
         realm.intrinsics["%Object.prototype.toString%"] = toStr
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> Ops.toObject(t) }
@@ -524,8 +547,7 @@ internal object ObjectBuiltins {
         val p = o.props
         if (p != null) for (j in slots.indices) {
             // (the slot stays as it is, a number's cell in it: compiled code may hold that, and takes this call to write nothing)
-            var v = p.slot(slots[j])
-            if (v is PropertyMap.NumberCell) v = v.value
+            val v = PropertyMap.cellValueAt(p, slots[j])
             out[j] = if (kind == 1) v else JSArray.of(proto, arrayOf(e.keys[j], v))
         }
         return JSArray.of(proto, out)
@@ -647,7 +669,7 @@ internal object FunctionBuiltins {
 
 internal object ErrorBuiltins {
     fun install(realm: Realm) {
-        val errProto = JSObject(realm.objectPrototype)
+        val errProto = BuiltinObject(realm, realm.objectPrototype)
         realm.errorPrototype = errProto
         realm.errorPrototypes[ErrorKind.ERROR] = errProto
         val errCtor = makeCtor(realm, "Error", 1, errProto) { f, _, args, nt -> construct(f, nt, args, ErrorKind.ERROR) }
@@ -676,7 +698,7 @@ internal object ErrorBuiltins {
         })
         realm.global("Error", errCtor)
         for (kind in listOf(ErrorKind.EVAL, ErrorKind.RANGE, ErrorKind.REFERENCE, ErrorKind.SYNTAX, ErrorKind.TYPE, ErrorKind.URI)) {
-            val p = JSObject(errProto)
+            val p = BuiltinObject(realm, errProto)
             realm.errorPrototypes[kind] = p
             val c = makeCtor(realm, kind.jsName, 1, p, errCtor) { f, _, args, nt -> construct(f, nt, args, kind) }
             realm.errorConstructors[kind] = c
@@ -685,7 +707,7 @@ internal object ErrorBuiltins {
             realm.global(kind.jsName, c)
         }
         // AggregateError
-        val ap = JSObject(errProto)
+        val ap = BuiltinObject(realm, errProto)
         realm.errorPrototypes[ErrorKind.AGGREGATE] = ap
         val ac = makeCtor(realm, "AggregateError", 2, ap, errCtor) { f, _, args, nt ->
             val o = JSErrorObject(Builtins.protoFrom(nt ?: f, { it.errorPrototypes[ErrorKind.AGGREGATE]!! }, f.realm))
@@ -702,7 +724,7 @@ internal object ErrorBuiltins {
         ap.value("message", "")
         realm.global("AggregateError", ac)
         // SuppressedError
-        val sp = JSObject(errProto)
+        val sp = BuiltinObject(realm, errProto)
         realm.errorPrototypes[ErrorKind.SUPPRESSED] = sp
         val sc = makeCtor(realm, "SuppressedError", 3, sp, errCtor) { f, _, args, nt ->
             val o = JSErrorObject(Builtins.protoFrom(nt ?: f, { it.errorPrototypes[ErrorKind.SUPPRESSED]!! }, f.realm))
@@ -765,7 +787,7 @@ internal object ErrorBuiltins {
 
 internal object SymbolBuiltins {
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.symbolPrototype = proto
         val ctor = makeCtor(realm, "Symbol", 0, proto) { _, _, args, nt ->
             if (nt != null) typeErr("Symbol is not a constructor")
@@ -797,7 +819,7 @@ internal object SymbolBuiltins {
 
 internal object BooleanBuiltins {
     fun install(realm: Realm) {
-        val proto = JSPrimitiveWrapper(realm.objectPrototype, false)
+        val proto = WrapperPrototype(realm, false)
         realm.booleanPrototype = proto
         val ctor = makeCtor(realm, "Boolean", 1, proto) { _, _, args, nt ->
             val b = Ops.toBoolean(args.arg(0))

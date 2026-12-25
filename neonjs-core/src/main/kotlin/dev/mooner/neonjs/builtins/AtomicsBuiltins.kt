@@ -126,12 +126,9 @@ internal object AtomicsBuiltins {
     /** Maximum slice of a blocking wait between interrupt / deadline checks. */
     private val WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(50)
 
-    fun install(realm: Realm) {
-        val atomics = JSObject(realm.objectPrototype)
-        realm.intrinsics["%Atomics%"] = atomics
-        realm.global("Atomics", atomics)
+    private val READ_MODIFY_WRITE = NativeDefs {
         for ((name, op) in listOf("add" to OP_ADD, "and" to OP_AND, "exchange" to OP_EXCHANGE, "or" to OP_OR, "sub" to OP_SUB, "xor" to OP_XOR)) {
-            atomics.method(realm, name, 3) { _, _, args, _ ->
+            method(name, 3) { _, _, args, _ ->
                 val ta = validateIntegerTypedArray(args.arg(0), false, write = true)
                 val byteIndex = validateAtomicAccess(ta, args.arg(1))
                 val v = toIntegerValue(ta.type, args.arg(2))
@@ -145,6 +142,13 @@ internal object AtomicsBuiltins {
                 fromBits(ta.type, old)
             }
         }
+    }
+
+    fun install(realm: Realm) {
+        val atomics = BuiltinObject(realm, realm.objectPrototype)
+        realm.intrinsics["%Atomics%"] = atomics
+        realm.global("Atomics", atomics)
+        READ_MODIFY_WRITE.installOn(atomics, realm)
         atomics.method(realm, "compareExchange", 4) { _, _, args, _ ->
             val ta = validateIntegerTypedArray(args.arg(0), false, write = true)
             val byteIndex = validateAtomicAccess(ta, args.arg(1))

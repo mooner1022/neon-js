@@ -24,7 +24,7 @@ internal object InstantBuiltins {
     }
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_INSTANT] = proto
         val ctor = makeCtor(realm, "Instant", 1, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.Instant requires 'new'")

@@ -6,7 +6,7 @@ import dev.mooner.neonjs.vm.JSModuleSource
 /** %AbstractModuleSource% (source phase imports): the abstract base of module source objects. Not a global. */
 object ModuleSourceBuiltins {
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         val ctor = makeCtor(realm, "AbstractModuleSource", 0, proto) { _, _, _, _ ->
             typeErr("AbstractModuleSource is an abstract class and cannot be constructed")
         }

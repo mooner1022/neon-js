@@ -9,7 +9,7 @@ import dev.mooner.neonjs.runtime.*
 object TemporalBuiltins {
     @JvmStatic
     fun install(realm: Realm) {
-        val temporal = JSObject(realm.objectPrototype)
+        val temporal = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Temporal%"] = temporal
         temporal.defineOwn(JSSymbol.toStringTag, "Temporal", Attr.CONFIGURABLE)
         InstantBuiltins.install(realm, temporal)
@@ -30,7 +30,7 @@ object TemporalBuiltins {
     }
 
     private fun installNow(realm: Realm, temporal: JSObject) {
-        val now = JSObject(realm.objectPrototype)
+        val now = BuiltinObject(realm, realm.objectPrototype)
         now.defineOwn(JSSymbol.toStringTag, "Temporal.Now", Attr.CONFIGURABLE)
         now.method(realm, "timeZoneId", 0) { f, _, _, _ -> TZ.system(f.realm).id }
         now.method(realm, "instant", 0) { f, _, _, _ -> TCreate.instant(InstantBuiltins.systemNs(f.realm)) }

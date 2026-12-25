@@ -5,7 +5,7 @@ import dev.mooner.neonjs.vm.*
 
 internal object PromiseBuiltins {
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.promisePrototype = proto
         val ctor = makeCtor(realm, "Promise", 1, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Promise constructor cannot be invoked without 'new'")
@@ -38,7 +38,7 @@ internal object PromiseBuiltins {
             cap.rejectWith(args.arg(0))
             cap.promise
         }
-        val resolve = ctor.method(realm, "resolve", 1) { f, t, args, _ ->
+        val resolve = ctor.function(realm, "resolve", 1) { f, t, args, _ ->
             if (t !is JSObject) typeErr("PromiseResolve called on non-object")
             Promises.promiseResolve(f.realm, t, args.arg(0))
         }
@@ -65,9 +65,9 @@ internal object PromiseBuiltins {
             Promises.promiseResolve(f.realm, t, r)
         }
 
-        realm.promiseThen = proto.method(realm, "then", 2) { f, t, args, _ ->
+        realm.promiseThen = proto.function(realm, "then", 2) { f, t, args, _ ->
             val p = t as? JSPromise ?: typeErr("Method Promise.prototype.then called on incompatible receiver ${Ops.describe(t)}")
-            if (Promises.plain(f.realm, p)) return@method Promises.then(f.realm, p, args.arg(0), args.arg(1))
+            if (Promises.plain(f.realm, p)) return@function Promises.then(f.realm, p, args.arg(0), args.arg(1))
             val c = Ops.speciesConstructor(p, f.realm.promiseConstructor)
             val cap = Promises.newPromiseCapability(f.realm, c)
             Promises.performThen(f.realm, p, args.arg(0), args.arg(1), cap)
@@ -310,11 +310,11 @@ internal object GlobalBuiltins {
         g.defineOwn("Infinity", Double.POSITIVE_INFINITY, Attr.NONE)
         g.defineOwn("NaN", Double.NaN, Attr.NONE)
         g.defineOwn("undefined", Undefined, Attr.NONE)
-        realm.evalFunction = g.method(realm, "eval", 1) { f, _, args, _ -> Evaluator.indirectEval(f.realm, args.arg(0)) }
+        realm.evalFunction = g.function(realm, "eval", 1) { f, _, args, _ -> Evaluator.indirectEval(f.realm, args.arg(0)) }
         g.method(realm, "isFinite", 1) { _, _, args, _ -> val d = Ops.toNumber(args.arg(0)); !d.isNaN() && !d.isInfinite() }.intrinsic = Direct.IS_FINITE
         g.method(realm, "isNaN", 1) { _, _, args, _ -> Ops.toNumber(args.arg(0)).isNaN() }.intrinsic = Direct.IS_NAN
-        val pf = g.method(realm, "parseFloat", 1) { f, _, args, _ -> parseFloat(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }) }.also { it.intrinsic = Direct.PARSE_FLOAT }
-        val pi = g.method(realm, "parseInt", 2) { f, _, args, _ -> parseInt(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }, args.arg(1)) }.also { it.intrinsic = Direct.PARSE_INT }
+        val pf = g.function(realm, "parseFloat", 1) { f, _, args, _ -> parseFloat(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }) }.also { it.intrinsic = Direct.PARSE_FLOAT }
+        val pi = g.function(realm, "parseInt", 2) { f, _, args, _ -> parseInt(Ops.toString(args.arg(0)).also { f.realm.agent.work(it.length.toLong()) }, args.arg(1)) }.also { it.intrinsic = Direct.PARSE_INT }
         val numCtor = g.get("Number") as JSObject
         numCtor.defineOwn("parseFloat", pf, Attr.WC)
         numCtor.defineOwn("parseInt", pi, Attr.WC)

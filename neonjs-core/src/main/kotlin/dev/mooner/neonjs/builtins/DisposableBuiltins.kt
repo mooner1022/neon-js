@@ -232,11 +232,69 @@ internal object DisposableBuiltins {
         installStack(realm, true)
     }
 
+    private val BEFORE = before(false)
+    private val ASYNC_BEFORE = before(true)
+    private val AFTER = after(false)
+    private val ASYNC_AFTER = after(true)
+
+    private fun name(isAsync: Boolean) = if (isAsync) "AsyncDisposableStack" else "DisposableStack"
+
+    private fun hint(isAsync: Boolean) = if (isAsync) DisposeHint.ASYNC else DisposeHint.SYNC
+
+    private fun thisStack(t: Any?, m: String, isAsync: Boolean): JSDisposableStack {
+        if (t is JSDisposableStack && t.isAsync == isAsync) return t
+        typeErr("Method ${name(isAsync)}.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
+    }
+
+    private fun pendingStack(t: Any?, m: String, isAsync: Boolean): JSDisposableStack {
+        val s = thisStack(t, m, isAsync)
+        if (s.disposed) throw JSException.referenceError("Cannot call ${name(isAsync)}.prototype.$m on a disposed ${name(isAsync)}")
+        return s
+    }
+
+    /** What the prototype has before `dispose` (`disposeAsync`), and after it. */
+    private fun before(isAsync: Boolean) = NativeDefs {
+        val onDisposeName = if (isAsync) "onDisposeAsync" else "onDispose"
+        method("adopt", 2) { f, t, args, _ ->
+            val s = pendingStack(t, "adopt", isAsync)
+            val value = args.arg(0)
+            val onDispose = args.arg(1)
+            if (!Ops.isCallable(onDispose)) typeErr("$onDisposeName ${Ops.describe(onDispose)} is not a function")
+            val closure = NativeFunction(f.realm, "", 0, { _, _, _, _ -> Ops.call(onDispose, Undefined, arrayOf(value)) })
+            s.capability.addMethod(hint(isAsync), closure)
+            value
+        }
+        method("defer", 1) { _, t, args, _ ->
+            val s = pendingStack(t, "defer", isAsync)
+            val onDispose = args.arg(0)
+            if (!Ops.isCallable(onDispose)) typeErr("$onDisposeName ${Ops.describe(onDispose)} is not a function")
+            s.capability.addMethod(hint(isAsync), onDispose)
+            Undefined
+        }
+    }
+
+    private fun after(isAsync: Boolean) = NativeDefs {
+        getter("disposed") { _, t, _, _ -> thisStack(t, "disposed", isAsync).disposed }
+        method("move", 0) { f, t, _, _ ->
+            val s = pendingStack(t, "move", isAsync)
+            val moved = JSDisposableStack(f.realm.intrinsic("%${name(isAsync)}.prototype%"), isAsync)
+            moved.capability = s.capability
+            s.capability = DisposeCapability()
+            s.disposed = true
+            moved
+        }
+        method("use", 1) { f, t, args, _ ->
+            val s = pendingStack(t, "use", isAsync)
+            val value = args.arg(0)
+            s.capability.add(f.realm, value, hint(isAsync))
+            value
+        }
+    }
+
     private fun installStack(realm: Realm, isAsync: Boolean) {
-        val name = if (isAsync) "AsyncDisposableStack" else "DisposableStack"
-        val hint = if (isAsync) DisposeHint.ASYNC else DisposeHint.SYNC
+        val name = name(isAsync)
         val protoName = "%$name.prototype%"
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[protoName] = proto
         val ctor = makeCtor(realm, name, 0, proto) { _, _, _, nt ->
             if (nt == null) typeErr("Constructor $name requires 'new'")
@@ -245,38 +303,12 @@ internal object DisposableBuiltins {
         realm.intrinsics["%$name%"] = ctor
         realm.global(name, ctor)
 
-        fun thisStack(t: Any?, m: String): JSDisposableStack {
-            if (t is JSDisposableStack && t.isAsync == isAsync) return t
-            typeErr("Method $name.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
-        }
-        fun pendingStack(t: Any?, m: String): JSDisposableStack {
-            val s = thisStack(t, m)
-            if (s.disposed) throw JSException.referenceError("Cannot call $name.prototype.$m on a disposed $name")
-            return s
-        }
-
-        val onDisposeName = if (isAsync) "onDisposeAsync" else "onDispose"
-        proto.method(realm, "adopt", 2) { f, t, args, _ ->
-            val s = pendingStack(t, "adopt")
-            val value = args.arg(0)
-            val onDispose = args.arg(1)
-            if (!Ops.isCallable(onDispose)) typeErr("$onDisposeName ${Ops.describe(onDispose)} is not a function")
-            val closure = NativeFunction(f.realm, "", 0, { _, _, _, _ -> Ops.call(onDispose, Undefined, arrayOf(value)) })
-            s.capability.addMethod(hint, closure)
-            value
-        }
-        proto.method(realm, "defer", 1) { _, t, args, _ ->
-            val s = pendingStack(t, "defer")
-            val onDispose = args.arg(0)
-            if (!Ops.isCallable(onDispose)) typeErr("$onDisposeName ${Ops.describe(onDispose)} is not a function")
-            s.capability.addMethod(hint, onDispose)
-            Undefined
-        }
+        (if (isAsync) ASYNC_BEFORE else BEFORE).installOn(proto, realm)
         val dispose = if (isAsync) {
-            proto.method(realm, "disposeAsync", 0) { f, t, _, _ ->
+            proto.function(realm, "disposeAsync", 0) { f, t, _, _ ->
                 val p = Promises.newPromise(f.realm)
                 if (t !is JSDisposableStack || !t.isAsync) {
-                    Promises.rejectPromise(f.realm, p, f.realm.newError(ErrorKind.TYPE, "Method $name.prototype.disposeAsync called on incompatible receiver ${Ops.describe(t)}"))
+                    Promises.rejectPromise(f.realm, p, f.realm.newError(ErrorKind.TYPE, "Method AsyncDisposableStack.prototype.disposeAsync called on incompatible receiver ${Ops.describe(t)}"))
                 } else if (t.disposed) {
                     Promises.resolvePromise(f.realm, p, Undefined)
                 } else {
@@ -289,8 +321,8 @@ internal object DisposableBuiltins {
                 p
             }
         } else {
-            proto.method(realm, "dispose", 0) { f, t, _, _ ->
-                val s = thisStack(t, "dispose")
+            proto.function(realm, "dispose", 0) { f, t, _, _ ->
+                val s = thisStack(t, "dispose", false)
                 if (!s.disposed) {
                     s.disposed = true
                     s.capability.disposeAll(f.realm)
@@ -298,21 +330,7 @@ internal object DisposableBuiltins {
                 Undefined
             }
         }
-        proto.getter(realm, "disposed") { _, t, _, _ -> thisStack(t, "disposed").disposed }
-        proto.method(realm, "move", 0) { f, t, _, _ ->
-            val s = pendingStack(t, "move")
-            val moved = JSDisposableStack(f.realm.intrinsic(protoName), isAsync)
-            moved.capability = s.capability
-            s.capability = DisposeCapability()
-            s.disposed = true
-            moved
-        }
-        proto.method(realm, "use", 1) { f, t, args, _ ->
-            val s = pendingStack(t, "use")
-            val value = args.arg(0)
-            s.capability.add(f.realm, value, hint)
-            value
-        }
+        (if (isAsync) ASYNC_AFTER else AFTER).installOn(proto, realm)
         proto.defineOwn(if (isAsync) JSSymbol.asyncDispose else JSSymbol.dispose, dispose, Attr.WC)
         proto.value(JSSymbol.toStringTag, name, Attr.CONFIGURABLE)
     }

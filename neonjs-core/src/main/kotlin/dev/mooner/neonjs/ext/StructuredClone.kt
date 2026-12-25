@@ -143,7 +143,7 @@ internal class StructuredClone(private val realm: Realm) {
             }
         }
         // ordinary objects only: no exotic behaviour, no internal slots beyond [[Prototype]] / [[Extensible]]
-        if (v.javaClass != JSObject::class.java) throw dataCloneError("${Ops.describe(v)} could not be cloned")
+        if (v.javaClass != JSObject::class.java && v !is BuiltinObject) throw dataCloneError("${Ops.describe(v)} could not be cloned")
         val r = JSObject(realm.objectPrototype)
         memory[v] = r
         copyProperties(v, r)

@@ -34,7 +34,7 @@ internal object CollatorBuiltins {
     private val KEYS = listOf("co", "kf", "kn")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.Collator.prototype%"] = proto
         val ctor = makeCtor(realm, "Collator", 0, proto) { f, _, args, nt ->
             create(f.realm, nt ?: f, args.arg(0), args.arg(1))

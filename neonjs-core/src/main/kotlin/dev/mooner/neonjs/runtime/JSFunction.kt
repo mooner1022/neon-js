@@ -141,10 +141,12 @@ open class NativeFunction(
             s0 = Ops.num(length)
             s1 = name
         } else {
-            defineOwn("length", length.toDouble(), Attr.CONFIGURABLE)
+            defineOwn("length", Ops.num(length), Attr.CONFIGURABLE)
             setFunctionName(name, namePrefix)
         }
     }
+
+    override val home: Realm get() = realm
 
     /** The realm's [NativeSite] where this function, still without properties, starts so; else null. */
     private fun site(realm: Realm): NativeSite? {
@@ -230,7 +232,7 @@ class BoundFunction(
 }
 
 /** Wrapper objects for Boolean, Number, Symbol and BigInt primitives. */
-class JSPrimitiveWrapper(proto: JSObject?, @JvmField val primitive: Any) : JSObject(proto) {
+open class JSPrimitiveWrapper(proto: JSObject?, @JvmField val primitive: Any) : JSObject(proto) {
     override val className: String
         get() = when (primitive) {
             is Boolean -> "Boolean"

@@ -868,7 +868,7 @@ internal object ArrayBuiltins {
             setLen(o, n + c)
             (n + c).toDouble()
         }
-        val values = proto.method(realm, "values", 0) { f, t, _, _ -> ArrayIteratorObject(f.realm.arrayIteratorPrototype, Ops.toObject(t), 1) }
+        val values = proto.function(realm, "values", 0) { f, t, _, _ -> ArrayIteratorObject(f.realm.arrayIteratorPrototype, Ops.toObject(t), 1) }
         realm.arrayProtoValues = values
         proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
         realm.arrayValues = values
@@ -886,15 +886,15 @@ internal object ArrayBuiltins {
             }
             a
         }
-        val uns = JSObject(null)
+        val uns = BuiltinObject(realm, null)
         for (n in listOf("at", "copyWithin", "entries", "fill", "find", "findIndex", "findLast", "findLastIndex", "flat",
             "flatMap", "includes", "keys", "toReversed", "toSorted", "toSpliced", "values")) uns.createDataProperty(n, true)
         proto.defineOwn(JSSymbol.unscopables, uns, Attr.CONFIGURABLE)
 
         // ---------------- Array iterator
-        val aip = JSObject(realm.iteratorPrototype)
+        val aip = BuiltinObject(realm, realm.iteratorPrototype)
         realm.arrayIteratorPrototype = aip
-        val next = aip.method(realm, "next", 0) { f, t, _, _ ->
+        val next = aip.function(realm, "next", 0) { f, t, _, _ ->
             val it = t as? ArrayIteratorObject ?: typeErr("next method called on incompatible receiver")
             val v = step(f.realm, it)
             if (v === NotFound) Iteration.createIterResult(f.realm, Undefined, true) else Iteration.createIterResult(f.realm, v, false)

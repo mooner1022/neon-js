@@ -30,7 +30,7 @@ internal object SegmenterBuiltins {
     private val GRANULARITIES = arrayOf("grapheme", "word", "sentence")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.Segmenter.prototype%"] = proto
         val ctor = makeCtor(realm, "Segmenter", 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.Segmenter requires 'new'")
@@ -53,7 +53,7 @@ internal object SegmenterBuiltins {
             JSIntlSegments(f.realm.intrinsic("%SegmentsPrototype%"), s, str)
         }
 
-        val segmentsProto = JSObject(realm.objectPrototype)
+        val segmentsProto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%SegmentsPrototype%"] = segmentsProto
         segmentsProto.method(realm, "containing", 1) { f, t, args, _ ->
             val seg = t as? JSIntlSegments ?: typeErr("Method %Segments%.prototype.containing called on incompatible receiver ${Ops.describe(t)}")
@@ -64,7 +64,7 @@ internal object SegmenterBuiltins {
             JSIntlSegmentIterator(f.realm.intrinsic("%SegmentIteratorPrototype%"), seg.segmenter, seg.string)
         }
 
-        val iterProto = JSObject(realm.iteratorPrototype)
+        val iterProto = BuiltinObject(realm, realm.iteratorPrototype)
         realm.intrinsics["%SegmentIteratorPrototype%"] = iterProto
         iterProto.method(realm, "next", 0) { f, t, _, _ ->
             val it = t as? JSIntlSegmentIterator ?: typeErr("Method %SegmentIterator%.prototype.next called on incompatible receiver ${Ops.describe(t)}")

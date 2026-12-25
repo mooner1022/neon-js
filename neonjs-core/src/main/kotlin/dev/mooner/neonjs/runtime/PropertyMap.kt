@@ -232,7 +232,52 @@ abstract class PropertyMap {
     private fun own(): Layout {
         val s = shape!!
         val l = s.layout!!
-        return if (s.shared) l.copy(s.size, maxOf(4, s.size + (s.size shr 1))) else l
+        return if (s.shared) l.copy(s.size, maxOf(4, s.size + (s.size shr 1)))
+        else if (l.common) l.copy(l.used, maxOf(4, l.used + (l.used shr 1)))
+        else l
+    }
+
+    /**
+     * From here to [settle] the map's properties are defined without a shape for each: nothing has a cache of an object
+     * of a realm that is being set up. (Each prototype's shapes, one to a property, were a quarter of what a context
+     * keeps, and no other object ever had them.)
+     */
+    internal fun build() {
+        shape = Shape.uncacheable(if (shape == null) Layout(8) else own())
+    }
+
+    /** The map has the properties it starts with: a shape of its own, the layout of every realm's object that has the same. */
+    internal fun settle() {
+        val s = shape!!
+        if (s.cacheable) return
+        if (count != used) compact(s.layout!!)
+        val l = Layout.common(s.layout!!)
+        val m = more
+        if (m != null && m.size > l.used - INLINE) more = m.copyOf(maxOf(0, l.used - INLINE))
+        shape = Shape.unique(l)
+    }
+
+    /** Defines [key], of a map in [build], as what [def] makes when it is read. */
+    internal fun defineLater(key: Any, def: NativeDef, attrs: Int) {
+        var i = find(key)
+        if (i >= 0) {
+            setFlags(i, attrs)
+            put(i, LAZY)
+        } else i = add(key, LAZY, attrs)
+        layout.define(i, def)
+        special = special or JSObject.CELLS
+    }
+
+    /** What makes the value of entry [i], which holds [LAZY]. */
+    protected fun definition(i: Int): NativeDef = layout.natives!![i]!!
+
+    /** Writes [v], entry [i]'s value all along, in place of the [LAZY] there: no change of the property ([put]). */
+    protected fun made(i: Int, v: Any) {
+        if (i >= INLINE) more!![i - INLINE] = v
+        else if (i == 0) s0 = v
+        else if (i == 1) s1 = v
+        else if (i == 2) s2 = v
+        else s3 = v
     }
 
     /** After a change to the map's structure, now [l]'s: no cache of the shape before holds of it. */
@@ -252,7 +297,8 @@ abstract class PropertyMap {
      */
     fun watch(array: java.lang.ref.WeakReference<JSObject>) {
         if (special and JSObject.WATCHED != 0) return
-        shape = Shape.unique(own()).also { it.watch = array }
+        val s = shape!!
+        shape = Shape.unique(if (s.shared) own() else s.layout!!).also { it.watch = array }
         special = special or JSObject.WATCHED
     }
 
@@ -325,7 +371,7 @@ abstract class PropertyMap {
     private fun compact(l: Layout) {
         val before = l.used
         // (a value made when read is made for its key's place: lazyValue)
-        if (cells) for (i in 0 until before) if (slot(i) === LAZY) at(i)
+        if (cells && l.natives == null) for (i in 0 until before) if (slot(i) === LAZY) at(i)
         l.compact { i, j -> put(j, slot(i)) }
         for (i in l.used until before) put(i, null)
     }
@@ -355,7 +401,7 @@ abstract class PropertyMap {
 
     /**
      * The value of entry [i], whose slot holds [LAZY], made now: the slot holds it from then on. For an object of a class
-     * that starts with such a slot (a closure's `prototype`).
+     * that starts with such a slot (a closure's `prototype`, a builtin object's functions).
      */
     protected open fun lazyValue(i: Int): Any = throw IllegalStateException()
 
@@ -391,8 +437,9 @@ abstract class PropertyMap {
         /**
          * In a slot, for a value nothing has read yet, which the object then makes ([lazyValue]): what tells a slot's
          * value from what it holds ([at], and the optimizing tier's reads) is the test for a cell, so this costs no
-         * other. No number cell of any slot: never written. The optimizing tier takes no cell of the only property
-         * that starts so (`prototype`: IrBuilder.lazySlot).
+         * other. No number cell of any slot: never written. The optimizing tier takes no cell of a closure's `prototype`
+         * (IrBuilder.lazySlot), and has none of a builtin object's functions: its shape is its own, and what the tier
+         * knows of a slot of it was read or written before, which this never is again.
          */
         @JvmField val LAZY = NumberCell(Double.NaN)
 

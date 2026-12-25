@@ -530,7 +530,7 @@ internal object ArrayBufferBuiltins {
     }
 
     private fun installArrayBuffer(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%ArrayBuffer.prototype%"] = proto
         val ctor = makeCtor(realm, "ArrayBuffer", 1, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor ArrayBuffer requires 'new'")
@@ -630,7 +630,7 @@ internal object ArrayBufferBuiltins {
     }
 
     private fun installSharedArrayBuffer(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%SharedArrayBuffer.prototype%"] = proto
         val ctor = makeCtor(realm, "SharedArrayBuffer", 1, proto) { _, _, args, nt ->
             if (nt == null) typeErr("Constructor SharedArrayBuffer requires 'new'")

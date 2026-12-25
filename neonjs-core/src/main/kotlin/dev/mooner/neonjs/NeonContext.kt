@@ -79,18 +79,25 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         var br: HostBridge? = null
         agent.enter {
             val realm = Realm(agent)
-            Builtins.install(realm)
-            r = realm
-            br = HostBridge(realm, engine.hostAccess, this, engine.directHostCalls)
-            realm.hostData = this
-            agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
-            if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, br) }
-            if (p.exposeJavaPackages) realm.enter { dev.mooner.neonjs.interop.JavaPackageObject.install(realm, br) { n -> packageClass(n) } }
-            engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, hostConsole(c)) } }
-            if (p.exposePrint) realm.enter { installPrint(realm) }
-            if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
-            for (e in engine.extensions) realm.enter { e.install(realm) }
-            Builtins.omitGlobals(realm)
+            // (an extension may run JavaScript: after it the realm is no longer being set up)
+            realm.settingUp {
+                Builtins.install(realm)
+                r = realm
+                val b = HostBridge(realm, engine.hostAccess, this, engine.directHostCalls)
+                br = b
+                realm.hostData = this
+                agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
+                if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, b) }
+                if (p.exposeJavaPackages) realm.enter { dev.mooner.neonjs.interop.JavaPackageObject.install(realm, b) { n -> packageClass(n) } }
+                engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, hostConsole(c)) } }
+                if (p.exposePrint) realm.enter { installPrint(realm) }
+                if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
+                if (engine.extensions.isEmpty()) Builtins.omitGlobals(realm)
+            }
+            if (engine.extensions.isNotEmpty()) {
+                for (e in engine.extensions) realm.enter { e.install(realm) }
+                Builtins.omitGlobals(realm)
+            }
         }
         realm = r!!
         bridge = br!!

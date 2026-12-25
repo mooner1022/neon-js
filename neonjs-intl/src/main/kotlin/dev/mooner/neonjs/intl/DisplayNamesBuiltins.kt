@@ -35,7 +35,7 @@ internal object DisplayNamesBuiltins {
     )
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.DisplayNames.prototype%"] = proto
         val ctor = makeCtor(realm, "DisplayNames", 2, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.DisplayNames requires 'new'")

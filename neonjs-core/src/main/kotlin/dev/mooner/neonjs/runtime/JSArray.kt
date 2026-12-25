@@ -852,7 +852,7 @@ class JSArray(proto: JSObject?, capacity: Int = 0) : JSObject(proto) {
 }
 
 /** String exotic object. */
-class JSStringObject(proto: JSObject?, @JvmField val value: String) : JSObject(proto) {
+open class JSStringObject(proto: JSObject?, @JvmField val value: String) : JSObject(proto) {
     init {
         special = special or EXOTIC_OWN
     }

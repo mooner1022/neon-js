@@ -79,7 +79,7 @@ object ShadowRealms {
     private const val REALM_BYTES = 512L * 1024
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         val ctor = makeCtor(realm, "ShadowRealm", 0, proto) { f, _, _, nt ->
             if (nt == null) typeErr("Constructor ShadowRealm requires 'new'")
             val p = Ops.getPrototypeFromConstructor(nt) { it.intrinsics["%ShadowRealm.prototype%"]!! }

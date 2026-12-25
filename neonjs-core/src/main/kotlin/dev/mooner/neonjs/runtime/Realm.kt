@@ -34,6 +34,7 @@ class Realm(@JvmField val agent: Agent) {
     val errorConstructors = HashMap<ErrorKind, JSObject>()
 
     lateinit var iteratorPrototype: JSObject
+    internal lateinit var iteratorHelperPrototype: JSObject
     lateinit var asyncIteratorPrototype: JSObject
     lateinit var arrayIteratorPrototype: JSObject
     lateinit var arrayIteratorNext: JSObject
@@ -64,6 +65,37 @@ class Realm(@JvmField val agent: Agent) {
     /** The shapes of arguments objects of 0 to 5 arguments (Rt.argumentsProps): `callee` an accessor, then a value. */
     @JvmField val argumentsShapes = arrayOfNulls<Shape>(12)
     @JvmField internal var nativeSite: NativeSite? = null
+
+    /** The objects of the realm being set up ([PropertyMap.build]); null once it is. */
+    private var building: ArrayList<JSObject>? = null
+
+    /** Runs [install], which gives the realm's objects properties they start with. */
+    internal fun settingUp(install: () -> Unit) {
+        val outer = building
+        if (outer == null) building = ArrayList(128)
+        try {
+            install()
+        } finally {
+            if (outer == null) settle()
+        }
+    }
+
+    private fun settle() {
+        val all = building
+        building = null
+        if (all != null) for (o in all) o.settle()
+    }
+
+    /** Whether [o], one of the realm's own, is being set up: its properties are defined without a shape for each from here on. */
+    internal fun setUp(o: JSObject): Boolean {
+        val all = building ?: return false
+        val s = o.shape
+        if (s != null && !s.cacheable) return s.layout != null && o.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS) == 0
+        if (o.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS or JSObject.WATCHED) != 0) return false
+        o.build()
+        all.add(o)
+        return true
+    }
     @JvmField internal val codeCache = dev.mooner.neonjs.vm.CodeCache()
     /** The shape of a constructor's `prototype` object: `constructor` alone. */
     @JvmField var prototypeShape: Shape? = null
@@ -137,6 +169,9 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField var stringIteratorNext: JSObject? = null
     @JvmField var mapIteratorNext: JSObject? = null
     @JvmField var setIteratorNext: JSObject? = null
+    @JvmField internal var stringIteratorPrototype: JSObject? = null
+    @JvmField internal var mapIteratorPrototype: JSObject? = null
+    @JvmField internal var setIteratorPrototype: JSObject? = null
 
     fun intrinsic(name: String): JSObject = intrinsics[name] ?: throw IllegalStateException("missing intrinsic $name")
 

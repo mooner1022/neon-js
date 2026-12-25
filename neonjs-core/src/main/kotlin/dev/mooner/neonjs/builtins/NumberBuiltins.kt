@@ -29,7 +29,7 @@ internal object NumberBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSPrimitiveWrapper(realm.objectPrototype, 0.0)
+        val proto = WrapperPrototype(realm, 0.0)
         realm.numberPrototype = proto
         val ctor = makeCtor(realm, "Number", 1, proto) { _, _, args, nt ->
             val n = if (args.isEmpty()) 0.0 else {
@@ -100,20 +100,10 @@ internal object NumberBuiltins {
 }
 
 internal object MathBuiltins {
-    fun install(realm: Realm) {
-        val m = JSObject(realm.objectPrototype)
-        realm.global("Math", m)
-        m.value("E", Math.E, Attr.NONE)
-        m.value("LN10", ln(10.0), Attr.NONE)
-        m.value("LN2", ln(2.0), Attr.NONE)
-        m.value("LOG10E", 1.0 / ln(10.0), Attr.NONE)
-        m.value("LOG2E", 1.0 / ln(2.0), Attr.NONE)
-        m.value("PI", Math.PI, Attr.NONE)
-        m.value("SQRT1_2", sqrt(0.5), Attr.NONE)
-        m.value("SQRT2", sqrt(2.0), Attr.NONE)
-        m.value(JSSymbol.toStringTag, "Math", Attr.CONFIGURABLE)
+    /** The functions of one number. */
+    private val OF_ONE = NativeDefs {
         fun f1(name: String, intrinsic: Int = 0, op: (Double) -> Double) {
-            m.method(realm, name, 1) { _, _, args, _ -> op(Ops.toNumber(args.arg(0))) }.intrinsic = intrinsic
+            method(name, 1) { _, _, args, _ -> op(Ops.toNumber(args.arg(0))) }.intrinsic = intrinsic
         }
         f1("abs", MathIntrinsic.ABS) { abs(it) }
         f1("acos", Direct.ACOS) { acos(it) }
@@ -144,6 +134,21 @@ internal object MathBuiltins {
         f1("tanh", Direct.TANH) { tanh(it) }
         f1("trunc", MathIntrinsic.TRUNC) { MathExtra.trunc(it) }
         f1("f16round") { x -> Float16.round(x) }
+    }
+
+    fun install(realm: Realm) {
+        val m = BuiltinObject(realm, realm.objectPrototype)
+        realm.global("Math", m)
+        m.value("E", Math.E, Attr.NONE)
+        m.value("LN10", ln(10.0), Attr.NONE)
+        m.value("LN2", ln(2.0), Attr.NONE)
+        m.value("LOG10E", 1.0 / ln(10.0), Attr.NONE)
+        m.value("LOG2E", 1.0 / ln(2.0), Attr.NONE)
+        m.value("PI", Math.PI, Attr.NONE)
+        m.value("SQRT1_2", sqrt(0.5), Attr.NONE)
+        m.value("SQRT2", sqrt(2.0), Attr.NONE)
+        m.value(JSSymbol.toStringTag, "Math", Attr.CONFIGURABLE)
+        OF_ONE.installOn(m, realm)
         m.method(realm, "atan2", 2) { _, _, args, _ ->
             val y = Ops.toNumber(args.arg(0))
             val x = Ops.toNumber(args.arg(1))
@@ -308,7 +313,7 @@ internal object BigIntBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.bigintPrototype = proto
         val ctor = makeCtor(realm, "BigInt", 1, proto) { _, _, args, nt ->
             if (nt != null) typeErr("BigInt is not a constructor")

@@ -36,7 +36,7 @@ internal object NumberFormatBuiltins {
     private val SIGN_DISPLAYS = arrayOf("auto", "never", "always", "exceptZero", "negative")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.NumberFormat.prototype%"] = proto
         val ctor = makeCtor(realm, "NumberFormat", 0, proto) { f, t, args, nt ->
             val nf = create(f.realm, nt ?: f, args.arg(0), args.arg(1))

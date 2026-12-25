@@ -1,20 +1,15 @@
 package dev.mooner.neonjs.intl
 
+import dev.mooner.neonjs.builtins.defineOnce
 import dev.mooner.neonjs.runtime.*
 
 // Small copies of the core builtin DSL (whose helpers are `internal` to neonjs-core).
 
-internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeFunction {
-    val f = NativeFunction(realm, name, length, impl)
-    defineOwn(name, f, attrs)
-    return f
-}
+internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeDef =
+    defineOnce(realm, NativeDef.method(name, length, impl), attrs)
 
-internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeFunction {
-    val f = NativeFunction(realm, name, 0, impl, namePrefix = "get")
-    defineAccessor(name, f, Undefined, Attr.CONFIGURABLE)
-    return f
-}
+internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeDef =
+    defineOnce(realm, NativeDef.accessor(name, impl, null), Attr.CONFIGURABLE or Attr.ACCESSOR)
 
 internal fun makeCtor(realm: Realm, name: String, length: Int, proto: JSObject, impl: NativeImpl): NativeFunction {
     val c = NativeFunction(realm, name, length, impl, isConstructor = true)

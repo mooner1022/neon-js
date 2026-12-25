@@ -18,6 +18,11 @@ open class JSObject(@JvmField var proto: JSObject?) : PropertyMap() {
     /** Roots of the shape trees of objects that have this object as prototype (see [Shape.emptyShapeOf]). */
     @JvmField var childShapes: Any? = null
 
+    /** The realm of a builtin object, whose functions can be made when they are read ([NativeDef]); else null. */
+    internal open val home: Realm? get() = null
+
+    override fun lazyValue(i: Int): Any = definition(i).make(home!!).also { made(i, it) }
+
     companion object {
         const val EXOTIC_OWN = 1
         const val SPECIAL_GET = 2

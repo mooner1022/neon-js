@@ -427,9 +427,111 @@ internal object CollectionBuiltins {
         }
     }
 
+    private val MAP = methods(false)
+    private val SET = methods(true)
+
+    private fun thisMap(t: Any?, m: String, isSet: Boolean): JSMapObject {
+        if (t is JSMapObject && t.isSet == isSet) return t
+        typeErr("Method ${if (isSet) "Set" else "Map"}.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
+    }
+
+    /** A host Map shown as a JS Map (Map's methods only: GraalJS gives Java Sets no Set methods). */
+    private fun foreign(t: Any?, isSet: Boolean): ForeignMap? =
+        if (!isSet && t is JSObject && t.special and JSObject.FOREIGN_MAP != 0) t as? ForeignMap else null
+
+    private fun mapIterator(realm: Realm, t: Any?, m: String, kind: Int): JSObject {
+        val fm = foreign(t, false)
+        return if (fm != null) ForeignMapIterator(realm.mapIteratorPrototype, fm.mapCursor(), kind)
+        else CollectionIterator(realm.mapIteratorPrototype, thisMap(t, m, false).table.cursor(), kind)
+    }
+
+    /** What Map.prototype and Set.prototype have first. */
+    private fun methods(isSet: Boolean) = NativeDefs {
+        method("clear", 0) { _, t, _, _ ->
+            val fm = foreign(t, isSet)
+            if (fm != null) fm.mapClear() else thisMap(t, "clear", isSet).table.clear()
+            Undefined
+        }
+        method("delete", 1) { _, t, args, _ -> foreign(t, isSet)?.mapDelete(args.arg(0)) ?: thisMap(t, "delete", isSet).table.delete(args.arg(0)) }.intrinsic =
+            if (isSet) Direct.SET_DELETE else Direct.MAP_DELETE
+        method("has", 1) { _, t, args, _ -> foreign(t, isSet)?.mapHas(args.arg(0)) ?: thisMap(t, "has", isSet).table.has(args.arg(0)) }.intrinsic =
+            if (isSet) dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS else dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS
+        method("forEach", 1) { _, t, args, _ ->
+            val fm = foreign(t, isSet)
+            if (fm != null) {
+                val cb = callable(args.arg(0))
+                val next = fm.mapCursor()
+                while (true) {
+                    val e = next() ?: break
+                    cb.call(args.arg(1), arrayOf(e[1], e[0], t))
+                }
+            } else {
+                val m = thisMap(t, "forEach", isSet)
+                val cb = callable(args.arg(0))
+                m.table.forEachLive { k, v -> cb.call(args.arg(1), arrayOf(if (isSet) k else v, k, m)) }
+            }
+            Undefined
+        }
+        getter("size") { _, t, _, _ -> (foreign(t, isSet)?.mapSize() ?: thisMap(t, "size", isSet).table.size).toDouble() }.intrinsic = if (isSet) Direct.SET_SIZE else Direct.MAP_SIZE
+        if (isSet) {
+            method("add", 1) { _, t, args, _ ->
+                val m = thisMap(t, "add", true)
+                val v = args.arg(0)
+                m.table.add(v)
+                m
+            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.SET_ADD
+        } else {
+            method("get", 1) { _, t, args, _ -> foreign(t, false)?.mapGet(args.arg(0)) ?: thisMap(t, "get", false).table.get(args.arg(0)) }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_GET
+            method("set", 2) { _, t, args, _ ->
+                val fm = foreign(t, false)
+                if (fm != null) {
+                    fm.mapSet(args.arg(0), args.arg(1))
+                    return@method t
+                }
+                val m = thisMap(t, "set", false)
+                m.table.set(args.arg(0), args.arg(1))
+                m
+            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_SET
+            method("getOrInsert", 2) { _, t, args, _ ->
+                val fm = foreign(t, false)
+                if (fm != null) {
+                    val k = args.arg(0)
+                    if (!fm.mapHas(k)) fm.mapSet(k, args.arg(1))
+                    return@method fm.mapGet(k)
+                }
+                val m = thisMap(t, "getOrInsert", false)
+                val k = args.arg(0)
+                if (!m.table.has(k)) m.table.set(k, args.arg(1))
+                m.table.get(k)
+            }
+            method("getOrInsertComputed", 2) { _, t, args, _ ->
+                val fm = foreign(t, false)
+                if (fm != null) {
+                    val cb = callable(args.arg(1))
+                    var k = args.arg(0)
+                    if (k is Double && k == 0.0) k = 0.0
+                    if (fm.mapHas(k)) return@method fm.mapGet(k)
+                    val v = cb.call(Undefined, arrayOf(k))
+                    fm.mapSet(k, v)
+                    return@method v
+                }
+                val m = thisMap(t, "getOrInsertComputed", false)
+                val cb = callable(args.arg(1))
+                var k = args.arg(0)
+                if (k is Double && k == 0.0) k = 0.0
+                if (m.table.has(k)) m.table.get(k)
+                else {
+                    val v = cb.call(Undefined, arrayOf(k))
+                    m.table.set(k, v)
+                    v
+                }
+            }
+        }
+    }
+
     private fun installMapSet(realm: Realm, isSet: Boolean) {
         val name = if (isSet) "Set" else "Map"
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%$name.prototype%"] = proto
         val ctor = makeCtor(realm, name, 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor $name requires 'new'")
@@ -464,53 +566,22 @@ internal object CollectionBuiltins {
         realm.intrinsics["%$name%"] = ctor
         realm.global(name, ctor)
         ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
-        fun thisMap(t: Any?, m: String): JSMapObject {
-            if (t is JSMapObject && t.isSet == isSet) return t
-            typeErr("Method $name.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
-        }
-        // a host Map shown as a JS Map (Map's methods only: GraalJS gives Java Sets no Set methods)
-        fun foreign(t: Any?): ForeignMap? =
-            if (!isSet && t is JSObject && t.special and JSObject.FOREIGN_MAP != 0) t as? ForeignMap else null
-        proto.method(realm, "clear", 0) { _, t, _, _ ->
-            val fm = foreign(t)
-            if (fm != null) fm.mapClear() else thisMap(t, "clear").table.clear()
-            Undefined
-        }
-        proto.method(realm, "delete", 1) { _, t, args, _ -> foreign(t)?.mapDelete(args.arg(0)) ?: thisMap(t, "delete").table.delete(args.arg(0)) }.intrinsic =
-            if (isSet) Direct.SET_DELETE else Direct.MAP_DELETE
-        proto.method(realm, "has", 1) { _, t, args, _ -> foreign(t)?.mapHas(args.arg(0)) ?: thisMap(t, "has").table.has(args.arg(0)) }.intrinsic =
-            if (isSet) dev.mooner.neonjs.runtime.MathIntrinsic.SET_HAS else dev.mooner.neonjs.runtime.MathIntrinsic.MAP_HAS
-        proto.method(realm, "forEach", 1) { _, t, args, _ ->
-            val fm = foreign(t)
-            if (fm != null) {
-                val cb = callable(args.arg(0))
-                val next = fm.mapCursor()
-                while (true) {
-                    val e = next() ?: break
-                    cb.call(args.arg(1), arrayOf(e[1], e[0], t))
-                }
-            } else {
-                val m = thisMap(t, "forEach")
-                val cb = callable(args.arg(0))
-                m.table.forEachLive { k, v -> cb.call(args.arg(1), arrayOf(if (isSet) k else v, k, m)) }
-            }
-            Undefined
-        }
-        proto.getter(realm, "size") { _, t, _, _ -> (foreign(t)?.mapSize() ?: thisMap(t, "size").table.size).toDouble() }.intrinsic = if (isSet) Direct.SET_SIZE else Direct.MAP_SIZE
-        val iterProto = JSObject(realm.iteratorPrototype)
-        iterProto.method(realm, "next", 0) { f, t, _, _ ->
+        (if (isSet) SET else MAP).installOn(proto, realm)
+        val iterProto = BuiltinObject(realm, realm.iteratorPrototype)
+        if (isSet) realm.setIteratorPrototype = iterProto else realm.mapIteratorPrototype = iterProto
+        iterProto.function(realm, "next", 0) { f, t, _, _ ->
             if (t is ForeignMapIterator) {
                 val e = t.next?.invoke()
                 if (e == null) {
                     t.next = null
-                    return@method Iteration.createIterResult(f.realm, Undefined, true)
+                    return@function Iteration.createIterResult(f.realm, Undefined, true)
                 }
                 val v: Any? = when (t.kind) {
                     0 -> e[0]
                     1 -> e[1]
                     else -> Builtins.arrayOf(f.realm, listOf(e[0], e[1]))
                 }
-                return@method Iteration.createIterResult(f.realm, v, false)
+                return@function Iteration.createIterResult(f.realm, v, false)
             }
             val it = t as? CollectionIterator ?: typeErr("next method called on incompatible receiver")
             val v = step(f.realm, it)
@@ -518,70 +589,15 @@ internal object CollectionBuiltins {
         }.also { if (isSet) realm.setIteratorNext = it else realm.mapIteratorNext = it }
         iterProto.value(JSSymbol.toStringTag, "$name Iterator", Attr.CONFIGURABLE)
         if (isSet) {
-            proto.method(realm, "add", 1) { _, t, args, _ ->
-                val m = thisMap(t, "add")
-                val v = args.arg(0)
-                m.table.add(v)
-                m
-            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.SET_ADD
-            val values = proto.method(realm, "values", 0) { _, t, _, _ -> CollectionIterator(iterProto, thisMap(t, "values").table.cursor(), 0) }
+            val values = proto.function(realm, "values", 0) { f, t, _, _ -> CollectionIterator(f.realm.setIteratorPrototype, thisMap(t, "values", true).table.cursor(), 0) }
             proto.defineOwn("keys", values, Attr.WC)
             proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
-            proto.method(realm, "entries", 0) { _, t, _, _ -> CollectionIterator(iterProto, thisMap(t, "entries").table.cursor(), 2) }
+            proto.method(realm, "entries", 0) { f, t, _, _ -> CollectionIterator(f.realm.setIteratorPrototype, thisMap(t, "entries", true).table.cursor(), 2) }
             SetMethods.install(realm, proto)
         } else {
-            proto.method(realm, "get", 1) { _, t, args, _ -> foreign(t)?.mapGet(args.arg(0)) ?: thisMap(t, "get").table.get(args.arg(0)) }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_GET
-            proto.method(realm, "set", 2) { _, t, args, _ ->
-                val fm = foreign(t)
-                if (fm != null) {
-                    fm.mapSet(args.arg(0), args.arg(1))
-                    return@method t
-                }
-                val m = thisMap(t, "set")
-                m.table.set(args.arg(0), args.arg(1))
-                m
-            }.intrinsic = dev.mooner.neonjs.runtime.MathIntrinsic.MAP_SET
-            proto.method(realm, "getOrInsert", 2) { _, t, args, _ ->
-                val fm = foreign(t)
-                if (fm != null) {
-                    val k = args.arg(0)
-                    if (!fm.mapHas(k)) fm.mapSet(k, args.arg(1))
-                    return@method fm.mapGet(k)
-                }
-                val m = thisMap(t, "getOrInsert")
-                val k = args.arg(0)
-                if (!m.table.has(k)) m.table.set(k, args.arg(1))
-                m.table.get(k)
-            }
-            proto.method(realm, "getOrInsertComputed", 2) { _, t, args, _ ->
-                val fm = foreign(t)
-                if (fm != null) {
-                    val cb = callable(args.arg(1))
-                    var k = args.arg(0)
-                    if (k is Double && k == 0.0) k = 0.0
-                    if (fm.mapHas(k)) return@method fm.mapGet(k)
-                    val v = cb.call(Undefined, arrayOf(k))
-                    fm.mapSet(k, v)
-                    return@method v
-                }
-                val m = thisMap(t, "getOrInsertComputed")
-                val cb = callable(args.arg(1))
-                var k = args.arg(0)
-                if (k is Double && k == 0.0) k = 0.0
-                if (m.table.has(k)) m.table.get(k)
-                else {
-                    val v = cb.call(Undefined, arrayOf(k))
-                    m.table.set(k, v)
-                    v
-                }
-            }
-            fun iterator(t: Any?, m: String, kind: Int): JSObject {
-                val fm = foreign(t)
-                return if (fm != null) ForeignMapIterator(iterProto, fm.mapCursor(), kind) else CollectionIterator(iterProto, thisMap(t, m).table.cursor(), kind)
-            }
-            proto.method(realm, "keys", 0) { _, t, _, _ -> iterator(t, "keys", 0) }
-            proto.method(realm, "values", 0) { _, t, _, _ -> iterator(t, "values", 1) }
-            val entries = proto.method(realm, "entries", 0) { _, t, _, _ -> iterator(t, "entries", 2) }
+            proto.method(realm, "keys", 0) { f, t, _, _ -> mapIterator(f.realm, t, "keys", 0) }
+            proto.method(realm, "values", 0) { f, t, _, _ -> mapIterator(f.realm, t, "values", 1) }
+            val entries = proto.function(realm, "entries", 0) { f, t, _, _ -> mapIterator(f.realm, t, "entries", 2) }
             proto.defineOwn(JSSymbol.iterator, entries, Attr.WC)
             ctor.method(realm, "groupBy", 2) { f, _, args, _ ->
                 val groups = ObjectBuiltins.groupBy(f.realm, args.arg(0), args.arg(1), false)
@@ -593,9 +609,70 @@ internal object CollectionBuiltins {
         proto.value(JSSymbol.toStringTag, name, Attr.CONFIGURABLE)
     }
 
+    private val WEAK_MAP = weakMethods(false)
+    private val WEAK_SET = weakMethods(true)
+
+    private fun weakMethods(isSet: Boolean) = NativeDefs {
+        fun thisW(t: Any?, m: String): JSWeakCollection {
+            if (t is JSWeakCollection && t.isSet == isSet) return t
+            typeErr("Method ${if (isSet) "WeakSet" else "WeakMap"}.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
+        }
+        method("delete", 1) { _, t, args, _ ->
+            val w = thisW(t, "delete")
+            val k = args.arg(0)
+            canBeHeldWeakly(k) && w.table.remove(k!!)
+        }
+        method("has", 1) { _, t, args, _ ->
+            val w = thisW(t, "has")
+            val k = args.arg(0)
+            canBeHeldWeakly(k) && w.table.has(k!!)
+        }.also { if (!isSet) it.intrinsic = Direct.WEAK_HAS }
+        if (isSet) {
+            method("add", 1) { _, t, args, _ ->
+                val w = thisW(t, "add")
+                val k = args.arg(0)
+                if (!canBeHeldWeakly(k)) typeErr("Invalid value used in weak set")
+                w.table.set(k!!, true)
+                w
+            }.intrinsic = Direct.WEAK_ADD
+        } else {
+            method("get", 1) { _, t, args, _ ->
+                val w = thisW(t, "get")
+                val k = args.arg(0)
+                if (canBeHeldWeakly(k)) w.table.get(k!!) else Undefined
+            }.intrinsic = Direct.WEAK_GET
+            method("set", 2) { _, t, args, _ ->
+                val w = thisW(t, "set")
+                val k = args.arg(0)
+                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
+                w.table.set(k!!, args.arg(1))
+                w
+            }.intrinsic = Direct.WEAK_SET
+            method("getOrInsert", 2) { _, t, args, _ ->
+                val w = thisW(t, "getOrInsert")
+                val k = args.arg(0)
+                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
+                if (!w.table.has(k!!)) w.table.set(k, args.arg(1))
+                w.table.get(k)
+            }
+            method("getOrInsertComputed", 2) { _, t, args, _ ->
+                val w = thisW(t, "getOrInsertComputed")
+                val k = args.arg(0)
+                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
+                val cb = callable(args.arg(1))
+                if (w.table.has(k!!)) w.table.get(k)
+                else {
+                    val v = cb.call(Undefined, arrayOf(k))
+                    w.table.set(k, v)
+                    v
+                }
+            }
+        }
+    }
+
     private fun installWeak(realm: Realm, isSet: Boolean) {
         val name = if (isSet) "WeakSet" else "WeakMap"
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%$name.prototype%"] = proto
         val ctor = makeCtor(realm, name, 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor $name requires 'new'")
@@ -622,66 +699,12 @@ internal object CollectionBuiltins {
             o
         }
         realm.global(name, ctor)
-        fun thisW(t: Any?, m: String): JSWeakCollection {
-            if (t is JSWeakCollection && t.isSet == isSet) return t
-            typeErr("Method $name.prototype.$m called on incompatible receiver ${Ops.describe(t)}")
-        }
-        proto.method(realm, "delete", 1) { _, t, args, _ ->
-            val w = thisW(t, "delete")
-            val k = args.arg(0)
-            canBeHeldWeakly(k) && w.table.remove(k!!)
-        }
-        proto.method(realm, "has", 1) { _, t, args, _ ->
-            val w = thisW(t, "has")
-            val k = args.arg(0)
-            canBeHeldWeakly(k) && w.table.has(k!!)
-        }.also { if (!isSet) it.intrinsic = Direct.WEAK_HAS }
-        if (isSet) {
-            proto.method(realm, "add", 1) { _, t, args, _ ->
-                val w = thisW(t, "add")
-                val k = args.arg(0)
-                if (!canBeHeldWeakly(k)) typeErr("Invalid value used in weak set")
-                w.table.set(k!!, true)
-                w
-            }.intrinsic = Direct.WEAK_ADD
-        } else {
-            proto.method(realm, "get", 1) { _, t, args, _ ->
-                val w = thisW(t, "get")
-                val k = args.arg(0)
-                if (canBeHeldWeakly(k)) w.table.get(k!!) else Undefined
-            }.intrinsic = Direct.WEAK_GET
-            proto.method(realm, "set", 2) { _, t, args, _ ->
-                val w = thisW(t, "set")
-                val k = args.arg(0)
-                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
-                w.table.set(k!!, args.arg(1))
-                w
-            }.intrinsic = Direct.WEAK_SET
-            proto.method(realm, "getOrInsert", 2) { _, t, args, _ ->
-                val w = thisW(t, "getOrInsert")
-                val k = args.arg(0)
-                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
-                if (!w.table.has(k!!)) w.table.set(k, args.arg(1))
-                w.table.get(k)
-            }
-            proto.method(realm, "getOrInsertComputed", 2) { _, t, args, _ ->
-                val w = thisW(t, "getOrInsertComputed")
-                val k = args.arg(0)
-                if (!canBeHeldWeakly(k)) typeErr("Invalid value used as weak map key")
-                val cb = callable(args.arg(1))
-                if (w.table.has(k!!)) w.table.get(k)
-                else {
-                    val v = cb.call(Undefined, arrayOf(k))
-                    w.table.set(k, v)
-                    v
-                }
-            }
-        }
+        (if (isSet) WEAK_SET else WEAK_MAP).installOn(proto, realm)
         proto.value(JSSymbol.toStringTag, name, Attr.CONFIGURABLE)
     }
 
     private fun installWeakRef(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%WeakRef.prototype%"] = proto
         val ctor = makeCtor(realm, "WeakRef", 1, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor WeakRef requires 'new'")
@@ -704,7 +727,7 @@ internal object CollectionBuiltins {
     }
 
     private fun installFinalization(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%FinalizationRegistry.prototype%"] = proto
         val ctor = makeCtor(realm, "FinalizationRegistry", 1, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor FinalizationRegistry requires 'new'")

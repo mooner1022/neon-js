@@ -21,7 +21,7 @@ internal object LocaleBuiltins {
     private val CASE_FIRST = arrayOf("upper", "lower", "false")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.Locale.prototype%"] = proto
         val ctor = makeCtor(realm, "Locale", 1, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.Locale requires 'new'")

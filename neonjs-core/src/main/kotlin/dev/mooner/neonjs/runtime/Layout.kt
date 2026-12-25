@@ -28,6 +28,12 @@ class Layout private constructor(
     @JvmField var hasIndexKeys = false
     private var index: IntArray? = null
 
+    /** What makes the values that are not made yet ([PropertyMap.LAZY]), by entry (none past its end): of a builtin object's; else null. */
+    @JvmField internal var natives: Array<NativeDef?>? = null
+
+    /** Whether several objects, of realms on any thread, may have the layout: it never changes again ([common]). */
+    @JvmField internal var common = false
+
     /**
      * Whether the index is by [seededHash]: once keys were seen to pile up in it (strings of one `String.hashCode`
      * are easy to make: "Aa" and "BB", and their combinations), which made n properties cost n^2 probes: an object of
@@ -42,6 +48,7 @@ class Layout private constructor(
         val l = Layout(keys.copyOf(capacity), flags.copyOf(capacity), hashes.copyOf(capacity))
         l.used = n
         l.seeded = seeded
+        l.natives = natives?.copyOf(capacity)
         if (n == used) {
             l.count = count
             l.hasIndexKeys = hasIndexKeys
@@ -130,6 +137,13 @@ class Layout private constructor(
         } else if (used > LINEAR) rebuildIndex(32)
     }
 
+    /** Notes [def] as what makes entry [i]'s value. */
+    internal fun define(i: Int, def: NativeDef) {
+        val a = natives
+        val b = if (a != null && i < a.size) a else (a?.copyOf(keys.size) ?: arrayOfNulls(keys.size)).also { natives = it }
+        b[i] = def
+    }
+
     fun isLive(i: Int): Boolean = keys[i] !== Deleted
 
     /** Deletes entry [i] (of a map's own layout), which stays used: an entry's number is the value's slot. */
@@ -162,6 +176,7 @@ class Layout private constructor(
         keys[j] = keys[i]
         flags[j] = flags[i]
         hashes[j] = hashes[i]
+        natives?.let { if (j < it.size) it[j] = it.getOrNull(i) }
     }
 
     @PublishedApi
@@ -171,6 +186,26 @@ class Layout private constructor(
         if (index != null) {
             if (n > LINEAR) rebuildIndex(32) else index = null
         }
+    }
+
+    /** Whether the entries of [l] are this one's, and what makes their values. */
+    private fun same(l: Layout): Boolean {
+        if (used != l.used || (natives == null) != (l.natives == null)) return false
+        for (i in 0 until used) {
+            if (flags[i] != l.flags[i] || keys[i] != l.keys[i]) return false
+            val a = natives?.getOrNull(i)
+            val b = l.natives?.getOrNull(i)
+            if (a !== b && (a == null || b == null || !a.same(b))) return false
+        }
+        return true
+    }
+
+    private fun trim() {
+        if (keys.size == used) return
+        keys = keys.copyOf(used)
+        flags = flags.copyOf(used)
+        hashes = hashes.copyOf(used)
+        natives = natives?.copyOf(used)
     }
 
     /** Hash of a property key without a megamorphic virtual call (keys are String, Int or an [IdentityKey]). */
@@ -243,5 +278,25 @@ class Layout private constructor(
 
         /** The layout of the empty shapes, which nothing is ever added to. */
         @JvmField val NONE = Layout(0)
+
+        /** The [common] layouts in use, by what their keys and attributes hash to. */
+        private val known = java.util.concurrent.ConcurrentHashMap<Int, java.lang.ref.WeakReference<Layout>>()
+
+        /**
+         * [l], a builtin object's as its realm starts with it, or the same one of a realm there was before; it changes no
+         * more. (Weak: it may hold a realm, by a builtin that captures it. Such a layout is no other realm's.)
+         */
+        internal fun common(l: Layout): Layout {
+            if (l.count != l.used) return l
+            var h = 0
+            for (i in 0 until l.used) h = (h * 31 + l.hashes[i]) * 31 + l.flags[i]
+            // (the classes of Temporal have static methods of the same names)
+            l.natives?.let { for (d in it) if (d != null) h = h * 31 + d.impl.javaClass.name.hashCode() }
+            known[h]?.get()?.let { if (it.same(l)) return it }
+            l.trim()
+            l.common = true
+            known[h] = java.lang.ref.WeakReference(l)
+            return l
+        }
     }
 }

@@ -202,6 +202,53 @@ class JSTypedArray internal constructor(
 }
 
 internal object TypedArrayBuiltins {
+    private val FIND = NativeDefs {
+        for ((name, fromEnd, wantIndex) in listOf(
+            Triple("find", false, false), Triple("findIndex", false, true),
+            Triple("findLast", true, false), Triple("findLastIndex", true, true),
+        )) {
+            method(name, 1) { _, t, args, _ ->
+                val ta = validate(t, "%TypedArray%.prototype.$name")
+                val len = ta.lengthOrOOB()
+                val cb = callable(args.arg(0))
+                var result: Any? = if (wantIndex) -1.0 else Undefined
+                var k = if (fromEnd) len - 1 else 0
+                while (if (fromEnd) k >= 0 else k < len) {
+                    val v = ta.getIndex(k)
+                    if (Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, k.toDouble(), ta)))) {
+                        result = if (wantIndex) k.toDouble() else v
+                        break
+                    }
+                    if (fromEnd) k-- else k++
+                }
+                result
+            }
+        }
+    }
+
+    private val REDUCE = NativeDefs {
+        for ((name, right) in listOf("reduce" to false, "reduceRight" to true)) {
+            method(name, 1) { _, t, args, _ ->
+                val ta = validate(t, "%TypedArray%.prototype.$name")
+                val len = ta.lengthOrOOB()
+                val cb = callable(args.arg(0))
+                if (len == 0 && args.size < 2) typeErr("Reduce of empty array with no initial value")
+                var k = if (right) len - 1 else 0
+                var acc: Any?
+                if (args.size >= 2) acc = args[1]
+                else {
+                    acc = ta.getIndex(k)
+                    if (right) k-- else k++
+                }
+                while (if (right) k >= 0 else k < len) {
+                    acc = cb.call(Undefined, arrayOf(acc, ta.getIndex(k), k.toDouble(), ta))
+                    if (right) k-- else k++
+                }
+                acc
+            }
+        }
+    }
+
     private val ctorKeys = ElementType.entries.map { "%${it.ctorName}%" }.toTypedArray()
     private val protoKeys = ElementType.entries.map { "%${it.ctorName}.prototype%" }.toTypedArray()
 
@@ -328,7 +375,7 @@ internal object TypedArrayBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%TypedArray.prototype%"] = proto
         val ctor = makeCtor(realm, "TypedArray", 0, proto) { _, _, _, _ -> typeErr("Abstract class TypedArray not directly constructable") }
         realm.intrinsics["%TypedArray%"] = ctor
@@ -341,7 +388,7 @@ internal object TypedArrayBuiltins {
     // ================================================================== constructors
 
     private fun installConcrete(realm: Realm, t: ElementType, taCtor: JSObject, taProto: JSObject) {
-        val proto = JSObject(taProto)
+        val proto = BuiltinObject(realm, taProto)
         val ctor = makeCtor(realm, t.ctorName, 3, proto, taCtor) { f, _, args, nt -> construct(f.realm, t, args, nt) }
         ctor.defineOwn("BYTES_PER_ELEMENT", t.size.toDouble(), Attr.NONE)
         proto.defineOwn("BYTES_PER_ELEMENT", t.size.toDouble(), Attr.NONE)
@@ -597,7 +644,7 @@ internal object TypedArrayBuiltins {
             for (k in args.indices) target.setIndex(k, args[k])
             target
         }
-        realm.typedSpeciesGetter = ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.typedSpeciesGetter = ctor.getterFunction(realm, JSSymbol.species) { _, t, _, _ -> t }
         realm.typedArrayConstructor = ctor
     }
 
@@ -655,7 +702,7 @@ internal object TypedArrayBuiltins {
         proto.method(realm, "keys", 0) { f, t, _, _ ->
             ArrayIteratorObject(f.realm.arrayIteratorPrototype, validate(t, "%TypedArray%.prototype.keys"), 0)
         }
-        val values = proto.method(realm, "values", 0) { f, t, _, _ ->
+        val values = proto.function(realm, "values", 0) { f, t, _, _ ->
             ArrayIteratorObject(f.realm.arrayIteratorPrototype, validate(t, "%TypedArray%.prototype.values"), 1)
         }
         proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
@@ -738,27 +785,7 @@ internal object TypedArrayBuiltins {
             for (n in kept.indices) a.setIndex(n, kept[n])
             a
         }
-        for ((name, fromEnd, wantIndex) in listOf(
-            Triple("find", false, false), Triple("findIndex", false, true),
-            Triple("findLast", true, false), Triple("findLastIndex", true, true),
-        )) {
-            proto.method(realm, name, 1) { _, t, args, _ ->
-                val ta = validate(t, "%TypedArray%.prototype.$name")
-                val len = ta.lengthOrOOB()
-                val cb = callable(args.arg(0))
-                var result: Any? = if (wantIndex) -1.0 else Undefined
-                var k = if (fromEnd) len - 1 else 0
-                while (if (fromEnd) k >= 0 else k < len) {
-                    val v = ta.getIndex(k)
-                    if (Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, k.toDouble(), ta)))) {
-                        result = if (wantIndex) k.toDouble() else v
-                        break
-                    }
-                    if (fromEnd) k-- else k++
-                }
-                result
-            }
-        }
+        FIND.installOn(proto, realm)
         // (the scans check the agent's limits once per 65,536 elements, the loops building strings once per 1,024)
         proto.method(realm, "includes", 1) { f, t, args, _ ->
             val ta = validate(t, "%TypedArray%.prototype.includes")
@@ -836,26 +863,7 @@ internal object TypedArrayBuiltins {
             for (k in 0 until len) a.setIndex(k, cb.call(args.arg(1), arrayOf(ta.getIndex(k), k.toDouble(), ta)))
             a
         }
-        for ((name, right) in listOf("reduce" to false, "reduceRight" to true)) {
-            proto.method(realm, name, 1) { _, t, args, _ ->
-                val ta = validate(t, "%TypedArray%.prototype.$name")
-                val len = ta.lengthOrOOB()
-                val cb = callable(args.arg(0))
-                if (len == 0 && args.size < 2) typeErr("Reduce of empty array with no initial value")
-                var k = if (right) len - 1 else 0
-                var acc: Any?
-                if (args.size >= 2) acc = args[1]
-                else {
-                    acc = ta.getIndex(k)
-                    if (right) k-- else k++
-                }
-                while (if (right) k >= 0 else k < len) {
-                    acc = cb.call(Undefined, arrayOf(acc, ta.getIndex(k), k.toDouble(), ta))
-                    if (right) k-- else k++
-                }
-                acc
-            }
-        }
+        REDUCE.installOn(proto, realm)
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val ta = validate(t, "%TypedArray%.prototype.reverse", true)
             val len = ta.lengthOrOOB()
