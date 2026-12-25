@@ -225,7 +225,7 @@ Not yet supported:
 
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
-`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`,
+`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `reenterStress=N`, `t2Stats`, `splitStress=N`,
 `splitColdStress=N`, `splitCoreStress`: the core's `-Dneonjs.jit.*`). All of the tests pass interpreted,
 compiled with the tier on (a function compiled once, §2),
 compiled with `t2Stress` (every function's baseline made without the tier's passes, and its tier code installed
@@ -595,6 +595,36 @@ A loop's interrupt check is a counter; where it has not run out, the back edge n
 the call that resets it is an outer loop's to HotSpot's compiler. With both paths meeting before the header, that call was
 in every loop: the counter was kept in memory, and the memory's bytes and their length were read again each time round
 (the sieve 38 ms, with nothing else changed 19).
+
+### One call that runs on
+
+A program's main loop is one call. ART compiles such a method for the loop it is in, and that code keeps a loop's values
+in memory and moves nothing out of it: the call stayed in it to its end, up to three times slower than the calls of the
+table above, which run what ART makes of the method whole. A loop now leaves its code now and then and the function is
+called anew at the loop's header (docs/OPTIMIZING_TIER.md, "Loops that run on"; `WasmRt.reenter`). The locals go into an
+array, the bits of each, and on into the entry an interpreted loop is continued by.
+
+The later part of one call of three seconds on ART (as above), and the best of calls with little work each, us per unit of
+work (means of two runs):
+
+| | one call, as it was | entering again | repeated, as it was | entering again |
+|---|---|---|---|---|
+| Mandelbrot (f64) | 0.186 | 0.062 | 0.062 | 0.062 |
+| an interpreter's loop | 0.102 | 0.049 | 0.039 | 0.042 |
+| 64-bit mixing | 0.0024 | 0.0017 | 0.0017 | 0.0017 |
+| n-body (f64) | 0.119 | 0.088 | 0.079 | 0.079 |
+| sieve (bytes) | 3,260 | 2,509 | 2,331 | 2,411 |
+| `a[i] = a[i] * x + b[i] * y` (f32) | 82 | 63 | 70 | 71 |
+| matrix product (f64) | 1,585 | 1,549 | 1,324 | 1,498 |
+| hash (bytes) | 66 | 66 | 88 | 88 |
+| calls in a loop | 0.0072 | 0.0069 | 0.0061 | 0.0061 |
+| quicksort | 2,270 | 2,441 | 2,126 | 2,265 |
+
+So a kernel called again and again pays for it: 3% on average here, the matrix product 13%, 1.5% on average in the kernels
+of the table above (where the matrix product is as it was, quicksort 4% slower). The first call of each of those, in which
+the code is made, takes a third less. Passed as arguments of a call instead of through an array, the locals took registers
+from ART's code for the loop, which cost more. The large program's shell loop with the emulator's JIT off takes what it
+took (2.8 s a time, the median of 30, either way): its loop is split into methods that are called.
 
 ## 5. Next
 

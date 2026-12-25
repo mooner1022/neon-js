@@ -49,6 +49,9 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     private val lParams = HashMap<Int, Int>()
     private var lResult = -1
     private var lDepth = -1
+    /** At the exits that enter the code again ([reenter]). */
+    private var lBits = -1
+    private var lBitRefs = -1
     private val direct = g.method != null
     private val loops = WasmDialect.hasLoops(g)
     /** Whether the code calls anything. */
@@ -181,6 +184,50 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
         mv.visitFieldInsn(PUTFIELD, FRAME, "declined", "Z")
         mv.visitInsn(LCONST_0)
         mv.visitInsn(LRETURN)
+    }
+
+    /**
+     * A loop leaves the code to enter it again (T2.REENTER): the locals' bits in an array, a store each (as arguments of a
+     * call they took registers from the loop in ART's code), and references in another. An activation that started from its
+     * parameters gets a frame then, as one has that goes on from an interpreted loop ([WasmRt.reenter]).
+     */
+    override fun reenter(s: FrameState): Boolean {
+        if (lBits < 0) {
+            lBits = temp()
+            lBitRefs = temp()
+        }
+        val bits = lBits
+        iconst(s.values.size)
+        mv.visitIntInsn(NEWARRAY, T_LONG)
+        mv.visitVarInsn(ASTORE, bits)
+        val refs = lBitRefs
+        val held = s.values.any { it !is Const && it.kind == ANY_KIND }
+        if (held) {
+            iconst(s.values.size)
+            mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+        } else mv.visitInsn(ACONST_NULL)
+        mv.visitVarInsn(ASTORE, refs)
+        for ((r, v) in s.values.withIndex()) {
+            if (v is Const) continue
+            val ref = v.kind == ANY_KIND
+            mv.visitVarInsn(ALOAD, if (ref) refs else bits)
+            iconst(r)
+            load(v, if (ref) ANY_KIND else I64)
+            mv.visitInsn(if (ref) AASTORE else LASTORE)
+        }
+        frame()
+        mv.visitVarInsn(ALOAD, 0)
+        env()
+        mv.visitVarInsn(ILOAD, lFp)
+        iconst(s.pc)
+        mv.visitVarInsn(ALOAD, bits)
+        mv.visitVarInsn(ALOAD, refs)
+        rt("reenter", "(${FRAME_D}Ljava/lang/Object;${ENV_D}II[J[$OBJECT_D)$OBJECT_D")
+        if (direct) {
+            rt("reentered", "($OBJECT_D)J")
+            mv.visitInsn(LRETURN)
+        } else mv.visitInsn(ARETURN)
+        return true
     }
 
     override fun returnResult() {

@@ -146,6 +146,9 @@ abstract class IrCodegen(
     /** [returnValue] of the value as the method returns it (Graph.numResult: a double). */
     protected open fun returnResult() = mv.visitInsn(if (g.numResult) DRETURN else ARETURN)
 
+    /** The code at an exit that enters the code again with the registers [s], where the language has its own (else false). */
+    protected open fun reenter(s: FrameState): Boolean = false
+
     /** After all other code of the method. */
     protected open fun end() {}
 
@@ -159,6 +162,7 @@ abstract class IrCodegen(
      */
     private fun emitExit(n: Int, e: Exit, spec: Int = -1) {
         val params = expand(e.state.values.asList() + (e.state.site?.values() ?: emptyList()) + (e.suspend?.inputs?.asList() ?: emptyList()))
+        if (e.reenter && reenter(e.state)) return
         mv.visitVarInsn(ALOAD, 0)
         frame()
         for (v in params) load(v, v.kind)
@@ -456,7 +460,7 @@ abstract class IrCodegen(
                 i.state?.let { s -> used.addAll(s.values); s.site?.let { used.addAll(it.values()) } } // an exit reads them
             }
             // a loop that leaves the code to enter it again passes its header's registers
-            if (g.reenters && b.site == null && b.loopHeader) b.entryRegs?.let { used.addAll(it) }
+            if (g.reenters && ks.speculates && b.site == null && b.loopHeader) b.entryRegs?.let { used.addAll(it) }
             // a move to the tier's code at a loop header passes the header's registers as each back edge gives them
             if (g.tierUp && b.site == null && b.loopHeader) b.entryRegs?.let { regs -> for (p in b.preds) used.addAll(edgeRegs(p, b, regs)) }
         }
@@ -690,6 +694,12 @@ abstract class IrCodegen(
                     enterable(tw, tw.entryRegs!!, out + test + listOfNotNull(tw.loopEntry))
             }
             if (!can) declined++
+            else if (g.reenters && !ks.speculates) entryReads[b] = HashSet<Value>(live[b]!!).also { reads ->
+                for (h in listOfNotNull(b, tw)) {
+                    reads.addAll(live[h]!!)
+                    for (e in out + listOfNotNull(b.dispatch.takeIf { tw != null }, h.loopEntry)) for (i in e.insts) reads.addAll(i.inputs)
+                }
+            }
             can
         }.sortedBy { it.pc }
         g.osrDeclined = declined
@@ -1005,10 +1015,32 @@ abstract class IrCodegen(
         mv.visitVarInsn(ISTORE, L_BUDGET)
     }
 
-    /** Whether a loop at header [s] may leave the code and enter it again there: it has an entry, and the header's registers. */
+    /**
+     * Whether a loop at header [s] may leave the code and enter it again there: it has an entry, and the header's registers.
+     * (Those the code does not hold are not read there again. But where it speculates, an entry looks at each.)
+     */
     private fun reenterable(s: Block): Boolean =
         s.site == null && s.entryDepth == 0 && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0 &&
-            s.entryRegs.let { regs -> regs != null && regs.all { it is Const || local[it] != null } }
+            (if (ks.speculates) s.entryRegs.let { regs -> regs != null && regs.all { it is Const || local[it] != null } } else s in entryReads)
+
+    /**
+     * What an entry by on-stack replacement at a loop's header reads, by the header: the values live there, and what the
+     * code made again before it (what LICM moved out of the loops around) is computed from, which may be of no use in them.
+     */
+    private val entryReads = HashMap<Block, Set<Value>>()
+
+    /**
+     * The registers of header [s] as an exit passes them to enter the code again there ([reenterable]). Where the entry
+     * does not look at each, null for those it does not read ([entryReads]): passed, they would be held to the loop's end
+     * for it, in registers that ART then lacks in the loop.
+     */
+    private fun reenterState(s: Block): FrameState {
+        val regs = s.entryRegs!!
+        if (ks.speculates) return FrameState(s.pc, regs.clone(), null)
+        val read = entryReads[s]!!
+        return FrameState(s.pc, Array(regs.size) { r -> regs[r].takeIf { it in read && local[it] != null } ?: NULL }, null)
+    }
+
 
     /** The headers of loops with other loops in them, whatever call those are of. */
     private val outer: Set<Block> by lazy {
@@ -1032,7 +1064,7 @@ abstract class IrCodegen(
         mv.visitMethodInsn(INVOKESTATIC, VM_RT, "reenter", "($OBJ)Z", false)
         mv.visitJumpInsn(IFEQ, label[s])
         mv.visitJumpInsn(GOTO, reentries.getOrPut(s) {
-            Label().also { exits.add(Exit(it, FrameState(s.pc, s.entryRegs!!.clone(), null), counted = false, reenter = true)) }
+            Label().also { exits.add(Exit(it, reenterState(s), counted = false, reenter = true)) }
         })
     }
 
@@ -1250,6 +1282,7 @@ abstract class IrCodegen(
     companion object {
         /** In the state of an exit taken as a loop is entered: what the frame has in the register (VmDeopt.KEEP). */
         private val KEEP = Const(null)
+        private val NULL = Const(null)
 
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
         /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */

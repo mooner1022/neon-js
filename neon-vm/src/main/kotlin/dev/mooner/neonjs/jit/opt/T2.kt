@@ -100,7 +100,7 @@ object T2 {
     }
 
     /**
-     * Whether loops of the tier's speculating code leave it now and then and enter it again at once (VmDeopt.reenter;
+     * Whether loops of the tier's code (not of baselines it has code to follow) leave it now and then and enter it again at once (VmDeopt.reenter;
      * `-Dneonjs.jit.reenter=true|false`; on where the platform is ART). ART compiles a method that is called once and runs
      * long while it runs, for the loop it is in, and that code is not what it makes of the method for the next call: every
      * loop counts as one that may be entered anywhere, so nothing is moved out of it and its values are in memory at each
@@ -532,7 +532,8 @@ object T2 {
 
     private fun build(cb: CodeUnit, unswitch: Boolean, baseline: Boolean): Graph {
         val g = Dialects.of(cb).build(cb, stressExits = Jit.DEOPT_STRESS > 0, unswitch = unswitch, baseline = baseline)
-        g.reenters = !baseline && Dialects.of(cb).speculates && (REENTER || REENTER_STRESS > 0)
+        // (of a language that speculates on nothing, the code there is)
+        g.reenters = (!baseline || !Dialects.of(cb).speculates) && (REENTER || REENTER_STRESS > 0)
         if (PRINT != null && cb.name.contains(PRINT)) System.err.println("T2 ${cb.name}:\n${IrPrinter.print(g)}")
         if (VERIFY) IrVerifier.verify(g)
         return g

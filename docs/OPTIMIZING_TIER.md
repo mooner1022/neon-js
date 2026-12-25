@@ -1644,6 +1644,9 @@ that ART had made of the same method meanwhile. HotSpot's code for a loop that r
   suspends is given back its frame by what runs it (`Interpreter.executeSuspendable`).
 - A header with an entry is left through that entry, so nothing new is taken for granted there. One without (an object that
   is not made lives across it, "Objects made by `new`"; the operand stack holds something) is not left.
+- NeonWasm's code, which speculates on nothing and is a function's only code, does so too (docs/NEONWASM.md §4, "One
+  call that runs on"). Its entries look at no register, so the loop passes those an entry reads and no more
+  (`IrCodegen.entryReads`): the values live at the header, and what the code made again before it is computed from.
 - It is on where the platform is ART, and off on HotSpot, whose code is unchanged (`-Dneonjs.jit.reenter=true|false`).
   `-Dneonjs.jit.reenterStress=N` looks at every turn and leaves at one in N, on either.
 

@@ -5,6 +5,7 @@ import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Emit
 import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.JitBailout
+import dev.mooner.neonjs.jit.VmDeopt
 import dev.mooner.neonjs.jit.VmRt
 import dev.mooner.neonjs.jit.opt.ANY_KIND
 import dev.mooner.neonjs.jit.opt.Dialect
@@ -20,6 +21,7 @@ import dev.mooner.neonjs.jit.opt.OpInfo
 import dev.mooner.neonjs.jit.opt.OpTable
 import dev.mooner.neonjs.jit.opt.Rep
 import dev.mooner.neonjs.jit.opt.Resumer
+import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.jit.opt.T2Code
 import dev.mooner.neonjs.runtime.VmAgent
 import dev.mooner.neonjs.vm.VmFrame
@@ -109,6 +111,8 @@ internal class WasmFrame(@JvmField val ctx: WasmContext, @JvmField var fn: Modul
     @JvmField var env: WasmEnv = WasmRt.envFor(ctx, fn)
     /** The code had no entry at the frame's pc, where an interpreted loop was to be continued in it ([WasmCode.run]). */
     @JvmField var declined = false
+    /** A loop left the code to enter it again at [pc] with the locals in [slots] ([WasmRt.reenter]). */
+    @JvmField var again = false
 
     override val unit: CodeUnit get() = fn.code.unit
     override val agent: VmAgent get() = ctx.agent
@@ -368,6 +372,7 @@ internal object WasmDialect : Dialect {
         val t = WasmCodegen.loopHeaders(g.code.code)
         out.writeInt(t.size)
         for (pc in t) out.writeInt(pc)
+        out.writeByte(if (!g.reenters) 0 else if (T2.REENTER_STRESS > 0) 2 else 1)
         val form = form(g)
         out.writeInt(form)
         if (form < 0) return
@@ -556,16 +561,7 @@ internal object WasmRt {
         f.pc = pc
         // the locals as the code's entries read them (WasmKinds.osrRead)
         val n = code.nLocals
-        val slots = arrayOfNulls<Any>(unit.numRegs + unit.maxStack)
-        val s = ctx.stack
-        for (r in 0 until n) {
-            slots[r] = when (unit.localType(r)) {
-                ValType.I32, ValType.F32 -> s[fp + r].toInt()
-                ValType.I64, ValType.F64 -> s[fp + r]
-                else -> ctx.refs[fp + r]
-            }
-        }
-        f.slots = slots
+        f.slots = locals(unit as WasmUnit, ctx.stack, ctx.refs, fp)
         f.sp = n
         return try {
             Jit.osr(f)
@@ -575,6 +571,56 @@ internal object WasmRt {
             f.slots = VmFrame.NO_SLOTS
         }
     }
+
+    /**
+     * What VmDeopt.reenter is for NeonJS's code: a loop of an activation of [code] in [e], its frame from [fp] on, left the
+     * code at header [pc] to enter it again, with the locals [bits] and, of references, [refs] (null: it has none). An
+     * activation that went on from a loop already, in frame [f], says so to where it did ([WasmCode.resume], Jit.reenter);
+     * one that started in the code goes on from here. Returns the result where the code returns it.
+     */
+    @JvmStatic
+    fun reenter(f: WasmFrame?, code: Any, e: WasmEnv, fp: Int, pc: Int, bits: LongArray, refs: Array<Any?>?): Any? {
+        code as WasmCode
+        VmDeopt.reentries.incrementAndGet()
+        val unit = code.block as WasmUnit
+        val frame = f ?: WasmFrame(e.ctx, e.funcs[unit.wasm.index] as ModuleFunction).also {
+            it.env = e
+            it.fp = fp
+        }
+        val started = frame.slots === VmFrame.NO_SLOTS
+        frame.pc = pc
+        frame.slots = locals(unit, bits, refs, 0)
+        val direct = code.form >= 0
+        if (!started) {
+            frame.again = true
+            return if (direct) null else VmRt.REENTER
+        }
+        try {
+            if (direct) return code.resume(frame).also { check(!frame.declined) { "no entry at $pc" } }
+            var r: Any?
+            do r = code.run(frame) while (r === VmRt.REENTER)
+            check(r !== VmRt.NO_OSR) { "no entry at $pc" }
+            return r
+        } finally {
+            frame.slots = VmFrame.NO_SLOTS
+        }
+    }
+
+    /** The locals of [unit]'s function as its code's entries read them (WasmKinds.osrRead), from [at] of [bits] and [refs]. */
+    private fun locals(unit: WasmUnit, bits: LongArray, refs: Array<Any?>?, at: Int): Array<Any?> {
+        val slots = arrayOfNulls<Any>(unit.numRegs + unit.maxStack)
+        for (r in 0 until unit.numRegs) {
+            slots[r] = when (unit.localType(r)) {
+                ValType.I32, ValType.F32 -> bits[at + r].toInt()
+                ValType.I64, ValType.F64 -> bits[at + r]
+                else -> refs?.get(at + r)
+            }
+        }
+        return slots
+    }
+
+    /** What [reenter] returned, as code called with JVM parameters returns it. */
+    @JvmStatic fun reentered(r: Any?): Long = if (r == null) 0L else r as Long
 
     @JvmStatic fun slotInt(slots: Array<Any?>, r: Int): Int = (slots[r] as Number?)?.toInt() ?: 0
     @JvmStatic fun slotLong(slots: Array<Any?>, r: Int): Long = (slots[r] as Number?)?.toLong() ?: 0L

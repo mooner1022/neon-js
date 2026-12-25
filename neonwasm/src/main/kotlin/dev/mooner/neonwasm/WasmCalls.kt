@@ -90,6 +90,40 @@ internal abstract class WasmCode(data: Array<Any?>, block: CodeUnit) : T2Code(da
         }
     }
 
+    /**
+     * The function gone on with from the loop's header [f] is at, and again as often as a loop leaves the code for that
+     * ([WasmRt.reenter]): its result, but where the code has no entry there ([WasmFrame.declined]).
+     */
+    fun resume(f: WasmFrame): Long {
+        val e = f.env
+        f.declined = false
+        var r: Long
+        do {
+            f.again = false
+            e.resumed = f
+            r = try {
+                start(e, f.fp)
+            } finally {
+                // (the code has taken it, unless the thread's stack ran out at the call)
+                e.resumed = null
+            }
+        } while (f.again)
+        return r
+    }
+
+    /** `callN` for a frame to resume, which takes nothing from the parameters. */
+    private fun start(e: WasmEnv, fp: Int): Long = when (form and SLOTS) {
+        0 -> call0(e, fp)
+        1 -> call1(e, fp, 0)
+        2 -> call2(e, fp, 0, 0)
+        3 -> call3(e, fp, 0, 0, 0)
+        4 -> call4(e, fp, 0, 0, 0, 0)
+        5 -> call5(e, fp, 0, 0, 0, 0, 0)
+        6 -> call6(e, fp, 0, 0, 0, 0, 0, 0)
+        7 -> call7(e, fp, 0, 0, 0, 0, 0, 0, 0)
+        else -> call8(e, fp, 0, 0, 0, 0, 0, 0, 0, 0)
+    }
+
     /** (of a class whose code is `callN`: that of a frame, or of one an interpreted loop is continued in) */
     override fun run(f: VmFrame): Any? {
         f as WasmFrame
@@ -99,15 +133,7 @@ internal abstract class WasmCode(data: Array<Any?>, block: CodeUnit) : T2Code(da
         }
         val agent = f.ctx.agent
         val depth = agent.depth
-        f.declined = false
-        val e = f.env
-        e.resumed = f
-        val r = try {
-            call(e, f.fp)
-        } finally {
-            // (the code has taken it, unless the thread's stack ran out at the call)
-            e.resumed = null
-        }
+        val r = resume(f)
         if (f.declined) return VmRt.NO_OSR
         if (form and RESULT != 0) f.ctx.stack[f.fp] = r
         // (the interpreted activation counted itself; the code gives back what its own start counts, not run here)

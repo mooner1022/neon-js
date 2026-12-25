@@ -1191,7 +1191,7 @@ abstract class GraphBuilder(
         }
         // (a move to the tier's code at a header passes its registers, as does one that enters the same code again: one
         // whose every use was decided is read there)
-        if (g.tierUp || speculate && (T2.REENTER || T2.REENTER_STRESS > 0)) for (b in g.blocks) if (b.site == null) b.entryRegs?.forEach { use(it) }
+        if (g.tierUp || speculate && Dialects.of(g.code).speculates && (T2.REENTER || T2.REENTER_STRESS > 0)) for (b in g.blocks) if (b.site == null) b.entryRegs?.forEach { use(it) }
         while (work.isNotEmpty()) {
             val p = work.removeLast()
             for (v in p.inputs) use(v)
