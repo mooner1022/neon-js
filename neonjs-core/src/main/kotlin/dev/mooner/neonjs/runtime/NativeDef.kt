@@ -42,9 +42,30 @@ class NativeDef private constructor(
 
     /** Whether this makes what [o] makes. */
     internal fun same(o: NativeDef): Boolean =
-        impl === o.impl && setter === o.setter && accessor == o.accessor && length == o.length && intrinsic == o.intrinsic && name == o.name
+        accessor == o.accessor && length == o.length && intrinsic == o.intrinsic && name == o.name && same(impl, o.impl, 0) && same(setter, o.setter, 2)
+
+    /** Whether [impl] (the lower two bits) and [setter] hold something: 0 until asked, 1: nothing, 2: something. */
+    @Volatile private var captures = 0
+
+    /**
+     * Whether [a], this definition's, and [b] are the same function: one object, or the same Kotlin, of a class that holds
+     * nothing. (A lambda without captures is one object on HotSpot. D8 makes a class of it, and a new object each time.)
+     */
+    private fun same(a: NativeImpl?, b: NativeImpl?, at: Int): Boolean {
+        if (a === b) return true
+        if (a == null || b == null || a.javaClass !== b.javaClass) return false
+        var c = captures ushr at and 3
+        if (c == 0) {
+            c = if (holdsNothing(a.javaClass)) 1 else 2
+            captures = captures or (c shl at)
+        }
+        return c == 1
+    }
 
     companion object {
+        private fun holdsNothing(c: Class<*>): Boolean =
+            c.superclass == Any::class.java && c.declaredFields.all { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+
         fun method(name: Any, length: Int, impl: NativeImpl) = NativeDef(name, length, impl, null, false)
         fun accessor(name: Any, get: NativeImpl, set: NativeImpl?) = NativeDef(name, 0, get, set, true)
     }

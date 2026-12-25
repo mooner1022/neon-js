@@ -3,10 +3,13 @@ package dev.mooner.neonjs
 import dev.mooner.neonjs.runtime.Agent
 import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.JSSymbol
+import dev.mooner.neonjs.runtime.NativeDef
 import dev.mooner.neonjs.runtime.NativeFunction
+import dev.mooner.neonjs.runtime.NativeImpl
 import dev.mooner.neonjs.runtime.Null
 import dev.mooner.neonjs.runtime.Undefined
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
@@ -159,6 +162,36 @@ class BuiltinObjectsTest {
                 assertTrue(seen.size > 1000, "${seen.size}")
             }
         }
+    }
+
+    private class Holding(val x: Any?) : NativeImpl {
+        override fun invoke(f: NativeFunction, thisArg: Any?, args: Array<Any?>, newTarget: JSObject?): Any? = x
+    }
+
+    private class HoldingNothing : NativeImpl {
+        override fun invoke(f: NativeFunction, thisArg: Any?, args: Array<Any?>, newTarget: JSObject?): Any? = Undefined
+    }
+
+    /** On ART a lambda without captures is a new object each time it is evaluated: D8's class for it, without a field. */
+    @Test
+    fun definitionsAreTheSameWhereTheirCodeIsAndHoldsNothing() {
+        fun def(impl: NativeImpl, name: String = "f", length: Int = 1) = NativeDef.method(name, length, impl)
+        val a = def(HoldingNothing())
+        repeat(2) {
+            assertTrue(a.same(def(HoldingNothing())))
+            assertFalse(a.same(def(HoldingNothing(), name = "g")))
+            assertFalse(a.same(def(HoldingNothing(), length = 2)))
+            assertFalse(a.same(def(Holding(null))))
+            assertFalse(a.same(NativeDef.accessor("f", HoldingNothing(), null)))
+        }
+        val one = Holding(1)
+        assertTrue(def(one).same(def(one)))
+        assertFalse(def(one).same(def(Holding(1))))
+        val get = NativeDef.accessor("f", HoldingNothing(), HoldingNothing())
+        assertTrue(get.same(NativeDef.accessor("f", HoldingNothing(), HoldingNothing())))
+        assertFalse(get.same(NativeDef.accessor("f", HoldingNothing(), null)))
+        assertFalse(NativeDef.accessor("f", HoldingNothing(), one).same(NativeDef.accessor("f", HoldingNothing(), Holding(1))))
+        assertTrue(NativeDef.accessor("f", HoldingNothing(), one).same(NativeDef.accessor("f", HoldingNothing(), one)))
     }
 
     @Test

@@ -448,6 +448,17 @@ stack used for stack traces, and all limits (deadline, instruction budget, depth
 holds the intrinsics and the global environment; `$262.createRealm` and `ShadowRealm` create more realms in the same
 agent (a ShadowRealm gets fresh built-ins only, shares the module loader but not host-defined modules).
 
+**Builtin functions** are made when they are first read. A realm has some nine hundred, of which a program reads a few
+tens. Its objects (`BuiltinObject`) hold a `NativeDef` for each instead, in their `Layout`, and `PropertyMap.LAZY` in the
+slot, which `at` replaces by the function. While a realm is set up (`Realm.settingUp`) its objects have no shape for each
+property added; at the end each gets the layout of an equal object of another realm, where there is one
+(`Layout.common`): the same keys, flags and definitions. Definitions are equal where their Kotlin captures nothing (on
+ART, where a lambda is a new object each time, by its class: `NativeDef.same`), so what tells one builtin from the next, a
+name or a type, is in static lists (`NativeDefs`). Changing such an object gives it a layout of its own first, as any
+other. The functions of Array.prototype are made at once: it is an array, and `JSArray` stays final for ART. A context
+keeps 52 KB on HotSpot and 49 KB on ART, 223 and 199 KB when all were made at its start; one with the web APIs 119 and
+105 KB, 324 and 284 KB before.
+
 **External jobs.** Work completing on other threads — host `CompletionStage`s handed to JS, timers, Atomics.waitAsync
 wake-ups, `$262.agent` reports — never runs guest code there: the other thread posts a job
 (`Agent.postExternalJob`) to the agent's external queue. `runJobs` is a run of event-loop turns: it empties the job
