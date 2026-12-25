@@ -457,7 +457,10 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     /** Value of the "length" property. */
     @JvmField var length = 0
     /** Triples (pc of a call or `new` instruction, source start, source end of its callee) sorted by pc. */
-    @JvmField var callSites: IntArray = IntArray(0)
+    var callSites: IntArray
+        get() = calls.let { if (it is IntArray) it else PackedInts.Reader(it as ByteArray).ints(3).also { t -> calls = t } }
+        set(v) { calls = if (v.isEmpty()) NO_CALLS else PackedInts.pack(v, 3) }
+    @Volatile private var calls: Any = NO_CALLS
     @JvmField var source: Source? = null
     @JvmField var srcStart = 0
     @JvmField var srcEnd = 0
@@ -531,7 +534,7 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     @JvmField var inlineTargets: Array<CodeBlock?>? = null
 
     /** Where the optimizing tier's code of this block is in the calls it has inlined, by [InlinePlace.number]. Only grows. */
-    @Volatile private var places = arrayOfNulls<InlinePlace>(0)
+    @Volatile private var places = NO_PLACES
 
     /** The place in the body of [code], inlined at the call at [callPc] of [parent]'s body (null: this block's own). */
     @Synchronized
@@ -567,6 +570,23 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
         return s.get(pc)
     }
 
+    /**
+     * Makes the inline cache of each access, which the constants have the key of until here. (Those made by a call before
+     * stay: it may have ended half way, out of stack or memory.)
+     */
+    public override fun unpacked(rest: IntArray) {
+        val k = constants
+        for (s in rest) {
+            val i = s ushr 2
+            val v = k[i]
+            k[i] = when (s and 3) {
+                PROP_SITE -> v as? dev.mooner.neonjs.runtime.PropSite ?: dev.mooner.neonjs.runtime.PropSite(v!!)
+                PRIVATE_SITE -> v ?: dev.mooner.neonjs.vm.PrivateSite()
+                else -> v as? dev.mooner.neonjs.runtime.GlobalSite ?: dev.mooner.neonjs.runtime.GlobalSite(v as String)
+            }
+        }
+    }
+
     val isGenerator get() = flags and GENERATOR != 0
     /** Whether calls give promises: code that awaits ([ASYNC]) and code that does not ([PROMISES]). */
     val isAsync get() = flags and (ASYNC or PROMISES) != 0
@@ -585,6 +605,14 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     val isConstructor get() = flags and CONSTRUCTOR != 0
 
     companion object {
+        private val NO_PLACES = arrayOfNulls<InlinePlace>(0)
+        private val NO_CALLS = IntArray(0)
+
+        /** The kinds of the constants [CodeUnit.pack] leaves as their keys, in two bits below their index. */
+        const val PROP_SITE = 0
+        const val PRIVATE_SITE = 1
+        const val GLOBAL_SITE = 2
+
         /** [instancePlan] of a constructor whose instances' elements the optimizing tier does not define in place. */
         @JvmField val NO_PLAN = Any()
 

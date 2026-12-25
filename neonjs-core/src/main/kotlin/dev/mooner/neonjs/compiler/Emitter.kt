@@ -29,11 +29,13 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
     private fun finishBlock(cb: CodeBlock) {
         cb.code = code.copyOf(pc)
         cb.constants = constants.toTypedArray()
-        val hs = IntArray(handlers.size * 4)
-        // inner (later-added for nested?) handlers: sort by range size so innermost first
-        val sorted = handlers.sortedWith(compareBy({ it[1] - it[0] }, { it[0] }))
-        sorted.forEachIndexed { i, h -> System.arraycopy(h, 0, hs, i * 4, 4) }
-        cb.handlers = hs
+        if (handlers.isNotEmpty()) {
+            val hs = IntArray(handlers.size * 4)
+            // inner (later-added for nested?) handlers: sort by range size so innermost first
+            val sorted = handlers.sortedWith(compareBy({ it[1] - it[0] }, { it[0] }))
+            sorted.forEachIndexed { i, h -> System.arraycopy(h, 0, hs, i * 4, 4) }
+            cb.handlers = hs
+        }
         cb.numRegs = totalRegs
         cb.maxStack = maxDepth + 2
         cb.lineTable = lineTable.toIntArray()
@@ -45,6 +47,8 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         cb.constantPcs = constantPcs
         cb.strictPcs = strictPcs?.takeIf { bits -> bits.stream().anyMatch { isStrictSensitive(code[it]) } }
         if (callTargetSites.isNotEmpty()) analyzer.addCallSites(cb, ArrayList(callTargetSites))
+        // (the top level runs at once)
+        if (cb.flags and CodeBlock.TOP_LEVEL != 0) cb.unpacked(sites.toIntArray()) else cb.pack(sites.toIntArray())
     }
 
     /** Instructions whose semantics depend on the strictness of the code (the `strict` argument at run time). */

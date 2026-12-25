@@ -65,6 +65,11 @@ A stack machine with registers. A `CodeBlock` has an `IntArray` of instructions,
 - Named property accesses (`GET_PROP`/`PUT_PROP`) and global accesses (`LOAD_GLOBAL`/`STORE_GLOBAL`) carry a
   per-instruction `PropSite`/`GlobalSite` constant that holds the inline cache. Every emitted instruction gets its
   own site; a site is never shared between a load and a store.
+- A function's bytecode, line table and callee positions are packed (`PackedInts`: small numbers in a byte) until something
+  reads them, which for most functions of a library is never; its inline caches are made then too, their constants being
+  the keys until that (`CodeUnit.pack`, `CodeBlock.unpacked`). Whatever runs or compiles a block reads `code` before
+  `constants`. Contexts on several threads may unpack a block at once, and unpacking that ran out of stack goes on at the
+  next call. typescript.js (9.1 M characters) keeps 13.3 MB besides its text, 20.7 MB before, and loads as fast.
 - Calls in tail position of strict functions are emitted as `TAIL_CALL` (proper tail calls).
 - Derived constructors return a `DerivedResult` and the realm-sensitive checks run in the caller.
 - Strictness is a property of the code block, with one exception: all parts of a class are strict, including the

@@ -42,6 +42,8 @@ internal abstract class EmitterBase(
     protected var depth = 0
     protected var maxDepth = 0
     protected val constants = ArrayList<Any?>()
+    /** The constants that are inline caches: index and kind. */
+    protected val sites = ArrayList<Int>()
     private val constIndex = HashMap<Any, Int>()
     protected val handlers = ArrayList<IntArray>()
     protected val lineTable = ArrayList<Int>()
@@ -126,16 +128,13 @@ internal abstract class EmitterBase(
         // without re-checking writability), so a site must never be shared between a load and a store.
         code[pc++] = when (op) {
             Op.GET_PROP, Op.PUT_PROP, Op.GET_SUPER_PROP -> {
-                constants.add(dev.mooner.neonjs.runtime.PropSite(constants[a]!!))
-                constants.size - 1
+                site(constants[a], CodeBlock.PROP_SITE)
             }
             Op.GET_PRIVATE, Op.PUT_PRIVATE -> {
-                constants.add(dev.mooner.neonjs.vm.PrivateSite())
-                constants.size - 1
+                site(null, CodeBlock.PRIVATE_SITE)
             }
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL -> {
-                constants.add(dev.mooner.neonjs.runtime.GlobalSite(constants[a] as String))
-                constants.size - 1
+                site(constants[a], CodeBlock.GLOBAL_SITE)
             }
             else -> a
         }
@@ -223,6 +222,14 @@ internal abstract class EmitterBase(
     }
 
     // ------------------------------------------------------------------ constants & registers
+
+    /** A constant that is to be the inline cache of an access of [key], of [kind] ([CodeBlock.unpacked]). */
+    private fun site(key: Any?, kind: Int): Int {
+        val i = constants.size
+        constants.add(key)
+        sites.add(i shl 2 or kind)
+        return i
+    }
 
     fun const(v: Any): Int {
         if (v is CodeBlock || v is ScopeInfo || v is Array<*> || v is TemplateSite || v is RegExpSite || v is DeclInfo) {

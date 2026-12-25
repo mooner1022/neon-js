@@ -11,13 +11,20 @@ package dev.mooner.neonjs.compiler
 open class CodeUnit(@JvmField val name: String) {
     /** [GENERATOR], [ASYNC], [NO_JIT] and the language's own bits. */
     @JvmField var flags = 0
+    /** [code], or as [pack] left it. */
+    @Volatile private var bytecode: Any = PackedInts.NONE
+
     /** The bytecode: an opcode and its operands per instruction, in the language's encoding. */
-    @JvmField var code: IntArray = IntArray(0)
+    var code: IntArray
+        get() = bytecode.let { if (it is IntArray) it else unpack() }
+        set(v) { bytecode = v }
+
+    /** (Of a unit [pack]ed, complete once [code] was read: whoever runs or compiles it reads that first.) */
     @JvmField var constants: Array<Any?> = arrayOfNulls(0)
     /**
      * Exception handlers: quadruples (startPc, endPc, handlerPc, stack depth at the handler), inner handlers first.
      */
-    @JvmField var handlers: IntArray = IntArray(0)
+    @JvmField var handlers: IntArray = PackedInts.NONE
     /** Registers, then the operand stack ([maxStack] at most), in a frame's slots. */
     @JvmField var numRegs = 0
     @JvmField var maxStack = 0
@@ -29,7 +36,10 @@ open class CodeUnit(@JvmField val name: String) {
      * Pairs (pc, position) sorted by pc: where each statement starts (the optimizing tier stores its pc where something
      * can throw or call); the position is the language's (a source offset, a line).
      */
-    @JvmField var lineTable: IntArray = IntArray(0)
+    var lineTable: IntArray
+        get() = lines.let { if (it is IntArray) it else PackedInts.Reader(it as ByteArray).ints(2).also { t -> lines = t } }
+        set(v) { lines = v }
+    @Volatile private var lines: Any = PackedInts.NONE
     /**
      * JIT state (see dev.mooner.neonjs.jit.Jit): the code new activations of this unit run, once some is installed: the
      * [baseline], or a later version over it (docs/OPTIMIZING_TIER.md, "Code versions"), which can give way to the
@@ -85,6 +95,30 @@ open class CodeUnit(@JvmField val name: String) {
     @JvmField @Volatile var enteredAtLoops = false
     /** Whether the functions this unit defines were queued for compilation (compiled mode). */
     @JvmField var childrenQueued = false
+
+    /**
+     * Keeps the bytecode and the line table small until something needs them, which for most units is never. [rest] is
+     * given to [unpacked] then.
+     */
+    fun pack(rest: IntArray) {
+        lines = PackedInts.pack(lineTable, 2)
+        bytecode = PackedInts.pack(code, 0, rest)
+    }
+
+    @Synchronized
+    private fun unpack(): IntArray {
+        val b = bytecode
+        if (b is IntArray) return b
+        val r = PackedInts.Reader(b as ByteArray)
+        val c = r.ints(0)
+        unpacked(r.ints(0))
+        // (last: who sees it sees the constants)
+        bytecode = c
+        return c
+    }
+
+    /** The unit is about to be run or compiled: makes what [pack] was told of in [rest]. */
+    protected open fun unpacked(rest: IntArray) {}
 
     companion object {
         /** A generator's code (it suspends at yields), in every language. */
