@@ -524,8 +524,44 @@ object T2 {
     private val queue = java.util.concurrent.ThreadPoolExecutor(
         1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(4096),
         { r -> Thread(null, r, "neonjs-t2", 16L * 1024 * 1024).also { it.isDaemon = true } },
-        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+        { w, _ -> (w as Waiting).take() },
     ).also { it.allowCoreThreadTimeOut(true) }
+
+    /** What is to be done for a block, which keeps it ([CodeUnit.t2Work]) until then; [next]: what else is. */
+    private class Work(@JvmField val cb: CodeUnit, @JvmField val run: () -> Unit) {
+        @JvmField var next: Work? = null
+    }
+
+    /** [Work] in the queue, which does not keep it, nor the block and its context (JitQueue's tasks wait the same way). */
+    private class Waiting(w: Work) : java.lang.ref.WeakReference<Work>(w), Runnable {
+        /** The work, no longer its block's; null where the block is gone. */
+        fun take(): Work? {
+            val w = get() ?: return null
+            synchronized(w.cb) {
+                val first = w.cb.t2Work as Work?
+                if (first === w) w.cb.t2Work = w.next
+                else {
+                    var b = first
+                    while (b != null && b.next !== w) b = b.next
+                    b?.next = w.next
+                }
+            }
+            return w
+        }
+
+        override fun run() {
+            take()?.run?.invoke()
+        }
+    }
+
+    private fun later(cb: CodeUnit, run: () -> Unit) {
+        val w = Work(cb, run)
+        synchronized(cb) {
+            w.next = cb.t2Work as Work?
+            cb.t2Work = w
+        }
+        queue.execute(Waiting(w))
+    }
 
     /**
      * Compiles [cb] on the tier's background thread (on the calling thread without [background]) and installs the code
@@ -533,7 +569,7 @@ object T2 {
      */
     fun submit(cb: CodeUnit, definer: CodeDefiner, background: Boolean = true, atLoops: T2Code? = null) {
         if (cb.t2Off || !Jit.canCompile(cb)) return
-        if (background) queue.execute { compileOver(cb, definer, atLoops) } else compileOver(cb, definer, atLoops)
+        if (background) later(cb) { compileOver(cb, definer, atLoops) } else compileOver(cb, definer, atLoops)
     }
 
     /**
@@ -550,7 +586,7 @@ object T2 {
             c.atLoops = code
             if (Jit.replace(cb, code, c)) forCalls.incrementAndGet()
         }
-        if (background) queue.execute { run() } else run()
+        if (background) later(cb, ::run) else run()
     }
 
     /** Compiles the block of [code] once more, a loop [code] left out having run now ([T2Code.seen]), and installs that over it. */
@@ -563,7 +599,7 @@ object T2 {
             code.atLoops?.let { if (!it.reverted) c.atLoops = it }
             if (Jit.replace(cb, code, c)) forLoops.incrementAndGet()
         }
-        if (background) queue.execute { run() } else run()
+        if (background) later(cb, ::run) else run()
     }
 
     /** Versions made because a loop was reached that the one before had left out ([submitSeen]). */

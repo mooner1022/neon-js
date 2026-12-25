@@ -2,6 +2,7 @@ package dev.mooner.neonjs.jit
 
 import dev.mooner.neonjs.compiler.CodeUnit
 import dev.mooner.neonjs.runtime.VmAgent
+import java.lang.ref.WeakReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -62,7 +63,17 @@ object JitQueue {
     @JvmField val batchedBlocks = AtomicLong()
     @JvmField val takenOver = AtomicLong()
 
-    private val queue = LinkedBlockingQueue<JitTask>()
+    /**
+     * A task that waits, which its block keeps ([CodeUnit.jitTask]) and the queue does not: a block goes with the program
+     * that nobody runs any more, and with it, through what its code has seen, all of a context. One dropped without
+     * NeonContext.close would otherwise stay until its blocks are compiled, for nobody.
+     */
+    private class Waiting(t: JitTask) : WeakReference<JitTask>(t) {
+        val state = t.state
+        val ownerQueued = t.owner?.jitQueued
+    }
+
+    private val queue = LinkedBlockingQueue<Waiting>()
     /** Tasks in state QUEUED. */
     private val pending = AtomicInteger()
     private val TASK: AtomicReferenceFieldUpdater<CodeUnit, Any> =
@@ -95,14 +106,23 @@ object JitQueue {
             return true
         }
         startWorkers()
-        queue.add(t)
+        queue.add(Waiting(t))
         return true
     }
 
     /** [t] left state QUEUED (or was never queued): it counts no longer as pending, for everyone and for its owner. */
-    private fun dequeued(t: JitTask) {
+    private fun dequeued(t: JitTask) = dequeued(t.owner?.jitQueued)
+
+    private fun dequeued(ownerQueued: AtomicInteger?) {
         pending.decrementAndGet()
-        t.owner?.jitQueued?.decrementAndGet()
+        ownerQueued?.decrementAndGet()
+    }
+
+    /** The task of [w], or null where its block is gone: it is withdrawn then. */
+    private fun task(w: Waiting): JitTask? {
+        w.get()?.let { return it }
+        if (w.state.compareAndSet(JitTask.QUEUED, JitTask.CANCELLED)) dequeued(w.ownerQueued)
+        return null
     }
 
     /** Attaches [t], a task already claimed by the calling thread, to its block; false if the block has a task. */
@@ -164,8 +184,9 @@ object JitQueue {
     fun cancel(owner: VmAgent) {
         val it = queue.iterator()
         while (it.hasNext()) {
-            val t = it.next()
-            if (t.owner === owner) {
+            val t = task(it.next())
+            if (t == null) it.remove()
+            else if (t.owner === owner) {
                 it.remove()
                 withdraw(t)
             }
@@ -193,7 +214,7 @@ object JitQueue {
             batch.clear()
             mine.clear()
             try {
-                batch.add(queue.take())
+                batch.add(task(queue.take()) ?: continue)
             } catch (_: InterruptedException) {
                 continue
             }
@@ -202,8 +223,9 @@ object JitQueue {
             var size = batch[0].cb.code.size
             while (batch.size < BATCH) {
                 val next = queue.peek() ?: break
-                if (size + next.cb.code.size > BATCH_CODE) break
-                val t = queue.poll() ?: break
+                val nextSize = task(next)?.cb?.code?.size ?: 0
+                if (size + nextSize > BATCH_CODE) break
+                val t = task(queue.poll() ?: break) ?: continue
                 batch.add(t)
                 size += t.cb.code.size
             }

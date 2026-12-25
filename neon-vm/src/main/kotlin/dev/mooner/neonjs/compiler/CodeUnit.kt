@@ -74,6 +74,8 @@ open class CodeUnit(@JvmField val name: String) {
     @JvmField @Volatile var jitFailed = false
     /** The pending dev.mooner.neonjs.jit.JitTask while the unit is queued or being compiled. */
     @JvmField @Volatile var jitTask: Any? = null
+    /** What the optimizing tier's thread is to do for the unit (jit.opt.T2), which waits as long as the unit is there. */
+    @JvmField internal var t2Work: Any? = null
     /** How much of [invocationCount] is loops', not calls'. */
     @JvmField var loopCount = 0
     /**
