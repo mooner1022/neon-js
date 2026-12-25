@@ -179,15 +179,17 @@ Compiled scripts (`engine.compile(source)`) can be evaluated in any context of t
 - `COMPILED`: every function is compiled before its first call; the calling thread waits for its own function only,
   while the functions a script defines are compiled in parallel by the background threads.
 
-`optimizingTier(true)` (experimental, off by default; `-Dneonjs.jit.tier2=true`) compiles each compiled function again,
-on a thread of its own, with the optimizing tier ([docs/OPTIMIZING_TIER.md](docs/OPTIMIZING_TIER.md)): it inlines calls
-several levels deep and speculates on the types and object shapes the interpreter saw, leaving to the interpreter when a
-speculation fails. On the API 34 emulator it runs property-heavy and call-heavy loops 4-5x faster.
+In both modes every compiled function is compiled again, on a thread of its own, by the optimizing tier
+([docs/OPTIMIZING_TIER.md](docs/OPTIMIZING_TIER.md)): it inlines calls several levels deep and speculates on the types and
+object shapes the interpreter saw, leaving to the interpreter when a speculation fails. The ten programs of
+`bench/compare.js` run 2.8x as fast with it on HotSpot and 3.9x on ART (geometric means,
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md)). `optimizingTier(false)`, or `-Dneonjs.jit.tier2=false`, turns it off.
 
 Compiled code is shared: functions whose bytecode is the same (they may differ in constants or position) and the same
 code run in many contexts get one class. `backgroundCompilation(false)` compiles on the calling thread instead. The
 background threads are shared by all engines and their work is not charged to a context's sandbox limits; system
-properties: `neonjs.jit.threads` (default 1–2 by core count, 0 = none), `neonjs.jit.batch` (32),
+properties: `neonjs.jit.threads` (default 1–2 by core count, 0 = none), `neonjs.jit.batch` (32), `neonjs.jit.batchCode` (8192
+instructions a batch),
 `neonjs.jit.maxPending` (4096, beyond which callers compile themselves), `neonjs.jit.maxPendingPerContext` (512, the
 same for one context's blocks), `neonjs.jit.maxCodeSize` (32768: larger blocks stay interpreted), `neonjs.jit.debugInfo` (JVM line numbers in
 generated classes, for profilers), `neonjs.jit.typed` (`false` keeps numbers boxed in generated code),
@@ -210,6 +212,9 @@ implementations have run 256 calls, and implementations made from then on are in
 interface keeps its proxies). `directHostCalls(false)` keeps an engine on reflection; system properties:
 `neonjs.interop.invokers` (`false` for every engine), `neonjs.interop.invokerThreshold` (256; 0 makes each class at the
 first call, on the calling thread).
+
+A regular expression matched often (a thousand attempts) is compiled the same way, except in the interpreter's execution
+mode: `neonjs.regexp.jit` (`false`: none is), `neonjs.regexp.jitThreshold` (1000; 0 compiles each before its first match).
 
 ### Performance
 
@@ -389,7 +394,9 @@ ctx.defineModule("host:db", mapOf("query" to queryFunction, "version" to 2))   /
     error also has the exception's methods (`e.getMessage()`, `e.getCause()`, `e.getStackTrace()`), as the policy
     shows them for its class.
 - A host function (`setFunction`, `createFunction`) that throws, a checked exception included, throws such an
-  Error too.
+  Error too. JS treats it as any exception: in a promise's executor or reaction it rejects the promise (so
+  `eval("new Promise(() => hostFunction())")` returns the rejected promise), and the exception is the `cause` of
+  what `await()` throws.
 - Uncaught JS errors surface in the host as `NeonException` with `guestValue`, the JS stack trace (`jsStack`) and where the error arose: `sourceName`, `line`
   and `column`. That is the parser's position for a syntax error (`NeonSyntaxException`), the innermost frame where
   an error object was created, and the `throw` for any other value. `line` is 0 when no JS code was running (a sandbox
@@ -665,10 +672,11 @@ Google's Maven repository (`google()`), which Android builds already use. The ja
 
 The engine needs API 26+ (`java.time`, `java.lang.invoke`, `InMemoryDexClassLoader`). Adding `neonjs-android` is
 enough; to also keep converted code across launches, pass a cache directory:
-`NeonEngine.builder().codeDefiner(DexCodeDefiner(context.codeCacheDir))` (dex files are stored read-only, as Android
-14+ requires for dynamically loaded code). The jars carry their R8/ProGuard rules (the engine is kept as is, because
-generated code calls it by name). Loading code generated at run time is dynamic code loading in Google Play's sense:
-check the policies that apply to how your app obtains its scripts.
+`NeonEngine.builder().codeDefiner(DexCodeDefiner(context.codeCacheDir))` (dex files are stored read-only, as Android 14+
+requires for dynamically loaded code; the optimizing tier's code, made for what one run saw, is not kept). The jars
+carry their R8/ProGuard rules (the engine is kept as is, because generated code calls it by name). Loading code
+generated at run time is dynamic code loading in Google Play's sense: check the policies that apply to how your app
+obtains its scripts.
 
 Measured on a Galaxy Z Fold7 (Android 17, API 37) with the CLI dexed by d8, AOT-compiled with dex2oat (as an
 installed app is) and run through `app_process` with the screen on:
@@ -683,8 +691,8 @@ installed app is) and run through `app_process` with the screen on:
 
 The translation step is pluggable as well (`dev.mooner.neonjs.android.DexConverter`). The default is dx, the dexer of
 the Android SDK before D8: no longer maintained, but it only ever reads the engine's own generated code, and every class
-Test262 generates translates. A class goes through dx's optimizer, which takes about twice as long, when one of its
-methods could otherwise come near 10,000 code units, above which ART never compiles a method.
+Test262 generates translates. A class goes through dx's optimizer, which takes two to four times as long, when one of
+its methods is otherwise past 10,000 code units, above which ART never compiles a method.
 `neonjs-android-d8` replaces it with D8 from Google's r8 library (`com.android.tools:r8`), which is maintained and has
 no Java 8 class file ceiling. Adding the module selects it; `DexCodeDefiner(converter = …)`
 or `-Dneonjs.dexConverter=dx|d8` choose explicitly. D8 is made for whole-program builds, though: each conversion costs

@@ -161,11 +161,11 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
             val m = imported(ie.request)
             val slot = compiled.scope.lookup(ie.localName)
             if (ie.importName == ImportEntry.NAMESPACE) {
-                e.slots[slot] = Modules.namespaceOf(m)
+                e.vars[slot] = Modules.namespaceOf(m)
             } else if (ie.importName == ImportEntry.DEFERRED_NAMESPACE) {
-                e.slots[slot] = Modules.namespaceOf(m, deferred = true)
+                e.vars[slot] = Modules.namespaceOf(m, deferred = true)
             } else if (ie.importName == ImportEntry.MODULE_SOURCE) {
-                e.slots[slot] = m.getModuleSource()
+                e.vars[slot] = m.getModuleSource()
             } else {
                 val r = m.resolveExport(ie.importName)
                 if (r == null || r === AMBIGUOUS) {
@@ -175,7 +175,7 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
                     )
                 }
                 r as ResolvedBinding
-                e.slots[slot] = Modules.bindingValueOrRef(r)
+                e.vars[slot] = Modules.bindingValueOrRef(r)
             }
         }
         // hoisted function declarations
@@ -263,7 +263,7 @@ class ModuleNamespace(@JvmField val module: ModuleRecord, private val exportList
         if (b is ModuleNamespace) return b
         if (b is ResolvedBinding) {
             val env = b.module.env ?: throw JSException.referenceError("Cannot access '$name' before initialization")
-            val v = env.slots[b.module.slotOf(b.bindingName!!)]
+            val v = env.at(b.module.slotOf(b.bindingName!!))
             if (v === Uninitialized) throw JSException.referenceError("Cannot access '$name' before initialization")
             return Modules.deref(v)
         }
@@ -335,7 +335,7 @@ object Modules {
     @JvmStatic
     fun deref(v: Any?): Any? {
         if (v is ImportRef) {
-            val t = v.env.slots[v.slot]
+            val t = v.env.at(v.slot)
             if (t === Uninitialized) throw JSException.referenceError("Cannot access '${v.name}' before initialization")
             return t
         }
@@ -696,10 +696,10 @@ object Modules {
         module.topLevelCapability = cap
         try {
             innerEvaluate(module, stack, 0)
-            if (!module.asyncEvaluation) Ops.call(cap.resolve, Undefined, arrayOf(Undefined))
+            if (!module.asyncEvaluation) cap.resolveWith(Undefined)
         } catch (t: Throwable) {
             if (t is TerminationException) throw t
-            val v = if (t is JSException) t.value else Rt.catchValue(t, realm, null, 0)
+            val v = Rt.thrownValue(t, realm)
             for (x in stack) {
                 x.status = ModuleRecord.Status.EVALUATED
                 x.hasError = true
@@ -710,7 +710,7 @@ object Modules {
                 module.hasError = true
                 module.evaluationError = v
             }
-            Ops.call(cap.reject, Undefined, arrayOf(v))
+            cap.rejectWith(v)
         }
         return cap.promise as JSPromise
     }
@@ -771,9 +771,8 @@ object Modules {
     private fun executeAsync(m: ModuleRecord) {
         val realm = m.realm
         val p = Promises.newPromise(realm)
-        val (res, rej) = Promises.createResolvingFunctions(realm, p)
         Promises.thenHost(realm, p, { asyncFulfilled(m); Undefined }, { e -> asyncRejected(m, e); Undefined })
-        m.executeModule(PromiseCapability(p, res, rej))
+        m.executeModule(PromiseCapability(realm, p))
     }
 
     private fun gatherAncestors(m: ModuleRecord, execList: MutableList<ModuleRecord>) {
@@ -792,7 +791,7 @@ object Modules {
         if (m.status == ModuleRecord.Status.EVALUATED) return
         m.asyncEvaluation = false
         m.status = ModuleRecord.Status.EVALUATED
-        m.topLevelCapability?.let { Ops.call(it.resolve, Undefined, arrayOf(Undefined)) }
+        m.topLevelCapability?.let { it.resolveWith(Undefined) }
         val execList = ArrayList<ModuleRecord>()
         gatherAncestors(m, execList)
         execList.sortBy { it.asyncEvaluationOrder }
@@ -804,12 +803,12 @@ object Modules {
                     x.executeModule(null)
                 } catch (t: Throwable) {
                     if (t is TerminationException) throw t
-                    asyncRejected(x, if (t is JSException) t.value else Rt.catchValue(t, x.realm, null, 0))
+                    asyncRejected(x, Rt.thrownValue(t, x.realm))
                     continue
                 }
                 x.asyncEvaluation = false
                 x.status = ModuleRecord.Status.EVALUATED
-                x.topLevelCapability?.let { Ops.call(it.resolve, Undefined, arrayOf(Undefined)) }
+                x.topLevelCapability?.let { it.resolveWith(Undefined) }
             }
         }
     }
@@ -821,7 +820,7 @@ object Modules {
         m.status = ModuleRecord.Status.EVALUATED
         m.asyncEvaluation = false
         // the module's own promise is rejected before those of its async parents (test262 rejection-order.js)
-        m.topLevelCapability?.let { Ops.call(it.reject, Undefined, arrayOf(error)) }
+        m.topLevelCapability?.let { it.rejectWith(error) }
         for (p in ArrayList(m.asyncParentModules)) asyncRejected(p, error)
     }
 
@@ -884,7 +883,7 @@ object Modules {
                     val map = moduleMap(realm)
                     val m = loadOne(realm, loader, map, req, referrer)
                     if (phase == ModuleRequest.PHASE_SOURCE) {
-                        Ops.call(cap.resolve, Undefined, arrayOf(m.getModuleSource()))
+                        cap.resolveWith(m.getModuleSource())
                         return@enqueueJob
                     }
                     loadGraph(realm, m)
@@ -895,18 +894,18 @@ object Modules {
                     }
                     val p = evaluate(m)
                     Promises.thenHost(realm, p, {
-                        Ops.call(cap.resolve, Undefined, arrayOf(namespaceOf(m)))
+                        cap.resolveWith(namespaceOf(m))
                         Undefined
                     }, { e ->
-                        Ops.call(cap.reject, Undefined, arrayOf(e))
+                        cap.rejectWith(e)
                         Undefined
                     })
-                } catch (e: JSException) {
-                    Ops.call(cap.reject, Undefined, arrayOf(e.value))
+                } catch (t: Throwable) {
+                    cap.rejectWith(Rt.thrownValue(t, realm))
                 }
             }
-        } catch (e: JSException) {
-            Ops.call(cap.reject, Undefined, arrayOf(e.value))
+        } catch (t: Throwable) {
+            cap.rejectWith(Rt.thrownValue(t, realm))
         }
         return cap.promise
     }
@@ -915,7 +914,7 @@ object Modules {
     private fun finishDeferredImport(realm: Realm, m: ModuleRecord, cap: PromiseCapability) {
         val deps = gatherAsyncDependencies(m)
         if (deps.isEmpty()) {
-            Ops.call(cap.resolve, Undefined, arrayOf(namespaceOf(m, deferred = true)))
+            cap.resolveWith(namespaceOf(m, deferred = true))
             return
         }
         var remaining = deps.size
@@ -924,13 +923,13 @@ object Modules {
             Promises.thenHost(realm, evaluate(d), {
                 if (!settled && --remaining == 0) {
                     settled = true
-                    Ops.call(cap.resolve, Undefined, arrayOf(namespaceOf(m, deferred = true)))
+                    cap.resolveWith(namespaceOf(m, deferred = true))
                 }
                 Undefined
             }, { e ->
                 if (!settled) {
                     settled = true
-                    Ops.call(cap.reject, Undefined, arrayOf(e))
+                    cap.rejectWith(e)
                 }
                 Undefined
             })

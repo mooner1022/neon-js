@@ -10,14 +10,17 @@ import java.math.BigInteger
  * Host-side handle to a JS value of a [NeonContext]. All operations enter the context (and are serialized with
  * other users of the context).
  */
-class NeonValue internal constructor(val context: NeonContext, @PublishedApi internal val raw: Any?) {
+class NeonValue internal constructor(val context: NeonContext, value: Any?) {
+    /** (a string flat: the host may read it on another thread, while the program goes on appending to it) */
+    @PublishedApi internal val raw: Any? = if (value is Rope) value.toString() else value
+
     val isUndefined get() = raw === Undefined || raw == null
     val isNull get() = raw === Null
     val isNullish get() = isUndefined || isNull
     val isBoolean get() = raw is Boolean
     val isNumber get() = raw is Double
     val isString get() = raw is CharSequence
-    val isBigInt get() = raw is BigInteger
+    val isBigInt get() = raw is JSBigInt
     val isSymbol get() = raw is JSSymbol
     val isObject get() = raw is JSObject
     val isFunction get() = raw is JSObject && raw.isCallable
@@ -37,8 +40,8 @@ class NeonValue internal constructor(val context: NeonContext, @PublishedApi int
     }
     /** A number, or a BigInt (host longs beyond 2^53 - 1 arrive as BigInts), that is exactly a long. */
     fun asLong(): Long {
-        if (raw is BigInteger) {
-            if (raw.bitLength() >= 64) throw ArithmeticException("bigint $raw does not fit in a long")
+        if (raw is JSBigInt) {
+            if (!raw.isLong()) throw ArithmeticException("bigint $raw does not fit in a long")
             return raw.toLong()
         }
         val d = asDouble()
@@ -50,7 +53,7 @@ class NeonValue internal constructor(val context: NeonContext, @PublishedApi int
     /** A JS string, or the text of a host `CharSequence` (a StringBuilder, Android's Spanned...). */
     fun asString(): String = (raw as? CharSequence ?: (raw as? HostObject)?.target as? CharSequence)?.toString()
         ?: throw ClassCastException("not a string: ${typeOf()}")
-    fun asBigInteger(): BigInteger = raw as? BigInteger ?: throw ClassCastException("not a bigint: ${typeOf()}")
+    fun asBigInteger(): BigInteger = (raw as? JSBigInt)?.toBigInteger() ?: throw ClassCastException("not a bigint: ${typeOf()}")
 
     @Suppress("UNCHECKED_CAST")
     fun <T> asHostObject(): T = (raw as? HostObject)?.target as? T ?: throw ClassCastException("not a host object: ${typeOf()}")

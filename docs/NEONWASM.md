@@ -125,17 +125,52 @@ Not yet supported:
     that is the function's only code (`Dialect.speculates`, docs/IR_NEUTRALITY.md). It used to be compiled twice,
     the baseline and then the tier's code over it; `-Dneonjs.jit.t2Once=false` still does, and a running loop then
     moves from the baseline to the tier's code at its header.
-  - **Values.** A reference is an `Object`, a number an `int` or a `long`. Floats are held as their bits, as in the
-    interpreter's slots, and their arithmetic converts at each instruction; the core needed no `float`
-    representation. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
+  - **Values.** A reference is an `Object`, a number an `int` or a `long`. A float that an instruction made is a
+    `float` or a `double`; one from memory, a global, a parameter or a call is its bits, as in the interpreter's slots,
+    so that code that only moves it converts nothing, and where the two meet it is held as a float (`WasmKinds.join`).
+    The conversions between them keep every bit. Every numeric instruction is JVM instructions, a `Math` function
+    or one of `Numeric`'s small functions. Because `i32.wrap_i64` is no code, an i32 may be held in a `long`: each i32 use takes the low
     half.
-  - **Calls** keep the interpreter's convention, so that either kind of code calls the other: arguments and results
-    are on the context's value stack at the callee's frame. Between calls, compiled code holds locals and operands
-    in JVM locals.
+  - **Calls** (`WasmCalls.kt`) between compiled functions are JVM calls with the arguments as parameters: a
+    function's code is its class's method `callN(environment, fp, long...)`, N the number of parameters, each a `long`
+    as in the interpreter's slots, so that one method per number serves every type and a `call_indirect` needs no
+    adapter. A call goes to its function's *link*, whose entry is the function's code or, while it has none, a stub
+    that puts the arguments on the value stack and calls as the interpreter does (host functions are such stubs for
+    good). Nothing is written to the value stack and no frame is made; the call depth is counted by functions that
+    call others, the interrupt check by those and by functions with loops. A function that calls itself calls its
+    own class's method, which the JVM can put in place.
+    The interpreter's convention (arguments and results on the context's value stack at the callee's frame) is still
+    that of functions with references or more than 8 slots of parameters or more than one of results, of functions
+    with tail calls, of code split into methods, and of the interpreter itself: either kind calls the other.
+    `-Dneonwasm.jit.directCalls=false` makes it every function's.
+  - **Memory.** Where the JVM has view handles, an access is a call of a function (`WasmRt.load32`) with the check of
+    the address and a little-endian access of the memory's bytes. A function of up to 1,200 ints calls another form of it
+    (`load32InLoop`), whose index the JVM checks once, in the form its compiler takes out of loops
+    (`Objects.checkIndex`): the failed check is the trap. In larger ones it takes nothing out and costs more code: in
+    every function, the code of HotSpot's first compiler for the large program of §4 with its emulator's JIT on was
+    93 MB for 53, and the run a quarter to a third slower. On 64-bit Android it is an access in the code by
+    `sun.misc.Unsafe`, right after the code's own check against the length of the bytes (`RawMemory`, which has the
+    reasons and the rules; `-Dneonwasm.rawMemory=false` turns it off, and `true` turns it on elsewhere, for tests:
+    `-Pneonwasm.rawMemory=true`). On 32-bit Android a function puts the bytes together.
   - **On-stack replacement.** A loop the interpreter is running continues in compiled code once there is some: at
     its interrupt check, every 4,096 iterations, where the operand stack is empty at the loop's header.
-  - **Sharing.** The code reads its instance and context from its frame, so a module's instances share it, and
+  - **Sharing.** The code reads its instance and context from its environment (`WasmEnv`), so a module's instances share it, and
     functions with the same graph share one class.
+  - **Sharing between functions that differ in constants** (`WasmShapes`). An emulator with a JIT of its own makes a
+    module for each hot block of its guest's code, and makes it again for every process of the guest that runs that
+    code: the same function, with other addresses in it. Each was a class of its own, built, generated and defined, and
+    run by the JVM's interpreter and its first compiler until it had been hot for long enough.
+    - A function's *shape* is a hash of all its code depends on but the values of its constants and its accesses'
+      offsets: its instructions, its locals, its index, and the types of its module.
+    - The first function of a shape is compiled as any other, constants and all. When another module has one of that
+      shape, the constants that differ become fields of its class (one for all that had one value in each function),
+      set when an instance is made. The next that differs in no others is an instance of that class: it has its code as
+      soon as its module is instantiated, code the JVM has compiled already. One that differs in more is compiled with
+      those as fields too, six times at most.
+    - A constant that never differed stays one, so what the JVM makes of it (a shift, a mask, an address) is as before.
+    - Functions of one module never share so: the index is part of the shape.
+    - What is kept of a definer's functions is bounded (half a million constants, and classes of 2 million ints of
+      code, the least lately used going first). `-Dneonwasm.jit.shapes=false` turns it off.
   - **Size.** A function's JVM method has about 4 bytes for each int of the interpreter's code. HotSpot does not
     compile a method of more than 8,000 bytes, and a method holds 64 KB at most. The core splits a larger one into
     methods under 8,000 bytes (docs/OPTIMIZING_TIER.md, "code the JVM compiles"), so a function of up to 131,072
@@ -155,7 +190,9 @@ Not yet supported:
     HotSpot has compiled the code a handle's call costs many times a plain call, and code that runs a short
     while was slower with it everywhere. It is the form of the accesses of a function's hot blocks where those
     are made one method by an earlier run's counts (`AccessInPlace`, the core's `IrCodegen.hotCode`; §4, and
-    docs/OPTIMIZING_TIER.md, "the blocks that run most"). On ART, where the views are slow, the helpers stay.
+    docs/OPTIMIZING_TIER.md, "the blocks that run most"). On ART, where the views are slow, every access of a
+    function past that size is in the code, by `RawMemory` (above): ART inlines no helper, and the large program's
+    shell loop is 2.2 times faster for it (§4, "On ART").
     `-Dneonwasm.jit.siteAccess` makes it the form of every access (testing).
   - **Limits** are the interpreter's: the call depth and the interrupt check at each function's entry, and the check
     at loop back edges.
@@ -188,7 +225,7 @@ Not yet supported:
 
 **Execution modes.** The suites run in whichever mode is asked for, whatever a test's own configuration says:
 `./gradlew :neonwasm:test -Pneonwasm.executionMode=interpreter|adaptive|compiled`, with the JIT's testing flags in
-`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `t2Stats`, `splitStress=N`,
+`-Pneonwasm.jitFlags=` (`tier2`, `t2Stress`, `t2Verify`, `osrStress`, `reenterStress=N`, `t2Stats`, `splitStress=N`,
 `splitColdStress=N`, `splitCoreStress`: the core's `-Dneonjs.jit.*`). All of the tests pass interpreted,
 compiled with the tier on (a function compiled once, §2),
 compiled with `t2Stress` (every function's baseline made without the tier's passes, and its tier code installed
@@ -209,6 +246,11 @@ tier's code while it runs, traps leaving compiled code, a function past the core
 `br_table` of 64 ways, 33,621 ints), and such a function counting its blocks in one instance and split with the
 counts in the next, most of its ways put apart; and tail calls: a million deep, between two functions through a
 table, with more arguments than the caller has, of the host's function, and at a loop's end.
+
+`WasmShapesTest` covers functions of different modules that differ in constants and offsets (§2): what they give, traps
+at every offset included, is what the interpreter gives, and the classes made are as many as there should be: one more
+where a constant differs for the first time, where two that were equal so far differ, and past the most fields a class
+may have.
 
 `SimdTest` covers what the spec's vector tests do not: that the function compiled code calls for an instruction is
 the one the interpreter's dispatch calls, and a v128 as two slots among other values (parameters, locals, a branch's
@@ -255,8 +297,7 @@ medians of 8 runs in one JVM):
 | the loop of 3M iterations | 117–212 ms | 4.7 ms | 4.7 ms | 7.1 ms |
 | a loop storing and loading 3M bytes | 251–271 ms | 4.5 ms | 4.5 ms | 4.4 ms |
 
-- Loops gain 25 to 60 times. Calls gain 2.4 times: a call still writes its arguments to the context's value stack,
-  takes a frame object and enters the callee through a virtual call.
+- Loops gain 25 to 60 times. Calls gained 2.4 times here, before they had JVM parameters ("Calls" below).
 - Code made with the tier's passes is no faster than code made without here: there is nothing invariant to move
   out of these loops.
 - **Coverage.** Of the 37,075 functions of the spec tests' modules, the WASI testsuite's programs and one large
@@ -285,6 +326,32 @@ medians of 8 runs in one JVM):
   | off, before all of them | 85.7 s | 85.2 s | 33.5 s |
   | on, before all of them | 48.8 s | 47.9 s | 36.0 s |
 
+  - **Since** (2026-12-23): functions that differ in constants share a class, a loop's values share locals, and the
+    passes take a third less time (§2; docs/OPTIMIZING_TIER.md). Smaller runs (`seq 30000`, a loop of 10,000), before
+    and after:
+
+    | | the sort | the sort again | the loop |
+    |---|---|---|---|
+    | the emulator's JIT on | 20.2 → 18.6 s | 13.2 → 11.6 s | 11.1 → 9.6 s |
+    | the emulator's JIT off | 10.7 → 10.5 s | 10.2 → 10.0 s | 5.0 → 5.0 s |
+
+    - Once warm, with it on, a loop of 3,000 is 2.0–2.6 s where it was 4.1–4.4. The sort eight times in one boot:
+      23.0, 15.3, 11.8, 9.9, 8.8, 7.5, 7.3 and 7.1 s with it on, 12.5 falling to 10.0 s with it off: on is the faster
+      from the fifth.
+    - What is left is HotSpot's, as far as could be found. 47% of the samples of the main loop's hottest method are
+      its compiler's moves of registers to the stack and back; going from region to region is about 28% of the time
+      with the emulator's JIT on. Methods compiled whole (`-XX:-DontCompileHugeMethods`) are 3 to 4 times slower,
+      regions of 12,000 and 16,000 bytes no faster, nor eight compiler threads or lower thresholds. A run that counts
+      its blocks and is then split again by the counts would pay for itself after about 40 s; a recorded file gives
+      the same at once.
+  - **On ART** (redroid API 30, x86-64, two processors, a heap of 256 MB, 64 MB for the guest; a loop of 3,000):
+    - With the emulator's JIT off, 5.3 s before and 2.4 s now (HotSpot: 1.5 s, by the loop of 10,000 above); a sort of 3,000 lines 3.5 and 1.8 s.
+      90% of the time is in the compiled code of the guest's emulator.
+    - With it on the loop is 3.5–5 s after three minutes: the emulator goes on emitting modules, and translating them
+      to dex is 72% of the JIT's threads' time. **Off is the faster there.** A loop took up to 72 s, and two runs of
+      four ended for want of memory, before a batch of the JIT's was bounded by its code (`JitQueue`).
+    - Regions of 4,000 to 16,000 bytes make no difference to the speed. They are of 6,250 at most (3,846 with more
+      than 256 locals and stack slots) for dx's sake: docs/DEX_BACKEND.md.
   - **What the changes were**, all in how the core splits a large method (docs/OPTIMIZING_TIER.md) but the second:
     a region writes only the locals assigned on the way to the block it leaves from; functions of up to 131,072
     ints are compiled (two of the kernel's are past the core's 32,768, one of them hot: a tenth of the time was the
@@ -466,7 +533,7 @@ medians of 8 runs in one JVM):
       with them, above, the times are the same).
       The modules it emits then are no smaller (median 5,852 bytes, a tenth of them over 20,189, the largest
       32,175, against 3,705, 16,928 and 32,170): the functions are not large for want of tail calls.
-    - Calls between compiled functions (arguments written to the value stack, a frame, a virtual call: §5).
+    - Calls between compiled functions (then with arguments written to the value stack, a frame, a virtual call).
       A run with the emulator's JIT off makes 23.8 million of them in 93 s, one with it on 102 million in
       105 s, 96 million of those indirect calls of emitted functions. A call costs 12 ns and an indirect one
       14 ns (a loop of 20 million calls of a small function; 1.7 ns a turn without the call), which is 0.4%
@@ -500,13 +567,71 @@ medians of 8 runs in one JVM):
       pauses are a few percent of the run at most.
     - Smaller methods are slower: of about 2,500 bytes (`splitStress=2500`), 32.6 s, 26.4 s and 29.9 s.
 
+### Against the same in Java
+
+Small kernels in Rust, compiled to wasm, and the same in Java: the best of 12 runs in one JVM (HotSpot 24) and of 8 in
+one process (ART, redroid API 30, x86-64, a smaller problem), in ms. "Before" is before calls with JVM parameters,
+RawMemory and floats held as floats (§2).
+
+| | HotSpot: Java | before | now | node 24 | ART: Java | before | now |
+|---|---|---|---|---|---|---|---|
+| `fib`, an i32 | 11.0 | 44.0 | 10.0 | 7.7 | 1.16 | 28.2 | 4.9 |
+| `fib`, an f64 | 4.0 | 33.7 | 8.2 | 5.3 | 0.56 | 22.2 | 2.7 |
+| 10M calls of a small function | 17.6 | 151 | 19.7 | 20.6 | 2.2 | 46.8 | 7.7 |
+| 10M `call_indirect`s, four functions | 31.4 | 160 | 20.6 | 28.6 | 3.7 | 53.5 | 10.6 |
+| matrix product (f64) | 4.9 | 11.7 | 9.1 | 4.8 | 0.63 | 19.8 | 1.33 |
+| `a[i] = a[i] * x + b[i] * y` (f32) | 0.44 | 8.4 | 3.5 | 2.7 | 0.52 | 14.5 | 1.41 |
+| Mandelbrot (f64) | 9.4 | 9.8 | 9.6 | 9.4 | 0.15 | 0.55 | 0.17 |
+| sieve (bytes) | 13.3 | 38.8 | 19.9 | 13.6 | 1.8 | 8.8 | 4.7 |
+| quicksort (i32) | 23.9 | 42.2 | 34.2 | 21.3 | 2.2 | 10.5 | 4.4 |
+| FNV hash (bytes) | 6.5 | 6.6 | 6.7 | 6.5 | 0.89 | 3.2 | 0.87 |
+| an interpreter's loop | 18.7 | 27.2 | 27.4 | 27 | 3.8 | 12.3 | 5.5 |
+| n-body (f64) | 17.6 | 36.3 | 15.4 | 13.4 | 2.3 | 6.1 | 2.0 |
+
+What is left of the difference of calls is the call depth and the interrupt check, which every call counts that can lead
+to another; the `f32` row's Java loop is one HotSpot's compiler vectorizes.
+
+A loop's interrupt check is a counter; where it has not run out, the back edge now goes to the loop's header itself, and
+the call that resets it is an outer loop's to HotSpot's compiler. With both paths meeting before the header, that call was
+in every loop: the counter was kept in memory, and the memory's bytes and their length were read again each time round
+(the sieve 38 ms, with nothing else changed 19).
+
+### One call that runs on
+
+A program's main loop is one call. ART compiles such a method for the loop it is in, and that code keeps a loop's values
+in memory and moves nothing out of it: the call stayed in it to its end, up to three times slower than the calls of the
+table above, which run what ART makes of the method whole. A loop now leaves its code now and then and the function is
+called anew at the loop's header (docs/OPTIMIZING_TIER.md, "Loops that run on"; `WasmRt.reenter`). The locals go into an
+array, the bits of each, and on into the entry an interpreted loop is continued by.
+
+The later part of one call of three seconds on ART (as above), and the best of calls with little work each, us per unit of
+work (means of two runs):
+
+| | one call, as it was | entering again | repeated, as it was | entering again |
+|---|---|---|---|---|
+| Mandelbrot (f64) | 0.186 | 0.062 | 0.062 | 0.062 |
+| an interpreter's loop | 0.102 | 0.049 | 0.039 | 0.042 |
+| 64-bit mixing | 0.0024 | 0.0017 | 0.0017 | 0.0017 |
+| n-body (f64) | 0.119 | 0.088 | 0.079 | 0.079 |
+| sieve (bytes) | 3,260 | 2,509 | 2,331 | 2,411 |
+| `a[i] = a[i] * x + b[i] * y` (f32) | 82 | 63 | 70 | 71 |
+| matrix product (f64) | 1,585 | 1,549 | 1,324 | 1,498 |
+| hash (bytes) | 66 | 66 | 88 | 88 |
+| calls in a loop | 0.0072 | 0.0069 | 0.0061 | 0.0061 |
+| quicksort | 2,270 | 2,441 | 2,126 | 2,265 |
+
+So a kernel called again and again pays for it: 3% on average here, the matrix product 13%, 1.5% on average in the kernels
+of the table above (where the matrix product is as it was, quicksort 4% slower). The first call of each of those, in which
+the code is made, takes a third less. Passed as arguments of a call instead of through an array, the locals took registers
+from ART's code for the loop, which cost more. The large program's shell loop with the emulator's JIT off takes what it
+took (2.8 s a time, the median of 30, either way): its loop is split into methods that are called.
+
 ## 5. Next
 
 1. **Translation** (done: §2, "Compiled code"). What is left:
    - **Large functions** are split by the core (§2, "Size"). What stays interpreted: a function of more than
-     131,072 ints (none of the large program's 15,328), and one whose code has a stretch of more than 8,000 bytes
-     with no place to cut it (1 of them: 14 KB of its 14.7 KB; why that stretch has none has not been looked into.
-     A spec test's `br_table` of 16,000 ways is another). A split
+     131,072 ints (none of the large program's 15,328), and one whose code has more than 8,000 bytes with no place to
+     cut it (a spec test's `br_table` of 16,000 ways; a stretch without a jump is cut now). A split
      function allocates its two arrays at each call, and what reusing them would gain has not been measured (§4).
    - **A large function laid out by what runs.** Done with the counts of an earlier run (§4): the large
      program three tenths faster with its emulator's JIT off, the blocks that ran seldom at the end and
@@ -518,8 +643,6 @@ medians of 8 runs in one JVM):
      guest's code, and why that code is slower than the emulator interpreting): an arm that sets the switch's
      value to a constant and goes round could jump to the arm for it, and the arms that follow one another be one
      region. Not tried.
-   - **Calls.** Arguments in JVM locals between compiled functions of one module, and a direct call in place of the
-     virtual one. For code that calls much (§4's `fib`); in the large program calls are 1% of a run (§4).
    - **Several processors for the large program** (§4). What it takes:
      - the threads proposal: a shared memory (one that does not move when it grows), the atomic instructions
        decoded, validated, interpreted and compiled (the 16-bit ones by the word they are in: the JVM has no
@@ -535,7 +658,9 @@ medians of 8 runs in one JVM):
      It would use the processors a run leaves idle, for work the guest does in several tasks at once (unkernel's
      README gives about 3 times on four under Node); one task is no faster, and with the emulator's JIT
      on HotSpot's compilers have those processors already.
-   - **Android.** Classes go through `CodeDefiner`, as NeonJS's do; not run on ART yet.
+   - **Android.** Measured on ART (§4) on x86-64 only: not on an ARM64 device, nor on 32-bit Android, whose accesses
+     are put together from bytes. With an emulator's JIT in the guest, the time goes to dx: a direct dex backend
+     (docs/DEX_BACKEND.md) is what would change that.
 2. **The JS `WebAssembly` API** in NeonJS, tested by WPT `wasm/jsapi`.
 3. **3.0's features as code needs them:** exception handling (C++); tail calls are in (§2). The spec tests then move
    to `wg-3.0`. Relaxed SIMD, if code compiled for it turns up.

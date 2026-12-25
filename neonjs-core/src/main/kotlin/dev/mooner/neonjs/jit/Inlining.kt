@@ -18,6 +18,11 @@ internal object Inlining {
     /** `-Dneonjs.jit.inline=false` turns inlining off (part of the class identity). */
     @JvmField val ENABLED = System.getProperty("neonjs.jit.inline") != "false"
 
+    /** `-Dneonjs.jit.inlineHandlers=false`: no body with exception handlers is inlined (the optimizing tier), to compare. */
+    private val HANDLERS = System.getProperty("neonjs.jit.inlineHandlers") != "false"
+    /** Exception handlers of an inlined body, at most. */
+    private const val MAX_HANDLERS = 6
+
     /** Longest callee inlined, in bytecode ints. */
     const val MAX_CALLEE_CODE = 96
     /** Most calls inlined into one function. */
@@ -36,10 +41,12 @@ internal object Inlining {
             Op.LOAD_REG, Op.STORE_REG, Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ,
             Op.LOAD_ENV, Op.STORE_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ,
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL, Op.LOAD_THIS,
-            Op.GET_PROP, Op.PUT_PROP, Op.GET_ELEM, Op.PUT_ELEM,
+            // (a parameter with a default value or a pattern: the call's argument)
+            Op.LOAD_ARG, Op.REQUIRE_COERCIBLE,
+            Op.GET_PROP, Op.PUT_PROP, Op.GET_ELEM, Op.PUT_ELEM, Op.GET_PRIVATE, Op.PUT_PRIVATE, Op.HAS_PRIVATE,
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
             Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE, Op.INSTANCEOF, Op.IN,
-            Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC, Op.INC, Op.DEC, Op.TO_STRING, Op.CONCAT,
+            Op.NEG, Op.TO_NUMBER, Op.NOT, Op.BNOT, Op.TYPEOF, Op.TO_NUMERIC, Op.INC, Op.DEC, Op.TO_PART, Op.CONCAT,
             Op.JUMP, Op.JUMP_IF_TRUE, Op.JUMP_IF_FALSE, Op.JUMP_IF_NULLISH, Op.JUMP_IF_NOT_NULLISH,
             Op.JUMP_IF_UNDEFINED, Op.JUMP_IF_NOT_UNDEFINED,
             Op.RETURN, Op.CALL, Op.NEW, Op.THROW, Op.THROW_ERROR,
@@ -49,8 +56,8 @@ internal object Inlining {
 
     /**
      * Whether [callee] can be inlined into [caller]: an ordinary function (not a generator, async function or class
-     * constructor), no exception handlers, its parameters in registers, and only [ALLOWED] instructions: none that
-     * reads the callee's own frame (`arguments`, `new.target`, the function itself), creates scopes or closures, or
+     * constructor), no exception handlers (but in the optimizing tier: [handled]), and only [ALLOWED] instructions: none that reads the callee's own frame but
+     * for its arguments one by one (not `arguments`, `new.target`, the function itself), creates scopes or closures, or
      * resolves names dynamically. `this` is bound when the body is entered, as a call binds it (JitRt.inlineThis). A
      * callee of the other strictness (class methods are strict, scripts mostly sloppy) is inlined as any other: the
      * helpers that behave differently in strict code (a failed assignment throws) read the strictness of the innermost
@@ -70,7 +77,7 @@ internal object Inlining {
     fun constructible(callee: CodeBlock, maxCode: Int): Boolean {
         val f = callee.flags
         if (f and CodeBlock.CONSTRUCTOR == 0 || f and (CodeBlock.DERIVED or CodeBlock.DEFAULT_CTOR or CodeBlock.NO_JIT) != 0) return false
-        return bodyEligible(callee, maxCode)
+        return bodyEligible(callee, maxCode, CONSTRUCTOR_ALLOWED)
     }
 
     /**
@@ -86,7 +93,8 @@ internal object Inlining {
 
     /**
      * [eligible] for the optimizing tier, whose inlined bodies may also read `super.name` (the home object is the
-     * callee closure's: JsIr.CLOSURE_HOME).
+     * callee closure's: JsIr.CLOSURE_HOME), have a rest parameter (an array of the arguments left, whose number the
+     * call gives), enter scopes and make functions ([SCOPES]).
      */
     fun eligibleInTier(callee: CodeBlock, maxCode: Int): Boolean {
         val f = callee.flags
@@ -94,20 +102,80 @@ internal object Inlining {
         return bodyEligible(callee, maxCode, TIER_ALLOWED)
     }
 
+    /** Those that read the call's arguments: known where it is built in place. */
+    private val ARGUMENTS = intArrayOf(Op.ARGS_LENGTH, Op.ARGS_ELEM, Op.APPLY_ARGS, Op.SPREAD_ARGS)
+
+    /** Scopes and closures: the environment is a value of the tier's graphs (Environments). */
+    private val SCOPES = intArrayOf(Op.PUSH_SCOPE, Op.POP_SCOPE, Op.COPY_SCOPE, Op.MAKE_CLOSURE)
+
+    /** What object literals and rest patterns do besides [Op.NEW_OBJECT_LITERAL]: none reads the frame but for its realm. */
+    private val OBJECTS = intArrayOf(Op.SPREAD_OBJECT, Op.COPY_DATA_PROPS, Op.COPY_DATA_PROPS_EXCL, Op.DEFINE_FIELD, Op.DEFINE_FIELD_ELEM, Op.TO_PROPERTY_KEY, Op.SET_PROTO)
+
+    /**
+     * Iteration, whose state is in the body's registers, the way on from a `finally`, and the environment a `try` keeps for
+     * its handler.
+     */
+    private val STATEMENTS = intArrayOf(Op.GET_ENV, Op.SET_ENV, Op.GET_ITERATOR, Op.ITER_STEP, Op.ITER_STEP_U, Op.ITER_REST, Op.ITER_CLOSE, Op.ITER_CLOSE_THROW,
+        Op.FOR_IN_START, Op.FOR_IN_NEXT, Op.JUMP_TABLE)
+
     private val TIER_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP)) a[op] = true
+        for (op in SCOPES) a[op] = true
+        for (op in STATEMENTS) a[op] = true
+        for (op in OBJECTS) a[op] = true
+        for (op in intArrayOf(Op.LOAD_HOME, Op.GET_SUPER_BASE, Op.GET_SUPER_PROP, Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD, Op.PROMISE_OF)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
+        // (a call like any other there: the body it would replace has no frame of its own)
+        a[Op.TAIL_CALL] = true
+    }
+
+    private val CONSTRUCTOR_ALLOWED = ALLOWED.copyOf().also { a ->
+        for (op in SCOPES) a[op] = true
+        for (op in STATEMENTS) a[op] = true
+        for (op in OBJECTS) a[op] = true
+        for (op in intArrayOf(Op.CREATE_REST, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
     }
 
     private val DERIVED_ALLOWED = ALLOWED.copyOf().also { a ->
-        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN)) a[op] = true
+        for (op in STATEMENTS) a[op] = true
+        for (op in intArrayOf(Op.LOAD_FUNCTION, Op.GET_PROTO_OF, Op.LOAD_NEW_TARGET, Op.SUPER_CALL, Op.INIT_THIS_REG, Op.INIT_INSTANCE, Op.DERIVED_RETURN, Op.CREATE_REST,
+            Op.SUPER_CALL_SPREAD, Op.CALL_SPREAD, Op.ARRAY_SPREAD, Op.NEW_SPREAD)) a[op] = true
+        for (op in ARGUMENTS) a[op] = true
+    }
+
+    fun readsArguments(callee: CodeBlock): Boolean {
+        val code = callee.code
+        var pc = 0
+        while (pc < code.size) {
+            if (code[pc] in Op.ARGS_LENGTH..Op.SPREAD_ARGS) return true
+            pc += Op.length(code, pc)
+        }
+        return false
+    }
+
+    /**
+     * Whether the optimizing tier inlines a body with [callee]'s exception handlers: few, and none that needs what its
+     * code had on the operand stack (one that only closes an iterator and throws on does not).
+     */
+    private fun handled(callee: CodeBlock): Boolean {
+        val h = callee.handlers
+        if (!HANDLERS || h.size > 4 * MAX_HANDLERS) return false
+        val code = callee.code
+        for (k in h.indices step 4) if (h[k + 3] > 0) {
+            val pc = h[k + 2]
+            if (code[pc] != Op.ITER_CLOSE_THROW || code[pc + Op.length(code, pc)] != Op.THROW) return false
+        }
+        return true
     }
 
     private fun bodyEligible(callee: CodeBlock, maxCode: Int, allowed: BooleanArray = ALLOWED): Boolean {
-        if (callee.strictPcs != null || callee.handlers.isNotEmpty()) return false
+        if (callee.strictPcs != null || callee.handlers.isNotEmpty() && (allowed === ALLOWED || !handled(callee))) return false
         val code = callee.code
         if (code.size > maxCode) return false
-        // null: no parameter in a register (none at all, or ones read with LOAD_ARG, which is not allowed)
-        callee.paramRegs?.let { pr -> for (r in pr) if (r < 0) return false }
+        // null: no parameter in a register (none at all, or ones read with LOAD_ARG)
+        if (allowed === ALLOWED) callee.paramRegs?.let { pr -> for (r in pr) if (r < 0) return false }
+        // (its scopes are the graph's own, whoever may name their variables: not the frame's)
+        else if (callee.flags and CodeBlock.HAS_EVAL != 0) return false
         var pc = 0
         while (pc < code.size) {
             val op = code[pc]

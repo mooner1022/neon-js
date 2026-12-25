@@ -26,7 +26,9 @@ subprojects {
         jvmToolchain(25)
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
-            freeCompilerArgs.addAll("-Xjdk-release=21", "-Xno-call-assertions", "-Xno-param-assertions", "-Xno-receiver-assertions")
+            // `when` and chains of `is` as instanceof tests, not invokedynamic: D8 makes a loop over Class.isInstance of a
+            // typeSwitch, which took 37% of a matrix product on ART
+            freeCompilerArgs.addAll("-Xwhen-expressions=inline", "-Xjdk-release=21", "-Xno-call-assertions", "-Xno-param-assertions", "-Xno-receiver-assertions")
         }
     }
     tasks.withType<JavaCompile>().configureEach {

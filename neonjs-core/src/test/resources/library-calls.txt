@@ -1,0 +1,737 @@
+concat Array6[1,2,3,"a",{},null]
+concat Array6["a",{},null,1.5,-0,NaN]
+concat Array2[1,2]
+concat Array4[1,_,3,1]
+concat Array3[1.5,-0,NaN]
+concat Array80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat Sub3[1,2,Array2[1,2]]
+concat {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat Array4[Array2[1,2],1,_,3]
+concat Array6[_,_,_,_,1,2]
+concat Array5[1,_,_,_,_]
+concat Array2[1,5]
+concat Array2[1,"ab"]
+concat Array2[1.5,undefined]
+concat Array4[1,_,3,{"0":1,"1":2}]
+concat Array2[1,1]
+concat TypeError
+concat, all warm Array6[1,2,3,"a",{},null]
+concat, all warm Array6["a",{},null,1.5,-0,NaN]
+concat, all warm Array2[1,2]
+concat, all warm Array4[1,_,3,1]
+concat, all warm Array3[1.5,-0,NaN]
+concat, all warm Array80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, all warm Sub3[1,2,Array2[1,2]]
+concat, all warm {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, all warm Array4[Array2[1,2],1,_,3]
+concat, all warm Array6[_,_,_,_,1,2]
+concat, all warm Array5[1,_,_,_,_]
+concat, all warm Array2[1,5]
+concat, all warm Array2[1,"ab"]
+concat, all warm Array2[1.5,undefined]
+concat, all warm Array4[1,_,3,{"0":1,"1":2}]
+concat, all warm Array2[1,1]
+concat, all warm TypeError
+concat, an element in the prototype Array6[1,2,3,"a",{},null]
+concat, an element in the prototype Array6["a",{},null,1.5,-0,NaN]
+concat, an element in the prototype Array2[1,2]
+concat, an element in the prototype Array4[1,"P",3,1]
+concat, an element in the prototype Array3[1.5,-0,NaN]
+concat, an element in the prototype Array80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, an element in the prototype Sub3[1,2,Array2[1,2]]
+concat, an element in the prototype {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, an element in the prototype Array4[Array2[1,2],1,"P",3]
+concat, an element in the prototype Array6[_,"P",_,_,1,2]
+concat, an element in the prototype Array5[1,"P","P",_,_]
+concat, an element in the prototype Array2[1,5]
+concat, an element in the prototype Array2[1,"ab"]
+concat, an element in the prototype Array2[1.5,undefined]
+concat, an element in the prototype Array4[1,"P",3,{"0":1,"1":2}]
+concat, an element in the prototype Array2[1,1]
+concat, an element in the prototype TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, another constructor value6[1,2,3,"a",{},null]
+concat, another constructor value6["a",{},null,1.5,-0,NaN]
+concat, another constructor value2[1,2]
+concat, another constructor value4[1,_,3,1]
+concat, another constructor value3[1.5,-0,NaN]
+concat, another constructor value80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, another constructor Sub3[1,2,value2[1,2]]
+concat, another constructor {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, another constructor value4[value2[1,2],1,_,3]
+concat, another constructor value6[_,_,_,_,1,2]
+concat, another constructor value5[1,_,_,_,_]
+concat, another constructor value2[1,5]
+concat, another constructor value2[1,"ab"]
+concat, another constructor value2[1.5,undefined]
+concat, another constructor value4[1,_,3,{"0":1,"1":2}]
+concat, another constructor value2[1,1]
+concat, another constructor TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, another species Sub6[1,2,3,"a",{},null]
+concat, another species Sub6["a",{},null,1.5,-0,NaN]
+concat, another species Sub2[1,2]
+concat, another species Sub4[1,_,3,1]
+concat, another species Sub3[1.5,-0,NaN]
+concat, another species Sub80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, another species Sub3[1,2,Array2[1,2]]
+concat, another species {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, another species Sub4[Array2[1,2],1,_,3]
+concat, another species Sub6[_,_,_,_,1,2]
+concat, another species Sub5[1,_,_,_,_]
+concat, another species Sub2[1,5]
+concat, another species Sub2[1,"ab"]
+concat, another species Sub2[1.5,undefined]
+concat, another species Sub4[1,_,3,{"0":1,"1":2}]
+concat, another species Sub2[1,1]
+concat, another species TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, arrays not spread Array2[Array3[1,2,3],Array3["a",{},null]]
+concat, arrays not spread Array2[Array3["a",{},null],Array3[1.5,-0,NaN]]
+concat, arrays not spread Array2[Array0[],NaN[1,2]]
+concat, arrays not spread Array2[Array3[1,_,3],Array1[1]]
+concat, arrays not spread Array2[Array3[1.5,-0,NaN],Array0[]]
+concat, arrays not spread Array2[Array40[0,0.5,1,1.5,2,2.5,3,3.5,4],Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]]
+concat, arrays not spread Sub2[Sub2[1,2],Array2[1,2]]
+concat, arrays not spread {"0":[1,2],"1":[1,2,3],"n":0,"length":2}
+concat, arrays not spread Array2[Array2[1,2],Array3[1,_,3]]
+concat, arrays not spread Array2[Array4[_,_,_,_],Sub2[1,2]]
+concat, arrays not spread Array2[Array1[1],Array4[_,_,_,_]]
+concat, arrays not spread Array2[Array1[1],5]
+concat, arrays not spread Array2[Array1[1],"ab"]
+concat, arrays not spread Array2[Array1[1.5],undefined]
+concat, arrays not spread Array2[Array3[1,_,3],{"0":1,"1":2}]
+concat, arrays not spread Array2[Array1[1],1]
+concat, arrays not spread TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, objects not spread Array2[Array3[1,2,3],Array3["a",{},null]]
+concat, objects not spread Array2[Array3["a",{},null],Array3[1.5,-0,NaN]]
+concat, objects not spread Array2[Array0[],NaN[1,2]]
+concat, objects not spread Array2[Array3[1,_,3],Array1[1]]
+concat, objects not spread Array2[Array3[1.5,-0,NaN],Array0[]]
+concat, objects not spread Array2[Array40[0,0.5,1,1.5,2,2.5,3,3.5,4],Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]]
+concat, objects not spread Sub2[Sub2[1,2],Array2[1,2]]
+concat, objects not spread {"0":[1,2],"1":[1,2,3],"n":0,"length":2}
+concat, objects not spread Array2[Array2[1,2],Array3[1,_,3]]
+concat, objects not spread Array2[Array4[_,_,_,_],Sub2[1,2]]
+concat, objects not spread Array2[Array1[1],Array4[_,_,_,_]]
+concat, objects not spread Array2[Array1[1],5]
+concat, objects not spread Array2[Array1[1],"ab"]
+concat, objects not spread Array2[Array1[1.5],undefined]
+concat, objects not spread Array3[Array3[1,_,3],1,2]
+concat, objects not spread Array2[Array1[1],1]
+concat, objects not spread TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, another iterator Array6[1,2,3,"a",{},null]
+concat, another iterator Array6["a",{},null,1.5,-0,NaN]
+concat, another iterator Array2[1,2]
+concat, another iterator Array4[1,_,3,1]
+concat, another iterator Array3[1.5,-0,NaN]
+concat, another iterator Array80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, another iterator Sub3[1,2,Array2[1,2]]
+concat, another iterator {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, another iterator Array4[Array2[1,2],1,_,3]
+concat, another iterator Array6[_,_,_,_,1,2]
+concat, another iterator Array5[1,_,_,_,_]
+concat, another iterator Array2[1,5]
+concat, another iterator Array2[1,"ab"]
+concat, another iterator Array2[1.5,undefined]
+concat, another iterator Array4[1,_,3,{"0":1,"1":2}]
+concat, another iterator Array2[1,1]
+concat, another iterator TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat, another next Array6[1,2,3,"a",{},null]
+concat, another next Array6["a",{},null,1.5,-0,NaN]
+concat, another next Array2[1,2]
+concat, another next Array4[1,_,3,1]
+concat, another next Array3[1.5,-0,NaN]
+concat, another next Array80[0,0.5,1,1.5,2,2.5,3,3.5,4]
+concat, another next Sub3[1,2,Array2[1,2]]
+concat, another next {"0":1,"1":2,"2":1,"3":2,"4":3,"n":0,"length":5}
+concat, another next Array4[Array2[1,2],1,_,3]
+concat, another next Array6[_,_,_,_,1,2]
+concat, another next Array5[1,_,_,_,_]
+concat, another next Array2[1,5]
+concat, another next Array2[1,"ab"]
+concat, another next Array2[1.5,undefined]
+concat, another next Array4[1,_,3,{"0":1,"1":2}]
+concat, another next Array2[1,1]
+concat, another next TypeError
+concat, back Array6[1,2,3,"a",{},null]
+concat of nothing Array2[1,2]
+concat of nothing Array3[1,_,3]
+concat of nothing, all warm Array2[1,2]
+concat of nothing, all warm Array3[1,_,3]
+concat of nothing, another constructor value2[1,2]
+concat of nothing, another constructor value3[1,_,3]
+concat of nothing, back Array2[1,2]
+concat of nothing, another species Sub2[1,2]
+concat of nothing, another species Sub3[1,_,3]
+concat of nothing, back Array2[1,2]
+concat of nothing, arrays not spread Array1[Array2[1,2]]
+concat of nothing, arrays not spread Array1[Array3[1,_,3]]
+concat of nothing, back Array2[1,2]
+slice Array3[1,2,3]
+slice Array3["a",{},null]
+slice Array0[]
+slice Array3[1,_,3]
+slice Array3[1.5,-0,NaN]
+slice Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice Sub2[1,2]
+slice {"0":1,"1":2,"n":2,"length":2}
+slice Array2[1,2]
+slice Array4[_,_,_,_]
+slice Array1[1]
+slice "abc"
+slice TypeError
+slice, all warm Array3[1,2,3]
+slice, all warm Array3["a",{},null]
+slice, all warm Array0[]
+slice, all warm Array3[1,_,3]
+slice, all warm Array3[1.5,-0,NaN]
+slice, all warm Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, all warm Sub2[1,2]
+slice, all warm {"0":1,"1":2,"n":2,"length":2}
+slice, all warm Array2[1,2]
+slice, all warm Array4[_,_,_,_]
+slice, all warm Array1[1]
+slice, all warm "abc"
+slice, all warm TypeError
+slice, an element in the prototype Array3[1,2,3]
+slice, an element in the prototype Array3["a",{},null]
+slice, an element in the prototype Array0[]
+slice, an element in the prototype Array3[1,"P",3]
+slice, an element in the prototype Array3[1.5,-0,NaN]
+slice, an element in the prototype Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, an element in the prototype Sub2[1,2]
+slice, an element in the prototype {"0":1,"1":2,"n":2,"length":2}
+slice, an element in the prototype Array2[1,2]
+slice, an element in the prototype Array4[_,"P",_,_]
+slice, an element in the prototype Array1[1]
+slice, an element in the prototype "abc"
+slice, an element in the prototype TypeError
+slice, back Array3[1,2,3]
+slice, another constructor value3[1,2,3]
+slice, another constructor value3["a",{},null]
+slice, another constructor value0[]
+slice, another constructor value3[1,_,3]
+slice, another constructor value3[1.5,-0,NaN]
+slice, another constructor value40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, another constructor Sub2[1,2]
+slice, another constructor {"0":1,"1":2,"n":2,"length":2}
+slice, another constructor value2[1,2]
+slice, another constructor value4[_,_,_,_]
+slice, another constructor value1[1]
+slice, another constructor "abc"
+slice, another constructor TypeError
+slice, back Array3[1,2,3]
+slice, another species Sub3[1,2,3]
+slice, another species Sub3["a",{},null]
+slice, another species Sub0[]
+slice, another species Sub3[1,_,3]
+slice, another species Sub3[1.5,-0,NaN]
+slice, another species Sub40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, another species Sub2[1,2]
+slice, another species {"0":1,"1":2,"n":2,"length":2}
+slice, another species Sub2[1,2]
+slice, another species Sub4[_,_,_,_]
+slice, another species Sub1[1]
+slice, another species "abc"
+slice, another species TypeError
+slice, back Array3[1,2,3]
+slice, arrays not spread Array3[1,2,3]
+slice, arrays not spread Array3["a",{},null]
+slice, arrays not spread Array0[]
+slice, arrays not spread Array3[1,_,3]
+slice, arrays not spread Array3[1.5,-0,NaN]
+slice, arrays not spread Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, arrays not spread Sub2[1,2]
+slice, arrays not spread {"0":1,"1":2,"n":2,"length":2}
+slice, arrays not spread Array2[1,2]
+slice, arrays not spread Array4[_,_,_,_]
+slice, arrays not spread Array1[1]
+slice, arrays not spread "abc"
+slice, arrays not spread TypeError
+slice, back Array3[1,2,3]
+slice, objects not spread Array3[1,2,3]
+slice, objects not spread Array3["a",{},null]
+slice, objects not spread Array0[]
+slice, objects not spread Array3[1,_,3]
+slice, objects not spread Array3[1.5,-0,NaN]
+slice, objects not spread Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, objects not spread Sub2[1,2]
+slice, objects not spread {"0":1,"1":2,"n":2,"length":2}
+slice, objects not spread Array2[1,2]
+slice, objects not spread Array4[_,_,_,_]
+slice, objects not spread Array1[1]
+slice, objects not spread "abc"
+slice, objects not spread TypeError
+slice, back Array3[1,2,3]
+slice, another iterator Array3[1,2,3]
+slice, another iterator Array3["a",{},null]
+slice, another iterator Array0[]
+slice, another iterator Array3[1,_,3]
+slice, another iterator Array3[1.5,-0,NaN]
+slice, another iterator Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, another iterator Sub2[1,2]
+slice, another iterator {"0":1,"1":2,"n":2,"length":2}
+slice, another iterator Array2[1,2]
+slice, another iterator Array4[_,_,_,_]
+slice, another iterator Array1[1]
+slice, another iterator "abc"
+slice, another iterator TypeError
+slice, back Array3[1,2,3]
+slice, another next Array3[1,2,3]
+slice, another next Array3["a",{},null]
+slice, another next Array0[]
+slice, another next Array3[1,_,3]
+slice, another next Array3[1.5,-0,NaN]
+slice, another next Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+slice, another next Sub2[1,2]
+slice, another next {"0":1,"1":2,"n":2,"length":2}
+slice, another next Array2[1,2]
+slice, another next Array4[_,_,_,_]
+slice, another next Array1[1]
+slice, another next "abc"
+slice, another next TypeError
+slice, back Array3[1,2,3]
+slice of some Array1[2]
+slice of some Array2[2,3]
+slice of some Array2[1.5,-0]
+slice of some Array2[_,3]
+slice of some Array0[]
+slice of some Array2[19,19.5]
+slice of some, all warm Array1[2]
+slice of some, all warm Array2[2,3]
+slice of some, all warm Array2[1.5,-0]
+slice of some, all warm Array2[_,3]
+slice of some, all warm Array0[]
+slice of some, all warm Array2[19,19.5]
+slice of some, an element in the prototype Array1[2]
+slice of some, an element in the prototype Array2[2,3]
+slice of some, an element in the prototype Array2[1.5,-0]
+slice of some, an element in the prototype Array2["P",3]
+slice of some, an element in the prototype Array0[]
+slice of some, an element in the prototype Array2[19,19.5]
+slice of some, back Array1[2]
+slice of some, another constructor value1[2]
+slice of some, another constructor value2[2,3]
+slice of some, another constructor value2[1.5,-0]
+slice of some, another constructor value2[_,3]
+slice of some, another constructor value0[]
+slice of some, another constructor value2[19,19.5]
+slice of some, back Array1[2]
+slice of some, another species Sub1[2]
+slice of some, another species Sub2[2,3]
+slice of some, another species Sub2[1.5,-0]
+slice of some, another species Sub2[_,3]
+slice of some, another species Sub0[]
+slice of some, another species Sub2[19,19.5]
+slice of some, back Array1[2]
+Array.from Array3[1,2,3]
+Array.from Array3["a",{},null]
+Array.from Array0[]
+Array.from Array3[1,undefined,3]
+Array.from Array3[1.5,-0,NaN]
+Array.from Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from Array2[1,2]
+Array.from Array2[1,2]
+Array.from Array2[1,2]
+Array.from Array4[undefined,undefined,undefined,undefined]
+Array.from Array1[1]
+Array.from Array2["a","b"]
+Array.from Array2[1,2]
+Array.from Array1[1]
+Array.from, all warm Array3[1,2,3]
+Array.from, all warm Array3["a",{},null]
+Array.from, all warm Array0[]
+Array.from, all warm Array3[1,undefined,3]
+Array.from, all warm Array3[1.5,-0,NaN]
+Array.from, all warm Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, all warm Array2[1,2]
+Array.from, all warm Array2[1,2]
+Array.from, all warm Array2[1,2]
+Array.from, all warm Array4[undefined,undefined,undefined,undefined]
+Array.from, all warm Array1[1]
+Array.from, all warm Array2["a","b"]
+Array.from, all warm Array2[1,2]
+Array.from, all warm Array1[1]
+Array.from, an element in the prototype Array3[1,2,3]
+Array.from, an element in the prototype Array3["a",{},null]
+Array.from, an element in the prototype Array0[]
+Array.from, an element in the prototype Array3[1,"P",3]
+Array.from, an element in the prototype Array3[1.5,-0,NaN]
+Array.from, an element in the prototype Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, an element in the prototype Array2[1,2]
+Array.from, an element in the prototype Array2[1,2]
+Array.from, an element in the prototype Array2[1,2]
+Array.from, an element in the prototype Array4[undefined,"P",undefined,undefined]
+Array.from, an element in the prototype Array1[1]
+Array.from, an element in the prototype Array2["a","b"]
+Array.from, an element in the prototype Array2[1,2]
+Array.from, an element in the prototype Array1[1]
+Array.from, back Array3[1,2,3]
+Array.from, another constructor value3[1,2,3]
+Array.from, another constructor value3["a",{},null]
+Array.from, another constructor value0[]
+Array.from, another constructor value3[1,undefined,3]
+Array.from, another constructor value3[1.5,-0,NaN]
+Array.from, another constructor value40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, another constructor value2[1,2]
+Array.from, another constructor value2[1,2]
+Array.from, another constructor value2[1,2]
+Array.from, another constructor value4[undefined,undefined,undefined,undefined]
+Array.from, another constructor value1[1]
+Array.from, another constructor value2["a","b"]
+Array.from, another constructor value2[1,2]
+Array.from, another constructor value1[1]
+Array.from, back Array3[1,2,3]
+Array.from, another species Array3[1,2,3]
+Array.from, another species Array3["a",{},null]
+Array.from, another species Array0[]
+Array.from, another species Array3[1,undefined,3]
+Array.from, another species Array3[1.5,-0,NaN]
+Array.from, another species Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, another species Array2[1,2]
+Array.from, another species Array2[1,2]
+Array.from, another species Array2[1,2]
+Array.from, another species Array4[undefined,undefined,undefined,undefined]
+Array.from, another species Array1[1]
+Array.from, another species Array2["a","b"]
+Array.from, another species Array2[1,2]
+Array.from, another species Array1[1]
+Array.from, back Array3[1,2,3]
+Array.from, arrays not spread Array3[1,2,3]
+Array.from, arrays not spread Array3["a",{},null]
+Array.from, arrays not spread Array0[]
+Array.from, arrays not spread Array3[1,undefined,3]
+Array.from, arrays not spread Array3[1.5,-0,NaN]
+Array.from, arrays not spread Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, arrays not spread Array2[1,2]
+Array.from, arrays not spread Array2[1,2]
+Array.from, arrays not spread Array2[1,2]
+Array.from, arrays not spread Array4[undefined,undefined,undefined,undefined]
+Array.from, arrays not spread Array1[1]
+Array.from, arrays not spread Array2["a","b"]
+Array.from, arrays not spread Array2[1,2]
+Array.from, arrays not spread Array1[1]
+Array.from, back Array3[1,2,3]
+Array.from, objects not spread Array3[1,2,3]
+Array.from, objects not spread Array3["a",{},null]
+Array.from, objects not spread Array0[]
+Array.from, objects not spread Array3[1,undefined,3]
+Array.from, objects not spread Array3[1.5,-0,NaN]
+Array.from, objects not spread Array40[0,0.5,1,1.5,2,2.5,3,3.5,4]
+Array.from, objects not spread Array2[1,2]
+Array.from, objects not spread Array2[1,2]
+Array.from, objects not spread Array2[1,2]
+Array.from, objects not spread Array4[undefined,undefined,undefined,undefined]
+Array.from, objects not spread Array1[1]
+Array.from, objects not spread Array2["a","b"]
+Array.from, objects not spread Array2[1,2]
+Array.from, objects not spread Array1[1]
+Array.from, back Array3[1,2,3]
+Array.from, another iterator Array1[3]
+Array.from, another iterator Array1[3]
+Array.from, another iterator Array1[0]
+Array.from, another iterator Array1[3]
+Array.from, another iterator Array1[3]
+Array.from, another iterator Array1[40]
+Array.from, another iterator Array1[2]
+Array.from, another iterator Array1[2]
+Array.from, another iterator Array1[2]
+Array.from, another iterator Array1[4]
+Array.from, another iterator Array1[1]
+Array.from, another iterator Array2["a","b"]
+Array.from, another iterator Array2[1,2]
+Array.from, another iterator Array1[1]
+Array.from, back Array3[1,2,3]
+Array.from, another next Array3[Array1[1],Array1[2],Array1[3]]
+Array.from, another next Array3[Array1["a"],Array1[{}],Array1[null]]
+Array.from, another next Array0[]
+Array.from, another next Array3[Array1[1],Array1[undefined],Array1[3]]
+Array.from, another next Array3[Array1[1.5],Array1[-0],Array1[NaN]]
+Array.from, another next Array40[Array1[0],Array1[0.5],Array1[1],Array1[1.5],Array1[2],Array1[2.5],Array1[3],Array1[3.5],Array1[4]]
+Array.from, another next Array2[Array1[1],Array1[2]]
+Array.from, another next Array2[Array1[1],Array1[2]]
+Array.from, another next Array2[Array1[1],Array1[2]]
+Array.from, another next Array4[Array1[undefined],Array1[undefined],Array1[undefined],Array1[undefined]]
+Array.from, another next Array1[Array1[1]]
+Array.from, another next Array2["a","b"]
+Array.from, another next Array2[Array1[1],Array1[2]]
+Array.from, another next Array1[1]
+Array.from, back Array3[1,2,3]
+exec Array3["10-20","10","20"]@0
+exec null
+exec Array2["b",undefined]{}@0
+exec Array1[""]@0
+exec null
+exec TypeError
+valueOf
+exec null
+exec null
+exec null
+exec Array2["a","a"]@1
+exec null
+exec, all warm Array3["10-20","10","20"]@0
+exec, all warm Array3["1-2","1","2"]@0
+exec, all warm Array2["b",undefined]{}@0
+exec, all warm Array1[""]@0
+exec, all warm null
+exec, all warm TypeError
+exec, all warm Array1["a"]@0
+exec, all warm null
+exec, all warm Array1["a"]@0
+exec, all warm Array2["a","a"]@1
+exec, all warm Array1["a"]@1
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, another exec null
+exec, back Array3["10-20","10","20"]@0
+exec, another match Array3["10-20","10","20"]@0
+exec, another match Array3["3-4","3","4"]@4
+exec, another match Array2["b",undefined]{}@0
+exec, another match Array1[""]@0
+exec, another match null
+exec, another match TypeError
+exec, another match Array1["a"]@1
+exec, another match null
+exec, another match Array1["a"]@1
+exec, another match Array2["a","a"]@1
+exec, another match null
+exec, back Array3["10-20","10","20"]@0
+exec, other flags Array3["10-20","10","20"]@0
+exec, other flags null
+exec, other flags Array2["b",undefined]{}@0
+exec, other flags Array1[""]@0
+exec, other flags null
+exec, other flags TypeError
+exec, other flags null
+exec, other flags null
+exec, other flags null
+exec, other flags Array2["a","a"]@1
+exec, other flags Array1["a"]@1
+exec, back Array3["10-20","10","20"]@0
+exec, not global Array3["10-20","10","20"]@0
+exec, not global Array3["1-2","1","2"]@0
+exec, not global Array2["b",undefined]{}@0
+exec, not global Array1[""]@0
+exec, not global null
+exec, not global TypeError
+exec, not global Array1["a"]@0
+exec, not global null
+exec, not global Array1["a"]@0
+exec, not global Array2["a","a"]@1
+exec, not global null
+exec, back Array3["10-20","10","20"]@0
+lastIndex Array2[Array1["a"]@1,2]
+lastIndex Array2[null,0]
+lastIndex Array2[Array1["a"]@0,1]
+lastIndex Array2[null,0]
+lastIndex, all warm Array2[Array1["a"]@1,2]
+lastIndex, all warm Array2[null,0]
+lastIndex, all warm Array2[Array1["a"]@0,1]
+lastIndex, all warm Array2[null,0]
+match Array3["10-20","10","20"]@0
+match Array2["1-2","3-4"]
+match Array2["b",undefined]{}@0
+match Array4["","x","",""]
+match null
+match TypeError
+match Array2["a","a"]
+match null
+match Array2["a","a"]
+match Array2["a","a"]@1
+match TypeError
+match Array1["a"]@1
+match Array1[""]@0
+match "q!"
+match, all warm Array3["10-20","10","20"]@0
+match, all warm Array2["1-2","3-4"]
+match, all warm Array2["b",undefined]{}@0
+match, all warm Array4["","x","",""]
+match, all warm null
+match, all warm TypeError
+match, all warm Array2["a","a"]
+match, all warm null
+match, all warm Array2["a","a"]
+match, all warm Array2["a","a"]@1
+match, all warm TypeError
+match, all warm Array1["a"]@1
+match, all warm Array1[""]@0
+match, all warm "q!"
+match, another exec null
+match, another exec null
+match, another exec null
+match, another exec null
+match, another exec null
+match, another exec TypeError
+match, another exec null
+match, another exec null
+match, another exec null
+match, another exec null
+match, another exec TypeError
+match, another exec null
+match, another exec null
+match, another exec "q!"
+match, back Array3["10-20","10","20"]@0
+match, another match "m10-20"
+match, another match "m1-2 3-4"
+match, another match "mb"
+match, another match "maxa"
+match, another match "mba"
+match, another match "mbab"
+match, another match "maa"
+match, another match "mnone"
+match, another match "maa"
+match, another match "mba"
+match, another match TypeError
+match, another match "mba"
+match, another match "ma"
+match, another match "q!"
+match, back Array3["10-20","10","20"]@0
+match, not global Array3["10-20","10","20"]@0
+match, not global Array3["1-2","1","2"]@0
+match, not global Array2["b",undefined]{}@0
+match, not global Array1[""]@0
+match, not global null
+match, not global TypeError
+match, not global Array1["a"]@0
+match, not global null
+match, not global Array1["a"]@0
+match, not global Array2["a","a"]@1
+match, not global TypeError
+match, not global Array1["a"]@1
+match, not global Array1[""]@0
+match, not global "q!"
+match, back Array3["10-20","10","20"]@0
+split Array3["a","b","c"]
+split Array1[""]
+split Array3["a","b","c"]
+split Array2["a","b-c"]
+split Array3["","",""]
+split Array1["abc"]
+split Array1["abc"]
+split Array3["a","b",""]
+split Array1["a,b"]
+split Array2["p","q"]
+split, all warm Array3["a","b","c"]
+split, all warm Array1[""]
+split, all warm Array3["a","b","c"]
+split, all warm Array2["a","b-c"]
+split, all warm Array3["","",""]
+split, all warm Array1["abc"]
+split, all warm Array1["abc"]
+split, all warm Array3["a","b",""]
+split, all warm Array1["a,b"]
+split, all warm Array2["p","q"]
+split, some Array2["a","b"]
+split, some Array0[]
+split, some Array2["a","b"]
+split, some Array1["a"]
+split, some, all warm Array2["a","b"]
+split, some, all warm Array0[]
+split, some, all warm Array2["a","b"]
+split, some, all warm Array1["a"]
+Reflect.get 1
+Reflect.get false
+Reflect.get 2
+Reflect.get 5
+Reflect.get 2
+Reflect.get undefined
+Reflect.get "proxy z"
+Reflect.get undefined
+Reflect.get undefined
+Reflect.get function values() { [native code] }
+Reflect.get "b"
+Reflect.get TypeError
+Reflect.get 6
+Reflect.get "run"
+Reflect.get 7
+Reflect.get, all warm 1
+Reflect.get, all warm false
+Reflect.get, all warm 2
+Reflect.get, all warm 5
+Reflect.get, all warm 2
+Reflect.get, all warm undefined
+Reflect.get, all warm "proxy z"
+Reflect.get, all warm undefined
+Reflect.get, all warm undefined
+Reflect.get, all warm function values() { [native code] }
+Reflect.get, all warm "b"
+Reflect.get, all warm TypeError
+Reflect.get, all warm 6
+Reflect.get, all warm "run"
+Reflect.get, all warm 7
+Reflect.get, one inherited 1
+Reflect.get, one inherited false
+Reflect.get, one inherited 2
+Reflect.get, one inherited 5
+Reflect.get, one inherited 2
+Reflect.get, one inherited undefined
+Reflect.get, one inherited "proxy z"
+Reflect.get, one inherited "object"
+Reflect.get, one inherited undefined
+Reflect.get, one inherited function values() { [native code] }
+Reflect.get, one inherited "b"
+Reflect.get, one inherited TypeError
+Reflect.get, one inherited 6
+Reflect.get, one inherited "run"
+Reflect.get, one inherited 7
+Reflect.get, back 1
+Reflect.get, unused "done"
+Reflect.get, unused TypeError
+Reflect.get, unused, all warm "done"
+Reflect.get, unused, all warm TypeError
+typed slice Uint8Array[2,3]0/2
+typed slice Float64Array[1.5,0,NaN]0/24
+typed slice Int16Array[1541]0/2
+typed slice BigInt64Array[-2]0/8
+typed slice Q[0]0/1
+typed slice Uint8Array[]0/0
+typed slice Float32Array[1.5]0/4
+typed slice, all warm Uint8Array[2,3]0/2
+typed slice, all warm Float64Array[1.5,0,NaN]0/24
+typed slice, all warm Int16Array[1541]0/2
+typed slice, all warm BigInt64Array[-2]0/8
+typed slice, all warm Q[0]0/1
+typed slice, all warm Uint8Array[]0/0
+typed slice, all warm Float32Array[1.5]0/4
+typed slice, shorter by then Uint8Array[7,7,7,0,0,0]0/6
+typed slice, shorter by then TypeError
+typed slice, shorter by then Uint8Array[7,7,7]0/3
+typed slice, shorter by then, all warm Uint8Array[7,7,7,0,0,0]0/6
+typed slice, shorter by then, all warm TypeError
+typed slice, shorter by then, all warm Uint8Array[7,7,7]0/3
+description "q"
+description undefined
+description ""
+description "Symbol.iterator"
+description 1
+description undefined
+description "w"
+description, all warm "q"
+description, all warm undefined
+description, all warm ""
+description, all warm "Symbol.iterator"
+description, all warm 1
+description, all warm undefined
+description, all warm "w"
+description, another getter TypeError
+description, another getter TypeError
+description, another getter TypeError
+description, another getter TypeError
+description, another getter 1
+description, another getter undefined
+description, another getter TypeError
+description, back "q"
+Array2[9,2]Array4[1,2,3,4]
+Array2[9,2]

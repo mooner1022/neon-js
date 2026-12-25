@@ -24,6 +24,8 @@ class DxConverterTest {
         val classes = ArrayList<GeneratedClass>()
         private val isolated = IsolatedCodeDefiner()
         override val classFileVersion: Int get() = 52
+        // (code past the size every platform compiles: the tests ask what the dex makes of it)
+        override fun compilesMethod(name: String, bytes: ByteArray, method: String, codeLength: Int): Boolean = true
         override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
             classes.add(GeneratedClass(name, bytes))
             return isolated.define(name, bytes, parent)
@@ -41,9 +43,9 @@ class DxConverterTest {
 
     @Test
     fun largeFunctionsStayUnderArtsCompileLimit() {
-        // the optimizing tier gives every value a JVM local, which unoptimized dx makes a register of its own: a
-        // function of 50 statements has code under the tier's limit (T2.MAX_CODE) but past ART's unoptimized
-        val body = (0 until 50).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        // the optimizing tier gives values JVM locals, which unoptimized dx makes registers of their own: a function of
+        // 80 statements has code past ART's limit unoptimized, and well under it optimized
+        val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
         val cls = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
         val plain = largestCodeItem(DxConverter.toDex(listOf(cls), 26, Int.MAX_VALUE))
         val optimized = largestCodeItem(DxConverter.toDex(listOf(cls), 26, 9000))
@@ -53,7 +55,7 @@ class DxConverterTest {
 
     @Test
     fun methodSizesAreReadFromTheDex() {
-        val body = (0 until 50).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
         val cls = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
         for (optimizeFrom in intArrayOf(9000, Int.MAX_VALUE)) {
             val dex = DxConverter.toDex(listOf(cls), 26, optimizeFrom)
@@ -65,7 +67,7 @@ class DxConverterTest {
 
     @Test
     fun theDefinerAsksTheDexWhetherArtCompilesAMethod() {
-        val body = (0 until 50).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
         val cls = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
         // within ART's limit once dx optimizes it, whatever its JVM size; past it unoptimized
         assertTrue(DexCodeDefiner(converter = DxConverter).compilesMethod(cls.name, cls.bytes, "run", 9_000))
@@ -82,6 +84,46 @@ class DxConverterTest {
         val cls = compiled("function small(a, b) { return a * b + 1 }", "small")
         val dex = DxConverter.toDex(listOf(cls), 26, 9000)
         assertTrue(dex.contentEquals(DxConverter.toDex(listOf(cls), 26, Int.MAX_VALUE)))
+    }
+
+    @Test
+    fun onlyClassesPastTheLimitAreOptimized() {
+        val line = "  s = s * 1.000001 + a[(i + K) % 7] - (s > 1e6 ? K : 1);"
+        val (large, small) = listOf(80, 12).map { n ->
+            compiled("function big$n(a, i) { var s = 0;\n${(0 until n).joinToString("\n") { k -> line.replace("K", "$k") }}\n  return s; }", "big$n", t2 = true)
+        }
+        // the small one's own size without the optimizer: past a limit by the estimate, within it once made
+        val made = largestCodeItem(DxConverter.toDex(listOf(small), 26, Int.MAX_VALUE))
+        val cf = DirectClassFile(small.bytes, small.name.replace('.', '/') + ".class", true)
+        cf.setAttributeFactory(StdAttributeFactory.THE_ONE)
+        assertTrue(DxConverter.unoptimizedSize(cf) > made + 1)
+        assertTrue(DxConverter.unoptimizedSize(cf, least = true) <= made, "made $made, at least ${DxConverter.unoptimizedSize(cf, least = true)}")
+        val plain = DxConverter.toDex(listOf(small), 26, Int.MAX_VALUE)
+        assertTrue(plain.contentEquals(DxConverter.toDex(listOf(small), 26, made + 1)), "within the limit")
+        assertFalse(plain.contentEquals(DxConverter.toDex(listOf(small), 26, made)), "at the limit")
+        // each class of a batch by its own size
+        val sizes = DexSizes.largestMethods(DxConverter.toDex(listOf(large, small), 26, made + 1))
+        val without = DexSizes.largestMethods(DxConverter.toDex(listOf(large, small), 26, Int.MAX_VALUE))
+        val (l, s) = listOf(large, small).map { it.name.replace('.', '/') }
+        assertEquals(setOf(l, s), sizes.keys)
+        assertEquals(made, sizes[s])
+        assertTrue(sizes[l]!! * 2 < without[l]!!, "$sizes, without the optimizer $without")
+    }
+
+    @Test
+    fun translationsAtOnceMakeTheSameDex() {
+        val line = "  s = s * 1.000001 + a[(i + K) % 7] - (s > 1e6 ? K : 1);"
+        val classes = listOf(5, 12, 20, 80).map { n ->
+            compiled("function f$n(a, i) { var s = 0;\n${(0 until n).joinToString("\n") { k -> line.replace("K", "$k") }}\n  return s; }", "f$n", t2 = true)
+        }
+        val alone = classes.map { DxConverter.toDex(listOf(it), 26) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val made = (0 until 80).map { k -> pool.submit<ByteArray> { DxConverter.toDex(listOf(classes[k % classes.size]), 26) } }
+            for ((k, m) in made.withIndex()) assertTrue(alone[k % classes.size].contentEquals(m.get()), "translation $k")
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

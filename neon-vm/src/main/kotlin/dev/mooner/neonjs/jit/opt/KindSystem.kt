@@ -16,7 +16,8 @@ enum class Rep(@JvmField val desc: String, @JvmField val load: Int, @JvmField va
     OBJECT("Ljava/lang/Object;", ALOAD, ASTORE, 1),
     INT("I", ILOAD, ISTORE, 1),
     LONG("J", LLOAD, LSTORE, 2),
-    DOUBLE("D", DLOAD, DSTORE, 2);
+    DOUBLE("D", DLOAD, DSTORE, 2),
+    FLOAT("F", FLOAD, FSTORE, 1);
 
     /** Drops a value of this representation from the JVM stack. */
     fun pop(mv: MethodVisitor) = mv.visitInsn(if (slots == 2) POP2 else POP)
@@ -27,6 +28,7 @@ enum class Rep(@JvmField val desc: String, @JvmField val load: Int, @JvmField va
         INT -> mv.visitInsn(ICONST_0)
         LONG -> mv.visitInsn(LCONST_0)
         DOUBLE -> mv.visitInsn(DCONST_0)
+        FLOAT -> mv.visitInsn(FCONST_0)
     }
 }
 
@@ -75,10 +77,39 @@ interface KindSystem {
     fun osrRead(em: Emit, kind: Byte)
 
     /**
+     * Whether the code takes anything for granted that a check before a loop established, with an exit where it is not
+     * so: the interpreter may then enter the loop with registers that hold something else, and they are held against what
+     * the code has in them. Without such exits it got there the way the code does.
+     */
+    val speculates: Boolean get() = true
+
+    /**
+     * The letter of [v] itself: also of what else the code takes for granted of it by how it is made (JavaScript: what a
+     * test of it always gives, that it is a string). Where the interpreter enters a loop it may have got there another way:
+     * a check before the loop failed, and what the register holds is not what the code would have put there.
+     */
+    fun osrCode(v: Value): Char = osrCode(v.kind)
+
+    /** Reads the register of [v], whose letter holds. */
+    fun osrRead(em: Emit, v: Value) = osrRead(em, v.kind)
+
+    /**
      * Given the frame's slots on the JVM stack, leaves whether each register whose letter in [kinds] (osrCode) names a
      * kind holds a value of it (the language's helper); called only where some letter is not '.'.
      */
     fun osrCheck(em: Emit, kinds: String): Unit = throw dev.mooner.neonjs.jit.JitBailout("on-stack replacement: no check of kinds")
+
+    /**
+     * The kind a value of [kind] is read as where a suspended activation resumes ([Graph.resumeKinds]): one [resumed]
+     * checks, or [any].
+     */
+    fun resumeKind(kind: Byte): Byte = any
+
+    /**
+     * The Object in local [slot], read of the frame where an activation resumes, left on the JVM stack as [kind]; jumps to
+     * [other], the stack as it was, where it is not of that kind.
+     */
+    fun resumed(em: Emit, kind: Byte, slot: Int, other: org.objectweb.asm.Label): Unit = throw dev.mooner.neonjs.jit.JitBailout("no check of a resumed value's kind")
 
     /** [kind] in the IR's printed form ("" for [any]). */
     fun name(kind: Byte): String

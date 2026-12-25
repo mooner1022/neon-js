@@ -22,16 +22,21 @@ open class VmConfig {
     @JvmField var executionMode = 0
     @JvmField var jitThreshold = 1000
     /**
-     * Whether the optimizing tier is on (docs/OPTIMIZING_TIER.md; NeonEngine.Builder.optimizingTier, or
-     * `-Dneonjs.jit.tier2=true`): an interpreter may record value profiles in adaptive mode, and each block whose
+     * Whether the optimizing tier is on, as it is by default (docs/OPTIMIZING_TIER.md; NeonEngine.Builder.optimizingTier,
+     * [TIER2]): an interpreter may record value profiles in adaptive mode, and each block whose
      * baseline is installed is compiled again by the tier in the background (JitQueue). A block of a language whose
      * code does not speculate is compiled once, with the tier's passes (Dialect.speculates).
      */
-    @JvmField var tier2 = java.lang.Boolean.getBoolean("neonjs.jit.tier2")
+    @JvmField var tier2 = TIER2
     /** Whether code is compiled by background threads (dev.mooner.neonjs.jit.JitQueue) rather than the calling thread. */
     @JvmField var backgroundJit = true
     /** Defines generated classes (JIT code, adapters); null = dev.mooner.neonjs.jit.CodeDefiners.default. */
     @JvmField var codeDefiner: dev.mooner.neonjs.jit.CodeDefiner? = null
+
+    companion object {
+        /** The default of [tier2]: `-Dneonjs.jit.tier2=false` turns the optimizing tier off. */
+        @JvmField val TIER2: Boolean = System.getProperty("neonjs.jit.tier2") != "false"
+    }
 }
 
 /**
@@ -80,6 +85,11 @@ open class VmAgent(config: VmConfig) {
     @Volatile @JvmField var interruptRequested = false
     /** Calls left before the next interrupt check at function entry. */
     @JvmField var callBudget = 1024
+    /**
+     * What a direct call that returns a number (T2Code.number1 and the like) returned where it was none: the call gives
+     * NaN then, and its caller takes the value from here at once (nothing runs in between). Null: NaN is the number.
+     */
+    @JvmField var notNumber: Any? = null
     @JvmField var deadlineNanos = 0L
     @JvmField var statementsLeft = Long.MAX_VALUE
     /** Blocks this agent queued for the background compiler that no thread took yet (dev.mooner.neonjs.jit.JitQueue). */
@@ -112,11 +122,11 @@ open class VmAgent(config: VmConfig) {
 
     /**
      * The allocation budget where the runtime counts no thread's allocations (ART): the heap's growth since the
-     * evaluation started, [extra] bytes about to be allocated included, may not pass the budget, nor the heap come
-     * within a sixteenth of its maximum. What other threads allocate meanwhile counts too, and garbage until it is
-     * collected: past the budget, the heap is collected (at most every 50 ms) and measured again before the
-     * evaluation is stopped. Without this, the budget did nothing on ART, and a loop filling an array took the host
-     * process down with an OutOfMemoryError.
+     * evaluation started (from the least seen in use since then), [extra] bytes about to be allocated included, may not
+     * pass the budget, nor the heap come within a sixteenth of its maximum. What other threads allocate meanwhile
+     * counts too, and garbage until it is collected: past the budget, the heap is collected (at most every 50 ms) and
+     * measured again before the evaluation is stopped. Without this, the budget did nothing on ART, and a loop filling
+     * an array took the host process down with an OutOfMemoryError.
      */
     private fun checkHeap(extra: Long) {
         if (!overHeap(extra)) return
@@ -132,6 +142,8 @@ open class VmAgent(config: VmConfig) {
     private fun overHeap(extra: Long): Boolean {
         val rt = Runtime.getRuntime()
         val used = rt.totalMemory() - rt.freeMemory()
+        // garbage from before the evaluation, collected since, is not room for more than the budget
+        if (used < allocationBase) allocationBase = used
         val growth = used - allocationBase + extra
         return growth > config.maxAllocatedBytes || (growth > 0 && used + extra > rt.maxMemory() - rt.maxMemory() / 16)
     }

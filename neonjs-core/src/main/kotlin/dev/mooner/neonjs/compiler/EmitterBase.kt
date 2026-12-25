@@ -42,6 +42,8 @@ internal abstract class EmitterBase(
     protected var depth = 0
     protected var maxDepth = 0
     protected val constants = ArrayList<Any?>()
+    /** The constants that are inline caches: index and kind. */
+    protected val sites = ArrayList<Int>()
     private val constIndex = HashMap<Any, Int>()
     protected val handlers = ArrayList<IntArray>()
     protected val lineTable = ArrayList<Int>()
@@ -63,6 +65,9 @@ internal abstract class EmitterBase(
     val strict: Boolean get() = fi.strict || strictDepth > 0
     /** Instructions of strict regions in sloppy code (CodeBlock.strictPcs). */
     protected var strictPcs: java.util.BitSet? = null
+
+    /** Loads of environment variables that never change once initialized (CodeBlock.constantPcs). */
+    protected var constantPcs: java.util.BitSet? = null
 
     private fun markStrict() {
         if (strictDepth > 0 && !fi.strict) (strictPcs ?: java.util.BitSet().also { strictPcs = it }).set(pc)
@@ -123,12 +128,13 @@ internal abstract class EmitterBase(
         // without re-checking writability), so a site must never be shared between a load and a store.
         code[pc++] = when (op) {
             Op.GET_PROP, Op.PUT_PROP, Op.GET_SUPER_PROP -> {
-                constants.add(dev.mooner.neonjs.runtime.PropSite(constants[a]!!))
-                constants.size - 1
+                site(constants[a], CodeBlock.PROP_SITE)
+            }
+            Op.GET_PRIVATE, Op.PUT_PRIVATE -> {
+                site(null, CodeBlock.PRIVATE_SITE)
             }
             Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.STORE_GLOBAL -> {
-                constants.add(dev.mooner.neonjs.runtime.GlobalSite(constants[a] as String))
-                constants.size - 1
+                site(constants[a], CodeBlock.GLOBAL_SITE)
             }
             else -> a
         }
@@ -161,6 +167,7 @@ internal abstract class EmitterBase(
         return when (op) {
             Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
             Op.NEW -> -a
+            Op.CONCAT -> 1 - a
             Op.NEW_OBJECT_LITERAL -> 1 - b
             Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
             Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b
@@ -215,6 +222,14 @@ internal abstract class EmitterBase(
     }
 
     // ------------------------------------------------------------------ constants & registers
+
+    /** A constant that is to be the inline cache of an access of [key], of [kind] ([CodeBlock.unpacked]). */
+    private fun site(key: Any?, kind: Int): Int {
+        val i = constants.size
+        constants.add(key)
+        sites.add(i shl 2 or kind)
+        return i
+    }
 
     fun const(v: Any): Int {
         if (v is CodeBlock || v is ScopeInfo || v is Array<*> || v is TemplateSite || v is RegExpSite || v is DeclInfo) {
@@ -354,8 +369,13 @@ internal abstract class EmitterBase(
         when (ref) {
             is LocalRef -> emitLoadBinding(ref.binding, ref.checkTdz)
             is DynamicRef -> emit(if (forTypeof) Op.LOAD_NAME_TYPEOF else Op.LOAD_NAME, const(name))
-            is GlobalRef -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
-            null -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
+            // (the global object's for good: neither writable nor configurable, and no lexical declaration may have the name)
+            is GlobalRef, null -> when (name) {
+                "undefined" -> emit(Op.PUSH_UNDEF)
+                "NaN" -> emit(Op.PUSH_CONST, const(Double.NaN))
+                "Infinity" -> emit(Op.PUSH_CONST, const(Double.POSITIVE_INFINITY))
+                else -> emit(if (forTypeof) Op.LOAD_GLOBAL_TYPEOF else Op.LOAD_GLOBAL, const(name))
+            }
             else -> throw CompileError("bad ref")
         }
     }
@@ -374,6 +394,7 @@ internal abstract class EmitterBase(
             if (checkTdz) emit(Op.LOAD_REG_TDZ, b.reg, const(tdzName(b))) else emit(Op.LOAD_REG, b.reg)
         } else {
             val h = hops(b.scope)
+            if (b.kind.isConst || b.kind == BKind.PRIVATE || b.kind == BKind.THIS && !b.tdz) (constantPcs ?: java.util.BitSet().also { constantPcs = it }).set(pc)
             if (b.kind == BKind.IMPORT) emit(Op.LOAD_IMPORT, h, b.slot)
             else if (checkTdz) emit(Op.LOAD_ENV_TDZ, h, b.slot, const(tdzName(b))) else emit(Op.LOAD_ENV, h, b.slot)
         }

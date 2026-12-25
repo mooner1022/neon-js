@@ -2,7 +2,6 @@ package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.Iteration
-import java.math.BigInteger
 import kotlin.math.floor
 
 /** TypedArray instance: an integer-indexed exotic object viewing an [JSArrayBuffer]. */
@@ -17,6 +16,19 @@ class JSTypedArray internal constructor(
     init {
         special = special or SPECIAL_ALL
     }
+
+    /**
+     * How compiled code may read and write the elements in place ([ElemForm]): the element type's code, or 0 where only
+     * the methods here do it (Float16 elements; shared, resizable and immutable buffers). Of a view with a
+     * code, only detaching the buffer, or its bytes being taken ([JSArrayBuffer.data]), changes the array that holds
+     * the elements.
+     */
+    @JvmField internal val elemCode: Int =
+        if (type == ElementType.FLOAT16 || fixedLength < 0 || buffer.isShared || !buffer.isFixedLength || buffer.immutable) 0
+        else type.ordinal + 1
+
+    /** (only its canonical numeric keys are not an ordinary object's) */
+    override fun icSafeKey(key: Any): Boolean = key is JSSymbol || (key is String && stringIndex(key) == NOT_NUMERIC)
 
     override val className: String get() = type.ctorName
 
@@ -46,28 +58,34 @@ class JSTypedArray internal constructor(
     /** TypedArrayGetElement: Undefined for invalid indices. */
     fun getIndex(i: Int): Any {
         if (i < 0 || i >= lengthOrOOB()) return Undefined
-        return BufferOps.load(buffer.data, byteOffset + (i shl type.shift), type)
+        val at = byteOffset + (i shl type.shift)
+        // (a Number without the call to [BufferOps.load]: ART makes it)
+        return if (type.isBigInt) BufferOps.load(buffer, at, type) else BufferOps.loadNumber(buffer, at, type)
     }
 
     /** TypedArraySetElement: converts [v] first (which may run user code), then stores if the index is valid. */
     fun setIndex(i: Int, v: Any?) {
+        if (v is Double && !type.isBigInt) {
+            if (i >= 0) setNumber(i, v)
+            return
+        }
         val num = type.coerce(v)
-        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer.data, byteOffset + (i shl type.shift), type, num)
+        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
 
     /** TypedArraySetElement of a Number [d] at index [i] >= 0, for a Number type: nothing to convert, no user code. */
     internal fun setNumber(i: Int, d: Double) {
-        if (i < lengthOrOOB()) BufferOps.storeNumber(buffer.data, byteOffset + (i shl type.shift), type, d)
+        if (i < lengthOrOOB()) BufferOps.storeNumber(buffer, byteOffset + (i shl type.shift), type, d)
     }
 
     /** [setNumber] of an int32. */
     internal fun setInt(i: Int, v: Int) {
-        if (i < lengthOrOOB()) BufferOps.storeInt(buffer.data, byteOffset + (i shl type.shift), type, v)
+        if (i < lengthOrOOB()) BufferOps.storeInt(buffer, byteOffset + (i shl type.shift), type, v)
     }
 
-    /** Stores an already converted value (Double / BigInteger) if the index is valid. */
+    /** Stores an already converted value (Double / JSBigInt) if the index is valid. */
     internal fun storeIndex(i: Int, num: Any) {
-        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer.data, byteOffset + (i shl type.shift), type, num)
+        if (i >= 0 && i < lengthOrOOB()) BufferOps.store(buffer, byteOffset + (i shl type.shift), type, num)
     }
 
     // ------------------------------------------------------------------ internal methods
@@ -184,6 +202,53 @@ class JSTypedArray internal constructor(
 }
 
 internal object TypedArrayBuiltins {
+    private val FIND = NativeDefs {
+        for ((name, fromEnd, wantIndex) in listOf(
+            Triple("find", false, false), Triple("findIndex", false, true),
+            Triple("findLast", true, false), Triple("findLastIndex", true, true),
+        )) {
+            method(name, 1) { _, t, args, _ ->
+                val ta = validate(t, "%TypedArray%.prototype.$name")
+                val len = ta.lengthOrOOB()
+                val cb = callable(args.arg(0))
+                var result: Any? = if (wantIndex) -1.0 else Undefined
+                var k = if (fromEnd) len - 1 else 0
+                while (if (fromEnd) k >= 0 else k < len) {
+                    val v = ta.getIndex(k)
+                    if (Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, k.toDouble(), ta)))) {
+                        result = if (wantIndex) k.toDouble() else v
+                        break
+                    }
+                    if (fromEnd) k-- else k++
+                }
+                result
+            }
+        }
+    }
+
+    private val REDUCE = NativeDefs {
+        for ((name, right) in listOf("reduce" to false, "reduceRight" to true)) {
+            method(name, 1) { _, t, args, _ ->
+                val ta = validate(t, "%TypedArray%.prototype.$name")
+                val len = ta.lengthOrOOB()
+                val cb = callable(args.arg(0))
+                if (len == 0 && args.size < 2) typeErr("Reduce of empty array with no initial value")
+                var k = if (right) len - 1 else 0
+                var acc: Any?
+                if (args.size >= 2) acc = args[1]
+                else {
+                    acc = ta.getIndex(k)
+                    if (right) k-- else k++
+                }
+                while (if (right) k >= 0 else k < len) {
+                    acc = cb.call(Undefined, arrayOf(acc, ta.getIndex(k), k.toDouble(), ta))
+                    if (right) k-- else k++
+                }
+                acc
+            }
+        }
+    }
+
     private val ctorKeys = ElementType.entries.map { "%${it.ctorName}%" }.toTypedArray()
     private val protoKeys = ElementType.entries.map { "%${it.ctorName}.prototype%" }.toTypedArray()
 
@@ -210,8 +275,10 @@ internal object TypedArrayBuiltins {
     /** AllocateTypedArray with a length, using an already resolved prototype. */
     fun allocate(realm: Realm, t: ElementType, proto: JSObject, length: Long): JSTypedArray {
         if (length > (BufferOps.MAX_BYTE_LENGTH shr t.shift)) rangeErr("Invalid typed array length: $length")
-        val buf = ArrayBufferBuiltins.allocate(realm, null, length shl t.shift)
-        return JSTypedArray(proto, t, buf, 0, length.toInt())
+        // (a buffer of this array's own, its elements held as such until something needs their bytes)
+        val n = length.toInt()
+        val buf = JSArrayBuffer(realm.intrinsic("%ArrayBuffer.prototype%"), BufferOps.allocateElements(t, n), n shl t.shift, -1, null)
+        return JSTypedArray(proto, t, buf, 0, n)
     }
 
     /** TypedArrayCreateFromConstructor; [write] = accessMode ~write~ (the result will be written). */
@@ -224,8 +291,65 @@ internal object TypedArrayBuiltins {
         return ta
     }
 
+    /**
+     * What was found of a type's prototype, its constructor and %TypedArray%: with these shapes, `constructor` is at
+     * [ctorSlot] of the first, the second has no Symbol.species of its own, and the third's is at [speciesSlot].
+     */
+    private class Species(
+        @JvmField val proto: JSObject, @JvmField val protoShape: Shape, @JvmField val ctorSlot: Int,
+        @JvmField val ctor: JSObject, @JvmField val ctorShape: Shape,
+        @JvmField val base: JSObject, @JvmField val baseShape: Shape, @JvmField val speciesSlot: Int,
+    )
+
+    /**
+     * Whether SpeciesConstructor of [ta] is its type's own constructor in [realm], found without running code: nothing it
+     * is read from was changed. (Values change without the shape, and so does an accessor's getter: compared each time.)
+     */
+    fun defaultSpecies(realm: Realm, ta: JSTypedArray): Boolean {
+        var s = realm.typedSpecies[ta.type.ordinal] as Species?
+        if (s == null || s.proto.shape !== s.protoShape || s.ctor.shape !== s.ctorShape || s.base.shape !== s.baseShape) {
+            s = findSpecies(realm, ta.type)
+            realm.typedSpecies[ta.type.ordinal] = s
+            if (s == null) return false
+        }
+        if (ta.proto !== s.proto || ta.props.let { it != null && it.find("constructor") >= 0 }) return false
+        return s.proto.at(s.ctorSlot) === s.ctor && (s.base.at(s.speciesSlot) as? Accessor)?.getter === realm.typedSpeciesGetter
+    }
+
+    /** The [count] elements of [ta], which has them, from [start] on in a new array of its type, as slice makes one; null where the program may say what it makes. */
+    fun plainSlice(realm: Realm, ta: JSTypedArray, start: Int, count: Int): JSTypedArray? {
+        if (!defaultSpecies(realm, ta)) return null
+        val a = createSameType(realm, ta, count)
+        if (count == 0) return a
+        val from = ta.byteOffset + (start shl ta.type.shift)
+        if (BufferOps.elements(ta.buffer, ta.type) != null && BufferOps.elements(a.buffer, a.type) != null) copyElements(ta.buffer, from, ta.type, a.buffer, a.byteOffset, a.type, count)
+        else System.arraycopy(ta.buffer.data, from, a.buffer.data, a.byteOffset, count shl ta.type.shift)
+        return a
+    }
+
+    private fun findSpecies(realm: Realm, t: ElementType): Species? {
+        val proto = protoOf(realm, t)
+        val ctor = ctorOf(realm, t)
+        val base = realm.typedArrayConstructor ?: return null
+        val ps = proto.shape ?: return null
+        val cs = ctor.shape ?: return null
+        val bs = base.shape ?: return null
+        // (one that is not cacheable stays as properties change)
+        if (!ps.cacheable || !cs.cacheable || !bs.cacheable || ctor.proto !== base) return null
+        val c = proto.find("constructor")
+        val s = base.find(JSSymbol.species)
+        if (c < 0 || s < 0 || ctor.find(JSSymbol.species) >= 0) return null
+        return Species(proto, ps, c, ctor, cs, base, bs, s)
+    }
+
     /** TypedArraySpeciesCreate */
     fun speciesCreate(realm: Realm, exemplar: JSTypedArray, args: Array<Any?>, write: Boolean = false): JSTypedArray {
+        if (defaultSpecies(realm, exemplar)) {
+            // (what the type's constructor makes of a length, or of a buffer, an offset and perhaps a length)
+            val proto = exemplar.proto!!
+            return if (args.size == 1) allocate(realm, exemplar.type, proto, Ops.toIndex(args[0]))
+            else fromArrayBuffer(exemplar.type, proto, args[0] as JSArrayBuffer, args[1], args.arg(2))
+        }
         val c = Ops.speciesConstructor(exemplar, ctorOf(realm, exemplar.type))
         val r = createFromConstructor(c, args, write)
         if (r.type.isBigInt != exemplar.type.isBigInt) typeErr("TypedArray species constructor returned an array with an incompatible content type")
@@ -251,7 +375,7 @@ internal object TypedArrayBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%TypedArray.prototype%"] = proto
         val ctor = makeCtor(realm, "TypedArray", 0, proto) { _, _, _, _ -> typeErr("Abstract class TypedArray not directly constructable") }
         realm.intrinsics["%TypedArray%"] = ctor
@@ -264,7 +388,7 @@ internal object TypedArrayBuiltins {
     // ================================================================== constructors
 
     private fun installConcrete(realm: Realm, t: ElementType, taCtor: JSObject, taProto: JSObject) {
-        val proto = JSObject(taProto)
+        val proto = BuiltinObject(realm, taProto)
         val ctor = makeCtor(realm, t.ctorName, 3, proto, taCtor) { f, _, args, nt -> construct(f.realm, t, args, nt) }
         ctor.defineOwn("BYTES_PER_ELEMENT", t.size.toDouble(), Attr.NONE)
         proto.defineOwn("BYTES_PER_ELEMENT", t.size.toDouble(), Attr.NONE)
@@ -316,11 +440,39 @@ internal object TypedArrayBuiltins {
         if (len < 0) typeErr("Cannot construct a typed array from a detached or out of bounds typed array")
         val ta = allocate(realm, t, proto, len.toLong())
         if (src.type.isBigInt != t.isBigInt) typeErr("Cannot mix BigInt and other types, use explicit conversions")
-        copyElements(src.buffer.data, src.byteOffset, src.type, ta.buffer.data, 0, t, len)
+        copyElements(src.buffer, src.byteOffset, src.type, ta.buffer, 0, t, len)
         return ta
     }
 
-    /** Copies [count] elements, converting between element types when they differ (content types must match). */
+    /**
+     * Copies [count] elements from byte [srcIndex] of [src] to byte [dstIndex] of [dst], converting between element
+     * types when they differ (content types must match; the two buffers then hold different data).
+     */
+    fun copyElements(src: JSArrayBuffer, srcIndex: Int, srcType: ElementType, dst: JSArrayBuffer, dstIndex: Int, dstType: ElementType, count: Int) {
+        val s = BufferOps.elements(src, srcType)
+        val d = BufferOps.elements(dst, dstType)
+        if (s == null && d == null) return copyElements(src.data, srcIndex, srcType, dst.data, dstIndex, dstType, count)
+        if ((srcType == dstType || srcType.isBigInt) && s != null && d != null) {
+            System.arraycopy(s, srcIndex shr srcType.shift, d, dstIndex shr dstType.shift, count)
+            return
+        }
+        if (srcType.isBigInt) {
+            // (one of them holds bytes; between the two BigInt types the bits stay the same)
+            charged(count) { done, n ->
+                if (s != null) for (k in done until done + n) BufferOps.setI64(dst.data, dstIndex + (k shl 3), (s as LongArray)[(srcIndex shr 3) + k], true)
+                else for (k in done until done + n) (d as LongArray)[(dstIndex shr 3) + k] = BufferOps.getI64(src.data, srcIndex + (k shl 3), true)
+            }
+            return
+        }
+        val from: Any = s ?: src.data
+        val to: Any = d ?: dst.data
+        convert(count) { buf, done, n ->
+            loadNumbers(from, srcIndex + (done shl srcType.shift), srcType, buf, n)
+            storeNumbers(buf, to, dstIndex + (done shl dstType.shift), dstType, n)
+        }
+    }
+
+    /** [copyElements] of bytes. */
     fun copyElements(src: ByteArray, srcIndex: Int, srcType: ElementType, dst: ByteArray, dstIndex: Int, dstType: ElementType, count: Int) {
         if (srcType == dstType) {
             System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
@@ -331,18 +483,32 @@ internal object TypedArrayBuiltins {
             System.arraycopy(src, srcIndex, dst, dstIndex, count shl srcType.shift)
             return
         }
-        // Number types go through a scratch array of doubles, a chunk at a time: one loop reads the chunk for the source
-        // type, another writes it for the target's, each with the type decided outside it. The loops stay small and
-        // the same whatever pairs of types ran before, where one loop dispatching on both types per element was fast
-        // only while the JIT had seen a single pair. A large copy reads the clock between chunks, charged in
-        // WORK_CHUNK steps as workStep() does, so no instructions are taken from the budget.
-        val agent = if (count > COPY_CHUNK) Agent.current.get() else null
+        convert(count) { buf, done, n ->
+            loadNumbers(src, srcIndex + done * srcType.size, srcType, buf, n)
+            storeNumbers(buf, dst, dstIndex + done * dstType.size, dstType, n)
+        }
+    }
+
+    /**
+     * Copies [count] elements between Number types through a scratch array of doubles, a chunk at a time ([chunk]: the
+     * scratch array, the elements done, the elements to do): one loop reads the chunk for the source type, another
+     * writes it for the target's, each with the type decided outside it. The loops stay small and the same whatever
+     * pairs of types ran before, where one loop dispatching on both types per element was fast only while the JIT had
+     * seen a single pair. A large copy reads the clock between chunks, charged in WORK_CHUNK steps as workStep()
+     * does, so no instructions are taken from the budget.
+     */
+    private inline fun convert(count: Int, chunk: (DoubleArray, Int, Int) -> Unit) {
         val buf = copyScratch.get()
+        charged(count) { done, n -> chunk(buf, done, n) }
+    }
+
+    /** Work on [count] elements, a chunk at a time ([chunk]: the elements done, those to do); that of many is charged ([convert]). */
+    private inline fun charged(count: Int, chunk: (Int, Int) -> Unit) {
+        val agent = if (count > COPY_CHUNK) Agent.current.get() else null
         var done = 0
         while (done < count) {
             val n = minOf(COPY_CHUNK, count - done)
-            loadNumbers(src, srcIndex + done * srcType.size, srcType, buf, n)
-            storeNumbers(buf, dst, dstIndex + done * dstType.size, dstType, n)
+            chunk(done, n)
             done += n
             if (agent != null) repeat(n / VmAgent.WORK_CHUNK) { agent.work(VmAgent.WORK_CHUNK.toLong()) }
         }
@@ -364,6 +530,40 @@ internal object TypedArrayBuiltins {
             ElementType.FLOAT32 -> for (k in 0 until n) out[k] = java.lang.Float.intBitsToFloat(BufferOps.getI32(a, i + 4 * k, true)).toDouble()
             ElementType.FLOAT64 -> for (k in 0 until n) out[k] = java.lang.Double.longBitsToDouble(BufferOps.getI64(a, i + 8 * k, true))
             ElementType.BIGINT64, ElementType.BIGUINT64 -> throw IllegalArgumentException("a Number from $t")
+        }
+    }
+
+    /** [loadNumbers] from [a], a buffer's bytes or its elements of type [t] ([BufferOps.elements]); [i] is in bytes. */
+    private fun loadNumbers(a: Any, i: Int, t: ElementType, out: DoubleArray, n: Int) {
+        val e = i shr t.shift
+        when (a) {
+            is ByteArray -> loadNumbers(a, i, t, out, n)
+            is DoubleArray -> System.arraycopy(a, e, out, 0, n)
+            is FloatArray -> for (k in 0 until n) out[k] = a[e + k].toDouble()
+            is IntArray ->
+                if (t == ElementType.UINT32) for (k in 0 until n) out[k] = (a[e + k].toLong() and 0xFFFFFFFFL).toDouble()
+                else for (k in 0 until n) out[k] = a[e + k].toDouble()
+            is ShortArray -> when (t) {
+                ElementType.FLOAT16 -> for (k in 0 until n) out[k] = Float16.toDouble(a[e + k])
+                ElementType.UINT16 -> for (k in 0 until n) out[k] = (a[e + k].toInt() and 0xFFFF).toDouble()
+                else -> for (k in 0 until n) out[k] = a[e + k].toDouble()
+            }
+            else -> throw IllegalArgumentException("not elements")
+        }
+    }
+
+    /** [storeNumbers] into [a], a buffer's bytes or its elements of type [t]; [i] is in bytes. */
+    private fun storeNumbers(v: DoubleArray, a: Any, i: Int, t: ElementType, n: Int) {
+        val e = i shr t.shift
+        when (a) {
+            is ByteArray -> storeNumbers(v, a, i, t, n)
+            is DoubleArray -> System.arraycopy(v, 0, a, e, n)
+            is FloatArray -> for (k in 0 until n) a[e + k] = v[k].toFloat()
+            is IntArray -> for (k in 0 until n) a[e + k] = Ops.toInt32(v[k])
+            is ShortArray ->
+                if (t == ElementType.FLOAT16) for (k in 0 until n) a[e + k] = Float16.fromDouble(v[k])
+                else for (k in 0 until n) a[e + k] = Ops.toInt32(v[k]).toShort()
+            else -> throw IllegalArgumentException("not elements")
         }
     }
 
@@ -444,7 +644,8 @@ internal object TypedArrayBuiltins {
             for (k in args.indices) target.setIndex(k, args[k])
             target
         }
-        ctor.getter(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.typedSpeciesGetter = ctor.getterFunction(realm, JSSymbol.species) { _, t, _, _ -> t }
+        realm.typedArrayConstructor = ctor
     }
 
     // ================================================================== %TypedArray%.prototype
@@ -459,7 +660,7 @@ internal object TypedArrayBuiltins {
             val ta = thisTA(t, "byteOffset")
             if (ta.lengthOrOOB() < 0) 0.0 else ta.byteOffset.toDouble()
         }
-        proto.getter(realm, "length") { _, t, _, _ -> maxOf(thisTA(t, "length").lengthOrOOB(), 0).toDouble() }
+        proto.getter(realm, "length") { _, t, _, _ -> maxOf(thisTA(t, "length").lengthOrOOB(), 0).toDouble() }.intrinsic = MathIntrinsic.TYPED_LENGTH
         proto.getter(realm, JSSymbol.toStringTag) { _, t, _, _ -> if (t is JSTypedArray) t.type.ctorName else Undefined }
 
         proto.method(realm, "at", 1) { _, t, args, _ ->
@@ -483,8 +684,14 @@ internal object TypedArrayBuiltins {
                 count = minOf(count, len - from, len - to)
                 if (count > 0) {
                     val shift = ta.type.shift
-                    val data = ta.buffer.data
-                    System.arraycopy(data, ta.byteOffset + (from shl shift), data, ta.byteOffset + (to shl shift), count shl shift)
+                    val els = BufferOps.elements(ta.buffer, ta.type)
+                    if (els != null) {
+                        val off = ta.byteOffset shr shift
+                        System.arraycopy(els, off + from, els, off + to, count)
+                    } else {
+                        val data = ta.buffer.data
+                        System.arraycopy(data, ta.byteOffset + (from shl shift), data, ta.byteOffset + (to shl shift), count shl shift)
+                    }
                 }
             }
             ta
@@ -495,7 +702,7 @@ internal object TypedArrayBuiltins {
         proto.method(realm, "keys", 0) { f, t, _, _ ->
             ArrayIteratorObject(f.realm.arrayIteratorPrototype, validate(t, "%TypedArray%.prototype.keys"), 0)
         }
-        val values = proto.method(realm, "values", 0) { f, t, _, _ ->
+        val values = proto.function(realm, "values", 0) { f, t, _, _ ->
             ArrayIteratorObject(f.realm.arrayIteratorPrototype, validate(t, "%TypedArray%.prototype.values"), 1)
         }
         proto.defineOwn(JSSymbol.iterator, values, Attr.WC)
@@ -535,7 +742,18 @@ internal object TypedArrayBuiltins {
             len = ta.lengthOrOOB()
             if (len < 0) typeErr("%TypedArray%.prototype.fill: typed array is detached or out of bounds")
             end = minOf(end, len)
-            if (start < end) {
+            val els = if (start < end) BufferOps.elements(ta.buffer, ta.type) else null
+            if (els != null) {
+                val off = ta.byteOffset shr ta.type.shift
+                BufferOps.store(ta.buffer, ta.byteOffset + (start shl ta.type.shift), ta.type, value)
+                when (els) {
+                    is DoubleArray -> els.fill(els[off + start], off + start, off + end)
+                    is FloatArray -> els.fill(els[off + start], off + start, off + end)
+                    is IntArray -> els.fill(els[off + start], off + start, off + end)
+                    is ShortArray -> els.fill(els[off + start], off + start, off + end)
+                    is LongArray -> els.fill(els[off + start], off + start, off + end)
+                }
+            } else if (start < end) {
                 val data = ta.buffer.data
                 val type = ta.type
                 val first = ta.byteOffset + (start shl type.shift)
@@ -567,27 +785,7 @@ internal object TypedArrayBuiltins {
             for (n in kept.indices) a.setIndex(n, kept[n])
             a
         }
-        for ((name, fromEnd, wantIndex) in listOf(
-            Triple("find", false, false), Triple("findIndex", false, true),
-            Triple("findLast", true, false), Triple("findLastIndex", true, true),
-        )) {
-            proto.method(realm, name, 1) { _, t, args, _ ->
-                val ta = validate(t, "%TypedArray%.prototype.$name")
-                val len = ta.lengthOrOOB()
-                val cb = callable(args.arg(0))
-                var result: Any? = if (wantIndex) -1.0 else Undefined
-                var k = if (fromEnd) len - 1 else 0
-                while (if (fromEnd) k >= 0 else k < len) {
-                    val v = ta.getIndex(k)
-                    if (Ops.toBoolean(cb.call(args.arg(1), arrayOf(v, k.toDouble(), ta)))) {
-                        result = if (wantIndex) k.toDouble() else v
-                        break
-                    }
-                    if (fromEnd) k-- else k++
-                }
-                result
-            }
-        }
+        FIND.installOn(proto, realm)
         // (the scans check the agent's limits once per 65,536 elements, the loops building strings once per 1,024)
         proto.method(realm, "includes", 1) { f, t, args, _ ->
             val ta = validate(t, "%TypedArray%.prototype.includes")
@@ -613,7 +811,7 @@ internal object TypedArrayBuiltins {
             if (n == Double.POSITIVE_INFINITY) return@method -1.0
             var k = if (n >= 0) n.toLong() else maxOf(len + n, 0.0).toLong()
             val search = args.arg(0)
-            if (search !is Double && search !is BigInteger) return@method -1.0
+            if (search !is Double && search !is JSBigInt) return@method -1.0
             val agent = f.realm.agent
             while (k < len) {
                 val v = ta.getIndex(k.toInt())
@@ -631,7 +829,7 @@ internal object TypedArrayBuiltins {
             if (n == Double.NEGATIVE_INFINITY) return@method -1.0
             var k = if (n >= 0) minOf(n, (len - 1).toDouble()).toLong() else (len + n).toLong()
             val search = args.arg(0)
-            if (search !is Double && search !is BigInteger) return@method -1.0
+            if (search !is Double && search !is JSBigInt) return@method -1.0
             val agent = f.realm.agent
             while (k >= 0) {
                 val v = ta.getIndex(k.toInt())
@@ -665,29 +863,22 @@ internal object TypedArrayBuiltins {
             for (k in 0 until len) a.setIndex(k, cb.call(args.arg(1), arrayOf(ta.getIndex(k), k.toDouble(), ta)))
             a
         }
-        for ((name, right) in listOf("reduce" to false, "reduceRight" to true)) {
-            proto.method(realm, name, 1) { _, t, args, _ ->
-                val ta = validate(t, "%TypedArray%.prototype.$name")
-                val len = ta.lengthOrOOB()
-                val cb = callable(args.arg(0))
-                if (len == 0 && args.size < 2) typeErr("Reduce of empty array with no initial value")
-                var k = if (right) len - 1 else 0
-                var acc: Any?
-                if (args.size >= 2) acc = args[1]
-                else {
-                    acc = ta.getIndex(k)
-                    if (right) k-- else k++
-                }
-                while (if (right) k >= 0 else k < len) {
-                    acc = cb.call(Undefined, arrayOf(acc, ta.getIndex(k), k.toDouble(), ta))
-                    if (right) k-- else k++
-                }
-                acc
-            }
-        }
+        REDUCE.installOn(proto, realm)
         proto.method(realm, "reverse", 0) { _, t, _, _ ->
             val ta = validate(t, "%TypedArray%.prototype.reverse", true)
             val len = ta.lengthOrOOB()
+            val els = BufferOps.elements(ta.buffer, ta.type)
+            if (els != null) {
+                val from = ta.byteOffset shr ta.type.shift
+                when (els) {
+                    is DoubleArray -> els.reverse(from, from + len)
+                    is FloatArray -> els.reverse(from, from + len)
+                    is IntArray -> els.reverse(from, from + len)
+                    is ShortArray -> els.reverse(from, from + len)
+                    is LongArray -> els.reverse(from, from + len)
+                }
+                return@method ta
+            }
             val size = ta.type.size
             val data = ta.buffer.data
             var lo = ta.byteOffset
@@ -719,6 +910,8 @@ internal object TypedArrayBuiltins {
             val start = relative(args.arg(0), srcLen)
             var end = relativeEnd(args.arg(1), srcLen)
             var count = maxOf(end - start, 0)
+            // (a conversion of an argument may have made it shorter)
+            if (ta.lengthOrOOB() == srcLen) plainSlice(f.realm, ta, start, count)?.let { return@method it }
             val a = speciesCreate(f.realm, ta, arrayOf(count.toDouble()), true)
             if (count > 0) {
                 val len = ta.lengthOrOOB()
@@ -727,6 +920,10 @@ internal object TypedArrayBuiltins {
                 count = maxOf(end - start, 0)
                 if (ta.type == a.type) {
                     val shift = ta.type.shift
+                    if (ta.buffer !== a.buffer && BufferOps.elements(ta.buffer, ta.type) != null && BufferOps.elements(a.buffer, a.type) != null) {
+                        copyElements(ta.buffer, ta.byteOffset + (start shl shift), ta.type, a.buffer, a.byteOffset, a.type, count)
+                        return@method a
+                    }
                     val src = ta.buffer.data
                     val dst = a.buffer.data
                     var si = (start shl shift) + ta.byteOffset
@@ -744,7 +941,7 @@ internal object TypedArrayBuiltins {
                 }
             }
             a
-        }
+        }.intrinsic = Direct.TYPED_SLICE
         proto.method(realm, "sort", 1) { _, t, args, _ ->
             val cmp = args.arg(0)
             if (cmp !== Undefined && !Ops.isCallable(cmp)) typeErr("The comparison function must be either a function or undefined")
@@ -766,7 +963,7 @@ internal object TypedArrayBuiltins {
                 arrayOf(ta.buffer, beginByteOffset, maxOf(e - start, 0).toDouble())
             }
             speciesCreate(f.realm, ta, argList)
-        }
+        }.intrinsic = Direct.SUBARRAY
         proto.method(realm, "toLocaleString", 0) { f, t, _, _ ->
             val ta = validate(t, "%TypedArray%.prototype.toLocaleString")
             val len = ta.lengthOrOOB()
@@ -830,7 +1027,7 @@ internal object TypedArrayBuiltins {
             val agent = Agent.current.get()
             if (ta.type.isBigInt) {
                 val b = Array<Any?>(len) { ta.getIndex(it) }
-                return sortInRuns(b, agent) { x, y -> (x as BigInteger).compareTo(y as BigInteger) }
+                return sortInRuns(b, agent) { x, y -> (x as JSBigInt).compareTo(y as JSBigInt) }
             }
             val d = DoubleArray(len) { ta.getIndex(it) as Double }
             val sorted = sortInRuns(d, agent)
@@ -966,16 +1163,13 @@ internal object TypedArrayBuiltins {
         if (srcLength < 0) typeErr("%TypedArray%.prototype.set: source is detached or out of bounds")
         if (targetOffset == Double.POSITIVE_INFINITY || srcLength + targetOffset > targetLength) rangeErr("offset is out of bounds")
         if (target.type.isBigInt != source.type.isBigInt) typeErr("Cannot mix BigInt and other types, use explicit conversions")
-        var srcData = source.buffer.data
-        var srcIndex = source.byteOffset
+        val targetIndex = (targetOffset.toInt() shl target.type.shift) + target.byteOffset
         val sameData = source.buffer === target.buffer || (source.buffer.isShared && source.buffer.block === target.buffer.block)
         if (sameData && source.type != target.type) {
-            val byteLen = srcLength shl source.type.shift
-            srcData = srcData.copyOfRange(srcIndex, srcIndex + byteLen)
-            srcIndex = 0
-        }
-        val targetIndex = (targetOffset.toInt() shl target.type.shift) + target.byteOffset
-        copyElements(srcData, srcIndex, source.type, target.buffer.data, targetIndex, target.type, srcLength)
+            val from = source.byteOffset
+            val copy = source.buffer.data.copyOfRange(from, from + (srcLength shl source.type.shift))
+            copyElements(copy, 0, source.type, target.buffer.data, targetIndex, target.type, srcLength)
+        } else copyElements(source.buffer, source.byteOffset, source.type, target.buffer, targetIndex, target.type, srcLength)
     }
 
     /** SetTypedArrayFromArrayLike */

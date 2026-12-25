@@ -41,6 +41,10 @@ interface ModuleLoaderHooks {
 /** Frames Agent.framePool keeps at most, and arguments arrays of each length Agent.argsPool. */
 const val FRAME_POOL = 64
 const val ARGS_POOL = 16
+/** Frames Agent.asyncPool keeps at most. */
+const val ASYNC_POOL = 16
+/** Places of Agent.matchers (a power of two). */
+private const val MATCHERS = 16
 
 /**
  * Whether calls of compiled code reuse the frames of returned ones (Agent.framePool): on ART, where allocating and
@@ -60,9 +64,19 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
      */
     @JvmField val framePool = arrayOfNulls<Frame>(FRAME_POOL)
     @JvmField var framePoolSize = 0
+    /** The same of async functions that returned, whose frames have slots (Generators.call). */
+    @JvmField val asyncPool = arrayOfNulls<Frame>(ASYNC_POOL)
+    @JvmField var asyncPoolSize = 0
     /** Arguments arrays of 1 to 4 entries (by length) of returned calls, for the next calls (JitRt.call1 and the like). */
     @JvmField val argsPool = Array(5) { arrayOfNulls<Array<Any?>>(ARGS_POOL) }
     @JvmField val argsPoolSize = IntArray(5)
+    /**
+     * The proper tail call a frame ended in (Interpreter.TAIL): the function to call, its `this` and its arguments, taken
+     * by what called the frame before anything else runs.
+     */
+    @JvmField var tailFn: dev.mooner.neonjs.vm.JSClosure? = null
+    @JvmField var tailThis: Any? = null
+    @JvmField var tailArgs: Array<Any?>? = null
     /**
      * Set by compiled code's element fast paths (JitRt.elemNumI and the like) when they do not apply; the generated code
      * clears it and takes the full [[Get]]. A stale true only costs a slow path.
@@ -76,6 +90,14 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
 
     /** Hook for `debugger` statements. */
     @JvmField var debuggerHook: ((Frame) -> Unit)? = null
+
+    /**
+     * Matchers of regular expressions, by their program's id, between matches (RegExpBuiltins.newMatcher): a short match
+     * costs less than its matcher's arrays do (on ART most).
+     */
+    @JvmField internal val matchers = arrayOfNulls<dev.mooner.neonjs.regexp.RegExpMatcher>(MATCHERS)
+    /** [checkInterrupt], as they call it. */
+    @JvmField internal val interruptCheck = Runnable { checkInterrupt() }
 
     /** Creates RegExp objects for literals (installed by the RegExp builtin). */
     @JvmField var regexpFactory: (Realm, RegExpSite) -> JSObject = { _, _ -> throw JSException.syntaxError("RegExp not supported") }
@@ -187,7 +209,14 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
     }
 
     fun onDebugger(f: Frame) {
-        debuggerHook?.invoke(f)
+        val h = debuggerHook ?: return
+        // (the hook may keep the frames: none is used again for another call)
+        var p: Frame? = f
+        while (p != null) {
+            p.next = null
+            p = p.parent
+        }
+        h(f)
     }
 
     fun enqueueJob(job: Runnable) {
@@ -525,41 +554,27 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
         var skipping = skipThrough != null
         var f = topFrame
         var n = 0
+        // (what the frame, or the body in it, is in a call of)
+        var callee: dev.mooner.neonjs.compiler.CodeBlock? = null
         while (f != null && n < limit) {
-            // a call compiled code runs inlined in this frame is a frame of its own here, as are the calls it is inlined
-            // in (the optimizing tier's)
-            val inl = f.inlineFn
-            if (inl != null) {
-                val e = f.ext
-                var level = e?.inlineCount ?: 0
-                var fn: dev.mooner.neonjs.vm.JSClosure = inl
-                var pc = f.inlinePc
-                while (true) {
-                    if (skipping) {
-                        if (fn === skipThrough) skipping = false
-                    } else {
-                        out.add(fn, fn.code, pc)
-                        if (++n >= limit) break
-                    }
-                    if (level == 0) break
-                    level--
-                    fn = e!!.inlineFns!![level]!!
-                    pc = e.inlinePcs!![level]
+            // (a call compiled code runs inlined in the frame is a frame of its own here)
+            f.activations { fn, code, pc ->
+                if (dev.mooner.neonjs.vm.Rt.replaced(code, pc, callee)) {
+                    // (a tail call took its place)
+                } else if (skipping) {
+                    if (fn != null && fn === skipThrough) skipping = false
+                } else if (code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED == 0) {
+                    out.add(fn ?: code.name, code, pc)
+                    if (++n >= limit) return
                 }
-                if (n >= limit) break
-            }
-            if (skipping) {
-                if (f.fn != null && f.fn === skipThrough) skipping = false
-            } else {
-                out.add(f.fn ?: f.code.name, f.code, f.pc)
-                n++
+                callee = code
             }
             f = f.parent
         }
     }
 
     inline fun <R> enter(block: () -> R): R {
-        val ts = state.get()
+        val ts = threadState()
         val prev = ts.agent
         if (prev === this) return block()
         ts.agent = this
@@ -576,7 +591,15 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
      * took nine of them.
      */
     class ThreadState {
-        @JvmField var agent: Agent? = null
+        /** The thread this is the state of: what [threadState] compares, final for the threads that read it unordered. */
+        @JvmField val thread: Thread = Thread.currentThread()
+        /** While it is set, the state is also in [running], where [threadState] finds it without the thread-local. */
+        var agent: Agent? = null
+            set(value) {
+                field = value
+                val i = slotOf(thread)
+                if (value != null) running[i] = this else if (running[i] === this) running[i] = null
+            }
         @JvmField var context: Any? = null
         /**
          * The calls this thread's stack is taken to hold above where a context is entered: no limit until its stack
@@ -628,6 +651,27 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
         /** The calling thread's [ThreadState] (never null). */
         @JvmField val state: ThreadLocal<ThreadState> = ThreadLocal.withInitial { ThreadState() }
 
+        /**
+         * The states of threads that run an agent, each at its thread's [slotOf]; a thread whose slot another one took
+         * finds its own by [state]. Written on entering an agent and on leaving the last one, not on a lookup: threads
+         * that share a slot do not write it in turns. No thread that left is held.
+         */
+        private val running = arrayOfNulls<ThreadState>(64)
+
+        @Suppress("DEPRECATION") // threadId() needs JDK 19 / Android API 36
+        private fun slotOf(t: Thread): Int = t.id.toInt() and 63
+
+        /**
+         * [state]'s value, without the thread-local where the thread runs an agent: a builtin asks for the agent at
+         * each call, and a thread-local's get is 40 to 250 ns on ART (its map holds weak references, read through JNI),
+         * half the time of a short builtin.
+         */
+        @JvmStatic fun threadState(): ThreadState {
+            val t = Thread.currentThread()
+            val s = running[slotOf(t)]
+            return if (s != null && s.thread === t) s else state.get()
+        }
+
         /** How long a thread keeps the depth limit its stack's running out set ([ThreadState.currentDepthLimit]). */
         const val DEPTH_FIT_NANOS = 60_000_000_000L
         /** [DEPTH_FIT_NANOS], or what a test set. */
@@ -635,12 +679,12 @@ class Agent(override val config: RuntimeConfig = RuntimeConfig()) : VmAgent(conf
 
         /** The agent running on the calling thread: a view of [state]'s `agent`. */
         @JvmField val current: ThreadLocal<Agent> = object : ThreadLocal<Agent>() {
-            override fun get(): Agent? = state.get().agent
+            override fun get(): Agent? = threadState().agent
             override fun set(value: Agent?) {
-                state.get().agent = value
+                threadState().agent = value
             }
             override fun remove() {
-                state.get().agent = null
+                threadState().agent = null
             }
         }
 

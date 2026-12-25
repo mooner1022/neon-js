@@ -6,11 +6,13 @@ import dev.mooner.neonjs.runtime.*
 import java.math.BigInteger
 
 internal object PlainDateBuiltins {
+    private val CALENDAR = CalendarGetters.of(CalendarGetters.KIND_DATE, { t, n -> thisDate(t, n).calendar }, { t, n -> thisDate(t, n).date })
+
     private fun thisDate(t: Any?, name: String): JSTemporalPlainDate =
         t as? JSTemporalPlainDate ?: tTypeErr("Temporal.PlainDate.prototype.$name called on incompatible receiver")
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_DATE] = proto
         val ctor = makeCtor(realm, "PlainDate", 3, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.PlainDate requires 'new'")
@@ -29,7 +31,7 @@ internal object PlainDateBuiltins {
             TM.compareDate(a.date, b.date).toDouble()
         }
         proto.defineOwn(JSSymbol.toStringTag, "Temporal.PlainDate", Attr.CONFIGURABLE)
-        CalendarGetters.install(realm, proto, CalendarGetters.KIND_DATE, { t, n -> thisDate(t, n).calendar }, { t, n -> thisDate(t, n).date })
+        CALENDAR.installOn(proto, realm)
         installMethods(realm, proto)
         installConversions(realm, proto)
     }

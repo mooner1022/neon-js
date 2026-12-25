@@ -13,7 +13,7 @@ abstract class JSFunction(@JvmField val realm: Realm, proto: JSObject?) : JSObje
         val p = props ?: return ""
         val i = p.find("name")
         if (i < 0 || p.flags[i] and Attr.ACCESSOR != 0) return ""
-        val v = p.values[i]
+        val v = p.at(i)
         return if (v is CharSequence) v.toString() else ""
     }
 
@@ -63,12 +63,55 @@ object MathIntrinsic {
     const val IS_ARRAY = 19
     const val OBJECT_IS = 20
 
-    /** The number of arguments of intrinsic [id]. */
-    fun arity(id: Int) = if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS) 2 else 1
+    /** The getter of a typed array's `length` (JsIr.TYPED_LENGTH), never called as a function in place. */
+    const val TYPED_LENGTH = 21
+
+    /** String.prototype.charAt (JsIr.CHAR_AT). */
+    const val CHAR_AT = 22
+    /** Builtins called in place without an argument array (JsIr.BUILTIN), as JitRt has them for the usual receiver. */
+    const val ARRAY_PUSH = 23
+    const val MAP_GET = 24
+    const val MAP_HAS = 25
+    const val MAP_SET = 26
+    const val SET_ADD = 27
+    const val SET_HAS = 28
+    fun isInPlace(id: Int) = id in ARRAY_PUSH..SET_HAS
+
+    /** Builtins of Array.prototype that call a function for each element (jit/opt: HostedSite). */
+    const val FOR_EACH = 29
+    const val MAP = 30
+    const val FILTER = 31
+    const val SOME = 32
+    const val EVERY = 33
+    const val FIND = 34
+    const val FIND_INDEX = 35
+    const val REDUCE = 36
+    const val SORT = 37
+    const val TO_SORTED = 38
+    const val FIND_LAST = 39
+    const val FIND_LAST_INDEX = 40
+    const val REDUCE_RIGHT = 41
+    fun takesCallback(id: Int) = id in FOR_EACH..REDUCE_RIGHT
+
+    /** Number.prototype.toString, of none or one argument (JsIr.NUMBER_STRING). */
+    const val NUMBER_TO_STRING = 42
+
+    /** Function.prototype.call and apply: the call they make is made in their place (CallFeedback.inner). */
+    const val FN_CALL = 43
+    const val FN_APPLY = 44
+    /** (feedback only) A bound function: the call of its target, with what it is bound to, is made in its place too. */
+    const val BOUND = 45
+    fun callsThis(id: Int) = id in FN_CALL..BOUND
+
+    /** The number of arguments of intrinsic [id] (-1: no call is made in place). */
+    fun arity(id: Int) = if (id == TYPED_LENGTH || takesCallback(id) || callsThis(id)) -1 else if (id == ATAN2 || id == POW || id == MIN || id == MAX || id == IMUL || id == OBJECT_IS || id == MAP_SET) 2 else 1
 
     /** Whether intrinsic [id] gives a boolean ([IS_ARRAY], [OBJECT_IS]). */
     fun isPredicate(id: Int) = id == IS_ARRAY || id == OBJECT_IS
 }
+
+/** What the builtin functions of a realm start with: the shape of `length` and `name`, for those of a prototype that has [roots] (JSObject.childShapes). */
+internal class NativeSite(@JvmField val roots: Any?, @JvmField val shape: Shape)
 
 /** Builtin function implemented in Kotlin. */
 open class NativeFunction(
@@ -87,11 +130,33 @@ open class NativeFunction(
      * same in every realm: the function's Kotlin, not the object.
      */
     @JvmField var intrinsic = 0
+    /** A builtin constructor's `prototype`, a property of it that never changes (builtins.makeCtor), else null. */
+    @JvmField internal var instances: JSObject? = null
 
     init {
         if (isConstructor) special = special or CONSTRUCTOR
-        defineOwn("length", length.toDouble(), Attr.CONFIGURABLE)
-        setFunctionName(name, namePrefix)
+        val site = if (name is String && namePrefix == null && javaClass === NativeFunction::class.java) site(realm) else null
+        if (site != null) {
+            shape = site.shape
+            s0 = Ops.num(length)
+            s1 = name
+        } else {
+            defineOwn("length", Ops.num(length), Attr.CONFIGURABLE)
+            setFunctionName(name, namePrefix)
+        }
+    }
+
+    override val home: Realm get() = realm
+
+    /** The realm's [NativeSite] where this function, still without properties, starts so; else null. */
+    private fun site(realm: Realm): NativeSite? {
+        val p = proto ?: return null
+        val site = realm.nativeSite
+        if (site != null && site.roots === p.childShapes) return site
+        // (Function.prototype, the first function there is, is one of these itself; Object.prototype is its prototype)
+        if (p !is NativeFunction || p !== realm.functionPrototype) return null
+        val shape = Shape.emptyShapeOf(this)?.takeIf { it.shared }?.appendAll(arrayOf("length", "name"), Attr.CONFIGURABLE) ?: return null
+        return NativeSite(p.childShapes, shape).also { realm.nativeSite = it }
     }
 
     override fun call(thisArg: Any?, args: Array<Any?>): Any? {
@@ -167,7 +232,7 @@ class BoundFunction(
 }
 
 /** Wrapper objects for Boolean, Number, Symbol and BigInt primitives. */
-class JSPrimitiveWrapper(proto: JSObject?, @JvmField val primitive: Any) : JSObject(proto) {
+open class JSPrimitiveWrapper(proto: JSObject?, @JvmField val primitive: Any) : JSObject(proto) {
     override val className: String
         get() = when (primitive) {
             is Boolean -> "Boolean"

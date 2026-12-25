@@ -15,7 +15,7 @@ internal object Types {
         c("isExternal") { _ -> false },
         c("isDate") { v -> v is JSDate },
         c("isArgumentsObject") { v -> v is JSArgumentsObject },
-        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is java.math.BigInteger },
+        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is dev.mooner.neonjs.runtime.JSBigInt },
         c("isBooleanObject") { v -> v is JSPrimitiveWrapper && v.primitive is Boolean },
         c("isNumberObject") { v -> v is JSPrimitiveWrapper && v.primitive is Double },
         c("isStringObject") { v -> v is JSStringObject },
@@ -94,9 +94,7 @@ internal object Types {
                 is CollectionIterator -> {
                     val c = o.cursor
                     if (c != null) {
-                        // a cursor of its own (not registered with the table: nothing runs while it is used)
-                        val copy = TableCursor(c.table)
-                        copy.pos = c.pos
+                        val copy = c.table.cursor(c)
                         while (c.table.advance(copy)) {
                             when (o.kind) {
                                 0 -> out.add(copy.key)
@@ -108,7 +106,7 @@ internal object Types {
                     JSArray.of(f.realm.arrayPrototype, arrayOf(JSArray.of(f.realm.arrayPrototype, out.toTypedArray()), o.kind == 2))
                 }
                 is JSWeakCollection -> {
-                    for ((k, v) in o.map.entries.toList()) {
+                    o.table.forEach { k, v ->
                         out.add(k)
                         if (!o.isSet) out.add(v)
                     }

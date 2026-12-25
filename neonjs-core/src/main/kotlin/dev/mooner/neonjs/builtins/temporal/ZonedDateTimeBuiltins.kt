@@ -7,17 +7,19 @@ import dev.mooner.neonjs.runtime.*
 import java.math.BigInteger
 
 internal object ZonedDateTimeBuiltins {
+    private val CALENDAR = CalendarGetters.of(CalendarGetters.KIND_DATE, { t, n -> thisZ(t, n).calendar }, { t, n -> dtOf(thisZ(t, n)).date })
+
     private fun thisZ(t: Any?, name: String): JSTemporalZonedDateTime =
         t as? JSTemporalZonedDateTime ?: tTypeErr("Temporal.ZonedDateTime.prototype.$name called on incompatible receiver")
 
     private fun dtOf(z: JSTemporalZonedDateTime): IsoDateTime = TZ.isoDateTimeFor(z.timeZone, z.epochNs)
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_ZONED] = proto
         val ctor = makeCtor(realm, "ZonedDateTime", 2, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.ZonedDateTime requires 'new'")
-            val ns = Ops.toBigInt(args.arg(0))
+            val ns = Ops.toBigInt(args.arg(0)).toBigInteger()
             if (!TM.isValidEpochNs(ns)) tRangeErr("epoch nanoseconds outside of supported range")
             val tzV = args.arg(1)
             if (tzV !is CharSequence) tTypeErr("time zone must be a string")
@@ -33,7 +35,7 @@ internal object ZonedDateTimeBuiltins {
             a.epochNs.compareTo(b.epochNs).coerceIn(-1, 1).toDouble()
         }
         proto.defineOwn(JSSymbol.toStringTag, "Temporal.ZonedDateTime", Attr.CONFIGURABLE)
-        CalendarGetters.install(realm, proto, CalendarGetters.KIND_DATE, { t, n -> thisZ(t, n).calendar }, { t, n -> dtOf(thisZ(t, n)).date })
+        CALENDAR.installOn(proto, realm)
         installGetters(realm, proto)
         installMethods(realm, proto)
         installConversions(realm, proto)
@@ -50,7 +52,7 @@ internal object ZonedDateTimeBuiltins {
         proto.getter(realm, "epochMilliseconds") { _, t, _, _ ->
             InstantBuiltins.floorDiv(thisZ(t, "epochMilliseconds").epochNs, TNum.BI_1E6).toDouble()
         }
-        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> thisZ(t, "epochNanoseconds").epochNs }
+        proto.getter(realm, "epochNanoseconds") { _, t, _, _ -> JSBigInt.of(thisZ(t, "epochNanoseconds").epochNs) }
         proto.getter(realm, "hoursInDay") { _, t, _, _ ->
             val z = thisZ(t, "hoursInDay")
             val today = dtOf(z).date

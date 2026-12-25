@@ -16,10 +16,10 @@ import dev.mooner.neonjs.runtime.*
  * time zone, and Duration through DurationFormat.
  */
 internal object TemporalLocale {
-    fun install(realm: Realm) {
+    /** By prototype. */
+    private val VIA_DATE_TIME_FORMAT = LinkedHashMap<String, NativeDefs>().also { all ->
         fun viaDateTimeFormat(protoName: String, type: String, required: String, defaults: String, isType: (Any?) -> Boolean) {
-            val proto = realm.intrinsics[protoName] ?: return
-            proto.method(realm, "toLocaleString", 0) { f, t, a, _ ->
+            all[protoName] = NativeDefs { method("toLocaleString", 0) { f, t, a, _ ->
                 if (!isType(t)) typeErr("Temporal.$type.prototype.toLocaleString called on incompatible receiver ${Ops.describe(t)}")
                 val r = f.realm
                 val locales = a.arg(0)
@@ -29,7 +29,7 @@ internal object TemporalLocale {
                     IntlState.of(r).cached("dtf:$required:$defaults") { DtfCreate.create(r, ctor, Undefined, Undefined, required, defaults) }
                 } else DtfCreate.create(r, ctor, locales, options, required, defaults)
                 DtfFormatting.format(r, dtf, t!!)
-            }
+            } }
         }
         viaDateTimeFormat("%Temporal.PlainDate.prototype%", "PlainDate", "date", "date") { it is JSTemporalPlainDate }
         viaDateTimeFormat("%Temporal.PlainDateTime.prototype%", "PlainDateTime", "any", "all") { it is JSTemporalPlainDateTime }
@@ -37,6 +37,10 @@ internal object TemporalLocale {
         viaDateTimeFormat("%Temporal.PlainYearMonth.prototype%", "PlainYearMonth", "date", "date") { it is JSTemporalPlainYearMonth }
         viaDateTimeFormat("%Temporal.PlainMonthDay.prototype%", "PlainMonthDay", "date", "date") { it is JSTemporalPlainMonthDay }
         viaDateTimeFormat("%Temporal.Instant.prototype%", "Instant", "any", "all") { it is JSTemporalInstant }
+    }
+
+    fun install(realm: Realm) {
+        for ((name, defs) in VIA_DATE_TIME_FORMAT) realm.intrinsics[name]?.let { defs.installOn(it, realm) }
 
         realm.intrinsics["%Temporal.ZonedDateTime.prototype%"]?.method(realm, "toLocaleString", 0) { f, t, a, _ ->
             val z = t as? JSTemporalZonedDateTime

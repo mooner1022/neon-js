@@ -5,11 +5,13 @@ import dev.mooner.neonjs.builtins.method
 import dev.mooner.neonjs.runtime.*
 
 internal object PlainMonthDayBuiltins {
+    private val CALENDAR = CalendarGetters.of(CalendarGetters.KIND_MONTH_DAY, { t, n -> thisMD(t, n).calendar }, { t, n -> thisMD(t, n).date })
+
     private fun thisMD(t: Any?, name: String): JSTemporalPlainMonthDay =
         t as? JSTemporalPlainMonthDay ?: tTypeErr("Temporal.PlainMonthDay.prototype.$name called on incompatible receiver")
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_MONTHDAY] = proto
         val ctor = makeCtor(realm, "PlainMonthDay", 2, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.PlainMonthDay requires 'new'")
@@ -24,7 +26,7 @@ internal object PlainMonthDayBuiltins {
         temporal.defineOwn("PlainMonthDay", ctor, Attr.WC)
         ctor.method(realm, "from", 1) { _, _, args, _ -> TConv.toMonthDay(args.arg(0), args.arg(1)) }
         proto.defineOwn(JSSymbol.toStringTag, "Temporal.PlainMonthDay", Attr.CONFIGURABLE)
-        CalendarGetters.install(realm, proto, CalendarGetters.KIND_MONTH_DAY, { t, n -> thisMD(t, n).calendar }, { t, n -> thisMD(t, n).date })
+        CALENDAR.installOn(proto, realm)
         installMethods(realm, proto)
     }
 

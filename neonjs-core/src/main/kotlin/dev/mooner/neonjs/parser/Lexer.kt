@@ -2,7 +2,6 @@ package dev.mooner.neonjs.parser
 
 import dev.mooner.neonjs.runtime.BigInts
 import dev.mooner.neonjs.runtime.NumberConv
-import java.math.BigInteger
 
 /** Syntax error raised by the lexer/parser. Positions are 0-based offsets, 1-based lines/columns. */
 class JSSyntaxError(message: String, val pos: Int, val line: Int, val column: Int, val sourceName: String? = null) :
@@ -482,7 +481,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
         if (cur() == 'n'.code) error("Invalid BigInt literal", numStart)
         type = T.NUM
         val s = sb.toString()
-        value = if (s == ".") 0.0 else java.lang.Double.parseDouble(if (s.startsWith(".")) "0$s" else s)
+        value = dev.mooner.neonjs.runtime.Decimals.read(s, 0, s.length)
         checkAfterNumber()
     }
 

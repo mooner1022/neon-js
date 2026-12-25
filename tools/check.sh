@@ -62,7 +62,7 @@ stress_modes() {
   t262 "compiled, t2Stress" "-Dneonjs.jit.t2Stress" --mode compiled "${scope[@]}"
   t262 "compiled, t2Stress + deoptStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress" --mode compiled "${scope[@]}"
   t262 "adaptive, t2Stress + osrStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.osrStress" --mode adaptive "${scope[@]}"
-  t262 "adaptive, t2Stress + deoptStress + osrStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress" --mode adaptive "${scope[@]}"
+  t262 "adaptive, t2Stress + deopt/osr/reenterStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress -Dneonjs.jit.reenterStress" --mode adaptive "${scope[@]}"
   # the optimizing tier's baselines (a language without a baseline compiler of its own): no exit may be taken
   # (generated even where a graph of the same identity has a class, and compared: GraphIdentity must say all)
   NO_EXITS=1 t262 "compiled, irBaseline + baselineCheck" "-Dneonjs.jit.irBaseline -Dneonjs.jit.baselineCheck" --mode compiled "${scope[@]}"
@@ -142,7 +142,7 @@ full() {
   t262 "compiled, t2Stress" "-Dneonjs.jit.t2Stress" --mode compiled
   t262 "compiled, t2Stress + deoptStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress" --mode compiled
   t262 "adaptive, t2Stress + osrStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.osrStress" --mode adaptive
-  t262 "adaptive, t2Stress + deoptStress + osrStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress" --mode adaptive
+  t262 "adaptive, t2Stress + deopt/osr/reenterStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress -Dneonjs.jit.reenterStress" --mode adaptive
   if [ -d third_party/wpt ]; then
     step "web-platform-tests"
     java -Xss16m -cp "$LIB" dev.mooner.neonjs.test262.WptKt --root third_party/wpt --known neonjs-test262/wpt-known-failures.txt \

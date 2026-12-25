@@ -2,6 +2,7 @@ package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.compiler.RegExpSite
 import dev.mooner.neonjs.regexp.RegExpEngine
+import dev.mooner.neonjs.regexp.RegExpJit
 import dev.mooner.neonjs.regexp.RegExpMatcher
 import dev.mooner.neonjs.regexp.RegExpProgram
 import dev.mooner.neonjs.regexp.RegExpProgram.Companion.FLAG_DOTALL
@@ -35,13 +36,15 @@ class JSRegExp(proto: JSObject?) : JSObject(proto) {
  * from, so that the builtins can tell when reading them would run no user code (RegExpBuiltins.pristine).
  */
 internal class RegExpPrototype(proto: JSObject, @JvmField val realm: Realm) : JSObject(proto) {
+    override val home: Realm get() = realm
+
     /** The intrinsic values of RegExpBuiltins.KEYS: an accessor's getter, a method's function. */
     @JvmField var originals: Array<Any?> = arrayOfNulls(0)
     /** %RegExp%[Symbol.species]'s intrinsic getter. */
     @JvmField var species: Any? = null
-    /** The shape [slots] were found in (they are found again when this object's shape changes). */
-    @JvmField var shape: Shape? = null
-    @JvmField var slots = IntArray(0)
+    /** The shape [keySlots] were found in (they are found again when this object's shape changes). */
+    @JvmField var keyShape: Shape? = null
+    @JvmField var keySlots = IntArray(0)
 }
 
 /**
@@ -55,8 +58,13 @@ internal class LegacyRegExpStatics {
     @JvmField var input: String? = ""
     /** Subject of the recorded match; null when the match slots are empty (invalidated). */
     @JvmField var subject: String? = ""
-    /** Start / end of the match (0, 1), of captures 1-9 (2..19, -1 when unmatched) and of the last capture (20, 21). */
+    /**
+     * Start / end of the match (0, 1), of the first [captures] captures (2..19, -1 when unmatched) and of the last capture
+     * (20, 21).
+     */
     @JvmField val pos = IntArray(22).also { it.fill(-1); it[0] = 0; it[1] = 0 }
+    /** The captures there are positions of, of the first 9. */
+    @JvmField var captures = 0
 
     /** UpdateLegacyRegExpStaticProperties from the current match of [m] ([captures] = number of capture groups). */
     fun update(s: String, start: Int, end: Int, m: RegExpMatcher, captures: Int) {
@@ -64,27 +72,36 @@ internal class LegacyRegExpStatics {
         subject = s
         pos[0] = start
         pos[1] = end
-        for (i in 1..9) {
-            pos[2 * i] = if (i <= captures) m.start(i) else -1
-            pos[2 * i + 1] = if (i <= captures) m.end(i) else -1
+        val n = minOf(captures, 9)
+        for (i in 1..n) {
+            pos[2 * i] = m.start(i)
+            pos[2 * i + 1] = m.end(i)
         }
+        this.captures = n
         pos[20] = if (captures > 0) m.start(captures) else -1
         pos[21] = if (captures > 0) m.end(captures) else -1
     }
 
-    /** UpdateLegacyRegExpStaticProperties from capture positions in the layout of RegExpBuiltins.capturePositions. */
-    fun update(s: String, caps: IntArray) {
+    /** UpdateLegacyRegExpStaticProperties for a match of the character at [at], without captures. */
+    fun update(s: String, at: Int) {
         input = s
         subject = s
-        val captures = caps.size / 2 - 1
-        pos[0] = caps[0]
-        pos[1] = caps[1]
-        for (i in 1..9) {
-            pos[2 * i] = if (i <= captures) caps[2 * i] else -1
-            pos[2 * i + 1] = if (i <= captures) caps[2 * i + 1] else -1
-        }
-        pos[20] = if (captures > 0) caps[2 * captures] else -1
-        pos[21] = if (captures > 0) caps[2 * captures + 1] else -1
+        pos[0] = at
+        pos[1] = at + 1
+        captures = 0
+        pos[20] = -1
+        pos[21] = -1
+    }
+
+    /** UpdateLegacyRegExpStaticProperties from the positions at [at] of [caps], as RegExpBuiltins.capturePositions leaves them. */
+    fun update(s: String, caps: IntArray, at: Int, captures: Int) {
+        input = s
+        subject = s
+        val n = minOf(captures, 9)
+        System.arraycopy(caps, at, pos, 0, 2 * n + 2)
+        this.captures = n
+        pos[20] = if (captures > 0) caps[at + 2 * captures] else -1
+        pos[21] = if (captures > 0) caps[at + 2 * captures + 1] else -1
     }
 
     /** InvalidateLegacyRegExpStaticProperties */
@@ -96,6 +113,7 @@ internal class LegacyRegExpStatics {
     /** Match slot [k] (0 = lastMatch, 1-9 = $1-$9, 10 = lastParen); "" for unmatched captures, null when empty. */
     fun slot(k: Int): String? {
         val s = subject ?: return null
+        if (k in captures + 1..9) return ""
         val i = if (k == 10) 20 else 2 * k
         val a = pos[i]
         val b = pos[i + 1]
@@ -127,6 +145,7 @@ internal object RegExpBuiltins {
         "exec", JSSymbol.match, JSSymbol.matchAll, JSSymbol.replace, JSSymbol.search, JSSymbol.split, "constructor",
     )
     private const val ACCESSORS = 9
+    private const val EXEC_KEY = 9
     private const val CONSTRUCTOR = 15
 
     fun install(realm: Realm) {
@@ -141,10 +160,11 @@ internal object RegExpBuiltins {
             f.realm.agent.checkedString(escape(s.toString()))
         }
 
-        val exec = proto.method(realm, "exec", 1) { f, t, args, _ ->
+        val exec = proto.function(realm, "exec", 1) { f, t, args, _ ->
             val r = t as? JSRegExp ?: typeErr("RegExp.prototype.exec called on incompatible receiver ${Ops.describe(t)}")
             builtinExec(f.realm, r, Ops.toString(args.arg(0)))
         }
+        exec.intrinsic = Direct.EXEC
         realm.intrinsics[EXEC] = exec
         proto.getter(realm, "dotAll") { f, t, _, _ -> flagGetter(f, t, FLAG_DOTALL, "dotAll") }
         proto.getter(realm, "flags") { _, t, _, _ ->
@@ -181,9 +201,9 @@ internal object RegExpBuiltins {
         proto.method(realm, "test", 1) { f, t, args, _ ->
             val r = t as? JSObject ?: typeErr("RegExp.prototype.test called on non-object ${Ops.describe(t)}")
             val str = Ops.toString(args.arg(0))
-            if (pristine(f.realm, r) || r is JSRegExp && r.get("exec", r) === f.realm.intrinsics[EXEC]) builtinExec(f.realm, r as JSRegExp, str, false) !== Null
+            if (r is JSRegExp && (plainExec(f.realm, r) || r.get("exec", r) === f.realm.intrinsics[EXEC])) builtinExec(f.realm, r, str, false) !== Null
             else regExpExec(f.realm, r, str) !== Null
-        }
+        }.intrinsic = Direct.TEST
         proto.method(realm, "toString", 0) { _, t, _, _ ->
             val r = t as? JSObject ?: typeErr("RegExp.prototype.toString called on non-object ${Ops.describe(t)}")
             val p = Ops.toString(r.get("source", r))
@@ -208,7 +228,7 @@ internal object RegExpBuiltins {
         }
 
         // %RegExpStringIteratorPrototype%
-        val rsip = JSObject(realm.iteratorPrototype)
+        val rsip = BuiltinObject(realm, realm.iteratorPrototype)
         realm.intrinsics["%RegExpStringIteratorPrototype%"] = rsip
         rsip.method(realm, "next", 0) { f, t, _, _ -> iteratorNext(f.realm, t) }
         rsip.value(JSSymbol.toStringTag, "RegExp String Iterator", Attr.CONFIGURABLE)
@@ -217,11 +237,11 @@ internal object RegExpBuiltins {
         realm.agent.regexpFactory = ::literal
         val pm = proto.props!!
         proto.originals = Array(KEYS.size) {
-            val v = pm.values[pm.find(KEYS[it])]
+            val v = pm.at(pm.find(KEYS[it]))
             if (it < ACCESSORS) (v as Accessor).getter else v
         }
         val cm = ctor.props!!
-        proto.species = (cm.values[cm.find(JSSymbol.species)] as Accessor).getter
+        proto.species = (cm.at(cm.find(JSSymbol.species)) as Accessor).getter
     }
 
     /**
@@ -236,18 +256,77 @@ internal object RegExpBuiltins {
         val own = o.props
         if (p.realm !== realm || own == null || own.count != 1) return false
         val pm = p.props ?: return false
-        if (pm.shape !== p.shape && !locate(p, pm)) return false
+        if (pm.shape !== p.keyShape && !locate(p, pm)) return false
         // (redefining a getter changes its Accessor in place, the shape stays: the getters are compared each time)
-        val vs = pm.values
-        val sl = p.slots
+        val sl = p.keySlots
         val og = p.originals
         for (i in 0 until ACCESSORS) {
-            val v = vs[sl[i]]
+            val v = pm.at(sl[i])
             if (v !is Accessor || v.getter !== og[i]) return false
         }
-        for (i in ACCESSORS until KEYS.size) if (vs[sl[i]] !== og[i]) return false
+        for (i in ACCESSORS until KEYS.size) if (pm.at(sl[i]) !== og[i]) return false
         return true
     }
+
+    /** True if `exec` of [o] is the intrinsic one, found as [pristine] does: all that `test` reads but [o]'s own lastIndex. */
+    private fun plainExec(realm: Realm, o: JSRegExp): Boolean {
+        val p = o.proto as? RegExpPrototype ?: return false
+        val own = o.props
+        if (p.realm !== realm || own == null || own.count != 1) return false
+        val pm = p.props ?: return false
+        return (pm.shape === p.keyShape || locate(p, pm)) && pm.at(p.keySlots[EXEC_KEY]) === p.originals[EXEC_KEY]
+    }
+
+    /** `exec` of [r], or, with [match], `s.match(r)`, for compiled code: the result, or null where `lastIndex`, or for match anything of [r], is not as it is made. */
+    internal fun plainMatch(realm: Realm, r: JSRegExp, s: String, match: Boolean): Any? {
+        if (!ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return null
+        val v = r.s0
+        if (v !is Double && v !is PropertyMap.NumberCell) return null
+        val flags = r.program?.flags ?: return null
+        if (match) {
+            if (!pristine(realm, r)) return null
+            if (flags and FLAG_GLOBAL != 0) return matches(realm, r, s, flagString(flags))
+        }
+        return builtinExec(realm, r, s)
+    }
+
+    /** `test` of [r], for compiled code: 0, 1, or -1 where `exec` or `lastIndex` is not as they are made. */
+    internal fun plainTest(realm: Realm, r: JSRegExp, s: String): Int {
+        if (!plainExec(realm, r) || !ownsLastIndex(r) || r.flags[0] and Attr.WRITABLE == 0) return -1
+        val v = r.s0
+        if (v !is Double && v !is PropertyMap.NumberCell) return -1
+        val prog = programOf(r)
+        if (prog.single && prog.flags and (FLAG_GLOBAL or FLAG_STICKY) == 0 && s.length < MANY) {
+            val at = prog.findOne(s)
+            if (at >= 0) legacyTarget(realm, r)?.update(s, at)
+            if (at > -2) return if (at < 0) 0 else 1
+        }
+        return if (builtinExec(realm, r, s, false) === Null) 0 else 1
+    }
+
+    /**
+     * [plainTest] of the literal of [site], neither global nor sticky, that nothing but the call sees, in [realm], whose
+     * RegExp.prototype [proto] is to be: without the object.
+     */
+    internal fun testLiteral(realm: Realm, proto: Any?, site: RegExpSite, s: String): Int {
+        val p = proto as? RegExpPrototype ?: return -1
+        val pm = p.props ?: return -1
+        if (p.realm !== realm || !(pm.shape === p.keyShape || locate(p, pm)) || pm.at(p.keySlots[EXEC_KEY]) !== p.originals[EXEC_KEY]) return -1
+        val prog = site.compiled as? RegExpProgram ?: compiled(realm, site)
+        if (prog.single && s.length < MANY) {
+            val at = prog.findOne(s)
+            if (at >= 0) statics(realm).update(s, at)
+            if (at > -2) return if (at < 0) 0 else 1
+        }
+        val m = newMatcher(realm, prog, s)
+        val found = guardStack { m.match(0) }
+        if (found) statics(realm).update(s, startOf(m, 0), m.end(0), m, prog.captureCount - 1)
+        release(realm, m)
+        return if (found) 1 else 0
+    }
+
+    /** Characters a search makes without a look at the limits. */
+    private const val MANY = 256
 
     /**
      * True if SpeciesConstructor of a [pristine] regexp of [p] is %RegExp%, found by reading intrinsics only (its
@@ -257,7 +336,7 @@ internal object RegExpBuiltins {
         val cm = (p.originals[CONSTRUCTOR] as JSObject).props ?: return false
         val i = cm.find(JSSymbol.species)
         if (i < 0) return false
-        val v = cm.values[i]
+        val v = cm.at(i)
         return v is Accessor && v.getter === p.species
     }
 
@@ -268,8 +347,8 @@ internal object RegExpBuiltins {
             sl[i] = pm.find(KEYS[i])
             if (sl[i] < 0) return false
         }
-        p.slots = sl
-        p.shape = pm.shape
+        p.keySlots = sl
+        p.keyShape = pm.shape
         return true
     }
 
@@ -279,7 +358,10 @@ internal object RegExpBuiltins {
     /** Regexp [rx]'s `flags` (as RegExp.prototype.flags returns them): from its program when that reads the same. */
     fun flagsOf(realm: Realm, rx: JSObject): String {
         if (!pristine(realm, rx)) return Ops.toString(rx.get("flags", rx))
-        val bits = (rx as JSRegExp).program?.flags ?: 0
+        return flagString((rx as JSRegExp).program?.flags ?: 0)
+    }
+
+    private fun flagString(bits: Int): String {
         flagStrings[bits]?.let { return it }
         val sb = StringBuilder()
         if (bits and FLAG_INDICES != 0) sb.append('d')
@@ -295,10 +377,8 @@ internal object RegExpBuiltins {
 
     // ------------------------------------------------------------------ legacy static properties
 
-    private const val STATICS = "%RegExpLegacyStatics%"
-
     private fun statics(realm: Realm): LegacyRegExpStatics =
-        realm.intrinsicsAny.getOrPut(STATICS) { LegacyRegExpStatics() } as LegacyRegExpStatics
+        realm.regExpStatics ?: LegacyRegExpStatics().also { realm.regExpStatics = it }
 
     /**
      * The statics to update after a successful match of [r] while [realm] is the current realm, or null: after
@@ -339,9 +419,9 @@ internal object RegExpBuiltins {
         ctor.defineAccessor(name, g, Undefined, Attr.CONFIGURABLE)
     }
 
-    private fun installLegacyStatics(realm: Realm, ctor: JSObject) {
+    private val INPUT = NativeDefs {
         for (name in listOf("input", $$"$_")) {
-            ctor.accessor(realm, name, { f, t, _, _ ->
+            accessor(name, { f, t, _, _ ->
                 staticsFor(f, t, name).input ?: emptySlot(name)
             }, { f, t, args, _ ->
                 val st = staticsFor(f, t, name)
@@ -349,6 +429,17 @@ internal object RegExpBuiltins {
                 Undefined
             })
         }
+    }
+
+    private val GROUPS = NativeDefs {
+        for (k in 1..9) {
+            val name = "$" + k
+            getter(name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
+        }
+    }
+
+    private fun installLegacyStatics(realm: Realm, ctor: JSObject) {
+        INPUT.installOn(ctor, realm)
         for ((name, k) in listOf("lastMatch" to 0, "$&" to 0, "lastParen" to 10, "$+" to 10)) {
             legacyGetter(realm, ctor, name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
         }
@@ -358,10 +449,7 @@ internal object RegExpBuiltins {
         for (name in listOf("rightContext", "$'")) {
             legacyGetter(realm, ctor, name) { f, t, _, _ -> staticsFor(f, t, name).rightContext() ?: emptySlot(name) }
         }
-        for (k in 1..9) {
-            val name = "$" + k
-            ctor.getter(realm, name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
-        }
+        GROUPS.installOn(ctor, realm)
     }
 
     // ------------------------------------------------------------------ construction
@@ -426,30 +514,34 @@ internal object RegExpBuiltins {
         return o
     }
 
+    private fun compiled(realm: Realm, site: RegExpSite): RegExpProgram {
+        val prog = try {
+            realm.agent.uncounted { RegExpEngine.compile(site.pattern, site.flags) }
+        } catch (e: RegExpSyntaxError) {
+            throw JSException.syntaxError("Invalid regular expression: /${site.pattern}/${site.flags}: ${e.message}")
+        }
+        site.compiled = prog
+        return prog
+    }
+
     /** Creates the object for a regular expression literal (the program is compiled once per site). */
     private fun literal(realm: Realm, site: RegExpSite): JSObject {
-        var prog = site.compiled as? RegExpProgram
-        if (prog == null) {
-            prog = try {
-                realm.agent.uncounted { RegExpEngine.compile(site.pattern, site.flags) }
-            } catch (e: RegExpSyntaxError) {
-                throw JSException.syntaxError("Invalid regular expression: /${site.pattern}/${site.flags}: ${e.message}")
-            }
-            site.compiled = prog
-        }
+        val prog = site.compiled as? RegExpProgram ?: compiled(realm, site)
         val proto = realm.regExpLiteralProto ?: realm.intrinsic(PROTO).also { realm.regExpLiteralProto = it }
         val o = JSRegExp(proto)
         o.realm = realm
         o.legacyFeatures = true
-        // `lastIndex` from the layout of the realm's literals (the shape defineOwn reaches, made once)
+        // `lastIndex` with the shape of the realm's literals (the one defineOwn reaches, looked up once)
         val root = Shape.emptyShapeOf(o)
-        var l = realm.regExpLiteralLayout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, arrayOf("lastIndex"), Attr.WRITABLE)
-            realm.regExpLiteralLayout = l
+        var s = realm.regExpLiteralShape
+        if (s == null || !s.isUnder(root)) {
+            s = root?.append("lastIndex", Attr.WRITABLE)
+            realm.regExpLiteralShape = s
         }
-        if (l != null) o.props = PropertyMap.withLayout(l, arrayOf(0.0))
-        else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
+        if (s != null) {
+            o.s0 = 0.0
+            o.shape = s
+        } else o.defineOwn("lastIndex", 0.0, Attr.WRITABLE)
         o.originalSource = site.pattern
         o.originalFlags = site.flags
         o.program = prog
@@ -471,8 +563,51 @@ internal object RegExpBuiltins {
         val agent = realm.agent
         // (a search may scan the whole input without reaching the matcher's own checks)
         agent.work(s.length.toLong())
-        return prog.matcher(s) { agent.checkInterrupt() }
+        val config = agent.config
+        val compiled = if (config.executionMode == dev.mooner.neonjs.jit.Jit.MODE_INTERPRETER) null else RegExpJit.codeFor(prog, config)
+        val i = prog.id and (agent.matchers.size - 1)
+        val m = agent.matchers[i]
+        if (m == null || m.prog !== prog || m.compiled !== compiled) return prog.matcher(s, agent.interruptCheck, compiled)
+        // (whoever matches meanwhile, a replacer say, does not find it)
+        agent.matchers[i] = null
+        m.reuse(s)
+        return m
     }
+
+    /** Gives back [m], a matcher its user is done with, for the next match of its program. */
+    private fun release(realm: Realm, m: RegExpMatcher) {
+        val ms = realm.agent.matchers
+        if (m.rest()) ms[m.prog.id and (ms.size - 1)] = m
+    }
+
+    /**
+     * Whether [r]'s first property is the `lastIndex` it was made with, as it is for any but one whose properties were
+     * moved: not configurable, it is not deleted, and a data property.
+     */
+    private fun ownsLastIndex(r: JSRegExp): Boolean = r.shape != null && r.used > 0 && r.keys[0] == "lastIndex"
+
+    /** ToLength(Get([r], "lastIndex")) */
+    private fun lastIndexOf(r: JSRegExp): Long {
+        if (ownsLastIndex(r)) {
+            val v = r.s0
+            val d = if (v is PropertyMap.NumberCell) v.value else if (v is Double) v else -1.0
+            val i = d.toInt()
+            if (i >= 0 && i.toDouble() == d) return i.toLong()
+        }
+        return Ops.toLength(r.get("lastIndex", r))
+    }
+
+    /** Set([r], "lastIndex", [i], true) */
+    private fun setLastIndex(r: JSRegExp, i: Int) {
+        if (ownsLastIndex(r) && r.flags[0] and Attr.WRITABLE != 0) PropertyMap.putNumber0(r, i.toDouble())
+        else r.setOrThrow("lastIndex", i.toDouble())
+    }
+
+    /**
+     * Where the match of [m] looked for from [from] starts, for its result. (In unicode mode one looked for from the
+     * middle of a surrogate pair may start before it: at [from] then, unless it ends there.)
+     */
+    private fun startOf(m: RegExpMatcher, from: Int): Int = maxOf(m.start(0), minOf(from, m.end(0)))
 
     private inline fun <T> guardStack(block: () -> T): T = try {
         block()
@@ -483,26 +618,29 @@ internal object RegExpBuiltins {
     /** RegExpBuiltinExec(R, S); when ![wantResult] returns `true` instead of the match array on success. */
     fun builtinExec(realm: Realm, r: JSRegExp, s: String, wantResult: Boolean = true): Any? {
         val length = s.length
-        var lastIndex = Ops.toLength(r.get("lastIndex", r))
+        var lastIndex = lastIndexOf(r)
         val prog = programOf(r)
         val flags = prog.flags
         val global = flags and FLAG_GLOBAL != 0
         val sticky = flags and FLAG_STICKY != 0
         if (!global && !sticky) lastIndex = 0
         if (lastIndex > length) {
-            r.setOrThrow("lastIndex", 0.0) // only global or sticky regexps get here: lastIndex is 0 otherwise
+            setLastIndex(r, 0) // only global or sticky regexps get here: lastIndex is 0 otherwise
             return Null
         }
         val m = newMatcher(realm, prog, s)
         if (!guardStack { m.match(lastIndex.toInt()) }) {
-            if (global || sticky) r.setOrThrow("lastIndex", 0.0)
+            release(realm, m)
+            if (global || sticky) setLastIndex(r, 0)
             return Null
         }
-        val matchStart = maxOf(m.start(0), lastIndex.toInt())
+        val matchStart = startOf(m, lastIndex.toInt())
         val e = m.end(0)
-        if (global || sticky) r.setOrThrow("lastIndex", e.toDouble())
+        if (global || sticky) setLastIndex(r, e)
         legacyTarget(realm, r)?.update(s, matchStart, e, m, prog.captureCount - 1)
-        return if (wantResult) buildResult(realm, prog, s, m, matchStart, e) else true
+        val result: Any = if (wantResult) buildResult(realm, prog, s, m, matchStart, e) else true
+        release(realm, m)
+        return result
     }
 
     /** True if [o]'s "exec" is the intrinsic %RegExp.prototype.exec% data property (found without side effects). */
@@ -519,15 +657,13 @@ internal object RegExpBuiltins {
         return false
     }
 
-    /** Captures of the current match of [m] as code unit positions (start, end pairs; -1 = undefined). */
-    private fun capturePositions(m: RegExpMatcher, n: Int, matchStart: Int): IntArray {
-        val a = IntArray(2 * n)
-        for (i in 0 until n) {
-            a[2 * i] = m.start(i)
-            a[2 * i + 1] = m.end(i)
-        }
-        a[0] = matchStart
-        return a
+    /**
+     * Writes the captures of the current match of [m] ([n] with the match itself) to [a] at [at], as code unit positions
+     * (start, end pairs; -1 = undefined).
+     */
+    private fun capturePositions(m: RegExpMatcher, n: Int, matchStart: Int, a: IntArray, at: Int) {
+        System.arraycopy(m.cap, 0, a, at, 2 * n)
+        a[at] = matchStart
     }
 
     private fun buildResult(realm: Realm, prog: RegExpProgram, s: String, m: RegExpMatcher, matchStart: Int, matchEnd: Int): JSArray {
@@ -588,24 +724,27 @@ internal object RegExpBuiltins {
 
     private val RESULT_KEYS: Array<Any> = arrayOf("index", "input", "groups")
 
-    /** The layout of exec results' named properties; its root identifies the realm (as ObjectLiteralSite keeps one). */
-    private var resultLayout: PropertyMap.Layout? = null
+    /** The shape of exec results; its tree identifies the realm (as ObjectLiteralSite keeps one). */
+    private var resultShape: Shape? = null
 
     /** Gives exec result [a] its `index`, `input` and `groups`, in that order (the groups made before are unobservable). */
     private fun resultProps(a: JSArray, index: Double, input: String, groups: Any?) {
         val root = Shape.emptyShapeOf(a)
-        var l = resultLayout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, RESULT_KEYS)
-            if (l == null) {
+        var s = resultShape
+        if (s == null || !s.isUnder(root)) {
+            s = root?.appendAll(RESULT_KEYS)
+            if (s == null) {
                 a.defineOwn("index", index, Attr.ALL)
                 a.defineOwn("input", input, Attr.ALL)
                 a.defineOwn("groups", groups, Attr.ALL)
                 return
             }
-            resultLayout = l
+            resultShape = s
         }
-        a.props = PropertyMap.withLayout(l, arrayOf(index, input, groups))
+        a.s0 = index
+        a.s1 = input
+        a.s2 = groups
+        a.shape = s
     }
 
     private fun pair(realm: Realm, a: Int, b: Int): JSArray = JSArray.of(realm.arrayPrototype, arrayOf(a.toDouble(), b.toDouble()))
@@ -641,8 +780,18 @@ internal object RegExpBuiltins {
     fun symbolMatch(realm: Realm, t: Any?, string: Any?): Any? {
         val rx = thisObject(t, "Symbol.match")
         val s = Ops.toString(string)
+        if (rx is JSRegExp && pristine(realm, rx)) {
+            // (each step finds it so again: none runs code)
+            val flags = rx.program?.flags ?: 0
+            return if (flags and FLAG_GLOBAL == 0) builtinExec(realm, rx, s) else matches(realm, rx, s, flagString(flags))
+        }
         val flags = flagsOf(realm, rx)
         if (flags.indexOf('g') < 0) return regExpExec(realm, rx, s)
+        return matches(realm, rx, s, flags)
+    }
+
+    /** The steps of RegExp.prototype[Symbol.match] with a global [rx], whose `flags` are [flags]. */
+    private fun matches(realm: Realm, rx: JSObject, s: String, flags: String): Any? {
         val fullUnicode = hasUnicodeFlag(flags)
         rx.setOrThrow("lastIndex", 0.0)
         val out = ArrayList<Any?>()
@@ -654,7 +803,7 @@ internal object RegExpBuiltins {
             var legacy: LegacyRegExpStatics? = null
             val agent = realm.agent
             while (li <= s.length && guardStack { m.match(li.toInt()) }) {
-                val start = maxOf(m.start(0), li.toInt())
+                val start = startOf(m, li.toInt())
                 val e = m.end(0)
                 agent.tick()
                 if (out.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(out.size * 64L)
@@ -663,6 +812,7 @@ internal object RegExpBuiltins {
                 legacy?.update(s, start, e, m, prog.captureCount - 1)
                 li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
             }
+            release(realm, m)
             rx.setOrThrow("lastIndex", 0.0)
             return if (out.isEmpty()) Null else Builtins.arrayOf(realm, out)
         }
@@ -801,78 +951,77 @@ internal object RegExpBuiltins {
         val prog = programOf(rx)
         val n = prog.captureCount
         val m = newMatcher(realm, prog, s)
-        val matches = ArrayList<IntArray>()
+        val replacement = if (fn == null) ReplacementTemplate(template, n - 1, prog.groupNames) else null
         val agent = realm.agent
-        if (global) {
-            var li = 0L
-            while (li <= s.length && guardStack { m.match(li.toInt()) }) {
-                val start = maxOf(m.start(0), li.toInt())
-                val e = m.end(0)
-                agent.tick()
-                if (matches.size and 0xFFFF == 0xFFFF) agent.reserveAllocation(matches.size * (64L + 8L * n))
-                matches.add(capturePositions(m, n, start))
-                li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
+        val acc = CharBuffer(agent, s.length)
+        var end = 0 // what is replaced ends, in s
+        // the positions of each match, kept for [fn]: it runs when all are found (without it, only the last's are)
+        var caps = IntArray(2 * n)
+        var used = 0
+        var li = 0L
+        while (li <= s.length && guardStack { m.match(li.toInt()) }) {
+            val start = startOf(m, li.toInt())
+            val e = m.end(0)
+            agent.tick()
+            if (fn != null && used != 0) {
+                if (used + 2 * n > caps.size) {
+                    agent.reserveAllocation(caps.size * 8L)
+                    caps = caps.copyOf(caps.size * 2)
+                }
+            } else used = 0
+            capturePositions(m, n, start, caps, used)
+            used += 2 * n
+            if (replacement != null) {
+                acc.append(s, end, start)
+                replacement.append(acc, s, caps)
+                end = e
             }
-        } else if (guardStack { m.match(0) }) {
-            matches.add(capturePositions(m, n, m.start(0)))
+            if (!global) break
+            li = if (e == start) advance(s, e.toLong(), fullUnicode) else e.toLong()
         }
-        if (matches.isNotEmpty()) legacyTarget(realm, rx)?.update(s, matches[matches.size - 1])
-        if (global) rx.setOrThrow("lastIndex", 0.0)
-        val names = prog.groupNames
-        val simpleTemplate = fn == null && template.indexOf('$') < 0
-        val acc = StringBuilder()
-        var nextSourcePosition = 0
-        for ((k, caps) in matches.withIndex()) {
-            agent.workStep(k)
-            val position = caps[0]
-            val matched = s.substring(position, caps[1])
-            val replacement: String
-            if (simpleTemplate) {
-                replacement = template
-            } else {
-                val captures = ArrayList<Any?>(n)
-                for (i in 1 until n) {
-                    val cs = caps[2 * i]
-                    val ce = caps[2 * i + 1]
-                    captures.add(if (cs < 0 || ce < 0) Undefined else s.substring(cs, ce))
-                }
-                var groups: Any? = Undefined
-                if (names != null) {
-                    val g = JSObject(null)
-                    var matchedNames: HashSet<String>? = null
-                    for (i in 1 until n) {
-                        val name = names[i] ?: continue
-                        if (matchedNames != null && name in matchedNames) continue
-                        val v = captures[i - 1]
-                        if (v !== Undefined) {
-                            if (matchedNames == null) matchedNames = HashSet()
-                            matchedNames.add(name)
-                        }
-                        g.createDataPropertyOrThrow(PK.fromString(name), v)
-                    }
-                    groups = g
-                }
-                replacement = if (fn != null) {
-                    val args = ArrayList<Any?>(n + 3)
-                    args.add(matched)
-                    args.addAll(captures)
-                    args.add(position.toDouble())
-                    args.add(s)
-                    if (groups !== Undefined) args.add(groups)
-                    Ops.toString(fn.call(Undefined, args.toTypedArray()))
-                } else {
-                    StringBuiltins.getSubstitution(realm, matched, s, position, captures, groups, template)
-                }
-            }
-            if (position >= nextSourcePosition) {
-                val total = acc.length.toLong() + (position - nextSourcePosition) + replacement.length
-                if (total > 65536) realm.agent.checkStringLength(total)
-                acc.append(s, nextSourcePosition, position).append(replacement)
-                nextSourcePosition = position + matched.length
-            }
+        release(realm, m)
+        if (used > 0) legacyTarget(realm, rx)?.update(s, caps, used - 2 * n, n - 1)
+        if (global) setLastIndex(rx, 0)
+        if (used == 0) return s
+        if (fn != null) for (at in 0 until used step 2 * n) {
+            agent.workStep(at / (2 * n))
+            acc.append(s, end, caps[at])
+            val r = Ops.toString(fn.call(Undefined, replacerArguments(s, prog, caps, at)))
+            acc.append(r, 0, r.length)
+            end = caps[at + 1]
         }
-        if (nextSourcePosition < s.length) acc.append(s, nextSourcePosition, s.length)
+        acc.append(s, end, s.length)
         return acc.toString()
+    }
+
+    /** What a replacer is called with for the match whose positions are at [at] of [caps]. */
+    private fun replacerArguments(s: String, prog: RegExpProgram, caps: IntArray, at: Int): Array<Any?> {
+        val n = prog.captureCount
+        val names = prog.groupNames
+        val args = arrayOfNulls<Any?>(n + (if (names != null) 3 else 2))
+        for (i in 0 until n) {
+            val cs = caps[at + 2 * i]
+            val ce = caps[at + 2 * i + 1]
+            args[i] = if (cs < 0 || ce < 0) Undefined else s.substring(cs, ce)
+        }
+        args[n] = Ops.num(caps[at])
+        args[n + 1] = s
+        if (names != null) {
+            val g = JSObject(null)
+            var matched: HashSet<String>? = null
+            for (i in 1 until n) {
+                val name = names[i] ?: continue
+                if (matched != null && name in matched) continue
+                val v = args[i]
+                if (v !== Undefined) {
+                    if (matched == null) matched = HashSet()
+                    matched.add(name)
+                }
+                g.createDataPropertyOrThrow(PK.fromString(name), v)
+            }
+            args[n + 2] = g
+        }
+        return args
     }
 
     fun symbolSearch(realm: Realm, t: Any?, string: Any?): Any? {
@@ -965,7 +1114,7 @@ internal object RegExpBuiltins {
         var matched = false
         while (q < size) {
             if (!guardStack { m.search(q) }) break
-            val qm = maxOf(m.start(0), q)
+            val qm = startOf(m, q)
             if (qm >= size) break
             if (!matched) {
                 matched = true
@@ -988,6 +1137,7 @@ internal object RegExpBuiltins {
             }
             q = p
         }
+        release(realm, m)
         out.add(s.substring(p, size))
         return Builtins.arrayOf(realm, out)
     }

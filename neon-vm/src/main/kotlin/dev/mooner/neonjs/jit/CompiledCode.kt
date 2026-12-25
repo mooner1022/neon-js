@@ -13,7 +13,8 @@ import dev.mooner.neonjs.vm.VmFrame
  * follows this contract, whichever entries it supports.
  *
  * Code may also leave the frame to the interpreter midway (an exit): run then returns what the interpreter returns for
- * the frame, or, for a frame it was given interpreted, [VmRt.DEOPTED] (the interpreter continues it).
+ * the frame, or, for a frame it was given interpreted, [VmRt.DEOPTED] (the interpreter continues it), or [VmRt.REENTER]
+ * (the frame is to be given to the same code again).
  *
  * (Part of the core's interface for languages: public for NeonJS's language modules, not a stable API.)
  */

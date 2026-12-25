@@ -6,6 +6,7 @@ import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.HostException
 import dev.mooner.neonjs.vm.JSPromise
 import dev.mooner.neonjs.vm.Promises
+import dev.mooner.neonjs.vm.Rt
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.CompletionStage
@@ -121,7 +122,7 @@ class HostBridge @JvmOverloads constructor(
         is Int -> v.toDouble()
         // a long is a number while the number is exact (|v| <= 2^53 - 1), and a BigInt beyond that: a 64-bit ID or
         // timestamp keeps its value instead of rounding to a nearby number
-        is Long -> if (v in -MAX_SAFE_LONG..MAX_SAFE_LONG) v.toDouble() else BigInteger.valueOf(v)
+        is Long -> if (v in -MAX_SAFE_LONG..MAX_SAFE_LONG) v.toDouble() else JSBigInt.of(v)
         is Float -> v.toDouble()
         is Short -> v.toDouble()
         is Byte -> v.toDouble()
@@ -129,7 +130,8 @@ class HostBridge @JvmOverloads constructor(
         // the engine's own strings; any other CharSequence (StringBuilder, CharBuffer, Android's Spanned) is mutable
         // or carries more than its text, so it stays a host object rather than a copy of the text
         is Rope -> v
-        is BigInteger -> v
+        is BigInteger -> JSBigInt.of(v)
+        is JSBigInt -> v
         is BigDecimal -> v.toDouble()
         is Undefined -> Undefined
         is Null -> Null
@@ -218,8 +220,8 @@ class HostBridge @JvmOverloads constructor(
         fun complete(x: Any?) {
             try {
                 f.complete(toHost(x, elementType))
-            } catch (e: JSException) {
-                f.completeExceptionally(gate.rejectionToHost(e.value))
+            } catch (t: Throwable) {
+                f.completeExceptionally(gate.rejectionToHost(Rt.thrownValue(t, realm)))
             }
         }
         val p: JSPromise = when (v) {
@@ -521,9 +523,9 @@ class HostBridge @JvmOverloads constructor(
                 t.isEnum -> if (t.enumConstants.any { (it as Enum<*>).name == v.toString() }) 2 else IMPOSSIBLE
                 else -> IMPOSSIBLE
             }
-            is BigInteger -> return when (t) {
+            is JSBigInt -> return when (t) {
                 BigInteger::class.java -> 0
-                java.lang.Long.TYPE, java.lang.Long::class.java -> if (v.bitLength() < 64) 1 else IMPOSSIBLE
+                java.lang.Long.TYPE, java.lang.Long::class.java -> if (v.isLong()) 1 else IMPOSSIBLE
                 java.lang.Number::class.java, Any::class.java -> 3
                 else -> IMPOSSIBLE
             }
@@ -620,8 +622,8 @@ class HostBridge @JvmOverloads constructor(
             java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> return Ops.toBoolean(v)
             java.lang.Double.TYPE, java.lang.Double::class.java -> return Ops.toNumber(v)
             java.lang.Float.TYPE, java.lang.Float::class.java -> return Ops.toNumber(v).toFloat()
-            java.lang.Long.TYPE, java.lang.Long::class.java -> return if (v !is BigInteger) Ops.toNumber(v).toLong()
-                else if (v.bitLength() < 64) v.toLong() else throw JSException.rangeError("BigInt $v does not fit in a long")
+            java.lang.Long.TYPE, java.lang.Long::class.java -> return if (v !is JSBigInt) Ops.toNumber(v).toLong()
+                else if (v.isLong()) v.toLong() else throw JSException.rangeError("BigInt $v does not fit in a long")
             Integer.TYPE, Integer::class.java -> return Ops.toNumber(v).toInt()
             java.lang.Short.TYPE, java.lang.Short::class.java -> return Ops.toNumber(v).toInt().toShort()
             java.lang.Byte.TYPE, java.lang.Byte::class.java -> return Ops.toNumber(v).toInt().toByte()
@@ -630,8 +632,8 @@ class HostBridge @JvmOverloads constructor(
                 return Ops.toNumber(v).toInt().toChar()
             }
             java.lang.Number::class.java -> return toObject(v) as? Number ?: Ops.toNumber(v)
-            BigInteger::class.java -> return v as? BigInteger ?: Ops.bigIntFromDouble(Ops.toNumber(v))
-            BigDecimal::class.java -> return if (v is BigInteger) BigDecimal(v) else BigDecimal(Ops.toNumber(v))
+            BigInteger::class.java -> return (v as? JSBigInt)?.toBigInteger() ?: BigDecimal(Ops.toNumber(v)).toBigIntegerExact()
+            BigDecimal::class.java -> return if (v is JSBigInt) BigDecimal(v.toBigInteger()) else BigDecimal(Ops.toNumber(v))
         }
         if (isFutureType(t)) return futureOf(v, elementType(gt, 0))
         if (v is JSObject) dateTimeOf(v, t)?.let { return it }
@@ -724,7 +726,7 @@ class HostBridge @JvmOverloads constructor(
         } else v
         is CharSequence -> v.toString()
         // a BigInt that fits in 64 bits is a Long (the type a long becomes on the way back), others stay BigIntegers
-        is BigInteger -> if (v.bitLength() < 64) v.toLong() else v
+        is JSBigInt -> if (v.isLong()) v.toLong() else v.toBigInteger()
         is HostObject -> v.target
         is HostClassObject -> v.cls
         is JSObject -> if (access.allowObjectViews) objectView(v) else gate.wrapValue(v)
@@ -979,7 +981,7 @@ class HostBridge @JvmOverloads constructor(
             else -> -1
         }
         is CharSequence -> if (v.length == 1) 8 else 9
-        is BigInteger -> if (v.bitLength() < 64) 10 else 11
+        is JSBigInt -> if (v.isLong()) 10 else 11
         is HostObject, is HostClassObject, is ProxyObject -> -1
         // a JS Map or Set converts where a plain object does not (cost: a Map or Set view), so a choice remembered for
         // objects must not decide for them
@@ -1195,7 +1197,8 @@ class HostBridge @JvmOverloads constructor(
     }
 
     fun hostError(t: Throwable): Throwable = when (t) {
-        is JSException, is TerminationException -> t
+        // (a HostException: thrown under a call the host's member made into JS, and by the host's code there)
+        is JSException, is HostException, is TerminationException -> t
         // a fault under a call the host's member made into a context (a nested eval): still a fault here, not a host
         // exception the script catches
         is NeonEngineFaultException -> EngineFaultException(t.cause ?: t)

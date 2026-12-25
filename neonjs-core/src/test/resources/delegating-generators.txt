@@ -1,0 +1,177 @@
+0 {"value":0,"done":false}
+1 {"value":1,"done":false}
+2 {"value":2,"done":false}
+leaf finally ["v1","v2","v3"]
+mid got retv1,v2,v3
+3 {"value":"between retv1,v2,v3","done":false}
+top got retv1,v2,v3/v4
+4 {"value":7,"done":false}
+5 {"value":8,"done":false}
+top finally
+6 {"value":"retv1,v2,v3/v4","done":true}
+leaf finally []
+mid got ret
+0 {"value":"between ret","done":false}
+top got ret/w1
+1 {"value":7,"done":false}
+2 {"value":8,"done":false}
+top finally
+3 {"value":"ret/w1","done":true}
+0 {"value":0,"done":false}
+1 {"value":1,"done":false}
+leaf finally [1]
+top caught T
+2 {"value":"after","done":false}
+top finally
+3 {"done":true}
+0 {"value":0,"done":false}
+1 {"value":1,"done":false}
+leaf finally [1]
+top finally
+2 {"value":"R","done":true}
+0 throws early
+0 {"value":"early","done":true}
+leaf finally [null,null,null,null]
+mid got ret,,,
+top got ret,,,/undefined
+top finally
+[0,1,2,3,"between ret,,,",7,8]
+leaf finally [null,null]
+mid got ret,
+[0,1,"between ret,"]
+of 0
+of 1
+leaf finally [null]
+top finally
+leaf finally [null]
+top finally
+0 1
+0 {"value":0,"done":false}
+1 {"value":1,"done":false}
+2 {"value":2,"done":false}
+3 {"value":3,"done":false}
+4 {"value":4,"done":false}
+5 {"value":5,"done":false}
+leaf finally [null,2,3,4,5,6]
+C done with ret,2,3,4,5,6
+B done with C
+6 {"value":"B","done":true}
+7 {"done":true}
+8 {"done":true}
+A done with undefined
+9 {"value":"A","done":true}
+10 {"done":true}
+11 {"done":true}
+0 {"value":1,"done":false}
+inner: TypeError
+1 {"value":2,"done":false}
+x done with undefined
+y done with x
+2 {"value":"y","done":true}
+re2: TypeError
+{"value":2,"done":false}
+0 {"done":true}
+caught TypeError 
+o3 {"value":"c","done":false}
+{"value":3,"done":false}
+0 {"done":true}
+0 {"value":"b0","done":false}
+1 {"value":"at 3 E0","done":false}
+2 {"value":"b1","done":false}
+3 {"value":"at 6 E1","done":false}
+4 {"value":"b1","done":false}
+5 {"value":"at 3 E1","done":false}
+6 {"value":"b2","done":false}
+7 throws E2
+0 {"value":"b0","done":false}
+1 throws E0
+next undefined
+done? 0
+done? 0
+done? 0
+done? 0
+value? 0
+0 {"done":false,"value":"s0"}
+done? 0
+next 1
+done? 1
+done? 1
+done? 1
+done? 1
+value? 1
+1 {"done":false,"value":"s1"}
+done? 1
+next 2
+done? 2
+value? 2
+foreign got s2
+f1 done with s2
+f2 done with f1
+2 {"value":"f2","done":true}
+next undefined
+done? 0
+done? 0
+done? 0
+value? 0
+next undefined
+done? 1
+done? 1
+done? 1
+value? 1
+next undefined
+done? 2
+value? 2
+foreign got s2
+f3 done with s2
+["s0","s1"]
+next undefined
+done? 0
+done? 0
+done? 0
+done? 0
+value? 0
+of s0
+next undefined
+done? 1
+done? 1
+done? 1
+done? 1
+value? 1
+of s1
+return undefined
+g2 done with flip
+0 {"value":"g2","done":true}
+own next undefined
+0 {"value":0,"done":false}
+own next 1
+1 {"value":1,"done":false}
+own next 2
+2 {"value":2,"done":false}
+own next 3
+leaf finally [1,2,3]
+own done with ret1,2,3
+3 {"value":"own","done":true}
+0 {"value":1,"done":false}
+1 {"value":2,"done":false}
+2 {"value":3,"done":false}
+leaf finally [0,1,2,3]
+p1 done with ret0,1,2,3
+p2 done with p1
+3 {"value":"p2","done":true}
+patched 0
+patched undefined
+0 {"value":0,"done":false}
+patched 1
+patched 1
+leaf finally [1]
+p3 done with ret1
+1 {"value":"p3","done":true}
+TypeError
+1476506852 201 -1742901896 201
+38310951 78 -1742901896 201
+1476506852 201 -1742901896 201
+1476506852 201 -1742901896 201
+[0,1,2,3,4]
+400
+sa,sb,sc
+false

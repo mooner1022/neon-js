@@ -3,6 +3,14 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.CodeUnit
 
 /**
+ * A method a dialect has a function's code in, called by its other compiled code with the arguments as JVM parameters:
+ * [desc] its descriptor, [slots] the locals its parameters take (but `this`). Its class is the dialect's
+ * ([Dialect.codeClass]), which declares the method and calls it for `run`; the code generator reads its parameters
+ * at the start (IrCodegen.entry), before anything is stored in the locals `run` keeps its own in.
+ */
+class EntryMethod(@JvmField val name: String, @JvmField val desc: String, @JvmField val slots: Int)
+
+/**
  * The optimizing tier's intermediate representation (docs/OPTIMIZING_TIER.md, "IR"): a control flow graph of [Block]s
  * whose instructions are in SSA form. A [Value] is defined once: a constant, a parameter, a phi at the start of a
  * block, or an instruction's result.
@@ -27,23 +35,72 @@ class Graph(
      * an entry at each.
      */
     @JvmField var osrDeclined = 0
+    /** The headers of the loops that are not in the code, as no activation has been in them (Ir.LEAVE) or got to them, sorted. */
+    @JvmField var unseen = IntArray(0)
+    /** Whether loops have no entry because an allocation that is not made is live there (GraphBuilder.forgetEntries). */
+    @JvmField var closed = false
+    /**
+     * Whether the code makes what a version not to be entered at loops would not (CodeUnit.enteredAtLoops): activations
+     * that start in it are worth one of their own (T2Code.startedAgain).
+     */
+    @JvmField var forLoops = false
+    /** How many registers of the language's own the function's body has (GraphBuilder.Body.hidden), after the bytecode's. */
+    @JvmField var hidden = 0
     /** Objects the code needs at run time (T2Code.data), each once. */
     @JvmField val data = ArrayList<Any?>()
+    /** What the builder took from the language's caches at the pcs of each unit, to speculate on ([Grounds]). */
+    @JvmField val grounds = HashMap<CodeUnit, HashMap<Int, Grounds>>()
+
+    /** What is speculated at [pc] of [code] from here on is made on [on]. */
+    fun rely(code: CodeUnit, pc: Int, on: Grounds) {
+        grounds.getOrPut(code) { HashMap() }[pc] = on
+    }
+
     /**
      * Whether the code's frames are interpreted ones from their start (a generator's, an async function's: they suspend):
      * the entry dispatch sends pc 0 to the start, never to a loop header there (Ir.SUSPEND).
      */
     @JvmField var startsInterpreted = false
     /**
+     * Whether what the code reads of the frame where an activation resumes has the kind of what the suspension wrote
+     * there, checked where it is entered ([resumed], KindSystem.resumeKind): an activation the interpreter suspended may
+     * hold something else.
+     */
+    @JvmField var resumeKinds = true
+    /**
      * For a baseline (T2.compileBaselines) compiled with the tier on: at a loop back edge whose budget ran out, the code
      * looks for a later version of its block's code (the tier's) with an entry at that header, and goes on there
      * (Deopt.tierUp), as the baseline compiler's code does (JitInput.tierUp).
      */
     @JvmField var tierUp = false
+    /** Whether the code's loops leave it now and then to enter it again ([T2.REENTER]). */
+    @JvmField var reenters = false
     /** Whether a loop was copied on a closure test (Unswitch): T2 builds the graph again without that where it is too large. */
     @JvmField var unswitched = false
     /** Whether the graph is made into a baseline (T2.compileBaselines): its class is shared by its bytes. */
     @JvmField var baselineCode = false
+    /**
+     * The number of parameters of a function whose code other compiled code calls with JVM parameters (T2Code.direct), or
+     * -1: its code is then the method [codeMethod], which `run` calls: the direct call's own, given a null function, or,
+     * with [body] (code with loops), one the frame made is passed to, with the parameters.
+     */
+    @JvmField var direct = -1
+    @JvmField var body = false
+    /** Whether the code may end in a tail call. */
+    @JvmField var tailCalls = false
+    /** With [direct]: the parameters (bit k: the k-th) passed as doubles, and whether the result is one (T2Code). */
+    @JvmField var numbers = 0
+    @JvmField var numResult = false
+    /** The method the code is in place of `run`, where its dialect gives one ([Dialect.entryMethod]); null: none. */
+    @JvmField var method: EntryMethod? = null
+    val codeMethod: String get() = method?.name ?: if (direct < 0) "run" else if (body) "body" else IrCodegen.directName(direct, numResult)
+
+    /** What the suspension before [i], a RESUME_SLOT, writes to the slot it reads; null for what the resumption brings. */
+    fun resumed(i: Inst): Value? {
+        val s = i.block!!.preds.single().term.state!!
+        val named = code.numRegs
+        return if (i.b == 1) null else s.values.getOrNull(if (i.a < named) i.a else i.a + hidden)
+    }
 
     /** The index of [o] in [data], added if needed. */
     fun dataIndex(o: Any?): Int {
@@ -78,6 +135,11 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
      */
     @JvmField var entryRegs: Array<Value>? = null
     @JvmField var entryDepth = 0
+    /**
+     * For a loop header of a call compiled inlined: the call's records as they are there ([site]'s, with what allocations not
+     * made hold there), for the exits moved before the loop. Null: [site].
+     */
+    @JvmField var entrySite: InlineSite? = null
     /** For a loop header: the block before it holding what LICM moved out of the loop (null: none). */
     @JvmField var loopEntry: Block? = null
     /**
@@ -94,6 +156,13 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
     @JvmField var handler: Block? = null
     @JvmField var catchEntry = false
     /**
+     * [handler] where it has a way in ([Ir.TRY], never taken) from the blocks that enter its range, so that what they and
+     * those before them compute dominates it: a call compiled inlined has the caller's values there, a loop around a `try`
+     * what was moved out of it. What is live at the handler's entry is live all through this block too, which this says.
+     * (Code that suspends has none: it resumes past those blocks.)
+     */
+    val raises: Block? get() = handler?.takeIf { it.preds.isNotEmpty() }
+    /**
      * Where a suspended activation (a generator's, an async function's) resumes, at its [pc]: entered only by the code's
      * entry dispatch, its registers and operand stack read from the frame (Ir.RESUME_SLOT); its one predecessor ends
      * with the SUSPEND that leaves the code.
@@ -105,6 +174,13 @@ class Block(@JvmField var id: Int, @JvmField val pc: Int, @JvmField val site: In
     /** The successors: the terminator's targets. */
     val succs: List<Block> get() = if (insts.isEmpty()) emptyList() else term.targets
 
+    /** One way from [from] here goes, and what it gave the phis. */
+    fun dropPred(from: Block) {
+        val k = preds.indexOf(from)
+        preds.removeAt(k)
+        for (p in phis) p.inputs.removeAt(k)
+    }
+
     override fun toString() = "B$id"
 }
 
@@ -114,11 +190,27 @@ abstract class Value {
     @JvmField var kind: Byte = ANY_KIND
 }
 
+/** What makes [v] what it is stays ([Inst.relied]): the instruction, or those whose results a phi may be. */
+fun rely(v: Value) {
+    if (v is Inst) v.relied = true
+    if (v !is Phi) return
+    val seen = HashSet<Phi>()
+    val work = ArrayDeque<Phi>()
+    work.add(v)
+    while (work.isNotEmpty()) {
+        val p = work.removeLast()
+        if (seen.add(p)) for (x in p.inputs) if (x is Phi) work.add(x) else if (x is Inst) x.relied = true
+    }
+}
+
 /**
  * A constant: a JS value known when compiling. [k] is its index in the constants of code block [code] when it is read
  * from them (a string or another object constant), else -1.
  */
 class Const(@JvmField val value: Any?, @JvmField val k: Int = -1, @JvmField val code: CodeUnit? = null) : Value() {
+    /** In a state or [Block.entryRegs]: the register is dead there, whatever the interpreter has in it. */
+    @JvmField var dead = false
+
     override fun toString() = when (value) {
         is CharSequence -> "\"" + value.toString().take(20) + "\""
         null -> "null!"
@@ -143,7 +235,7 @@ class Inst(
     @JvmField var inputs: Array<Value>,
     @JvmField val a: Int,
     @JvmField val b: Int,
-    @JvmField val c: Int,
+    @JvmField var c: Int,
     @JvmField val pc: Int,
     @JvmField val stmt: Int,
 ) : Value() {
@@ -162,16 +254,34 @@ class Inst(
     /** For an instruction LICM moved out of its loop: the code block it was made from (its exits note failures there). */
     @JvmField var origin: dev.mooner.neonjs.compiler.CodeUnit? = null
     /**
-     * For int32 arithmetic whose every use truncates to 32 bits (ADD, SUB, SHR: IrBuilder.intArith): the int result
-     * wraps around, with no exit.
+     * For int32 arithmetic whose every use truncates to 32 bits (ADD, SUB, SHR: IrBuilder.intArith), whose int result
+     * wraps around, or a step that cannot leave the range (IrBuilder.boundedSteps): an int with no exit.
      */
     @JvmField var wraps = false
     /** For LOAD_SLOT, STORE_SLOT and ADD_SLOT: the checks not made, their facts holding there (KnownShapes bits). */
     @JvmField var known = 0
+    /**
+     * Something was decided or left out because this instruction's check passed (a branch that then goes one way only,
+     * a check that repeats it), and no input tells: it stays, whether its result is used or not ([rely]).
+     */
+    @JvmField var relied = false
+    /** Where a speculation it makes is noted that failed, [code] being the code it is of ([Speculation.pc]). */
+    fun place(code: CodeUnit): Int = if (pc < 0) code.code.size else pc
+
+    /** LICM moved it out of a loop that may not have got to it ([OpTable.earlyOf]): what it checks may not have been asked. */
+    @JvmField var early = false
     /** For INLINE_ENTER and INLINE_EXIT: the call they enter and leave. */
     @JvmField var callee: InlineSite? = null
 
     val isTerminator: Boolean get() = Ir.isTerminator(op)
+
+    /** This BRANCH made a jump to [keep], [drop] losing its block as a predecessor. */
+    fun jump(keep: Block, drop: Block) {
+        op = Ir.GOTO
+        inputs = arrayOf()
+        targets = listOf(keep)
+        drop.dropPred(block!!)
+    }
 
     override fun toString() = "v$id"
 }
@@ -201,6 +311,8 @@ class InlineSite(
 ) {
     /** 1 for a call in the function compiled, 2 for a call in that callee's body, and so on. */
     @JvmField val depth: Int = (parent?.depth ?: 0) + 1
+    /** How many registers of the language's own the body has (GraphBuilder.Body.hidden): in its states, after the bytecode's. */
+    @JvmField var hidden = 0
     /** Whether nothing can see the call from outside the frame: it is entered and left without a record (QuietInlines). */
     @JvmField var quiet = false
 
@@ -263,6 +375,11 @@ object Ir {
     const val THROW_ERROR = 1104
     /** SWITCH(index) the finally dispatch (JUMP_TABLE): to target k for index k, else to the last. */
     const val SWITCH = 1105
+    /**
+     * Into the range of exception handlers: a jump to the first target. The others are the handlers' entries
+     * ([Block.catchEntry]), which only exceptions reach ([Block.raises]).
+     */
+    const val TRY = 1107
 
     /** The core's operations are from 1000 to 1999. */
     /**
@@ -272,7 +389,12 @@ object Ir {
      * the block where the activation resumes ([Block.resumeEntry]), which the code's entry dispatch enters.
      */
     const val SUSPEND = 1106
-    /** (no inputs) slot [Inst.a] of the frame (a register, or the operand stack past them), where it resumes. */
+    /** Leaves for the interpreter, at [Inst.state]: a loop no activation has been in yet is there (GraphBuilder.unseen). */
+    const val LEAVE = 1108
+    /**
+     * (no inputs) slot [Inst.a] of the frame (a register, or the operand stack past them), where it resumes; with
+     * [Inst.b] 1 the language's own register [Inst.a] ([Graph.hidden]).
+     */
     const val RESUME_SLOT = 1026
 
     fun isCore(op: Int) = op in 1000..1999
@@ -295,7 +417,9 @@ object Ir {
         THROW -> "Throw"
         THROW_ERROR -> "ThrowError"
         SWITCH -> "Switch"
+        TRY -> "Try"
         SUSPEND -> "Suspend"
+        LEAVE -> "Leave"
         RESUME_SLOT -> "ResumeSlot"
         else -> "op$op"
     }

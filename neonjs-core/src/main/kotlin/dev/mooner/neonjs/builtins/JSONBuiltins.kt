@@ -1,14 +1,13 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 
 /** Object created by JSON.rawJSON (`[[IsRawJSON]]`). */
 class RawJSONObject(@JvmField val raw: String) : JSObject(null)
 
 internal object JSONBuiltins {
     fun install(realm: Realm) {
-        val json = JSObject(realm.objectPrototype)
+        val json = BuiltinObject(realm, realm.objectPrototype)
         realm.global("JSON", json)
         json.value(JSSymbol.toStringTag, "JSON", Attr.CONFIGURABLE)
         json.method(realm, "parse", 2) { f, _, args, _ ->
@@ -109,7 +108,7 @@ internal object JSONBuiltins {
                 while (i < s.length && s[i] in '0'..'9') i++
             }
             val text = s.substring(st, i)
-            return Node(java.lang.Double.parseDouble(text), text, null, null)
+            return Node(Decimals.read(text, 0, text.length), text, null, null)
         }
 
         private fun string(): String {
@@ -282,8 +281,9 @@ internal object JSONBuiltins {
                 if (i >= s.length || s[i] !in '0'..'9') err()
                 while (i < s.length && s[i] in '0'..'9') i++
             }
-            if (simple) return if (neg) (if (v == 0L) -0.0 else -v.toDouble()) else v.toDouble()
-            return java.lang.Double.parseDouble(s.substring(st, i))
+            // (small ones without a box each: what is parsed is kept)
+            if (simple) return if (!neg) Ops.num(v) else if (v == 0L) -0.0 else Ops.num(-v)
+            return Decimals.read(s, st, i)
         }
 
         /** A string: cut from the text where it has no escape, else built. */
@@ -495,12 +495,15 @@ internal object JSONBuiltins {
             else -> ""
         }
         val st = State(realm, replacerFn, propList, gap)
+        // (the object with the value at "" is a replacer's `this`, and nothing else's)
         val wrapper = JSObject(realm.objectPrototype)
-        wrapper.createDataPropertyOrThrow("", value)
-        val sb = StringBuilder()
-        val ok = serializeProperty(st, "", wrapper, sb)
+        if (replacerFn != null) wrapper.createDataPropertyOrThrow("", value)
+        // room for as much as was written last, where that was little
+        val sb = StringBuilder(minOf(realm.jsonLength, 4096))
+        val ok = serializeValue(st, "", 0, wrapper, value, sb)
         if (!ok) return Undefined
         realm.agent.checkStringLength(sb.length.toLong())
+        realm.jsonLength = sb.length
         return sb.toString()
     }
 
@@ -517,8 +520,15 @@ internal object JSONBuiltins {
             st.realm.agent.checkStringLength(sb.length.toLong())
         }
         var value = value0
-        if (value is JSObject || value is BigInteger) {
-            val toJSON = Ops.getV(st.realm, value, "toJSON")
+        // (what most values are)
+        if (st.replacer == null && value is String) {
+            quote(value, sb)
+            if (sb.length > 65536) st.realm.agent.checkStringLength(sb.length.toLong())
+            return true
+        }
+        if (value is JSObject || value is JSBigInt) {
+            // (cached by the shapes of what is written)
+            val toJSON = if (value is JSObject) PropCache.get(value, st.realm.toJSON) else Ops.getV(st.realm, value, "toJSON")
             if (Ops.isCallable(toJSON)) value = (toJSON as JSObject).call(value, arrayOf(PK.toValue(key ?: PK.fromIndex(index))))
         }
         if (st.replacer != null) value = st.replacer.call(holder, arrayOf(PK.toValue(key ?: PK.fromIndex(index)), value))
@@ -527,16 +537,14 @@ internal object JSONBuiltins {
                 is JSPrimitiveWrapper -> when (value.primitive) {
                     is Double -> value = Ops.toNumber(value)
                     is Boolean -> value = value.primitive
-                    is BigInteger -> value = value.primitive
+                    is JSBigInt -> value = value.primitive
                 }
                 is JSStringObject -> value = Ops.toString(value)
             }
         }
         when (value) {
             is RawJSONObject -> { sb.append(value.raw); return true }
-            Null -> { sb.append("null"); return true }
-            true -> { sb.append("true"); return true }
-            false -> { sb.append("false"); return true }
+            is Boolean -> { sb.append(if (value) "true" else "false"); return true }
             is CharSequence -> {
                 quote(value, sb)
                 // (a long string quoted may be several times as long)
@@ -544,16 +552,17 @@ internal object JSONBuiltins {
                 return true
             }
             is Double -> {
-                if (value.isNaN() || value.isInfinite()) sb.append("null") else sb.append(NumberConv.toString(value))
+                if (value.isNaN() || value.isInfinite()) sb.append("null") else NumberConv.append(sb, value)
                 return true
             }
-            is BigInteger -> throw JSException.typeError("Do not know how to serialize a BigInt")
+            is JSBigInt -> throw JSException.typeError("Do not know how to serialize a BigInt")
             is JSObject -> {
                 if (value.isCallable) return false
                 // (a level of the call depth, within the 5,000 levels of enter: Agent.nested)
                 st.realm.agent.nested { if (Ops.isArray(value)) serializeArray(st, value, sb) else serializeObject(st, value, sb) }
                 return true
             }
+            Null -> { sb.append("null"); return true }
             else -> return false
         }
     }
@@ -610,16 +619,40 @@ internal object JSONBuiltins {
     }
 
     /**
-     * The enumerable string keys of ordinary object [o] in order, from its property map without descriptors
-     * (EnumCache), or null where [o]'s keys need the general steps.
+     * The properties of ordinary object [o] whose keys are [e] ([serializeObject]'s, without a gap or a list of keys): a
+     * value read from its slot, and the key written as it was before (EnumCache.Entry.member).
      */
-    private fun plainKeys(o: JSObject): List<Any>? = EnumCache.of(o)?.keys?.asList()
+    private fun serializePlain(st: State, o: JSObject, e: EnumCache.Entry, sb: StringBuilder) {
+        val keys = e.keys
+        val shape = o.props?.shape
+        var first = true
+        for (j in keys.indices) {
+            val k = keys[j]!!
+            val mark = sb.length
+            if (!first) sb.append(',')
+            sb.append(e.member(j))
+            // (a toJSON method, a replacer or a getter may have changed the object: a shape that may be a cached one's
+            // is another then)
+            val p = o.props
+            val v = if (p != null && p.shape === shape && shape!!.cacheable && !e.hasAccessor) p.at(e.slots[j]) else o.get(k, o)
+            if (serializeValue(st, k, 0, o, v, sb)) first = false else sb.setLength(mark)
+        }
+    }
 
     private fun serializeObject(st: State, o: JSObject, sb: StringBuilder) {
         enter(st, o)
         val stepback = st.indent
         if (st.gap.isNotEmpty()) st.indent += st.gap
-        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) } ?: plainKeys(o)
+        val plain = if (st.propertyList == null) EnumCache.of(o) else null
+        if (plain != null && st.gap.isEmpty()) {
+            sb.append('{')
+            serializePlain(st, o, plain, sb)
+            sb.append('}')
+            st.stack.removeAt(st.stack.size - 1)
+            return
+        }
+        @Suppress("UNCHECKED_CAST")
+        val keys: List<Any> = st.propertyList?.map { PK.fromString(it) } ?: (plain?.keys?.asList() as List<Any>?)
             ?: o.ownPropertyKeys().filter { it !is JSSymbol && (o.getOwnProperty(it)?.enumerable == true) }
         sb.append('{')
         var first = true
@@ -650,7 +683,7 @@ internal object JSONBuiltins {
             if (i > 0) sb.append(',')
             if (st.gap.isNotEmpty()) sb.append('\n').append(st.indent)
             // an element of a dense array read directly (Get of it is unobservable); the key made only if seen
-            val v = if (a is JSArray && !a.sparse && i < a.denseLen && a.dense[i.toInt()] !== Hole) a.dense[i.toInt()]
+            val v = if (a is JSArray && !a.sparse && i < a.denseLen && !a.isHole(i.toInt())) a.boxedAt(i.toInt())
             else a.get(PK.fromIndex(i), a)
             if (!serializeValue(st, null, i, a, v, sb)) sb.append("null")
             i++
@@ -664,7 +697,7 @@ internal object JSONBuiltins {
 
 internal object ReflectBuiltins {
     fun install(realm: Realm) {
-        val r = JSObject(realm.objectPrototype)
+        val r = BuiltinObject(realm, realm.objectPrototype)
         realm.global("Reflect", r)
         r.value(JSSymbol.toStringTag, "Reflect", Attr.CONFIGURABLE)
         fun target(v: Any?): JSObject = v as? JSObject ?: typeErr("Reflect method called on non-object")
@@ -690,7 +723,7 @@ internal object ReflectBuiltins {
             val t = target(args.arg(0))
             val k = Ops.toPropertyKey(args.arg(1))
             t.get(k, if (args.size > 2) args[2] else t)
-        }
+        }.intrinsic = Direct.REFLECT_GET
         r.method(realm, "getOwnPropertyDescriptor", 2) { f, _, args, _ ->
             val t = target(args.arg(0))
             Ops.fromPropertyDescriptor(f.realm, t.getOwnProperty(Ops.toPropertyKey(args.arg(1))))

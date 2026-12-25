@@ -1,7 +1,6 @@
 package dev.mooner.neonjs.builtins
 
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -30,15 +29,16 @@ internal object NumberBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSPrimitiveWrapper(realm.objectPrototype, 0.0)
+        val proto = WrapperPrototype(realm, 0.0)
         realm.numberPrototype = proto
         val ctor = makeCtor(realm, "Number", 1, proto) { _, _, args, nt ->
             val n = if (args.isEmpty()) 0.0 else {
                 val prim = Ops.toNumeric(args[0])
-                if (prim is BigInteger) prim.toDouble() else prim as Double
+                if (prim is JSBigInt) prim.toDouble() else prim as Double
             }
             if (nt == null) n else JSPrimitiveWrapper(Ops.getPrototypeFromConstructor(nt) { it.numberPrototype }, n)
         }
+        ctor.intrinsic = Direct.NUMBER
         realm.global("Number", ctor)
         ctor.value("EPSILON", Math.ulp(1.0), Attr.NONE)
         ctor.value("MAX_SAFE_INTEGER", 9007199254740991.0, Attr.NONE)
@@ -48,13 +48,13 @@ internal object NumberBuiltins {
         ctor.value("NaN", Double.NaN, Attr.NONE)
         ctor.value("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY, Attr.NONE)
         ctor.value("POSITIVE_INFINITY", Double.POSITIVE_INFINITY, Attr.NONE)
-        ctor.method(realm, "isFinite", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && !v.isNaN() && !v.isInfinite() }
-        ctor.method(realm, "isInteger", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && Ops.isIntegral(v) }
-        ctor.method(realm, "isNaN", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && v.isNaN() }
+        ctor.method(realm, "isFinite", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && !v.isNaN() && !v.isInfinite() }.intrinsic = Direct.IS_FINITE
+        ctor.method(realm, "isInteger", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && Ops.isIntegral(v) }.intrinsic = Direct.IS_INTEGER
+        ctor.method(realm, "isNaN", 1) { _, _, args, _ -> val v = args.arg(0); v is Double && v.isNaN() }.intrinsic = Direct.IS_NAN
         ctor.method(realm, "isSafeInteger", 1) { _, _, args, _ ->
             val v = args.arg(0)
             v is Double && Ops.isIntegral(v) && abs(v) <= 9007199254740991.0
-        }
+        }.intrinsic = Direct.IS_SAFE_INTEGER
 
         proto.method(realm, "toExponential", 1) { _, t, args, _ ->
             val x = thisNumber(t, "toExponential")
@@ -73,7 +73,7 @@ internal object NumberBuiltins {
             if (x.isNaN()) "NaN"
             else if (x.isInfinite()) NumberConv.toString(x)
             else NumberConv.toFixed(x, f.toInt())
-        }
+        }.intrinsic = Direct.TO_FIXED
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> NumberConv.toString(thisNumber(t, "toLocaleString")) }
         proto.method(realm, "toPrecision", 1) { _, t, args, _ ->
             val x = thisNumber(t, "toPrecision")
@@ -94,14 +94,50 @@ internal object NumberBuiltins {
             val radix = if (r === Undefined) 10.0 else Ops.toIntegerOrInfinity(r)
             if (radix < 2 || radix > 36) rangeErr("toString() radix must be between 2 and 36")
             NumberConv.toStringRadix(x, radix.toInt())
-        }
+        }.intrinsic = MathIntrinsic.NUMBER_TO_STRING
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisNumber(t, "valueOf") }
     }
 }
 
 internal object MathBuiltins {
+    /** The functions of one number. */
+    private val OF_ONE = NativeDefs {
+        fun f1(name: String, intrinsic: Int = 0, op: (Double) -> Double) {
+            method(name, 1) { _, _, args, _ -> op(Ops.toNumber(args.arg(0))) }.intrinsic = intrinsic
+        }
+        f1("abs", MathIntrinsic.ABS) { abs(it) }
+        f1("acos", Direct.ACOS) { acos(it) }
+        f1("acosh") { x -> MathExtra.acosh(x) }
+        f1("asin", Direct.ASIN) { asin(it) }
+        f1("asinh") { x -> MathExtra.asinh(x) }
+        f1("atan", MathIntrinsic.ATAN) { atan(it) }
+        f1("atanh") { x -> MathExtra.atanh(x) }
+        f1("cbrt", Direct.CBRT) { cbrt(it) }
+        f1("ceil", MathIntrinsic.CEIL) { ceil(it) }
+        f1("clz32", Direct.CLZ32) { x -> Integer.numberOfLeadingZeros(Ops.toInt32(x)).toDouble() }
+        f1("cos", MathIntrinsic.COS) { cos(it) }
+        f1("cosh", Direct.COSH) { cosh(it) }
+        f1("exp", MathIntrinsic.EXP) { Math.exp(it) }
+        f1("expm1", Direct.EXPM1) { expm1(it) }
+        f1("floor", MathIntrinsic.FLOOR) { floor(it) }
+        f1("fround", Direct.FROUND) { x -> x.toFloat().toDouble() }
+        f1("log", MathIntrinsic.LOG) { ln(it) }
+        f1("log1p", Direct.LOG1P) { ln1p(it) }
+        f1("log10", Direct.LOG10) { log10(it) }
+        f1("log2", Direct.LOG2) { log2(it) }
+        f1("round", MathIntrinsic.ROUND) { MathExtra.round(it) }
+        f1("sign", Direct.SIGN) { sign(it) }
+        f1("sin", MathIntrinsic.SIN) { sin(it) }
+        f1("sinh", Direct.SINH) { sinh(it) }
+        f1("sqrt", MathIntrinsic.SQRT) { sqrt(it) }
+        f1("tan", MathIntrinsic.TAN) { tan(it) }
+        f1("tanh", Direct.TANH) { tanh(it) }
+        f1("trunc", MathIntrinsic.TRUNC) { MathExtra.trunc(it) }
+        f1("f16round") { x -> Float16.round(x) }
+    }
+
     fun install(realm: Realm) {
-        val m = JSObject(realm.objectPrototype)
+        val m = BuiltinObject(realm, realm.objectPrototype)
         realm.global("Math", m)
         m.value("E", Math.E, Attr.NONE)
         m.value("LN10", ln(10.0), Attr.NONE)
@@ -112,75 +148,15 @@ internal object MathBuiltins {
         m.value("SQRT1_2", sqrt(0.5), Attr.NONE)
         m.value("SQRT2", sqrt(2.0), Attr.NONE)
         m.value(JSSymbol.toStringTag, "Math", Attr.CONFIGURABLE)
-        fun f1(name: String, intrinsic: Int = 0, op: (Double) -> Double) {
-            m.method(realm, name, 1) { _, _, args, _ -> op(Ops.toNumber(args.arg(0))) }.intrinsic = intrinsic
-        }
-        f1("abs", MathIntrinsic.ABS) { abs(it) }
-        f1("acos") { acos(it) }
-        f1("acosh") { x -> MathExtra.acosh(x) }
-        f1("asin") { asin(it) }
-        f1("asinh") { x -> MathExtra.asinh(x) }
-        f1("atan", MathIntrinsic.ATAN) { atan(it) }
-        f1("atanh") { x -> MathExtra.atanh(x) }
-        f1("cbrt") { cbrt(it) }
-        f1("ceil", MathIntrinsic.CEIL) { ceil(it) }
-        f1("clz32") { x -> Integer.numberOfLeadingZeros(Ops.toInt32(x)).toDouble() }
-        f1("cos", MathIntrinsic.COS) { cos(it) }
-        f1("cosh") { cosh(it) }
-        f1("exp", MathIntrinsic.EXP) { Math.exp(it) }
-        f1("expm1") { expm1(it) }
-        f1("floor", MathIntrinsic.FLOOR) { floor(it) }
-        f1("fround") { x -> x.toFloat().toDouble() }
-        f1("log", MathIntrinsic.LOG) { ln(it) }
-        f1("log1p") { ln1p(it) }
-        f1("log10") { log10(it) }
-        f1("log2") { x ->
-            val r = ln(x) / ln(2.0)
-            val ri = Math.rint(r)
-            if (x > 0 && abs(r - ri) < 1e-12 && Math.pow(2.0, ri) == x) ri else r
-        }
-        f1("round", MathIntrinsic.ROUND) { MathExtra.round(it) }
-        f1("sign") { x -> if (x.isNaN()) x else if (x > 0) 1.0 else if (x < 0) -1.0 else x }
-        f1("sin", MathIntrinsic.SIN) { sin(it) }
-        f1("sinh") { sinh(it) }
-        f1("sqrt", MathIntrinsic.SQRT) { sqrt(it) }
-        f1("tan", MathIntrinsic.TAN) { tan(it) }
-        f1("tanh") { tanh(it) }
-        f1("trunc", MathIntrinsic.TRUNC) { MathExtra.trunc(it) }
-        f1("f16round") { x -> Float16.round(x) }
+        OF_ONE.installOn(m, realm)
         m.method(realm, "atan2", 2) { _, _, args, _ ->
             val y = Ops.toNumber(args.arg(0))
             val x = Ops.toNumber(args.arg(1))
             atan2(y, x)
         }.intrinsic = MathIntrinsic.ATAN2
         m.method(realm, "hypot", 2) { _, _, args, _ ->
-            val nums = DoubleArray(args.size) { Ops.toNumber(args[it]) }
-            var inf = false
-            var nan = false
-            for (d in nums) {
-                if (d.isInfinite()) inf = true
-                if (d.isNaN()) nan = true
-            }
-            if (inf) Double.POSITIVE_INFINITY
-            else if (nan) Double.NaN
-            else {
-                var max = 0.0
-                for (d in nums) max = maxOf(max, abs(d))
-                if (max == 0.0) 0.0
-                else {
-                    var sum = 0.0
-                    var comp = 0.0
-                    for (d in nums) {
-                        val r = d / max
-                        val y = r * r - comp
-                        val t = sum + y
-                        comp = (t - sum) - y
-                        sum = t
-                    }
-                    sqrt(sum) * max
-                }
-            }
-        }
+            hypot(DoubleArray(args.size) { Ops.toNumber(args[it]) })
+        }.intrinsic = Direct.HYPOT
         m.method(realm, "imul", 2) { _, _, args, _ -> (Ops.toInt32(args.arg(0)) * Ops.toInt32(args.arg(1))).toDouble() }.intrinsic = MathIntrinsic.IMUL
         m.method(realm, "max", 2) { _, _, args, _ ->
             // (two arguments: Math.max, which the optimizing tier calls in place)
@@ -204,8 +180,44 @@ internal object MathBuiltins {
             r
         }.intrinsic = MathIntrinsic.MIN
         m.method(realm, "pow", 2) { _, _, args, _ -> Ops.pow(Ops.toNumber(args.arg(0)), Ops.toNumber(args.arg(1))) }.intrinsic = MathIntrinsic.POW
-        m.method(realm, "random", 0) { f, _, _, _ -> f.realm.agent.nextRandom() }
+        m.method(realm, "random", 0) { f, _, _, _ -> f.realm.agent.nextRandom() }.intrinsic = Direct.RANDOM
         m.method(realm, "sumPrecise", 1) { f, _, args, _ -> SumPrecise.sum(f.realm, args.arg(0)) }
+    }
+
+    fun sign(x: Double): Double = if (x.isNaN()) x else if (x > 0) 1.0 else if (x < 0) -1.0 else x
+
+    fun log2(x: Double): Double {
+        val r = ln(x) / ln(2.0)
+        val ri = Math.rint(r)
+        return if (x > 0 && abs(r - ri) < 1e-12 && Math.pow(2.0, ri) == x) ri else r
+    }
+
+    fun hypot(nums: DoubleArray): Double {
+        var inf = false
+        var nan = false
+        for (d in nums) {
+            if (d.isInfinite()) inf = true
+            if (d.isNaN()) nan = true
+        }
+        return if (inf) Double.POSITIVE_INFINITY
+        else if (nan) Double.NaN
+        else {
+            var max = 0.0
+            for (d in nums) max = maxOf(max, abs(d))
+            if (max == 0.0) 0.0
+            else {
+                var sum = 0.0
+                var comp = 0.0
+                for (d in nums) {
+                    val r = d / max
+                    val y = r * r - comp
+                    val t = sum + y
+                    comp = (t - sum) - y
+                    sum = t
+                }
+                sqrt(sum) * max
+            }
+        }
     }
 }
 
@@ -294,14 +306,14 @@ internal object SumPrecise {
 }
 
 internal object BigIntBuiltins {
-    fun thisBigInt(t: Any?, m: String): BigInteger = when (t) {
-        is BigInteger -> t
-        is JSPrimitiveWrapper -> t.primitive as? BigInteger ?: typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
+    fun thisBigInt(t: Any?, m: String): JSBigInt = when (t) {
+        is JSBigInt -> t
+        is JSPrimitiveWrapper -> t.primitive as? JSBigInt ?: typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
         else -> typeErr("BigInt.prototype.$m requires that 'this' be a BigInt")
     }
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.bigintPrototype = proto
         val ctor = makeCtor(realm, "BigInt", 1, proto) { _, _, args, nt ->
             if (nt != null) typeErr("BigInt is not a constructor")
@@ -311,34 +323,25 @@ internal object BigIntBuiltins {
                 Ops.bigIntFromDouble(prim)
             } else Ops.toBigInt(prim)
         }
+        ctor.intrinsic = Direct.BIG_INT
         realm.global("BigInt", ctor)
         ctor.method(realm, "asIntN", 2) { _, _, args, _ ->
             val bits = Ops.toIndex(args.arg(0))
             val b = Ops.toBigInt(args.arg(1))
-            if (bits == 0L) BigInteger.ZERO
+            if (bits == 0L) JSBigInt.ZERO
             else {
                 if (bits > Ops.MAX_BIGINT_BITS) {
                     if (b.bitLength() < bits) b else rangeErr("Maximum BigInt size exceeded")
-                } else {
-                    val n = bits.toInt()
-                    // fits in n signed bits: as it is (and no mask of n bits made for a small number)
-                    if (b.bitLength() < n) b
-                    else {
-                        val m = BigInts.powerOfTwo(n)
-                        val mod = b.mod(m)
-                        if (mod.testBit(n - 1)) mod.subtract(m) else mod
-                    }
-                }
+                } else BigInts.signedLowBits(b, bits.toInt())
             }
-        }
+        }.intrinsic = Direct.AS_INT_N
         ctor.method(realm, "asUintN", 2) { _, _, args, _ ->
             val bits = Ops.toIndex(args.arg(0))
             val b = Ops.toBigInt(args.arg(1))
             if (bits > Ops.MAX_BIGINT_BITS) {
                 if (b.signum() >= 0 && b.bitLength() <= bits) b else rangeErr("Maximum BigInt size exceeded")
-            } else if (b.signum() >= 0 && b.bitLength() <= bits) b
-            else b.mod(BigInts.powerOfTwo(bits.toInt()))
-        }
+            } else BigInts.lowBits(b, bits.toInt())
+        }.intrinsic = Direct.AS_UINT_N
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> BigInts.toString(thisBigInt(t, "toLocaleString")) }
         proto.method(realm, "toString", 0) { _, t, args, _ ->
             val x = thisBigInt(t, "toString")

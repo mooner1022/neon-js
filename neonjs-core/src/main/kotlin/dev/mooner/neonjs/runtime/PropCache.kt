@@ -16,6 +16,8 @@ class PropSite(key: Any) {
     @JvmField val key: Any = if (key is String) key.intern() else key
     @JvmField var entry: PropIC? = null
     @JvmField var fills = 0
+    /** Where [Shape.found] looks for the key. */
+    @JvmField val hash: Int = (if (this.key is IdentityKey) this.key.hash else this.key.hashCode()).let { it xor (it ushr 15) }
     /**
      * An exotic receiver's own cache for this site (JSObject.getAt; a host object's: the member the key names in its
      * class): an immutable record, written with a single write.
@@ -39,8 +41,16 @@ class PropIC(
     @JvmField val kind: Int,
     @JvmField val next: Shape?,
     @JvmField val link: PropIC?,
+    /** For [PropCache.GETTER] and [PropCache.SETTER]: the code of the function there then, a closure's (a hint); else null. */
+    @JvmField val target: dev.mooner.neonjs.compiler.CodeBlock? = null,
+    /** In a shape's own table of what was found ([Shape.found]): the key, and where the key's sites look ([PropSite.hash]). */
+    @JvmField val key: Any? = null,
+    @JvmField val hash: Int = 0,
+    /** For [PropCache.GETTER]: the builtin the function there then was (NativeFunction.intrinsic, a hint), or 0. */
+    @JvmField val builtin: Int = 0,
 ) {
-    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l)
+    fun withLink(l: PropIC?) = PropIC(shape, chain, slot, kind, next, l, target, null, 0, builtin)
+    fun of(site: PropSite) = PropIC(shape, chain, slot, kind, next, null, target, site.key, site.hash, builtin)
 }
 
 object PropCache {
@@ -53,15 +63,15 @@ object PropCache {
     const val ADD = 4
     const val SETTER = 5
 
-    private const val MAX_POLY = 4
+    /** Most shapes a site's cache holds. */
+    const val MAX_POLY = 8
     private const val MAX_FILLS = 32
     private const val MAX_DEPTH = 8
     private const val SPECIAL_ACCESS = JSObject.SPECIAL_GET or JSObject.SPECIAL_SET or JSObject.SPECIAL_HAS
 
     @JvmStatic
     fun shapeOf(o: JSObject): Shape? {
-        val pm = o.props
-        return pm?.shape ?: Shape.emptyShapeOf(o)
+        return o.shape ?: Shape.emptyShapeOf(o)
     }
 
     /** Walks [chain] from [o]'s prototype; returns the last object if every shape matches, else null. */
@@ -70,8 +80,7 @@ object PropCache {
         var h = o
         for (s in chain) {
             h = h.proto ?: return null
-            val hp = h.props
-            val hs = hp?.shape ?: Shape.emptyShapeOf(h)
+            val hs = h.shape ?: Shape.emptyShapeOf(h)
             if (hs !== s) return null
         }
         return h
@@ -81,26 +90,45 @@ object PropCache {
 
     @JvmStatic
     fun get(o: JSObject, site: PropSite): Any? {
-        val pm = o.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(o)
+        val sh = o.shape ?: Shape.emptyShapeOf(o)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.values[e.slot]
+                    val v = o.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
                 val h = walk(o, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.values[e.slot]
+                    val v = h.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, o)
                 }
             }
             e = e.link
         }
-        return getMiss(o, site, sh)
+        return if (site.fills >= MAX_FILLS && sh != null) getFound(o, site, sh) else getMiss(o, site, sh)
+    }
+
+    /**
+     * [[Get]] at a site that saw more shapes than its cache holds: what was found for the key in an object of shape [sh]
+     * before is kept with the shape. It holds as a cache's entry does: while the prototypes have the shapes they had.
+     */
+    private fun getFound(o: JSObject, site: PropSite, sh: Shape): Any? {
+        val e = sh.found(site, false)
+        if (e != null) {
+            val c = e.chain
+            val h = if (c == null) o else walk(o, c)
+            if (h != null) {
+                if (e.kind == ABSENT) return Undefined
+                val v = h.at(e.slot)
+                return if (e.kind == DATA) v else callGetter(v, o)
+            }
+        }
+        if (o is JSArray && site.key == "length") return Ops.num(o.length)
+        if (sh.shared) buildGet(o, site.key, sh)?.let { sh.keep(it.of(site)) }
+        return o.getAt(site)
     }
 
     /**
@@ -109,24 +137,39 @@ object PropCache {
      */
     @JvmStatic
     fun getString(realm: Realm, v: CharSequence, site: PropSite): Any? {
-        val key = site.key
-        if (key == "length") return Ops.num(v.length)
-        val sh = realm.stringShape
+        if (site.key == "length") return Ops.num(v.length)
+        return getFrom(realm, v, site, realm.stringShape, realm.stringPrototype)
+    }
+
+    /** As [getString] for number [v]. */
+    @JvmStatic
+    fun getNumber(realm: Realm, v: Double, site: PropSite): Any? = getFrom(realm, v, site, realm.numberShape, realm.numberPrototype)
+
+    /** As [getString] for symbol [v]. */
+    @JvmStatic
+    fun getSymbol(realm: Realm, v: JSSymbol, site: PropSite): Any? = getFrom(realm, v, site, realm.symbolShape, realm.symbolPrototype)
+
+    /** [[Get]] of [site]'s key on primitive [v] without such an own property, whose entries have shape [sh], from its prototype [proto] on. */
+    private fun getFrom(realm: Realm, v: Any, site: PropSite, sh: Shape, proto: JSObject): Any? {
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
-                val h = walkFrom(realm.stringPrototype, e.chain!!)
+                val c = e.chain!!
+                val h = if (c.size == 1 && proto.shape === c[0]) proto else walkFrom(proto, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val x = h.props!!.values[e.slot]
-                    return if (e.kind == DATA) x else callGetter(x, v)
+                    val x = h.at(e.slot)
+                    if (e.kind == DATA) return x
+                    if (v is JSSymbol && (x as? Accessor)?.getter.let { it is NativeFunction && it.intrinsic == dev.mooner.neonjs.builtins.Direct.DESCRIPTION }) return v.description ?: Undefined
+                    return callGetter(x, v)
                 }
             }
             e = e.link
         }
+        val key = site.key
         if (key is String && site.fills < MAX_FILLS) {
             site.fills++
-            buildGetFrom(realm.stringPrototype, key, sh)?.let { install(site, it) }
+            buildGetFrom(proto, key, sh)?.let { install(site, it) }
         }
         return Ops.getV(realm, v, key)
     }
@@ -136,8 +179,7 @@ object PropCache {
         var h = first
         for ((k, s) in chain.withIndex()) {
             if (k > 0) h = h.proto ?: return null
-            val hp = h.props
-            val hs = hp?.shape ?: Shape.emptyShapeOf(h)
+            val hs = h.shape ?: Shape.emptyShapeOf(h)
             if (hs !== s) return null
         }
         return h
@@ -154,7 +196,7 @@ object PropCache {
                 hs = h.props!!.shape
             }
             if (!cacheableFor(h, key, hs) || chain.size >= MAX_DEPTH) return null
-            chain.add(hs)
+            chain.add(hs!!)
             val pm = h.props
             val i = pm?.find(key) ?: -1
             if (i >= 0) {
@@ -172,20 +214,19 @@ object PropCache {
      */
     @JvmStatic
     fun getSuper(base: JSObject, site: PropSite, receiver: Any?): Any? {
-        val pm = base.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(base)
+        val sh = base.shape ?: Shape.emptyShapeOf(base)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 val c = e.chain
                 if (c == null) {
-                    val v = pm!!.values[e.slot]
+                    val v = base.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
                 val h = walk(base, c)
                 if (h != null) {
                     if (e.kind == ABSENT) return Undefined
-                    val v = h.props!!.values[e.slot]
+                    val v = h.at(e.slot)
                     return if (e.kind == DATA) v else callGetter(v, receiver)
                 }
             }
@@ -216,8 +257,8 @@ object PropCache {
     }
 
     private fun cacheableFor(h: JSObject, key: Any, hs: Shape?): Boolean =
-        hs != null && hs.cacheable && h.special and SPECIAL_ACCESS == 0 &&
-            (h.special and JSObject.EXOTIC_OWN == 0 || h.icSafeKey(key))
+        hs != null && hs.cacheable && if (h.special and SPECIAL_ACCESS == 0) h.special and JSObject.EXOTIC_OWN == 0 || h.icSafeKey(key)
+        else h is dev.mooner.neonjs.builtins.JSTypedArray && h.icSafeKey(key)
 
     /** Computes the entry describing how `[[Get]]` of [key] resolves on [o], without running any guest code. */
     private fun buildGet(o: JSObject, key: Any, sh: Shape): PropIC? {
@@ -229,8 +270,9 @@ object PropCache {
             val pm = h.props
             val i = pm?.find(key) ?: -1
             if (i >= 0) {
-                val kind = if (pm!!.flags[i] and Attr.ACCESSOR != 0) GETTER else DATA
-                return PropIC(sh, chain?.toTypedArray(), i, kind, null, null)
+                if (pm!!.flags[i] and Attr.ACCESSOR == 0) return PropIC(sh, chain?.toTypedArray(), i, DATA, null, null)
+                val getter = (pm.at(i) as Accessor).getter
+                return PropIC(sh, chain?.toTypedArray(), i, GETTER, null, null, codeOf(getter), builtin = (getter as? NativeFunction)?.intrinsic ?: 0)
             }
             val p = h.proto ?: return PropIC(sh, chain?.toTypedArray() ?: EMPTY_CHAIN, -1, ABSENT, null, null)
             if (chain == null) chain = ArrayList(4)
@@ -241,10 +283,12 @@ object PropCache {
                 p.ensureProps()
                 hs = p.props!!.shape
             }
-            chain.add(hs)
+            chain.add(hs!!)
             h = p
         }
     }
+
+    private fun codeOf(fn: Any?) = (fn as? dev.mooner.neonjs.vm.JSClosure)?.code
 
     /** Puts [e] first, keeping up to MAX_POLY - 1 previous entries for other receiver shapes. */
     private fun install(site: PropSite, e: PropIC) {
@@ -264,14 +308,13 @@ object PropCache {
     /** Performs `o[key] = v` with `o` as receiver; returns false when the assignment failed (strict-mode error). */
     @JvmStatic
     fun put(o: JSObject, site: PropSite, v: Any?): Boolean {
-        val pm = o.props
-        val sh = pm?.shape ?: Shape.emptyShapeOf(o)
+        val sh = o.shape ?: Shape.emptyShapeOf(o)
         var e = site.entry
         while (e != null) {
             if (e.shape === sh) {
                 when (e.kind) {
                     STORE -> {
-                        pm!!.values[e.slot] = v
+                        o.put(e.slot, v)
                         return true
                     }
                     ADD -> if (o.extensible) {
@@ -285,7 +328,7 @@ object PropCache {
                         val h = walk(o, e.chain!!)
                         if (h != null) {
                             // the setter itself can be replaced without a shape change
-                            val setter = h.props!!.values[e.slot].cast<Accessor>().setter
+                            val setter = h.at(e.slot).cast<Accessor>().setter
                             if (setter is JSObject) {
                                 setter.call(o, arrayOf(v))
                                 return true
@@ -296,7 +339,24 @@ object PropCache {
             }
             e = e.link
         }
-        return putMiss(o, site, v, sh)
+        return if (site.fills >= MAX_FILLS && sh != null) putFound(o, site, v, sh) else putMiss(o, site, v, sh)
+    }
+
+    /** As [getFound]. */
+    private fun putFound(o: JSObject, site: PropSite, v: Any?, sh: Shape): Boolean {
+        val e = sh.found(site, true)
+        if (e != null) {
+            if (e.kind == STORE) {
+                o.put(e.slot, v)
+                return true
+            }
+            if (e.kind == ADD && o.extensible && (e.chain == null || walk(o, e.chain) != null)) {
+                o.ensureProps().addTransition(e.next!!, v)
+                return true
+            }
+        }
+        if (sh.shared) buildPut(o, site.key, sh)?.let { if (it.kind != SETTER) sh.keep(it.of(site)) }
+        return o.set(site.key, v, o)
     }
 
     private fun putMiss(o: JSObject, site: PropSite, v: Any?, sh: Shape?): Boolean {
@@ -314,7 +374,12 @@ object PropCache {
         val i = pm?.find(key) ?: -1
         if (i >= 0) {
             val f = pm!!.flags[i]
+            if (f and Attr.ACCESSOR != 0) {
+                val setter = pm.at(i).cast<Accessor>().setter
+                return if (setter is JSObject) PropIC(sh, EMPTY_CHAIN, i, SETTER, null, null, codeOf(setter)) else null
+            }
             if (f and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return null
+            if (o.special and JSObject.WATCHED != 0) return null
             return PropIC(sh, null, i, STORE, null, null)
         }
         if (!o.extensible || !sh.shared) return null
@@ -331,17 +396,16 @@ object PropCache {
             if (j >= 0) {
                 val f = pp!!.flags[j]
                 if (f and Attr.ACCESSOR != 0) {
-                    val setter = pp.values[j].cast<Accessor>().setter
+                    val setter = pp.at(j).cast<Accessor>().setter
                     if (setter !is JSObject) return null
-                    return PropIC(sh, chain.toTypedArray(), j, SETTER, null, null)
+                    return PropIC(sh, chain.toTypedArray(), j, SETTER, null, null, codeOf(setter))
                 }
                 if (f and Attr.WRITABLE == 0) return null
                 break // writable data on a prototype: the receiver gets a new own property
             }
             h = p
         }
-        val next = sh.append(key, Attr.ALL)
-        if (!next.shared) return null
+        val next = sh.append(key, Attr.ALL) ?: return null
         return PropIC(sh, if (chain.isEmpty()) null else chain.toTypedArray(), -1, ADD, next, null)
     }
 
@@ -349,9 +413,6 @@ object PropCache {
 }
 
 /** A global variable access site (LOAD_GLOBAL / LOAD_GLOBAL_TYPEOF / STORE_GLOBAL operand). */
-/** A property's slot in maps of [shape] (CodeBlock.prototypeSlot). */
-class ShapeSlot(@JvmField val shape: Shape, @JvmField val slot: Int)
-
 class GlobalSite(@JvmField val name: String) {
     @JvmField var cache: GlobalIC? = null
     /** Number of cache fills; past a limit the site stops caching (megamorphic, e.g. globals added in a loop). */
@@ -365,7 +426,16 @@ class GlobalSite(@JvmField val name: String) {
  * [token], or data property [slot] of a global object whose map has [shape] while the environment's lexical epoch is
  * [epoch] (a newer lexical declaration could shadow the property). Holds no realm objects.
  */
-class GlobalIC(@JvmField val token: Any?, @JvmField val index: Int, @JvmField val shape: Shape?, @JvmField val slot: Int, @JvmField val epoch: Int)
+class GlobalIC(@JvmField val token: Any?, @JvmField val index: Int, @JvmField val shape: Shape?, @JvmField val slot: Int, @JvmField val epoch: Int,
+    /** A lexical binding that is a constant. */
+    @JvmField val constant: Boolean = false,
+    /** That constant's value where the optimizing tier compiles it in ([known]), else null: a primitive, which retains nothing. */
+    @JvmField val value: Any? = null) {
+    companion object {
+        /** [v], a constant's value, if compiled code may hold it as one of its own: a number, a boolean, a BigInt of 64 bits. */
+        fun known(v: Any?): Any? = if (v is Double || v is Boolean || v is JSBigInt && (v.isLong() || v.isUnsignedLong())) v else null
+    }
+}
 
 object GlobalCache {
     @JvmStatic
@@ -379,8 +449,8 @@ object GlobalCache {
                     if (v !== Uninitialized) return v
                 }
             } else {
-                val pm = ge.global.props
-                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.values[ic.slot]
+                val pm = ge.global
+                if (pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) return pm.at(ic.slot)
             }
         }
         fill(ge, site, false)
@@ -401,9 +471,9 @@ object GlobalCache {
                     }
                 }
             } else {
-                val pm = ge.global.props
-                if (pm != null && pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
-                    pm.values[ic.slot] = value
+                val pm = ge.global
+                if (pm.shape === ic.shape && ge.lexicalEpoch == ic.epoch) {
+                    pm.put(ic.slot, value)
                     return
                 }
             }
@@ -421,13 +491,13 @@ object GlobalCache {
         val b = ge.lexical[name]
         if (b != null) {
             val i = ge.lexicalList.indexOf(b)
-            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0)
+            if (i >= 0) site.cache = GlobalIC(ge.token, i, null, -1, 0, !b.mutable, if (b.mutable) null else GlobalIC.known(b.value))
             return
         }
         val g = ge.global
         if (g.special and JSObject.SPECIAL_ALL != 0) return
         val pm = g.props ?: return
-        if (!pm.shape.cacheable) return
+        if (!pm.shape!!.cacheable) return
         val i = pm.find(name)
         if (i < 0) return
         val f = pm.flags[i]
@@ -436,3 +506,13 @@ object GlobalCache {
         site.cache = GlobalIC(null, -1, pm.shape, i, ge.lexicalEpoch)
     }
 }
+
+/**
+ * A constructor's `prototype` (CodeBlock.instances): its [slot] in closures of [shape], and the empty shape [root] of
+ * the plain objects whose prototype it is, which are those a construction makes: while the prototype's
+ * [JSObject.childShapes] are [roots]. Null both where that changed more than a few times ([changes]: a class evaluated
+ * again and again, a prototype each).
+ */
+class InstanceStart(
+    @JvmField val shape: Shape, @JvmField val slot: Int, @JvmField val root: Shape?, @JvmField val roots: Any?, @JvmField val changes: Int,
+)

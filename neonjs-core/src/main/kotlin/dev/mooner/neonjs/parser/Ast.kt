@@ -1,6 +1,6 @@
 package dev.mooner.neonjs.parser
 
-import java.math.BigInteger
+import dev.mooner.neonjs.runtime.JSBigInt
 
 /**
  * ESTree-like AST. Positions are source offsets; [line]/[col] are 1-based line and 0-based column of the node start.
@@ -28,7 +28,7 @@ class StringLiteral(val value: String) : Node() {
     var raw: String = ""
     var hasLegacyOctal = false
 }
-class BigIntLiteral(val value: BigInteger) : Node()
+class BigIntLiteral(val value: JSBigInt) : Node()
 class BooleanLiteral(val value: Boolean) : Node()
 class NullLiteral : Node()
 class RegExpLiteral(val pattern: String, val flags: String) : Node()

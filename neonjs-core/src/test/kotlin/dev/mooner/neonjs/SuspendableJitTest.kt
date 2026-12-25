@@ -70,6 +70,43 @@ class SuspendableJitTest {
         }
     }
 
+    /** A loop at pc 0 the interpreter runs long goes on in the code compiled, where it is and not from the function's start. */
+    @Test
+    fun loopsAtTheStartGoOnWhereTheyAre() {
+        val src = """
+            var s = 0, log = [];
+            async function count(n) { while (n--) s++; return s }
+            async function waits(n) { while (n--) { s++; if (n % 5000 === 0) await n } return s }
+            async function mixed(n, o) { while (--n) { o.x += n & 1; if (n === 7000) o = { x: o.x } } return o.x }
+            (async () => {
+                for (var r = 0; r < 3; r++) for (var f of [count, waits]) { s = 0; log.push(await f(20000)) }
+                log.push(await mixed(20001, { x: 0 }), await mixed(20001, { x: 0.5 }));
+            })()"""
+        for (t2 in listOf(false, true)) for (threshold in intArrayOf(2, 200)) Programs.context(ExecutionMode.ADAPTIVE, threshold, t2).use { c ->
+            c.eval(src)
+            c.runJobs()
+            assertEquals("20000 20000 20000 20000 20000 20000 10000 10000.5", c.eval("log.join(' ')").asString(), "t2=$t2, threshold $threshold")
+        }
+    }
+
+    @Test
+    fun functionsThatDifferInTheirConstantsHaveTheirOwnCode() {
+        // the class of a baseline is shared by the identity of its graph (GraphIdentity), which named a constant by its
+        // number only: the code has numbers written into it, and each of these got the first one's results
+        val src = """
+            function* g1(x) { yield x * 1.25; } function* g2(x) { yield x * 2.5; }
+            function* g3() { yield 1.5 ^ "x"; } function* g4() { yield "7" ^ 1.5; } function* g5() { yield 7.5 ^ "x"; }
+            async function s1(x) { await null; return x * 1.25; } async function s2(x) { await null; return x - 2.5; } async function s3(x) { await null; return x - 0.5; }
+            (async () => { let last;
+              for (let i = 0; i < 300; i++) last = [g1, g2, g3, g4, g5].map(g => g(3).next().value).concat(await s1(3), await s2(3), await s3(3));
+              return last.join(); })()
+        """
+        for (mode in listOf(ExecutionMode.INTERPRETER, ExecutionMode.ADAPTIVE, ExecutionMode.COMPILED)) {
+            val engine = NeonEngine.builder().executionMode(mode).build()
+            assertEquals("3.75,7.5,1,6,7,3.75,0.5,2.5", engine.newContext().use { it.eval(src).await(5_000).asString() }, "$mode")
+        }
+    }
+
     @Test
     fun interpretedAndCompiledAgree() {
         assertEquals(expected, runIn(ExecutionMode.INTERPRETER))

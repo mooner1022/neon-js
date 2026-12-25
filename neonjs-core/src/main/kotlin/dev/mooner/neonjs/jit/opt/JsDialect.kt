@@ -30,6 +30,7 @@ internal object JsDialect : Dialect {
         val t = JvmCompiler.backEdgeTargets(g.code.code)
         out.writeInt(t.size)
         for (pc in t) out.writeInt(pc)
+        for (b in g.blocks) b.site.shown()?.let { out.writeInt(it.place(g.code as CodeBlock).id) }
     }
 
     override fun build(cb: CodeUnit, stressExits: Boolean, unswitch: Boolean, baseline: Boolean): Graph =
@@ -38,6 +39,19 @@ internal object JsDialect : Dialect {
 
     override fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen =
         JsCodegen(g, mv, kinds, (g.kindSystem as JsKinds).ints, cw, className)
+
+    override fun directParams(g: Graph): Int {
+        g.tailCalls = DirectCalls.tailCalls(g.code as CodeBlock)
+        val n = DirectCalls.params(g.code as CodeBlock)
+        DirectCalls.numbers(g, n)
+        return n
+    }
+
+    override val number: Byte get() = dev.mooner.neonjs.jit.JT.NUM
+
+    override val callsSmall: Boolean get() = true
+
+    override fun directEntries(g: Graph, cw: ClassWriter, name: String) = DirectCalls.entries(g, cw, name)
 
     /**
      * The baseline compiler's (T1), or, for generators and async functions, the tier's pipeline's; code with strict regions
@@ -79,7 +93,9 @@ internal object JsDialect : Dialect {
 
     override fun leaveCompiled(e: Throwable, f: VmFrame): Throwable = JitRt.leaveCompiled(e, f as Frame)
 
-    override fun dropInlined(f: VmFrame) = JitRt.dropInlined(f as Frame)
+    override fun dropInlined(f: VmFrame) {
+        (f as Frame).inlined = 0
+    }
 
     /** undefined, null, true and false (constants of no index). */
     override fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean {
@@ -91,6 +107,9 @@ internal object JsDialect : Dialect {
         }
         return true
     }
+
+    /** A BigInt's low bits (BigWords). */
+    override fun constBits(value: Any): Long = if (value is dev.mooner.neonjs.runtime.JSBigInt) value.toLong() else 0
 
     /** Eval code and module bodies are compiled at neither their calls nor their loops; functions and classic scripts are. */
     override fun compilesAtLoops(cb: CodeUnit): Boolean =

@@ -63,6 +63,10 @@ class FuncType(@JvmField val params: IntArray, @JvmField val results: IntArray) 
     @JvmField internal val paramSlotTypes: IntArray = ValType.slotTypes(params)
     @JvmField internal val resultSlotTypes: IntArray = ValType.slotTypes(results)
 
+    /** Whether compiled code calls a function of this type with its arguments as JVM parameters ([WasmCode]). */
+    @JvmField internal val direct: Boolean =
+        paramSlots <= WasmCode.MAX_SLOTS && resultSlots <= 1 && params.none(ValType::isRef) && results.none(ValType::isRef)
+
     override fun equals(other: Any?) =
         other === this || other is FuncType && params.contentEquals(other.params) && results.contentEquals(other.results)
 

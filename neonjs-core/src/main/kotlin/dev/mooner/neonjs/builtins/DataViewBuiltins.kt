@@ -23,8 +23,37 @@ class JSDataView internal constructor(
 }
 
 internal object DataViewBuiltins {
+    /** `getInt8`, `setInt8` and so on. */
+    private val ACCESS = NativeDefs {
+        for (type in ElementType.entries) {
+            if (type == ElementType.UINT8C) continue
+            val name = type.jsName
+            val direct = Direct.VIEW_TYPES.indexOf(name)
+            method("get$name", 1) { _, t, args, _ ->
+                val view = t as? JSDataView ?: badView(t, "get$name")
+                val index = Ops.toIndex(args.arg(0))
+                val le = Ops.toBoolean(args.arg(1))
+                val at = checkAccess(view, index, type)
+                BufferOps.load(view.buffer.data, at, type, le)
+            }.also { if (direct >= 0) it.intrinsic = Direct.VIEW_GET + direct }
+            method("set$name", 2) { _, t, args, _ ->
+                val view = t as? JSDataView ?: badView(t, "set$name")
+                if (view.buffer.immutable) typeErr("DataView.prototype.set$name: the DataView is backed by an immutable ArrayBuffer")
+                val index = Ops.toIndex(args.arg(0))
+                val value = type.coerce(args.arg(1))
+                val le = Ops.toBoolean(args.arg(2))
+                val at = checkAccess(view, index, type)
+                BufferOps.store(view.buffer.data, at, type, value, le)
+                Undefined
+            }.also { if (direct >= 0) it.intrinsic = Direct.VIEW_SET + direct }
+        }
+    }
+
+    private fun badView(t: Any?, name: String): Nothing = typeErr("Method DataView.prototype.$name called on incompatible receiver ${Ops.describe(t)}")
+    private fun thisView(t: Any?, name: String): JSDataView = t as? JSDataView ?: badView(t, name)
+
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%DataView.prototype%"] = proto
         val ctor = makeCtor(realm, "DataView", 1, proto) { _, _, args, nt ->
             if (nt == null) typeErr("Constructor DataView requires 'new'")
@@ -54,9 +83,6 @@ internal object DataViewBuiltins {
         realm.intrinsics["%DataView%"] = ctor
         realm.global("DataView", ctor)
 
-        fun thisView(t: Any?, name: String): JSDataView =
-            t as? JSDataView ?: typeErr("Method DataView.prototype.$name called on incompatible receiver ${Ops.describe(t)}")
-
         proto.getter(realm, "buffer") { _, t, _, _ -> thisView(t, "buffer").buffer }
         proto.getter(realm, "byteLength") { _, t, _, _ ->
             val n = thisView(t, "byteLength").byteLengthOrOOB()
@@ -69,27 +95,7 @@ internal object DataViewBuiltins {
             v.byteOffset.toDouble()
         }
 
-        for (type in ElementType.entries) {
-            if (type == ElementType.UINT8C) continue
-            val name = type.jsName
-            proto.method(realm, "get$name", 1) { _, t, args, _ ->
-                val view = thisView(t, "get$name")
-                val index = Ops.toIndex(args.arg(0))
-                val le = Ops.toBoolean(args.arg(1))
-                val at = checkAccess(view, index, type)
-                BufferOps.load(view.buffer.data, at, type, le)
-            }
-            proto.method(realm, "set$name", 2) { _, t, args, _ ->
-                val view = thisView(t, "set$name")
-                if (view.buffer.immutable) typeErr("DataView.prototype.set$name: the DataView is backed by an immutable ArrayBuffer")
-                val index = Ops.toIndex(args.arg(0))
-                val value = type.coerce(args.arg(1))
-                val le = Ops.toBoolean(args.arg(2))
-                val at = checkAccess(view, index, type)
-                BufferOps.store(view.buffer.data, at, type, value, le)
-                Undefined
-            }
-        }
+        ACCESS.installOn(proto, realm)
         proto.value(JSSymbol.toStringTag, "DataView", Attr.CONFIGURABLE)
     }
 

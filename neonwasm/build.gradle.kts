@@ -52,6 +52,9 @@ tasks.test {
     (findProperty("neonwasm.jitFlags") as String?)?.split(',')?.forEach {
         systemProperty("neonjs.jit.${it.trim().substringBefore('=')}", if ('=' in it) it.substringAfter('=').trim() else "true")
     }
+    // -Pneonwasm.rawMemory=true: memory accessed as on ART (RawMemory)
+    (findProperty("neonwasm.rawMemory") as String?)?.let { systemProperty("neonwasm.rawMemory", it) }
+    inputs.property("neonwasm.rawMemory", findProperty("neonwasm.rawMemory") ?: "")
     inputs.property("neonwasm.executionMode", findProperty("neonwasm.executionMode") ?: "")
     inputs.property("neonwasm.jitFlags", findProperty("neonwasm.jitFlags") ?: "")
 }

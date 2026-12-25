@@ -140,6 +140,10 @@ class WasmGlobal(@JvmField val type: GlobalType) {
  * funcref, any object for externref; null for none).
  */
 abstract class WasmFunction internal constructor(@JvmField val type: FuncType) {
+    /** Where the calls of the function go ([WasmCode]), and what its code runs in (null: what its caller runs in). */
+    @JvmField internal var link: WasmLink? = null
+    @JvmField internal var env: WasmEnv? = null
+
     /** Calls the function; a trap is a [WasmTrap]. */
     fun call(vararg args: Any?): Array<Any?> {
         if (args.size != type.params.size) throw IllegalArgumentException("$type takes ${type.params.size} arguments, not ${args.size}")
@@ -156,6 +160,10 @@ abstract class WasmFunction internal constructor(@JvmField val type: FuncType) {
 
 /** A function of the host's, which a module may import. */
 class HostFunction(type: FuncType, private val impl: (Array<Any?>) -> Array<Any?>?) : WasmFunction(type) {
+    init {
+        link = WasmLink(HostStub(this))
+    }
+
     override fun invokeRaw(args: Array<Any?>): Array<Any?> {
         val typed = arrayOfNulls<Any>(args.size)
         for (i in args.indices) typed[i] = Values.fromRawValue(type.params[i], args[i])
@@ -169,6 +177,10 @@ class HostFunction(type: FuncType, private val impl: (Array<Any?>) -> Array<Any?
 
 /** A function a module defines: its instance and its code. */
 internal class ModuleFunction(type: FuncType, @JvmField val instance: WasmInstance, @JvmField val code: Code) : WasmFunction(type) {
+    init {
+        link = code.unit.link
+    }
+
     override fun invokeRaw(args: Array<Any?>): Array<Any?> = instance.context.invoke(this, args)
 
     override fun toString() = "wasm function ${code.index}"

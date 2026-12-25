@@ -5,24 +5,43 @@ import dev.mooner.neonjs.vm.*
 
 // ====================================================================== DSL helpers
 
-/** Defines a builtin method (writable, configurable, non-enumerable by default). */
-internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeFunction {
+/** Defines a builtin method (writable, configurable, non-enumerable by default), whose function is made when it is read. */
+internal fun JSObject.method(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeDef =
+    defineOnce(realm, NativeDef.method(name, length, impl), attrs)
+
+/** [method] with its function, which the caller has a use for. */
+internal fun JSObject.function(realm: Realm, name: Any, length: Int, attrs: Int = Attr.WC, impl: NativeImpl): NativeFunction {
     val f = NativeFunction(realm, name, length, impl)
+    realm.setUp(this)
     defineOwn(name, f, attrs)
     return f
 }
 
-internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeFunction {
+internal fun JSObject.getterFunction(realm: Realm, name: Any, impl: NativeImpl): NativeFunction {
     val f = NativeFunction(realm, name, 0, impl, namePrefix = "get")
+    realm.setUp(this)
     defineAccessor(name, f, Undefined, Attr.CONFIGURABLE)
     return f
 }
 
-internal fun JSObject.accessor(realm: Realm, name: Any, get: NativeImpl, set: NativeImpl): Pair<NativeFunction, NativeFunction> {
-    val g = NativeFunction(realm, name, 0, get, namePrefix = "get")
-    val s = NativeFunction(realm, name, 1, set, namePrefix = "set")
-    defineAccessor(name, g, s, Attr.CONFIGURABLE)
-    return g to s
+internal fun JSObject.getter(realm: Realm, name: Any, impl: NativeImpl): NativeDef = accessor(realm, name, impl, null)
+
+internal fun JSObject.accessor(realm: Realm, name: Any, get: NativeImpl, set: NativeImpl?): NativeDef =
+    defineOnce(realm, NativeDef.accessor(name, get, set), Attr.CONFIGURABLE or Attr.ACCESSOR)
+
+/** Defines the property [def] names of this object, one of [realm]'s own, as what [def] makes: when it is read, where it can be. */
+fun JSObject.define(realm: Realm, def: NativeDef, attrs: Int) {
+    if (realm.setUp(this) && home != null) defineLater(def.name, def, attrs) else defineMade(def.name, def.make(realm), attrs)
+}
+
+/** [define] of a definition made for this object alone, whose [NativeDef.intrinsic] the caller may set yet. */
+fun JSObject.defineOnce(realm: Realm, def: NativeDef, attrs: Int): NativeDef {
+    if (realm.setUp(this) && home != null) defineLater(def.name, def, attrs) else defineMade(def.name, def.makeNow(realm), attrs)
+    return def
+}
+
+private fun JSObject.defineMade(name: Any, v: Any, attrs: Int) {
+    if (v is Accessor) defineAccessor(name, v.getter, v.setter, attrs) else defineOwn(name, v, attrs)
 }
 
 internal fun JSObject.value(name: Any, v: Any?, attrs: Int = Attr.WC) = defineOwn(name, v, attrs)
@@ -32,6 +51,7 @@ internal fun makeCtor(realm: Realm, name: String, length: Int, proto: JSObject?,
     val c = NativeFunction(realm, name, length, impl, isConstructor = true, proto = ctorProto)
     if (proto != null) {
         c.defineOwn("prototype", proto, Attr.NONE)
+        c.instances = proto
         proto.defineOwn("constructor", c, Attr.WC)
     }
     return c
@@ -59,47 +79,51 @@ object Builtins {
     @JvmStatic
     fun install(realm: Realm) {
         realm.enter {
-            val objProto = JSObject(null)
-            objProto.special = objProto.special or JSObject.IMMUTABLE_PROTO
-            realm.objectPrototype = objProto
-            val fnProto = NativeFunction(realm, "", 0, { _, _, _, _ -> Undefined }, proto = objProto)
-            realm.functionPrototype = fnProto
-            val global = JSObject(objProto)
-            realm.globalObject = global
-            realm.globalEnv = GlobalEnv(realm, global, global)
-            realm.throwTypeError = makeThrowTypeError(realm)
-
-            ObjectBuiltins.install(realm)
-            FunctionBuiltins.install(realm)
-            ErrorBuiltins.install(realm)
-            SymbolBuiltins.install(realm)
-            BooleanBuiltins.install(realm)
-            NumberBuiltins.install(realm)
-            MathBuiltins.install(realm)
-            BigIntBuiltins.install(realm)
-            IteratorBuiltins.install(realm)
-            ArrayBuiltins.install(realm)
-            StringBuiltins.install(realm)
-            GeneratorBuiltins.install(realm)
-            PromiseBuiltins.install(realm)
-            GlobalBuiltins.install(realm)
-            JSONBuiltins.install(realm)
-            ReflectBuiltins.install(realm)
-            CollectionBuiltins.install(realm)
-            DisposableBuiltins.install(realm)
-            ModuleSourceBuiltins.install(realm)
-            ShadowRealms.install(realm)
-            RegExpBuiltins.install(realm)
-            ArrayBufferBuiltins.install(realm)
-            TypedArrayBuiltins.install(realm)
-            DataViewBuiltins.install(realm)
-            AtomicsBuiltins.install(realm)
-            DateBuiltins.install(realm)
-            dev.mooner.neonjs.builtins.temporal.TemporalBuiltins.install(realm)
-            // last, so the provider can replace the locale-sensitive methods of every builtin (Date, %TypedArray%, ...)
-            if (realm.agent.config.intl) IntlSupport.provider?.install(realm)
-            for (ext in extensions) ext(realm)
+            realm.settingUp { installAll(realm) }
         }
+    }
+
+    private fun installAll(realm: Realm) {
+        val objProto = BuiltinObject(realm, null)
+        objProto.special = objProto.special or JSObject.IMMUTABLE_PROTO
+        realm.objectPrototype = objProto
+        val fnProto = NativeFunction(realm, "", 0, { _, _, _, _ -> Undefined }, proto = objProto)
+        realm.functionPrototype = fnProto
+        val global = BuiltinObject(realm, objProto)
+        realm.globalObject = global
+        realm.globalEnv = GlobalEnv(realm, global, global)
+        realm.throwTypeError = makeThrowTypeError(realm)
+
+        ObjectBuiltins.install(realm)
+        FunctionBuiltins.install(realm)
+        ErrorBuiltins.install(realm)
+        SymbolBuiltins.install(realm)
+        BooleanBuiltins.install(realm)
+        NumberBuiltins.install(realm)
+        MathBuiltins.install(realm)
+        BigIntBuiltins.install(realm)
+        IteratorBuiltins.install(realm)
+        ArrayBuiltins.install(realm)
+        StringBuiltins.install(realm)
+        GeneratorBuiltins.install(realm)
+        PromiseBuiltins.install(realm)
+        GlobalBuiltins.install(realm)
+        JSONBuiltins.install(realm)
+        ReflectBuiltins.install(realm)
+        CollectionBuiltins.install(realm)
+        DisposableBuiltins.install(realm)
+        ModuleSourceBuiltins.install(realm)
+        ShadowRealms.install(realm)
+        RegExpBuiltins.install(realm)
+        ArrayBufferBuiltins.install(realm)
+        TypedArrayBuiltins.install(realm)
+        DataViewBuiltins.install(realm)
+        AtomicsBuiltins.install(realm)
+        DateBuiltins.install(realm)
+        dev.mooner.neonjs.builtins.temporal.TemporalBuiltins.install(realm)
+        // last, so the provider can replace the locale-sensitive methods of every builtin (Date, %TypedArray%, ...)
+        if (realm.agent.config.intl) IntlSupport.provider?.install(realm)
+        for (ext in extensions) ext(realm)
     }
 
     /**
@@ -132,6 +156,10 @@ object Builtins {
     @JvmStatic
     fun setIntegrityLevel(o: JSObject, frozen: Boolean): Boolean {
         if (!o.preventExtensions()) return false
+        if (frozen && o.javaClass === JSObject::class.java && o.special and JSObject.SPECIAL_ALL == 0) {
+            o.props?.freeze(Shape.emptyShapeOf(o))
+            return true
+        }
         val keys = o.ownPropertyKeys()
         if (!frozen) {
             for (k in keys) o.definePropertyOrThrow(k, PropertyDescriptor().configurable(false))
@@ -205,19 +233,15 @@ internal object ObjectBuiltins {
                         // or a read-only property of one of the keys: a copy of the map (as Rt.copyDataProperties)
                         if (e.plain && to.props == null && to.special and JSObject.SPECIAL_ALL == 0 && to.extensible &&
                             to.proto === from.proto && to.javaClass === from.javaClass && settableThrough(to.proto, ks)) {
-                            val copy = p.copyOfShared()
-                            if (copy != null) {
-                                to.props = copy
-                                continue
-                            }
+                            if (to.startAs(p)) continue
                         }
                         while (done < ks.size && from.props === p && p.shape === shape) {
-                            to.setOrThrow(ks[done], p.values[e.slots[done]])
+                            to.setOrThrow(ks[done]!!, p.at(e.slots[done]))
                             done++
                         }
                     }
                     if (done == ks.size) continue
-                    keys = ks.asList()
+                    keys = (ks.asList() as List<Any>)
                 }
                 val all = keys ?: from.ownPropertyKeys()
                 for (j in done until all.size) {
@@ -229,14 +253,14 @@ internal object ObjectBuiltins {
             }
             to
         }
-        ctor.method(realm, "create", 2) { _, _, args, _ ->
+        ctor.method(realm, "create", 2) { f, _, args, _ ->
             val p = args.arg(0)
             if (p !is JSObject && p !== Null) typeErr("Object prototype may only be an Object or null: ${Ops.toDisplayString(p)}")
-            val o = JSObject(p as? JSObject)
+            val o = if (p is JSObject) JSObject(p) else f.realm.bareObject()
             val props = args.arg(1)
             if (props !== Undefined) defineProperties(o, props)
             o
-        }
+        }.intrinsic = Direct.CREATE
         ctor.method(realm, "defineProperties", 2) { _, _, args, _ ->
             val o = args.arg(0) as? JSObject ?: typeErr("Object.defineProperties called on non-object")
             defineProperties(o, args.arg(1))
@@ -249,12 +273,12 @@ internal object ObjectBuiltins {
             o.definePropertyOrThrow(key, d)
             o
         }
-        ctor.method(realm, "entries", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 2) }
+        ctor.method(realm, "entries", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 2) }.intrinsic = Direct.ENTRIES
         ctor.method(realm, "freeze", 1) { _, _, args, _ ->
             val o = args.arg(0)
             if (o is JSObject && !Builtins.setIntegrityLevel(o, true)) typeErr("Cannot freeze")
             o
-        }
+        }.intrinsic = Direct.FREEZE
         ctor.method(realm, "fromEntries", 1) { f, _, args, _ ->
             val iterable = Ops.requireObjectCoercible(args.arg(0))
             val obj = JSObject(f.realm.objectPrototype)
@@ -295,7 +319,7 @@ internal object ObjectBuiltins {
             val o = Ops.toObject(args.arg(0))
             Builtins.arrayOf(f.realm, o.ownPropertyKeys().filterIsInstance<JSSymbol>())
         }
-        ctor.method(realm, "getPrototypeOf", 1) { _, _, args, _ -> Ops.toObject(args.arg(0)).getPrototypeOf() ?: Null }
+        ctor.method(realm, "getPrototypeOf", 1) { _, _, args, _ -> Ops.toObject(args.arg(0)).getPrototypeOf() ?: Null }.intrinsic = Direct.PROTOTYPE_OF
         ctor.method(realm, "groupBy", 2) { f, _, args, _ ->
             val groups = groupBy(f.realm, args.arg(0), args.arg(1), true)
             val o = JSObject(null)
@@ -305,12 +329,12 @@ internal object ObjectBuiltins {
         ctor.method(realm, "hasOwn", 2) { _, _, args, _ ->
             val o = Ops.toObject(args.arg(0))
             o.hasOwnProperty(Ops.toPropertyKey(args.arg(1)))
-        }
+        }.intrinsic = Direct.HAS_OWN
         ctor.method(realm, "is", 2) { _, _, args, _ -> Ops.sameValue(args.arg(0), args.arg(1)) }.intrinsic = MathIntrinsic.OBJECT_IS
         ctor.method(realm, "isExtensible", 1) { _, _, args, _ -> val o = args.arg(0); o is JSObject && o.isExtensible() }
         ctor.method(realm, "isFrozen", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, true) }
         ctor.method(realm, "isSealed", 1) { _, _, args, _ -> val o = args.arg(0); o !is JSObject || Builtins.testIntegrityLevel(o, false) }
-        ctor.method(realm, "keys", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 0) }
+        ctor.method(realm, "keys", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 0) }.intrinsic = Direct.KEYS
         ctor.method(realm, "preventExtensions", 1) { _, _, args, _ ->
             val o = args.arg(0)
             if (o is JSObject && !o.preventExtensions()) typeErr("Cannot prevent extensions")
@@ -328,13 +352,13 @@ internal object ObjectBuiltins {
             if (o is JSObject && !o.setPrototypeOf(p as? JSObject)) typeErr("Cannot set prototype")
             o
         }
-        ctor.method(realm, "values", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 1) }
+        ctor.method(realm, "values", 1) { f, _, args, _ -> enumerableOwn(f.realm, Ops.toObject(args.arg(0)), 1) }.intrinsic = Direct.VALUES
 
         // ---------------- Object.prototype
         proto.method(realm, "hasOwnProperty", 1) { _, t, args, _ ->
             val key = Ops.toPropertyKey(args.arg(0))
             Ops.toObject(t).hasOwnProperty(key)
-        }
+        }.intrinsic = Direct.HAS_OWN_PROPERTY
         proto.method(realm, "isPrototypeOf", 1) { _, t, args, _ ->
             val v = args.arg(0)
             if (v !is JSObject) false
@@ -353,9 +377,10 @@ internal object ObjectBuiltins {
             val key = Ops.toPropertyKey(args.arg(0))
             val d = Ops.toObject(t).getOwnProperty(key)
             d != null && d.enumerable
-        }
+        }.intrinsic = Direct.IS_ENUMERABLE
         proto.method(realm, "toLocaleString", 0) { _, t, _, _ -> Ops.invoke(t, "toString", EMPTY_ARGS) }
-        val toStr = proto.method(realm, "toString", 0) { _, t, _, _ -> objectToString(t) }
+        val toStr = proto.function(realm, "toString", 0) { _, t, _, _ -> objectToString(t) }
+        toStr.intrinsic = Direct.OBJECT_STRING
         realm.intrinsics["%Object.prototype.toString%"] = toStr
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> Ops.toObject(t) }
         proto.accessor(realm, "__proto__", { _, t, _, _ ->
@@ -390,14 +415,14 @@ internal object ObjectBuiltins {
      * Whether a [[Set]] of each of [keys] on an object without them, of prototype [proto], adds a data property: no
      * object up the chain has a setter or a read-only property of the key (or its own [[Set]]).
      */
-    private fun settableThrough(proto: JSObject?, keys: Array<String>): Boolean {
+    private fun settableThrough(proto: JSObject?, keys: Array<Any?>): Boolean {
         var o = proto
         var depth = 0
         while (o != null) {
             if (o.special and JSObject.SPECIAL_ALL != 0 || ++depth > 16) return false
             val p = o.props
             if (p != null) for (k in keys) {
-                val i = p.find(k)
+                val i = p.find(k!!)
                 if (i >= 0 && p.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) != Attr.WRITABLE) return false
             }
             o = o.proto
@@ -434,6 +459,44 @@ internal object ObjectBuiltins {
         return "[object ${if (tag is CharSequence) tag.toString() else builtinTag}]"
     }
 
+    private const val ARRAY = "[object Array]"
+    private const val OBJECT = "[object Object]"
+    private const val FUNCTION = "[object Function]"
+
+    /** [objectToString] of [v] where no code of the program runs, else null: a proxy, a host object, a getter. */
+    fun plainString(realm: Realm, v: Any?): String? {
+        var tag: String
+        var p: JSObject?
+        when (v) {
+            is JSObject -> {
+                if (v.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_HAS) != 0) return null
+                tag = if (v is JSArray) ARRAY else if (v.isCallable) FUNCTION else when (val c = v.className) {
+                    "Arguments", "Error", "Boolean", "Number", "String", "Date", "RegExp" -> "[object $c]"
+                    else -> OBJECT
+                }
+                p = v
+            }
+            Undefined -> return "[object Undefined]"
+            Null -> return "[object Null]"
+            is Double -> { tag = "[object Number]"; p = realm.numberPrototype }
+            is CharSequence -> { tag = "[object String]"; p = realm.stringPrototype }
+            is Boolean -> { tag = "[object Boolean]"; p = realm.booleanPrototype }
+            else -> return null
+        }
+        while (p != null) {
+            if (p.special and (JSObject.SPECIAL_GET or JSObject.SPECIAL_HAS) != 0) return null
+            val m = p.props
+            val i = m?.find(JSSymbol.toStringTag) ?: -1
+            if (i >= 0) {
+                if (m!!.flags[i] and Attr.ACCESSOR != 0) return null
+                val t = m.at(i)
+                return if (t is CharSequence) "[object $t]" else tag
+            }
+            p = p.proto
+        }
+        return tag
+    }
+
     fun defineProperties(o: JSObject, props: Any?) {
         val p = Ops.toObject(props)
         val descs = ArrayList<Pair<Any, PropertyDescriptor>>()
@@ -451,19 +514,7 @@ internal object ObjectBuiltins {
         // an ordinary object's keys from its property map (EnumCache); values read from their slots unless a getter
         // could run (it might delete or redefine the keys still to come)
         val e = EnumCache.of(o)
-        if (e != null && (kind == 0 || !e.hasAccessor)) {
-            val n = e.keys.size
-            val vals = o.props?.values
-            val out = ArrayList<Any?>(n)
-            for (j in 0 until n) {
-                when (kind) {
-                    0 -> out.add(e.keys[j])
-                    1 -> out.add(vals!![e.slots[j]])
-                    else -> out.add(Builtins.arrayOf(realm, listOf(e.keys[j], vals!![e.slots[j]])))
-                }
-            }
-            return Builtins.arrayOf(realm, out)
-        }
+        if (e != null && (kind == 0 || !e.hasAccessor)) return enumerableOwn(realm, o, e, kind)
         val out = ArrayList<Any?>()
         val agent = realm.agent
         for (k in o.ownPropertyKeys()) {
@@ -479,6 +530,27 @@ internal object ObjectBuiltins {
             }
         }
         return Builtins.arrayOf(realm, out)
+    }
+
+    /** [enumerableOwn] of an object whose keys are [e], none an accessor where [kind] is not 0. */
+    fun enumerableOwn(realm: Realm, o: JSObject, e: EnumCache.Entry, kind: Int): JSArray {
+        val proto = realm.arrayPrototype
+        val slots = e.slots
+        val out = arrayOfNulls<Any>(slots.size)
+        // (an entry is an array of its own)
+        if (out.size >= 256) realm.agent.work(out.size * (if (kind == 2) 32L else 2L))
+        if (kind == 0) {
+            // (clone is a native call on ART)
+            System.arraycopy(e.keys, 0, out, 0, out.size)
+            return JSArray.of(proto, out)
+        }
+        val p = o.props
+        if (p != null) for (j in slots.indices) {
+            // (the slot stays as it is, a number's cell in it: compiled code may hold that, and takes this call to write nothing)
+            val v = PropertyMap.cellValueAt(p, slots[j])
+            out[j] = if (kind == 1) v else JSArray.of(proto, arrayOf(e.keys[j], v))
+        }
+        return JSArray.of(proto, out)
     }
 
     /** GroupBy(items, callback, keyCoercion property|zero) */
@@ -523,7 +595,8 @@ class MapKey private constructor(@JvmField val value: Any?) : Comparable<MapKey>
 
     override fun equals(other: Any?): Boolean = other is MapKey && Ops.sameValueZero(value, other.value)
     override fun hashCode(): Int = when (val v = value) {
-        is Double -> if (v == 0.0) 0 else v.hashCode()
+        // (small integers by their value: the bits of their doubles differ in the high ones only)
+        is Double -> { val i = v.toInt(); if (i.toDouble() == v) i else v.hashCode() }
         is CharSequence -> v.toString().hashCode()
         null -> 0
         else -> v.hashCode()
@@ -547,9 +620,13 @@ internal object FunctionBuiltins {
         proto.method(realm, "apply", 2) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Function.prototype.apply was called on ${Ops.describe(t)}, which is not a function")
             val arr = args.arg(1)
+            if (arr is JSObject && ArgumentLists.takes(t)) {
+                val n = Ops.lengthOfArrayLike(arr)
+                return@method ArgumentLists.call(t as NativeFunction, arr, n) ?: t.call(args.arg(0), Ops.listOfElements(arr, n))
+            }
             val list = if (arr === Undefined || arr === Null) EMPTY_ARGS else Ops.createListFromArrayLike(arr)
             (t as JSObject).call(args.arg(0), list)
-        }
+        }.intrinsic = MathIntrinsic.FN_APPLY
         proto.method(realm, "bind", 1) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Bind must be called on a function")
             val target = t as JSObject
@@ -574,7 +651,7 @@ internal object FunctionBuiltins {
         proto.method(realm, "call", 1) { _, t, args, _ ->
             if (!Ops.isCallable(t)) typeErr("Function.prototype.call was called on ${Ops.describe(t)}, which is not a function")
             (t as JSObject).call(args.arg(0), if (args.size > 1) args.copyOfRange(1, args.size) else EMPTY_ARGS)
-        }
+        }.intrinsic = MathIntrinsic.FN_CALL
         proto.method(realm, "toString", 0) { _, t, _, _ ->
             when (t) {
                 is JSFunction -> t.sourceText()
@@ -582,7 +659,7 @@ internal object FunctionBuiltins {
                 else -> typeErr("Function.prototype.toString requires that 'this' be a Function")
             }
         }
-        proto.method(realm, JSSymbol.hasInstance, 1, Attr.NONE) { _, t, args, _ -> Ops.ordinaryHasInstance(t, args.arg(0)) }
+        proto.method(realm, JSSymbol.hasInstance, 1, Attr.NONE, InstanceOfSite.ORDINARY)
         proto.defineAccessor("caller", realm.throwTypeError, realm.throwTypeError, Attr.CONFIGURABLE)
         proto.defineAccessor("arguments", realm.throwTypeError, realm.throwTypeError, Attr.CONFIGURABLE)
     }
@@ -592,7 +669,7 @@ internal object FunctionBuiltins {
 
 internal object ErrorBuiltins {
     fun install(realm: Realm) {
-        val errProto = JSObject(realm.objectPrototype)
+        val errProto = BuiltinObject(realm, realm.objectPrototype)
         realm.errorPrototype = errProto
         realm.errorPrototypes[ErrorKind.ERROR] = errProto
         val errCtor = makeCtor(realm, "Error", 1, errProto) { f, _, args, nt -> construct(f, nt, args, ErrorKind.ERROR) }
@@ -621,7 +698,7 @@ internal object ErrorBuiltins {
         })
         realm.global("Error", errCtor)
         for (kind in listOf(ErrorKind.EVAL, ErrorKind.RANGE, ErrorKind.REFERENCE, ErrorKind.SYNTAX, ErrorKind.TYPE, ErrorKind.URI)) {
-            val p = JSObject(errProto)
+            val p = BuiltinObject(realm, errProto)
             realm.errorPrototypes[kind] = p
             val c = makeCtor(realm, kind.jsName, 1, p, errCtor) { f, _, args, nt -> construct(f, nt, args, kind) }
             realm.errorConstructors[kind] = c
@@ -630,7 +707,7 @@ internal object ErrorBuiltins {
             realm.global(kind.jsName, c)
         }
         // AggregateError
-        val ap = JSObject(errProto)
+        val ap = BuiltinObject(realm, errProto)
         realm.errorPrototypes[ErrorKind.AGGREGATE] = ap
         val ac = makeCtor(realm, "AggregateError", 2, ap, errCtor) { f, _, args, nt ->
             val o = JSErrorObject(Builtins.protoFrom(nt ?: f, { it.errorPrototypes[ErrorKind.AGGREGATE]!! }, f.realm))
@@ -647,7 +724,7 @@ internal object ErrorBuiltins {
         ap.value("message", "")
         realm.global("AggregateError", ac)
         // SuppressedError
-        val sp = JSObject(errProto)
+        val sp = BuiltinObject(realm, errProto)
         realm.errorPrototypes[ErrorKind.SUPPRESSED] = sp
         val sc = makeCtor(realm, "SuppressedError", 3, sp, errCtor) { f, _, args, nt ->
             val o = JSErrorObject(Builtins.protoFrom(nt ?: f, { it.errorPrototypes[ErrorKind.SUPPRESSED]!! }, f.realm))
@@ -672,7 +749,7 @@ internal object ErrorBuiltins {
                 val pm = o.props
                 if (pm != null) {
                     val i = pm.find(k)
-                    if (i >= 0) return if (pm.flags[i] and Attr.ACCESSOR == 0 && pm.values[i] is CharSequence) pm.values[i].toString() else null
+                    if (i >= 0) return if (pm.flags[i] and Attr.ACCESSOR == 0 && pm.at(i) is CharSequence) pm.at(i).toString() else null
                 }
                 if (o.special and JSObject.SPECIAL_ALL != 0) return null
                 o = o.proto
@@ -710,7 +787,7 @@ internal object ErrorBuiltins {
 
 internal object SymbolBuiltins {
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.symbolPrototype = proto
         val ctor = makeCtor(realm, "Symbol", 0, proto) { _, _, args, nt ->
             if (nt != null) typeErr("Symbol is not a constructor")
@@ -732,7 +809,7 @@ internal object SymbolBuiltins {
             is JSPrimitiveWrapper -> t.primitive as? JSSymbol ?: typeErr("not a Symbol")
             else -> typeErr("Symbol.prototype method called on incompatible receiver")
         }
-        proto.getter(realm, "description") { _, t, _, _ -> thisSymbol(t).description ?: Undefined }
+        proto.getter(realm, "description") { _, t, _, _ -> thisSymbol(t).description ?: Undefined }.intrinsic = Direct.DESCRIPTION
         proto.method(realm, "toString", 0) { _, t, _, _ -> thisSymbol(t).toString() }
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisSymbol(t) }
         proto.method(realm, JSSymbol.toPrimitive, 1, Attr.CONFIGURABLE) { _, t, _, _ -> thisSymbol(t) }
@@ -742,7 +819,7 @@ internal object SymbolBuiltins {
 
 internal object BooleanBuiltins {
     fun install(realm: Realm) {
-        val proto = JSPrimitiveWrapper(realm.objectPrototype, false)
+        val proto = WrapperPrototype(realm, false)
         realm.booleanPrototype = proto
         val ctor = makeCtor(realm, "Boolean", 1, proto) { _, _, args, nt ->
             val b = Ops.toBoolean(args.arg(0))

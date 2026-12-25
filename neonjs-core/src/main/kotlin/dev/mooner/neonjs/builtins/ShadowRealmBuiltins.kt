@@ -79,7 +79,7 @@ object ShadowRealms {
     private const val REALM_BYTES = 512L * 1024
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         val ctor = makeCtor(realm, "ShadowRealm", 0, proto) { f, _, _, nt ->
             if (nt == null) typeErr("Constructor ShadowRealm requires 'new'")
             val p = Ops.getPrototypeFromConstructor(nt) { it.intrinsics["%ShadowRealm.prototype%"]!! }
@@ -148,16 +148,16 @@ object ShadowRealms {
                 if (!o.hasOwnProperty(PK.fromString(exportName))) {
                     throw JSException(callerRealm.newError(ErrorKind.TYPE, "Module '$specifier' has no export named '$exportName'"))
                 }
-                Ops.call(cap.resolve, Undefined, arrayOf(wrap(callerRealm, o.get(PK.fromString(exportName), o))))
+                cap.resolveWith(wrap(callerRealm, o.get(PK.fromString(exportName), o)))
             } catch (t: Throwable) {
                 // (what a script could not catch goes on: a limit, or a fault of the engine's own code)
                 if (!dev.mooner.neonjs.vm.Iteration.catchable(t)) throw t
                 val err = if (t is JSException) t.value else callerRealm.newError(ErrorKind.TYPE, "importValue failed")
-                Ops.call(cap.reject, Undefined, arrayOf(err))
+                cap.rejectWith(err)
             }
             Undefined
         }, { _ ->
-            Ops.call(cap.reject, Undefined, arrayOf(callerRealm.newError(ErrorKind.TYPE, "Cannot import '$specifier' into the ShadowRealm")))
+            cap.rejectWith(callerRealm.newError(ErrorKind.TYPE, "Cannot import '$specifier' into the ShadowRealm"))
             Undefined
         })
         return cap.promise

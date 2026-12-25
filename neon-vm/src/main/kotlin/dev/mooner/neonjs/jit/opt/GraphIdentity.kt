@@ -16,11 +16,12 @@ import java.io.DataOutputStream
  */
 internal object GraphIdentity {
     /** Changes when what is hashed, or the code generated from it, changes. */
-    private const val FORMAT = 2
+    private const val FORMAT = 6
 
     fun of(g: Graph, classFileVersion: Int): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        val out = DataOutputStream(java.security.DigestOutputStream(NullOutput, md))
+        // (buffered: an update is a call of native code on Android, and what is written is written by bytes)
+        val out = DataOutputStream(java.io.BufferedOutputStream(java.security.DigestOutputStream(NullOutput, md), 8192))
         out.writeInt(FORMAT)
         out.writeInt(classFileVersion)
         out.writeBoolean(g.startsInterpreted)
@@ -57,11 +58,20 @@ internal object GraphIdentity {
                 return
             }
             val c = v.value
+            if (v.dead) out.writeByte('x'.code)
             when {
                 c == null -> out.writeByte('0'.code)
                 // (the language's own singletons: JavaScript's undefined, null, true and false)
                 g.dialect.constIdentity(c, out) -> {}
-                v.k >= 0 -> { out.writeByte('k'.code); out.writeInt(v.k); codeRef(v.code) }
+                v.k >= 0 -> {
+                    out.writeByte('k'.code)
+                    out.writeInt(v.k)
+                    codeRef(v.code)
+                    // (read from the code block's constants, but by what it is: the code of a string's use is not a
+                    // number's, and a number used unboxed is written into the code)
+                    out.writeUTF(c.javaClass.name)
+                    out.writeLong(if (c is Double) java.lang.Double.doubleToRawLongBits(c) else g.dialect.constBits(c))
+                }
                 c is Double -> { out.writeByte('d'.code); out.writeLong(java.lang.Double.doubleToRawLongBits(c)) }
                 // (a value of another type, as its class and text: never shared where the text is an identity)
                 else -> { out.writeByte('o'.code); out.writeUTF(c.javaClass.name); out.writeUTF(c.toString().take(200)) }
@@ -87,7 +97,11 @@ internal object GraphIdentity {
             block(b.dispatch)
             block(b.twinOf)
             val regs = b.entryRegs
-            if (regs == null) out.writeInt(-1) else values(regs)
+            if (regs == null) out.writeInt(-1) else {
+                values(regs)
+                // (what an entry asks of a register may depend on the constants its value can be, by what they are)
+                for (v in regs) out.writeChar(if (v is Const) 0 else g.kindSystem.osrCode(v).code)
+            }
             out.writeInt(b.entryDepth)
             out.writeInt(b.preds.size)
             for (p in b.preds) block(p)
@@ -106,7 +120,7 @@ internal object GraphIdentity {
                 out.writeInt(i.pc)
                 out.writeInt(i.stmt)
                 out.writeByte(i.kind.toInt())
-                out.writeInt((if (i.hasResult) 1 else 0) or (if (i.virtual) 2 else 0) or (if (i.wraps) 4 else 0))
+                out.writeInt((if (i.hasResult) 1 else 0) or (if (i.virtual) 2 else 0) or (if (i.wraps) 4 else 0) or (if (i.early) 8 else 0))
                 out.writeInt(i.known)
                 values(i.inputs)
                 state(i.state)
@@ -126,10 +140,13 @@ internal object GraphIdentity {
             out.writeInt(s.flags)
             out.writeInt(s.depth)
             out.writeBoolean(s.quiet)
+            out.writeByte(s.hidden)
         }
+        out.writeByte(g.hidden)
         // the data the code reads, by type (what it casts them to)
         out.writeInt(g.data.size)
         for (d in g.data) out.writeUTF(d?.javaClass?.name ?: "null")
+        out.flush()
         out.flush()
         return md.digest().copyOf(16).joinToString("") { "%02x".format(it) }
     }

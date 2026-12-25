@@ -4,10 +4,30 @@ import dev.mooner.neonjs.runtime.*
 
 /** Date instance: an ordinary object with a `[[DateValue]]` internal slot holding a time value (or NaN). */
 class JSDate(proto: JSObject?, @JvmField var timeValue: Double) : JSObject(proto) {
+    /** The local time of time value [localOf], as last asked: the fields of a date are read one after another. */
+    private var localOf = Double.NaN
+    private var local = Double.NaN
+
+    /** LocalTime of the time value (NaN: none). */
+    fun localTime(): Double {
+        val t = timeValue
+        if (t != localOf) {
+            local = DateTime.localTime(t)
+            localOf = t
+        }
+        return local
+    }
+
     override val className: String get() = "Date"
 }
 
 internal object DateBuiltins {
+    private val FIELDS = NativeDefs {
+        getters()
+        setters()
+    }
+    private val FORMATS = NativeDefs { formats() }
+
     private fun thisDate(t: Any?, method: String): JSDate =
         t as? JSDate ?: typeErr("Date.prototype.$method called on incompatible receiver ${Ops.toDisplayString(t)}")
 
@@ -22,7 +42,7 @@ internal object DateBuiltins {
     }
 
     fun install(realm: Realm) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Date.prototype%"] = proto
         val ctor = makeCtor(realm, "Date", 7, proto) { _, _, args, nt ->
             if (nt == null) {
@@ -49,15 +69,16 @@ internal object DateBuiltins {
                 JSDate(Ops.getPrototypeFromConstructor(nt) { it.intrinsic("%Date.prototype%") }, tv)
             }
         }
+        ctor.intrinsic = Direct.NEW_DATE
+        realm.datePrototype = proto
         realm.intrinsics["%Date%"] = ctor
         realm.global("Date", ctor)
 
-        ctor.method(realm, "now", 0) { _, _, _, _ -> DateTime.now() }
+        ctor.method(realm, "now", 0) { _, _, _, _ -> DateTime.now() }.intrinsic = Direct.DATE_NOW
         ctor.method(realm, "parse", 1) { _, _, args, _ -> DateParser.parse(Ops.toString(args.arg(0))) }
         ctor.method(realm, "UTC", 7) { _, _, args, _ -> DateTime.timeClip(fromComponents(args)) }
 
-        installGetters(realm, proto)
-        installSetters(realm, proto)
+        FIELDS.installOn(proto, realm)
         installConversions(realm, proto)
     }
 
@@ -76,12 +97,13 @@ internal object DateBuiltins {
         return DateTime.makeDate(DateTime.makeDay(DateTime.makeFullYear(y), m, dt), DateTime.makeTime(h, min, s, milli))
     }
 
-    private fun installGetters(realm: Realm, proto: JSObject) {
+    private fun NativeDefs.getters() {
         fun getter(name: String, local: Boolean, field: (Double) -> Double) {
-            proto.method(realm, name, 0) { _, t, _, _ ->
+            val at = Direct.DATE_FIELDS.indexOf(name.removePrefix("get").removePrefix("UTC"))
+            method(name, 0) { _, t, _, _ ->
                 val tv = thisTime(t, name)
-                if (tv.isNaN()) Double.NaN else field(if (local) DateTime.localTime(tv) else tv)
-            }
+                if (tv.isNaN()) Double.NaN else field(if (!local) tv else if (t is JSDate) t.localTime() else DateTime.localTime(tv))
+            }.intrinsic = if (name == "getTime") Direct.GET_TIME else if (at < 0) 0 else (if (local) Direct.DATE_GET else Direct.DATE_GET_UTC) + at
         }
         for (local in listOf(true, false)) {
             val utc = if (local) "" else "UTC"
@@ -95,7 +117,7 @@ internal object DateBuiltins {
             getter("get${utc}Seconds", local, DateTime::secFromTime)
         }
         getter("getTime", false) { it }
-        proto.method(realm, "getTimezoneOffset", 0) { _, t, _, _ ->
+        method("getTimezoneOffset", 0) { _, t, _, _ ->
             val tv = thisTime(t, "getTimezoneOffset")
             if (tv.isNaN()) Double.NaN else (tv - DateTime.localTime(tv)) / DateTime.MS_PER_MINUTE
         }
@@ -103,14 +125,14 @@ internal object DateBuiltins {
         getter("getYear", true) { DateTime.yearFromTime(it) - 1900 }
     }
 
-    private fun installSetters(realm: Realm, proto: JSObject) {
+    private fun NativeDefs.setters() {
         /**
          * Setters of hours (first = 0), minutes (1), seconds (2) or milliseconds (3), each taking the fields from
          * [first] on as optional arguments. The date value is read before the arguments are converted.
          */
         fun timeSetter(name: String, local: Boolean, first: Int) {
             val count = 4 - first
-            proto.method(realm, name, count) { _, t, args, _ ->
+            method(name, count) { _, t, args, _ ->
                 val d = thisDate(t, name)
                 val tv = d.timeValue
                 val present = args.size.coerceIn(1, count)
@@ -140,7 +162,7 @@ internal object DateBuiltins {
          */
         fun dateSetter(name: String, local: Boolean, first: Int) {
             val count = 3 - first
-            proto.method(realm, name, count) { _, t, args, _ ->
+            method(name, count) { _, t, args, _ ->
                 val d = thisDate(t, name)
                 val tv = d.timeValue
                 val present = args.size.coerceIn(1, count)
@@ -169,14 +191,14 @@ internal object DateBuiltins {
             dateSetter("set${utc}Month", local, 1)
             timeSetter("set${utc}Seconds", local, 2)
         }
-        proto.method(realm, "setTime", 1) { _, t, args, _ ->
+        method("setTime", 1) { _, t, args, _ ->
             val d = thisDate(t, "setTime")
             val u = DateTime.timeClip(Ops.toNumber(args.arg(0)))
             d.timeValue = u
             u
         }
         // Annex B
-        proto.method(realm, "setYear", 1) { _, t, args, _ ->
+        method("setYear", 1) { _, t, args, _ ->
             val d = thisDate(t, "setYear")
             val tv = d.timeValue
             val y = Ops.toNumber(args.arg(0))
@@ -188,9 +210,9 @@ internal object DateBuiltins {
         }
     }
 
-    private fun installConversions(realm: Realm, proto: JSObject) {
-        fun format(name: String, impl: (Double) -> String): NativeFunction =
-            proto.method(realm, name, 0) { _, t, _, _ -> impl(thisTime(t, name)) }
+    private fun NativeDefs.formats() {
+        fun format(name: String, impl: (Double) -> String): NativeDef =
+            method(name, 0) { _, t, _, _ -> impl(thisTime(t, name)) }
 
         format("toDateString") { tv -> if (tv.isNaN()) DateTime.INVALID_DATE else DateTime.dateString(DateTime.localTime(tv)) }
         format("toISOString") { tv ->
@@ -204,7 +226,11 @@ internal object DateBuiltins {
         format("toTimeString") { tv ->
             if (tv.isNaN()) DateTime.INVALID_DATE else DateTime.timeString(DateTime.localTime(tv)) + DateTime.timeZoneString(tv)
         }
-        val toUTCString = format("toUTCString", DateTime::toUTCString)
+    }
+
+    private fun installConversions(realm: Realm, proto: JSObject) {
+        FORMATS.installOn(proto, realm)
+        val toUTCString = proto.function(realm, "toUTCString", 0) { _, t, _, _ -> DateTime.toUTCString(thisTime(t, "toUTCString")) }
         // Annex B: toGMTString is the same function object as toUTCString.
         proto.value("toGMTString", toUTCString)
 

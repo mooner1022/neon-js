@@ -2,28 +2,44 @@ package dev.mooner.neonjs.runtime
 
 /**
  * An object literal whose properties are all `key: value` with static, distinct keys (Op.NEW_OBJECT_LITERAL). The
- * object is created after its values are evaluated, directly in its final shape, sharing the key layout with every
- * other object of that site. The layout is cached per empty root shape (shapes belong to one context; code blocks,
- * and so sites, are shared): it is an immutable record published with a single write.
+ * object is created after its values are evaluated, directly in its final shape. That is kept per prototype (shapes belong
+ * to one context; code blocks, and so sites, are shared): an immutable record published with a single write.
  */
 class ObjectLiteralSite(@JvmField val keys: Array<Any>) {
-    /** Last layout built; its root identifies the context it belongs to. */
-    @JvmField var layout: PropertyMap.Layout? = null
+    /**
+     * The shape of the site's objects whose prototype has [roots] as its [JSObject.childShapes]: that of one prototype alone, and
+     * with the empty shape of its plain objects in it, which stays.
+     */
+    class Made internal constructor(@JvmField val roots: Any?, @JvmField val shape: Shape)
 
-    /** The object `{ keys[0]: values[0], ... }` with [proto]; [values] becomes its values array. */
-    fun create(proto: JSObject, values: Array<Any?>): JSObject {
+    @Volatile var made: Made? = null
+        private set
+
+    /** The object `{ keys[0]: values[from], ... }` with [proto]. */
+    fun create(proto: JSObject, values: Array<Any?>, from: Int): JSObject {
         val o = JSObject(proto)
-        val root = Shape.emptyShapeOf(o)
-        var l = layout
-        if (l == null || l.root !== root) {
-            l = PropertyMap.layoutOf(root, keys)
-            if (l == null) {
-                for (i in keys.indices) o.createDataProperty(keys[i], values[i])
-                return o
-            }
-            layout = l
-        }
-        o.props = PropertyMap.withLayout(l, values)
+        val s = shapeUnder(proto)
+        // (`{}`: no map until it has a property)
+        if (keys.isEmpty()) return o
+        if (s != null) o.start(s, values, from)
+        else for (i in keys.indices) o.createDataProperty(keys[i], values[from + i])
         return o
+    }
+
+    /** The shape of the site's objects with prototype [proto]; null where they are to be made property by property. */
+    fun shapeUnder(proto: JSObject): Shape? {
+        val m = made
+        return if (m != null && m.roots === proto.childShapes) m.shape else build(proto)
+    }
+
+    private fun build(proto: JSObject): Shape? {
+        val s = Shape.emptyShapeOf(JSObject(proto))?.appendAll(keys) ?: return null
+        made = Made(proto.childShapes, s)
+        return s
+    }
+
+    companion object {
+        /** Properties a literal is made at once with, at most: their values are all held until then. */
+        const val MAX_KEYS = 32
     }
 }

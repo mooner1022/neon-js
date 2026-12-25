@@ -1,7 +1,6 @@
 package dev.mooner.neonjs.intl
 
 import dev.mooner.neonjs.runtime.*
-import java.math.BigInteger
 
 /** Intl.NumberFormat instance (`[[InitializedNumberFormat]]`). */
 class JSIntlNumberFormat internal constructor(proto: JSObject?) : JSObject(proto) {
@@ -37,7 +36,7 @@ internal object NumberFormatBuiltins {
     private val SIGN_DISPLAYS = arrayOf("auto", "never", "always", "exceptZero", "negative")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.NumberFormat.prototype%"] = proto
         val ctor = makeCtor(realm, "NumberFormat", 0, proto) { f, t, args, nt ->
             val nf = create(f.realm, nt ?: f, args.arg(0), args.arg(1))
@@ -78,11 +77,11 @@ internal object NumberFormatBuiltins {
         }
         realm.bigintPrototype.method(realm, "toLocaleString", 0) { f, t, args, _ ->
             val x = when (t) {
-                is BigInteger -> t
-                is JSPrimitiveWrapper -> t.primitive as? BigInteger ?: typeErr("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
+                is JSBigInt -> t
+                is JSPrimitiveWrapper -> t.primitive as? JSBigInt ?: typeErr("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
                 else -> typeErr("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
             }
-            formatToString(f.realm, forLocaleMethod(f.realm, args.arg(0), args.arg(1)), IntlMV.of(x))
+            formatToString(f.realm, forLocaleMethod(f.realm, args.arg(0), args.arg(1)), IntlMV.of(x.toBigInteger()))
         }
     }
 

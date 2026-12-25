@@ -16,54 +16,6 @@ object NumberConv {
     class Decimal(val digits: String, val n: Int)
 
     @JvmStatic
-    fun shortest(v: Double): Decimal {
-        // JDK 19+ Double.toString produces the shortest uniquely-identifying decimal (Ryu-like).
-        val s = v.toString()
-        val ePos = s.indexOf('E')
-        val mant = if (ePos >= 0) s.substring(0, ePos) else s
-        val exp = if (ePos >= 0) s.substring(ePos + 1).toInt() else 0
-        val dot = mant.indexOf('.')
-        val intPart = if (dot >= 0) mant.substring(0, dot) else mant
-        val fracPart = if (dot >= 0) mant.substring(dot + 1) else ""
-        var digits = intPart + fracPart
-        var pointPos = intPart.length + exp
-        // strip leading zeros
-        var lead = 0
-        while (lead < digits.length - 1 && digits[lead] == '0') lead++
-        digits = digits.substring(lead)
-        pointPos -= lead
-        // strip trailing zeros
-        var end = digits.length
-        while (end > 1 && digits[end - 1] == '0') end--
-        digits = digits.substring(0, end)
-        if (digits.length == 2) {
-            // Double.toString prints at least two significant digits, choosing the closest such decimal even when a
-            // single digit already round-trips (4.9E-324 for Number.MIN_VALUE); JS wants the shortest ("5e-324").
-            oneDigit(v, digits, pointPos)?.let { return it }
-        }
-        return Decimal(digits, pointPos)
-    }
-
-    private fun oneDigit(v: Double, digits: String, pointPos: Int): Decimal? {
-        val exact = BigDecimal(v)
-        var best: Decimal? = null
-        var bestDist: BigDecimal? = null
-        val d0 = digits[0] - '0'
-        for (c in intArrayOf(d0, d0 + 1)) {
-            val (dg, pp) = if (c == 10) "1" to pointPos + 1 else c.toString() to pointPos
-            if (dg == "0") continue
-            val cand = BigDecimal(BigInteger(dg), -(pp - 1))
-            if (cand.toDouble() != v) continue
-            val dist = cand.subtract(exact).abs()
-            if (bestDist == null || dist < bestDist) {
-                best = Decimal(dg, pp)
-                bestDist = dist
-            }
-        }
-        return best
-    }
-
-    @JvmStatic
     fun toString(v: Double): String {
         if (v != v) return "NaN"
         if (v == 0.0) return "0"
@@ -71,35 +23,48 @@ object NumberConv {
             val i = v.toInt()
             if (i.toDouble() == v) return smallInts[i]
         }
-        if (v < 0) return "-" + toString(-v)
         if (v == Double.POSITIVE_INFINITY) return "Infinity"
-        if (v < 2147483647.0) {
-            val i = v.toInt()
-            if (i.toDouble() == v) return i.toString()
+        if (v == Double.NEGATIVE_INFINITY) return "-Infinity"
+        val i = v.toInt()
+        if (i.toDouble() == v) return i.toString()
+        val b = CharArray(Decimals.MOST)
+        return String(b, 0, Decimals.write(v, b))
+    }
+
+    /** [toString] of [v] appended to [sb], no string of its own made. */
+    @JvmStatic
+    fun append(sb: StringBuilder, v: Double) {
+        val i = v.toInt()
+        if (i.toDouble() == v) {
+            // (-0 is 0)
+            sb.append(i)
+            return
         }
-        val d = shortest(v)
-        val k = d.digits.length
-        val n = d.n
-        val sb = StringBuilder()
-        if (n in k..21) {
-            sb.append(d.digits)
-            repeat(n - k) { sb.append('0') }
-        } else if (n in 1..21) {
-            sb.append(d.digits, 0, n).append('.').append(d.digits, n, k)
-        } else if (n > -6 && n <= 0) {
-            sb.append("0.")
-            repeat(-n) { sb.append('0') }
-            sb.append(d.digits)
-        } else {
-            val e = n - 1
-            sb.append(d.digits[0])
-            if (k > 1) sb.append('.').append(d.digits, 1, k)
-            sb.append('e').append(if (e >= 0) '+' else '-').append(abs(e))
+        if (v != v || v == Double.POSITIVE_INFINITY || v == Double.NEGATIVE_INFINITY) {
+            sb.append(toString(v))
+            return
         }
-        return sb.toString()
+        val b = CharArray(Decimals.MOST)
+        sb.append(b, 0, Decimals.write(v, b))
     }
 
     private const val CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"
+    private val DIGITS = CHARS.toCharArray()
+
+    /** [v] in [radix]. (Long.toString makes an array of 65 chars for it: three times this on ART.) */
+    private fun digits(v: Int, radix: Int): String {
+        val b = CharArray(33)
+        var p = 33
+        // (down from zero: the least int32 has no positive)
+        var n = if (v > 0) -v else v
+        do {
+            val q = n / radix
+            b[--p] = DIGITS[q * radix - n]
+            n = q
+        } while (n != 0)
+        if (v < 0) b[--p] = '-'
+        return String(b, p, 33 - p)
+    }
 
     /** Number::toString with radix 2..36 (V8's DoubleToRadixCString algorithm). */
     @JvmStatic
@@ -110,6 +75,8 @@ object NumberConv {
         if (value0 == Double.NEGATIVE_INFINITY) return "-Infinity"
         if (value0 == 0.0) return "0"
         // integers below 2^53 are exact in any radix: no need for the digit-generation buffer
+        val i = value0.toInt()
+        if (i.toDouble() == value0) return digits(i, radix)
         if (value0 == round(value0) && abs(value0) < 9.007199254740992E15) return value0.toLong().toString(radix)
         val size = 2200
         val buffer = CharArray(size)
@@ -191,6 +158,31 @@ object NumberConv {
         return if (v < radix) v else -1
     }
 
+    /**
+     * The first [n] characters of [s] as a number where they are a sign, digits and a point with at most 15 digits in
+     * all ("3.25", "-0.5", ".5", "7."): the digits as an integer over a power of ten, both exact doubles, so their
+     * quotient is the number correctly rounded. NaN: they are something else, or more digits.
+     */
+    @JvmStatic
+    fun decimal(s: CharSequence, n: Int): Double {
+        if (n == 0) return Double.NaN
+        val c0 = s[0]
+        val from = if (c0 == '-' || c0 == '+') 1 else 0
+        if (n - from > 16) return Double.NaN
+        var v = 0L
+        var point = -1
+        for (i in from until n) {
+            val c = s[i]
+            if (c in '0'..'9') v = v * 10 + (c - '0')
+            else if (c == '.' && point < 0) point = i
+            else return Double.NaN
+        }
+        val digits = n - from - (if (point >= 0) 1 else 0)
+        if (digits == 0 || digits > 15) return Double.NaN
+        val d = if (point < 0) v.toDouble() else v.toDouble() / POW10[n - point - 1]
+        return if (c0 == '-') -d else d
+    }
+
     @JvmStatic
     fun stringToNumber(str: CharSequence): Double {
         // decimal digits alone, as most strings converted are ("42", an id, a count): exact in a long up to 15 of
@@ -206,6 +198,8 @@ object NumberConv {
                 i++
             }
             if (i == len) return v.toDouble()
+            val d = decimal(str, len)
+            if (d == d) return d
         }
         val s = trim(str)
         val n = s.length
@@ -237,11 +231,7 @@ object NumberConv {
             if (ed == 0) return Double.NaN
         }
         if (i != n) return Double.NaN
-        return try {
-            java.lang.Double.parseDouble(s)
-        } catch (_: NumberFormatException) {
-            Double.NaN
-        }
+        return Decimals.read(s, 0, n)
     }
 
     /** The digits of [s] after its two-character prefix (0x, 0o, 0b) in [radix]. */
@@ -342,7 +332,7 @@ object NumberConv {
             digits = "0".repeat(f + 1)
             e = 0
         } else if (fractionDigits == null) {
-            val d = shortest(v)
+            val d = Decimals.shortest(v)
             digits = d.digits
             e = d.n - 1
         } else {

@@ -32,17 +32,10 @@ internal object Unswitch {
         if (branches.isEmpty()) return false
         val index = HashMap<Block, Int>()
         for ((k, b) in g.blocks.withIndex()) index[b] = k
-        // each loop: its header and the blocks that reach a back edge without passing it
+        // each loop's blocks
         val loops = HashMap<Block, Set<Block>>()
         for (h in g.blocks) if (h.loopHeader) {
-            val body = HashSet<Block>()
-            body.add(h)
-            val work = ArrayDeque(h.preds.filter { index[it]!! >= index[h]!! })
-            while (work.isNotEmpty()) {
-                val b = work.removeLast()
-                if (body.add(b)) work.addAll(b.preds)
-            }
-            loops[h] = body
+            loops[h] = Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! })
         }
         val copiedLoops = HashSet<Block>()
         for (br in branches) {
@@ -62,24 +55,14 @@ internal object Unswitch {
         val test = br.inputs[0] as Inst
         test.op = Ir.CHECK_CLOSURE
         test.hasResult = false
-        cut(br, br.targets[1], br.targets[0])
-    }
-
-    /** [br] (a BRANCH) made a jump to [keep], [drop] losing it as a predecessor. */
-    private fun cut(br: Inst, keep: Block, drop: Block) {
-        br.op = Ir.GOTO
-        br.inputs = arrayOf()
-        br.targets = listOf(keep)
-        val k = drop.preds.indexOf(br.block)
-        drop.preds.removeAt(k)
-        for (p in drop.phis) p.inputs.removeAt(k)
+        br.jump(br.targets[1], br.targets[0])
     }
 
     /** Copies loop [h] ([body]) on [br]'s test if it qualifies (see the class); returns whether it did. */
     private fun copy(g: Graph, h: Block, body: Set<Block>, br: Inst, made: MutableList<Block>): Boolean {
         val test = br.inputs[0] as Inst
         val fn = test.inputs[0]
-        if (body.any { (it.loopHeader && it !== h) || it.catchEntry }) return false
+        if (body.any { (it.loopHeader && it !== h) || it.catchEntry } || !Licm.natural(h, body)) return false
         if ((fn is Inst && fn.block in body) || (fn is Phi && fn.block in body)) return false
         if (body.sumOf { it.insts.size + it.phis.size } > MAX_INSTS) return false
         val outside = h.preds.filter { it !in body }
@@ -113,6 +96,7 @@ internal object Unswitch {
             val cs = s.callerState
             val n = InlineSite(site(s.parent), s.code, s.callPc, FrameState(cs.pc, cs.values.copyOf(), site(cs.site)), s.frame.copyOf(), s.flags)
             n.quiet = s.quiet
+            n.hidden = s.hidden
             smap[s] = n
             return n
         }
@@ -138,6 +122,7 @@ internal object Unswitch {
                 c.origin = i.origin
                 c.wraps = i.wraps
                 c.known = i.known
+                c.relied = i.relied
                 c.block = n
                 n.insts.add(c)
                 vmap[i] = c
@@ -186,8 +171,8 @@ internal object Unswitch {
         d.preds.add(pre)
         h.preds[h.preds.indexOf(pre)] = d
         h2.preds[h2.preds.indexOf(pre)] = d
-        cut(br, start, other)
-        cut(vmap[br] as Inst, bmap[other]!!, bmap[start]!!)
+        br.jump(start, other)
+        (vmap[br] as Inst).jump(bmap[other]!!, bmap[start]!!)
         h.twin = h2
         h.dispatch = d
         h2.twinOf = h

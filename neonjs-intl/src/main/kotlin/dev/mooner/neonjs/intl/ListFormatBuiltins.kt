@@ -21,7 +21,7 @@ internal object ListFormatBuiltins {
     private val STYLES = arrayOf("long", "short", "narrow")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.ListFormat.prototype%"] = proto
         val ctor = makeCtor(realm, "ListFormat", 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.ListFormat requires 'new'")

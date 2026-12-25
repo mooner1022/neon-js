@@ -7,6 +7,7 @@ import dev.mooner.neonjs.compiler.Compiler
 import dev.mooner.neonjs.compiler.Source
 import dev.mooner.neonjs.jit.GeneratedClass
 import dev.mooner.neonjs.jit.JvmCompiler
+import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.parser.ParseOptions
 import dev.mooner.neonjs.parser.Parser
 import org.junit.jupiter.api.Assertions.*
@@ -121,12 +122,36 @@ class DexBatchTest {
 
         // a new definer, as after a restart: everything comes from the directory
         val loaders = FakeLoaders()
-        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).codeDefiner(DexCodeDefiner(dir, 26, conv, loaders)).console(null).build()
+        // (on this thread: a block being compiled as the context closes would be stored while the directory is deleted)
+        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false)
+            .codeDefiner(DexCodeDefiner(dir, 26, conv, loaders)).console(null).build()
         val again = JvmCompiler.compileAll(blocks(), engine.codeDefiner!!)
         assertTrue(again.all { it != null })
         assertEquals(2, conv.calls.get(), "nothing converted again")
         assertEquals(2, loaders.created.get(), "one loader per dex file")
         engine.newContext().use { assertEquals(8, it.eval("function b(x) { return x * 2 } b(4)").asInt()) }
+    }
+
+    /** The optimizing tier's classes are made for what one context saw: no launch reads another's, so none is kept. */
+    @Test
+    fun theOptimizingTiersCodeIsNotKept(@TempDir dir: File) {
+        fun files() = dir.list()!!.sorted()
+        val src = "function sq(x) { return x * x } function sum(n) { var s = 0; for (var i = 0; i < n; i++) s += sq(i); return s } sum(50); sum(50)"
+        fun launch(tier2: Boolean): Int {
+            val conv = FakeConverter()
+            val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).optimizingTier(tier2).backgroundCompilation(false)
+                .codeDefiner(DexCodeDefiner(dir, 26, conv, FakeLoaders())).console(null).build()
+            engine.newContext().use { assertEquals(40425, it.eval(src).asInt()) }
+            return conv.calls.get()
+        }
+        assertTrue(launch(true) > 0)
+        val kept = files()
+        assertTrue(kept.isNotEmpty())
+        val before = T2.compiledCount.get()
+        val converted = launch(true)
+        assertTrue(T2.compiledCount.get() > before, "the tier made code")
+        assertEquals((T2.compiledCount.get() - before).toInt(), converted, "its classes alone were converted again")
+        assertEquals(kept, files(), "and not kept")
     }
 
     @Test

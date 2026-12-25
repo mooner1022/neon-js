@@ -399,6 +399,109 @@ class MethodSplitterTest {
         }
     }
 
+    /**
+     * Locals that hold values of several kinds, one after the other, as the tier's code has them (IrCodegen.blockLocals):
+     * a region cannot hand one to another, and the splitter declines the method. With a local for each kind
+     * ([IrCodegen.separate], which every method that is split goes through) it splits it, and the method gives what it gave.
+     */
+    @Test
+    fun localsOfSeveralKindsAreSeparated() {
+        val body: (MethodVisitor) -> Unit = { mv -> reusedLocals(mv) }
+        val e = org.junit.jupiter.api.Assertions.assertThrows(dev.mooner.neonjs.jit.JitBailout::class.java) { define("Mixed", 1, false, body) }
+        assertTrue(e.message!!.contains("of two types"), e.message)
+        separate = true
+        same("separated", 8, body = body)
+        // (a method without such locals is left as it is)
+        val m = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)Ljava/lang/Object;", null, null)
+        numbers(m)
+        val before = m.instructions.toArray().map { (it as? org.objectweb.asm.tree.VarInsnNode)?.`var` }
+        IrCodegen.separate(m, 2)
+        assertEquals(before, m.instructions.toArray().map { (it as? org.objectweb.asm.tree.VarInsnNode)?.`var` })
+    }
+
+    private var separate = false
+
+    private fun reusedLocals(mv: MethodVisitor) {
+        val head = Label(); val end = Label(); val next = Label()
+        val arms = Array(3) { Label() }; val joins = Array(3) { Label() }
+        // n: 2, i: 3, sum: 4 (a long), s: 6; 7 a double (and 8), a reference; 8 an int
+        mv.visitFieldInsn(GETSTATIC, INPUT, "n", "I"); mv.visitVarInsn(ISTORE, 2)
+        mv.visitInsn(ICONST_0); mv.visitVarInsn(ISTORE, 3)
+        mv.visitInsn(LCONST_0); mv.visitVarInsn(LSTORE, 4)
+        mv.visitLdcInsn(""); mv.visitVarInsn(ASTORE, 6)
+        mv.visitLabel(head)
+        mv.visitVarInsn(ILOAD, 3); mv.visitVarInsn(ILOAD, 2); mv.visitJumpInsn(IF_ICMPGE, end)
+        mv.visitVarInsn(ILOAD, 3); mv.visitInsn(ICONST_3); mv.visitInsn(IREM)
+        mv.visitTableSwitchInsn(0, 2, arms[2], *arms)
+        fun even(l: Label) { mv.visitVarInsn(ILOAD, 3); mv.visitInsn(ICONST_1); mv.visitInsn(IAND); mv.visitJumpInsn(IFEQ, l) }
+        mv.visitLabel(arms[0])
+        mv.visitVarInsn(ILOAD, 3); mv.visitInsn(I2D); mv.visitLdcInsn(1.5); mv.visitInsn(DMUL); mv.visitVarInsn(DSTORE, 7)
+        even(joins[0])
+        mv.visitVarInsn(DLOAD, 7); mv.visitInsn(DCONST_1); mv.visitInsn(DADD); mv.visitVarInsn(DSTORE, 7)
+        mv.visitLabel(joins[0])
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(DLOAD, 7); mv.visitInsn(D2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+        mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[1])
+        mv.visitVarInsn(ILOAD, 3); valueOf(mv, "I"); mv.visitVarInsn(ASTORE, 7)
+        even(joins[1])
+        mv.visitVarInsn(ALOAD, 7); mv.visitLdcInsn("z"); concat(mv); mv.visitVarInsn(ASTORE, 7)
+        mv.visitLabel(joins[1])
+        mv.visitVarInsn(ALOAD, 7); mv.visitVarInsn(ASTORE, 6)
+        mv.visitJumpInsn(GOTO, next)
+        mv.visitLabel(arms[2])
+        mv.visitVarInsn(ILOAD, 3); mv.visitIntInsn(BIPUSH, 7); mv.visitInsn(IMUL); mv.visitVarInsn(ISTORE, 8)
+        even(joins[2])
+        mv.visitIincInsn(8, 3)
+        mv.visitLabel(joins[2])
+        mv.visitVarInsn(LLOAD, 4); mv.visitVarInsn(ILOAD, 8); mv.visitInsn(I2L); mv.visitInsn(LADD); mv.visitVarInsn(LSTORE, 4)
+        mv.visitLabel(next)
+        mv.visitIincInsn(3, 1); mv.visitJumpInsn(GOTO, head)
+        mv.visitLabel(end)
+        mv.visitVarInsn(ALOAD, 6); mv.visitVarInsn(LLOAD, 4); valueOf(mv, "J"); concat(mv)
+        mv.visitInsn(ARETURN)
+    }
+
+    /** Code without a jump has no place to be cut at but what [MethodSplitter.breakBlocks] makes, where the stack is empty. */
+    @Test
+    fun codeWithoutAJumpIsCut() {
+        val body: (MethodVisitor) -> Unit = { mv -> straight(mv) }
+        assertEquals(1, define("Straight", 1, false, body).second)
+        broken = true
+        same("straight", 6, body = body)
+        // (blocks of an ordinary size are left as they are)
+        val m = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)Ljava/lang/Object;", null, null)
+        numbers(m)
+        val before = m.instructions.size()
+        MethodSplitter.breakBlocks(m)
+        assertEquals(before, m.instructions.size())
+    }
+
+    private var broken = false
+
+    /** Statements of values of every size on the stack, and of calls, arrays and fields, one after the other. */
+    private fun straight(mv: MethodVisitor) {
+        // n: 2, a long: 3, a double: 5, an int[]: 7, a reference: 8
+        mv.visitFieldInsn(GETSTATIC, INPUT, "n", "I"); mv.visitVarInsn(ISTORE, 2)
+        mv.visitInsn(LCONST_1); mv.visitVarInsn(LSTORE, 3)
+        mv.visitInsn(DCONST_1); mv.visitVarInsn(DSTORE, 5)
+        mv.visitIntInsn(BIPUSH, 16); mv.visitIntInsn(NEWARRAY, T_INT); mv.visitVarInsn(ASTORE, 7)
+        mv.visitLdcInsn(""); mv.visitVarInsn(ASTORE, 8)
+        for (k in 0 until 200) {
+            // l = l * 31 + (n ^ k) (as a long), and shifted; a[k & 15] += (int) l; d = d / 2 + a[3]
+            mv.visitVarInsn(LLOAD, 3); mv.visitLdcInsn(31L); mv.visitInsn(LMUL)
+            mv.visitVarInsn(ILOAD, 2); mv.visitIntInsn(SIPUSH, k); mv.visitInsn(IXOR); mv.visitInsn(I2L); mv.visitInsn(LADD)
+            mv.visitInsn(DUP2); mv.visitInsn(ICONST_5); mv.visitInsn(LUSHR); mv.visitInsn(LXOR); mv.visitVarInsn(LSTORE, 3)
+            mv.visitVarInsn(ALOAD, 7); mv.visitIntInsn(BIPUSH, k and 15); mv.visitInsn(DUP2); mv.visitInsn(IALOAD)
+            mv.visitVarInsn(LLOAD, 3); mv.visitInsn(L2I); mv.visitInsn(IADD); mv.visitInsn(IASTORE)
+            mv.visitVarInsn(DLOAD, 5); mv.visitLdcInsn(2.0); mv.visitInsn(DDIV); mv.visitVarInsn(ALOAD, 7); mv.visitInsn(ICONST_3); mv.visitInsn(IALOAD)
+            mv.visitInsn(I2D); mv.visitInsn(DADD); mv.visitVarInsn(DSTORE, 5)
+            if (k % 40 == 0) { mv.visitVarInsn(ALOAD, 8); mv.visitVarInsn(DLOAD, 5); valueOf(mv, "D"); concat(mv); mv.visitVarInsn(ASTORE, 8) }
+            mv.visitIincInsn(2, 1)
+        }
+        mv.visitVarInsn(ALOAD, 8); mv.visitVarInsn(LLOAD, 3); valueOf(mv, "J"); concat(mv)
+        mv.visitInsn(ARETURN)
+    }
+
     private fun valueOf(mv: MethodVisitor, type: String) = mv.visitMethodInsn(INVOKESTATIC, "java/lang/String", "valueOf", "($type)Ljava/lang/String;", false)
     private fun concat(mv: MethodVisitor) = mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", false)
 
@@ -439,6 +542,8 @@ class MethodSplitterTest {
         body(run)
         run.visitMaxs(0, 0)
         run.visitEnd()
+        if (separate) IrCodegen.separate(run, 2)
+        if (broken) MethodSplitter.breakBlocks(run)
         val layout = lay?.invoke(MethodSplitter(owner, run))
         if (unshare) copied += MethodSplitter.unshare(run, Int.MAX_VALUE)
         val cw = JitClassWriter()

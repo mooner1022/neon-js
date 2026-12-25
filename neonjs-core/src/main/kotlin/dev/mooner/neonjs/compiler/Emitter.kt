@@ -29,11 +29,13 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
     private fun finishBlock(cb: CodeBlock) {
         cb.code = code.copyOf(pc)
         cb.constants = constants.toTypedArray()
-        val hs = IntArray(handlers.size * 4)
-        // inner (later-added for nested?) handlers: sort by range size so innermost first
-        val sorted = handlers.sortedWith(compareBy({ it[1] - it[0] }, { it[0] }))
-        sorted.forEachIndexed { i, h -> System.arraycopy(h, 0, hs, i * 4, 4) }
-        cb.handlers = hs
+        if (handlers.isNotEmpty()) {
+            val hs = IntArray(handlers.size * 4)
+            // inner (later-added for nested?) handlers: sort by range size so innermost first
+            val sorted = handlers.sortedWith(compareBy({ it[1] - it[0] }, { it[0] }))
+            sorted.forEachIndexed { i, h -> System.arraycopy(h, 0, hs, i * 4, 4) }
+            cb.handlers = hs
+        }
         cb.numRegs = totalRegs
         cb.maxStack = maxDepth + 2
         cb.lineTable = lineTable.toIntArray()
@@ -42,8 +44,11 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         cb.completionReg = completionReg
         // only regions with an instruction that behaves differently in strict code matter (and keep the block from
         // being JIT-compiled): a plain `class C {}` in sloppy code needs none
+        cb.constantPcs = constantPcs
         cb.strictPcs = strictPcs?.takeIf { bits -> bits.stream().anyMatch { isStrictSensitive(code[it]) } }
         if (callTargetSites.isNotEmpty()) analyzer.addCallSites(cb, ArrayList(callTargetSites))
+        // (the top level runs at once)
+        if (cb.flags and CodeBlock.TOP_LEVEL != 0) cb.unpacked(sites.toIntArray()) else cb.pack(sites.toIntArray())
     }
 
     /** Instructions whose semantics depend on the strictness of the code (the `strict` argument at run time). */
@@ -184,7 +189,9 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         if (fn.strict) flags = flags or CodeBlock.STRICT
         if (fn.kind == FunctionKind.ARROW) flags = flags or CodeBlock.ARROW
         if (fn.isGenerator) flags = flags or CodeBlock.GENERATOR
-        if (fn.isAsync) flags = flags or CodeBlock.ASYNC
+        val promises = fn.isAsync && !fn.isGenerator && !f.awaitsOrLoops && !f.hasDirectEval
+        if (fn.isAsync) flags = flags or (if (promises) CodeBlock.PROMISES else CodeBlock.ASYNC)
+        returnsPromise = promises
         when (fn.kind) {
             FunctionKind.CLASS_CONSTRUCTOR -> flags = flags or CodeBlock.CLASS_CTOR or CodeBlock.CONSTRUCTOR or CodeBlock.METHOD
             FunctionKind.DERIVED_CONSTRUCTOR -> flags = flags or CodeBlock.CLASS_CTOR or CodeBlock.DERIVED or CodeBlock.CONSTRUCTOR or CodeBlock.METHOD
@@ -235,7 +242,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
         f.fnBinding?.let { b -> if (b.inEnv) { emit(Op.LOAD_FUNCTION); emitInitBinding(b) } }
         // arguments object
         val ab = f.argumentsBinding
-        if (ab != null && f.usesArguments) {
+        if (ab != null && f.usesArguments && !f.plainArguments) {
             if (f.mappedArguments) {
                 val slots = IntArray(fn.params.size) { i -> ((fn.params[i] as Identifier).let { id -> fs.bindings[id.name]!!.slot }) }
                 cb.mappedSlots = slots
@@ -314,6 +321,14 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
                     exprNamed(body, StaticName(name))
                 } else expr(body)
             } else exprReturned(body)
+            emitReturn()
+        }
+        if (promises) {
+            // (everything in it: parameters' initializers too)
+            val end = pc
+            resetDepth(1)
+            addHandler(0, end, end, 0)
+            emit(Op.PROMISE_OF, 1)
             emit(Op.RETURN)
         }
         finishBlock(cb)
@@ -351,6 +366,12 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
             return
         }
         emit(Op.PUSH_UNDEF)
+        emitReturn()
+    }
+
+    /** The end of the activation, of the value on the stack. */
+    private fun emitReturn() {
+        if (returnsPromise) emit(Op.PROMISE_OF, 0)
         emit(Op.RETURN)
     }
 
@@ -358,10 +379,16 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
 
     override fun emitReturnValue() {
         var c = ctl
+        // (a finally block runs in the scope its statement is in, so the scopes inside that one are left, as emitJumpTo
+        // leaves them; a return through none leaves them with the activation)
+        val toFinally = generateSequence(ctl) { it.parent }.any { it is FinallyCtl }
         while (c != null) {
             when (c) {
+                is ScopeCtl -> if (toFinally) emit(Op.POP_SCOPE)
                 is FinallyCtl -> {
                     emit(Op.STORE_REG, c.valueReg)
+                    // (a yield in the middle of an expression, resumed by return(): statements start with nothing on the stack)
+                    while (currentDepth > 0) emit(Op.POP)
                     val k = finallyKinds++
                     c.pending.add(PendingJump(k, null, null, false))
                     pushInt(k)
@@ -385,7 +412,7 @@ internal class Emitter(fi: FnInfo, source: Source, analyzer: ScopeAnalyzer) :
             emitLoadBinding(tb, false)
             emit(Op.DERIVED_RETURN)
         }
-        emit(Op.RETURN)
+        emitReturn()
     }
 
     private fun emitIterClose(c: IterCtl) {

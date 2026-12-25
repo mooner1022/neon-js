@@ -25,7 +25,7 @@ object Interpreter {
 
     /**
      * Returned by [run] / compiled code for a proper tail call: the frame is finished and its caller must call
-     * [Frame.tailFn] with [Frame.tailThis] / [Frame.tailArgs] instead (see [callClosure]).
+     * [Agent.tailFn] with [Agent.tailThis] / [Agent.tailArgs] instead (see [callClosure]).
      */
     @JvmField val TAIL = Any()
 
@@ -33,9 +33,10 @@ object Interpreter {
     @JvmStatic
     fun tailCall(f: Frame, fnv: Any?, thisV: Any?, args: Array<Any?>): Any? {
         if (fnv is JSClosure && fnv.code.flags and (CodeBlock.CLASS_CTOR or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0) {
-            f.tailFn = fnv
-            f.tailThis = thisV
-            f.tailArgs = args
+            val agent = f.realm.agent
+            agent.tailFn = fnv
+            agent.tailThis = thisV
+            agent.tailArgs = args
             return TAIL
         }
         // other callees run in the calling function's realm context (e.g. the TypeError of a revoked proxy)
@@ -46,7 +47,32 @@ object Interpreter {
     // ------------------------------------------------------------------ calls
 
     @JvmStatic
-    fun callClosure(fn0: JSClosure, thisArg0: Any?, args0: Array<Any?>): Any? = invokeClosure(fn0, thisArg0, args0)
+    fun callClosure(fn: JSClosure, thisArg: Any?, args: Array<Any?>): Any? {
+        // the optimizing tier's code: called as its own calls do, from the frame running (a builtin's caller, say). (Here,
+        // not in invokeClosure: the helpers of compiled code's calls, which it is copied into, are slower on ART for every
+        // line.)
+        val c = fn.code.compiled
+        if (c is dev.mooner.neonjs.jit.opt.T2Code && c.direct) {
+            val realm = fn.realm
+            val top = realm.agent.topFrame
+            if (top != null && top.realm === realm && realm.agent.currentRealm === realm) {
+                return dev.mooner.neonjs.jit.JitRt.callDirect(c, top, fn, thisArg, args)
+            }
+        }
+        return invokeClosure(fn, thisArg, args)
+    }
+
+    /** Makes the tail call [agent]'s last frame ended in ([TAIL]), and those that ends in, one after the other. */
+    @JvmStatic
+    fun callTail(agent: Agent): Any? {
+        val fn = agent.tailFn!!
+        val t = agent.tailThis
+        val args = agent.tailArgs!!
+        agent.tailFn = null
+        agent.tailThis = null
+        agent.tailArgs = null
+        return invokeClosure(fn, t, args)
+    }
 
     /**
      * [callClosure]'s steps, inline: the calls of compiled code (JitRt.call0..call4) include them and [execute]'s, so a
@@ -75,25 +101,29 @@ object Interpreter {
             val thisValue = thisFor(fn, flags, realm, thisArg)
             // compiled code's frame from the agent's pool where there is one (Frame.reuse)
             val agent = realm.agent
+            if (flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) return Generators.call(fn, thisValue, args)
             val frame = if (FRAME_POOLING && compiled != null && agent.framePoolSize > 0) {
                 agent.framePool[--agent.framePoolSize]!!.also { it.reuse(fn, code, realm, thisValue, args, Undefined, fn.env) }
             } else Frame(fn, code, realm, thisValue, args, Undefined, fn.env, compiled)
-            if (flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
-                return Generators.start(frame)
-            }
             val r = runFrame(frame, compiled)
             if (r !== TAIL) {
                 // back to the pool, unless it has extra state (tail call, deoptimization, inlined calls' stack) or a
                 // debugger hook may have kept it
                 if (FRAME_POOLING && compiled != null && frame.ext == null && agent.debuggerHook == null && agent.framePoolSize < FRAME_POOL) {
+                    val next = frame.next
                     frame.release()
                     agent.framePool[agent.framePoolSize++] = frame
+                    if (next != null) dev.mooner.neonjs.jit.JitRt.poolDirect(agent, next)
                 }
                 return r
             }
-            fn = frame.tailFn!!
-            thisArg = frame.tailThis
-            args = frame.tailArgs!!
+            fn = agent.tailFn!!
+            thisArg = agent.tailThis
+            args = agent.tailArgs!!
+            agent.tailFn = null
+            agent.tailThis = null
+            agent.tailArgs = null
+            if (compiled != null) pool(frame, compiled)
         }
     }
 
@@ -144,7 +174,7 @@ object Interpreter {
         val compiled = compiledFor(code, realm)
         val frame = constructFrame(fn, code, realm, obj, args, newTarget, compiled)
         var r = execute(frame, compiled)
-        if (r === TAIL) r = callClosure(frame.tailFn!!, frame.tailThis, frame.tailArgs!!)
+        if (r === TAIL) r = callTail(realm.agent)
         else pool(frame, compiled)
         return r as? JSObject ?: obj
     }
@@ -179,18 +209,31 @@ object Interpreter {
     @JvmStatic
     fun constructorPrototype(fn: JSClosure): JSObject {
         val pm = fn.props
-        val at = fn.code.prototypeSlot
-        if (pm != null && at != null && pm.shape === at.shape) {
-            val p = pm.values[at.slot]
-            if (p is JSObject) return p
+        val at = fn.code.instances
+        if (at != null && fn.shape === at.shape) {
+            val p = fn.at(at.slot)
+            if (p is JSObject) {
+                if (at.root != null && p.childShapes !== at.roots) noteInstances(fn, at.slot, p)
+                return p
+            }
         }
         val p = Ops.getPrototypeFromConstructor(fn) { it.objectPrototype }
-        if (pm != null && pm.shape.cacheable) {
+        if (pm != null && pm.shape!!.cacheable) {
             val i = pm.find("prototype")
-            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) fn.code.prototypeSlot = ShapeSlot(pm.shape, i)
+            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) noteInstances(fn, i, p)
         }
         return p
     }
+
+    /** Notes with the code of [fn] what its constructions make: objects of prototype [p], in slot [slot] of [fn]. */
+    private fun noteInstances(fn: JSClosure, slot: Int, p: JSObject) {
+        val changes = fn.code.instances.let { if (it == null) 0 else it.changes + 1 }
+        val root = if (changes > MAX_INSTANCE_CHANGES || fn.at(slot) !== p) null else Shape.emptyShapeOf(JSObject(p))?.takeIf { it.shared }
+        fn.code.instances = InstanceStart(fn.shape!!, slot, root, if (root == null) null else p.childShapes, changes)
+    }
+
+    /** The prototypes a constructor's code is seen with before nothing more is noted of them ([noteInstances]). */
+    private const val MAX_INSTANCE_CHANGES = 4
 
     /** A construction's frame: for compiled code, one of the agent's pool where frames are reused (as invokeClosure). */
     private fun constructFrame(fn: JSClosure, code: CodeBlock, realm: Realm, thisValue: Any?, args: Array<Any?>, newTarget: JSObject,
@@ -206,8 +249,10 @@ object Interpreter {
     private fun pool(f: Frame, compiled: dev.mooner.neonjs.jit.CompiledCode?) {
         val agent = f.realm.agent
         if (FRAME_POOLING && compiled != null && f.ext == null && agent.debuggerHook == null && agent.framePoolSize < FRAME_POOL) {
+            val next = f.next
             f.release()
             agent.framePool[agent.framePoolSize++] = f
+            if (next != null) dev.mooner.neonjs.jit.JitRt.poolDirect(agent, next)
         }
     }
 
@@ -217,12 +262,17 @@ object Interpreter {
         if (!f.isCompiled) {
             // a generator's or an async function's frame (interpreted, as it suspends) whose code is compiled: it starts
             // or resumes there (docs/IR_NEUTRALITY.md, step 7)
-            val c = f.code.compiled
-            if (c != null && f.code.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
-                return executeSuspendable(f, c as dev.mooner.neonjs.jit.CompiledCode)
+            val cb = f.code
+            if (cb.flags and (CodeBlock.GENERATOR or CodeBlock.ASYNC) != 0) {
+                // (resuming counts as a call: a loop that waits at every turn is never seen running long, and its function
+                // may be called once)
+                val c = cb.compiled ?: if (f.pc != 0) dev.mooner.neonjs.jit.Jit.prepare(cb, f.realm.agent) else null
+                if (c != null) return executeSuspendable(f, c as dev.mooner.neonjs.jit.CompiledCode)
             }
         }
-        return execute(f, if (f.isCompiled) f.code.compiled as dev.mooner.neonjs.jit.CompiledCode else null)
+        val r = execute(f, if (f.isCompiled) f.code.compiled as dev.mooner.neonjs.jit.CompiledCode else null)
+        f.next = null // (a suspended frame lives on)
+        return r
     }
 
     /**
@@ -235,8 +285,11 @@ object Interpreter {
         val prevRealm = agent.currentRealm
         val prevTop = agent.topFrame
         // (as runFrame: the depth limit and the interrupt budget of a call)
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
+        // (the calls the caller's code has inlined, whose frame this is called from, count as calls: Frame.inlined)
+        val calls = if (prevTop == null) 1 else 1 + prevTop.inlinedDepth
+        agent.depth += calls
+        if (agent.depth > agent.maxDepth) {
+            agent.depth -= calls
             throw JSException.rangeError("Maximum call stack size exceeded")
         }
         if (--agent.callBudget < 0) {
@@ -244,7 +297,7 @@ object Interpreter {
             try {
                 agent.checkInterrupt()
             } catch (t: Throwable) {
-                agent.depth--
+                agent.depth -= calls
                 throw t
             }
         }
@@ -253,15 +306,17 @@ object Interpreter {
         agent.topFrame = f
         try {
             val r = try {
-                c.run(f)
+                // (a loop that leaves the code to enter it again)
+                c.run(f).let { if (it === dev.mooner.neonjs.jit.VmRt.REENTER) dev.mooner.neonjs.jit.Jit.reenter(c, f) else it }
             } catch (e: Throwable) {
                 throw dev.mooner.neonjs.jit.JitRt.leaveCompiled(e, f)
             }
             return if (r === dev.mooner.neonjs.jit.JitRt.NO_OSR || r === dev.mooner.neonjs.jit.JitRt.DEOPTED) run(f) else r
         } finally {
-            agent.depth--
+            agent.depth -= calls
             agent.topFrame = prevTop
             agent.currentRealm = prevRealm
+            f.next = null
         }
     }
 
@@ -274,8 +329,11 @@ object Interpreter {
         val agent = f.realm.agent
         val prevRealm = agent.currentRealm
         val prevTop = agent.topFrame
-        if (++agent.depth > agent.maxDepth) {
-            agent.depth--
+        // (the calls the caller's code has inlined, whose frame this is called from, count as calls: Frame.inlined)
+        val calls = if (prevTop == null) 1 else 1 + prevTop.inlinedDepth
+        agent.depth += calls
+        if (agent.depth > agent.maxDepth) {
+            agent.depth -= calls
             throw JSException.rangeError("Maximum call stack size exceeded")
         }
         if (--agent.callBudget < 0) {
@@ -283,7 +341,7 @@ object Interpreter {
             try {
                 agent.checkInterrupt()
             } catch (t: Throwable) {
-                agent.depth--
+                agent.depth -= calls
                 throw t
             }
         }
@@ -299,7 +357,7 @@ object Interpreter {
                 throw dev.mooner.neonjs.jit.JitRt.leaveCompiled(e, f)
             }
         } finally {
-            agent.depth--
+            agent.depth -= calls
             agent.topFrame = prevTop
             agent.currentRealm = prevRealm
         }
@@ -319,16 +377,120 @@ object Interpreter {
 
     private fun newProfile(cb: CodeBlock): ValueProfile = ValueProfile(cb.code.size, cb.formalCount).also { cb.profile = it }
 
-    /** Notes that the CALL at [pc] in [cb] called the builtin intrinsic [id] (NativeFunction.intrinsic). */
-    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int) {
-        val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
-        (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordIntrinsic(id)
+    /**
+     * Notes that the CALL at [pc] in [cb] called the builtin intrinsic [id] (NativeFunction.intrinsic). Returns what is
+     * left of [work]: with the optimizing tier on, which builds a builtin that calls a function for each element of an
+     * array in [cb] itself, the elements are turns of a loop of [cb]'s (Jit.loop). A function that is little else than
+     * such calls was interpreted for seconds before.
+     */
+    private fun recordIntrinsic(cb: CodeBlock, pc: Int, id: Int, thisV: Any?, args: Array<Any?>, work: Int): Int {
+        val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
+        fb.recordIntrinsic(id)
+        if (MathIntrinsic.callsThis(id)) {
+            if (id == MathIntrinsic.FN_APPLY && args.size > 1) fb.recordLength(args[1])
+            val inner = fb.inner ?: CallFeedback().also { fb.inner = it }
+            if (thisV is JSClosure) inner.record(thisV.code)
+            else if (thisV is NativeFunction) {
+                inner.recordIntrinsic(thisV.intrinsic)
+                if (id == MathIntrinsic.FN_CALL && args.size > 1 && MathIntrinsic.takesCallback(thisV.intrinsic)) inner.recordHosted(args[0], args[1])
+            }
+            return work
+        }
+        if (!MathIntrinsic.takesCallback(id) || args.isEmpty()) return work
+        fb.recordHosted(thisV, args[0])
+        if (cb.profile == null || thisV !is JSArray) return work
+        val left = work - minOf(thisV.denseLen, HOSTED_MOST) * HOSTED_TURN
+        if (left > 0) return left
+        // (a function without a loop of its own is compiled at its next call; one with a loop, at its next turn)
+        cb.invocationCount += 64
+        cb.loopCount += 64
+        return 1
     }
 
-    /** Notes that the CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
+    /** The work (Jit.LOOP_WORK) an element handled by a builtin counts as, and the most elements counted of one call. */
+    private const val HOSTED_TURN = 32
+    private const val HOSTED_MOST = dev.mooner.neonjs.jit.Jit.LOOP_WORK / HOSTED_TURN
+
+    /** GET_ELEM at [pc], noted in [prof]: through a cache where the site has one key ([ValueProfile.keyed]). */
+    private fun getElem(prof: ValueProfile, pc: Int, realm: Realm, o: Any?, key: Any?): Any? {
+        prof.recordElem(pc, o, key, true)
+        if (o is JSObject) prof.keyed(pc, key)?.let { return PropCache.get(o, it.site) }
+        return Rt.getElem(realm, o, key)
+    }
+
+    /** PUT_ELEM, as [getElem]. */
+    private fun putElem(prof: ValueProfile, pc: Int, realm: Realm, o: Any?, key: Any?, v: Any?, strict: Boolean) {
+        prof.recordElem(pc, o, key, false)
+        val site = if (o is JSObject) prof.keyed(pc, key)?.site else null
+        if (site == null) Rt.putElem(realm, o, key, v, strict)
+        else if (!PropCache.put(o as JSObject, site, v) && strict) throw Rt.readOnlyError(site.key, o)
+    }
+
+    private fun iterator(cb: CodeBlock, pc: Int, realm: Realm, v: Any?): IteratorRecord =
+        Iteration.getIterator(realm, v, false).also { cb.profile?.iterated(pc, it) }
+
+    /** Whether [cb] is run with a profile, for the optimizing tier. */
+    private fun profiled(cb: CodeBlock) = cb.profile != null && dev.mooner.neonjs.jit.Inlining.ENABLED
+
+    /** Notes what the ARRAY_SPREAD at [pc] in [cb] spread. */
+    private fun recordSpread(cb: CodeBlock, pc: Int, v: Any?) {
+        if (!profiled(cb)) return
+        val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        (fb[pc] ?: CallFeedback().also { fb[pc] = it }).recordLength(v)
+    }
+
+    /** Notes how many arguments the SPREAD_ARGS at [pc] in [cb] spread. */
+    private fun recordArguments(cb: CodeBlock, pc: Int, args: Array<Any?>): CallFeedback? {
+        if (!profiled(cb)) return null
+        val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+        val fb = all[pc] ?: CallFeedback().also { all[pc] = it }
+        fb.length = if (fb.length == -1 || fb.length == args.size) args.size else -2
+        return fb
+    }
+
+    /** Notes the call APPLY_ARGS at [pc] in [cb] makes, as a CALL of Function.prototype.apply does. */
+    private fun recordApply(cb: CodeBlock, pc: Int, fn: Any?, target: Any?, args: Array<Any?>) {
+        val fb = recordArguments(cb, pc, args) ?: return
+        fb.recordIntrinsic(if (fn is NativeFunction && fn.intrinsic == MathIntrinsic.FN_APPLY) MathIntrinsic.FN_APPLY else -1)
+        val inner = fb.inner ?: CallFeedback().also { fb.inner = it }
+        if (target is JSClosure) inner.record(target.code)
+        else if (target is NativeFunction) inner.recordIntrinsic(target.intrinsic)
+    }
+
+    /** Notes what the NEW at [pc] in [cb] constructed: a closure, or a builtin the optimizing tier makes the object of. */
+    private fun recordNew(cb: CodeBlock, pc: Int, fn: JSObject) {
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
+        else if (fn is NativeFunction && fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, Undefined, EMPTY_ARGS, 1)
+    }
+
+    /** Notes what the CALL_SPREAD at [pc] in [cb] called, as a CALL does. */
+    private fun recordSpreadCall(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>) {
+        if (!profiled(cb)) return
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
+        else recordOther(cb, pc, fn, thisV, args, 1)
+    }
+
+    /** Notes the call of [fn], no closure, at [pc] in [cb]; what is left of [work] ([recordIntrinsic]). */
+    private fun recordOther(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>, work: Int): Int {
+        if (fn is NativeFunction) return if (fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, work) else work
+        if (fn is dev.mooner.neonjs.runtime.BoundFunction) {
+            val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
+            (all[pc] ?: CallFeedback().also { all[pc] = it }).recordBound(fn)
+        }
+        return work
+    }
+
+    /** Notes that the CALL, TAIL_CALL or NEW at [pc] in [cb] called a closure of [callee] (feedback for the JIT's inlining). */
     private fun recordCall(cb: CodeBlock, pc: Int, callee: CodeBlock) {
         val fb = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
         (fb[pc] ?: CallFeedback().also { fb[pc] = it }).record(callee)
+    }
+
+    /** As [recordCall] for the ITER_STEP at [pc], which called the next method of [rec]. */
+    private fun recordNext(cb: CodeBlock, pc: Int, rec: IteratorRecord) {
+        val fn = rec.nextMethod
+        if (fn is JSClosure) recordCall(cb, pc, fn.code)
     }
 
     @JvmStatic
@@ -349,8 +511,9 @@ object Interpreter {
         var pc = f.pc
         var opStart = pc
         var budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+        var work = cb.loopWork
         var pendingThrow: Throwable? = null
-        if (prof != null && pc == 0) prof.recordArgs(f.args)
+        if (prof != null && pc == 0 && f.args !== Frame.ARGS_NOT_KEPT) prof.recordArgs(f.args)
         val ext = f.ext
         if (ext != null) {
             if (ext.resumeMode == Frame.MODE_THROW && ext.suspendKind == Frame.SUSPEND_AWAIT) {
@@ -413,27 +576,27 @@ object Interpreter {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            s[sp++] = (e as DeclEnv).slots[code[pc++]]
+                            s[sp++] = (e as DeclEnv).at(code[pc++])
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.STORE_ENV -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            (e as DeclEnv).slots[code[pc++]] = s[--sp]
+                            (e as DeclEnv).vars[code[pc++]] = s[--sp]
                             s[sp] = null
                         }
                         Op.LOAD_IMPORT -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            s[sp++] = Modules.deref((e as DeclEnv).slots[code[pc++]])
+                            s[sp++] = Modules.deref((e as DeclEnv).at(code[pc++]))
                         }
                         Op.LOAD_ENV_TDZ -> {
                             var e = f.env
                             var h = code[pc++]
                             while (h-- > 0) e = e!!.parent
-                            val v = (e as DeclEnv).slots[code[pc++]]
+                            val v = (e as DeclEnv).at(code[pc++])
                             val nk = code[pc++]
                             if (v === Uninitialized) throw tdzError(k[nk] as String)
                             s[sp++] = v
@@ -455,7 +618,7 @@ object Interpreter {
                             val o = s[sp - 1]
                             val site = k[code[pc++]] as PropSite
                             s[sp - 1] = if (o is JSObject) PropCache.get(o, site)
-                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site.key)
+                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site)
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_PROP -> {
@@ -468,11 +631,24 @@ object Interpreter {
                             } else Rt.putPrimitive(realm, o, site.key, v, strict || cb.strictAt(opStart))
                             s[sp - 1] = v
                         }
+                        Op.GET_PRIVATE -> {
+                            val pn = s[--sp] as PrivateName
+                            s[sp] = null
+                            s[sp - 1] = PrivateElements.get(s[sp - 1], pn, k[code[pc++]] as PrivateSite)
+                            prof?.record(opStart, s[sp - 1])
+                        }
+                        Op.PUT_PRIVATE -> {
+                            val v = s[--sp]
+                            val pn = s[--sp] as PrivateName
+                            s[sp] = null; s[sp + 1] = null
+                            PrivateElements.set(s[sp - 1], pn, v, k[code[pc++]] as PrivateSite)
+                            s[sp - 1] = v
+                        }
                         Op.GET_ELEM -> {
                             val key = s[--sp]
                             s[sp] = null
                             val o = s[sp - 1]
-                            s[sp - 1] = Rt.getElem(realm, o, key)
+                            s[sp - 1] = if (prof == null) Rt.getElem(realm, o, key) else getElem(prof, opStart, realm, o, key)
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_ELEM -> {
@@ -480,7 +656,8 @@ object Interpreter {
                             val key = s[--sp]
                             s[sp] = null; s[sp + 1] = null
                             val o = s[sp - 1]
-                            Rt.putElem(realm, o, key, v, strict || cb.strictAt(opStart))
+                            if (prof == null) Rt.putElem(realm, o, key, v, strict || cb.strictAt(opStart))
+                            else putElem(prof, opStart, realm, o, key, v, strict || cb.strictAt(opStart))
                             s[sp - 1] = v
                         }
                         Op.STORE_GLOBAL -> {
@@ -549,20 +726,32 @@ object Interpreter {
                         Op.DEC -> { val v = s[sp - 1]; s[sp - 1] = if (v is Double) v - 1.0 else Ops.dec(v) }
                         Op.JUMP -> {
                             val t = code[pc]
-                            if (t < pc && --budget <= 0) {
-                                budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                if (backEdge(f, sp)) { pc = t; break@dispatch }
+                            if (t < pc) {
+                                work -= pc - t
+                                if (--budget <= 0 || work <= 0) {
+                                    val on = backEdge(f, sp, budget)
+                                    if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                    if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                    if (on) { pc = t; break@dispatch }
+                                }
                             }
                             pc = t
                         }
                         Op.JUMP_IF_TRUE -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (if (v is Boolean) v else Ops.toBoolean(v)) {
+                            val yes = if (v is Boolean) v else Ops.toBoolean(v)
+                            prof?.way(opStart, yes)
+                            if (yes) {
                                 val t = code[pc]
-                                if (t < pc && --budget <= 0) {
-                                    budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                    if (backEdge(f, sp)) { pc = t; break@dispatch }
+                                if (t < pc) {
+                                    work -= pc - t
+                                    if (--budget <= 0 || work <= 0) {
+                                        val on = backEdge(f, sp, budget)
+                                        if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                        if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                        if (on) { pc = t; break@dispatch }
+                                    }
                                 }
                                 pc = t
                             } else pc++
@@ -570,11 +759,18 @@ object Interpreter {
                         Op.JUMP_IF_FALSE -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (!(if (v is Boolean) v else Ops.toBoolean(v))) {
+                            val yes = if (v is Boolean) v else Ops.toBoolean(v)
+                            prof?.way(opStart, !yes)
+                            if (!yes) {
                                 val t = code[pc]
-                                if (t < pc && --budget <= 0) {
-                                    budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
-                                    if (backEdge(f, sp)) { pc = t; break@dispatch }
+                                if (t < pc) {
+                                    work -= pc - t
+                                    if (--budget <= 0 || work <= 0) {
+                                        val on = backEdge(f, sp, budget)
+                                        if (budget <= 0) budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK
+                                        if (work <= 0) work = dev.mooner.neonjs.jit.Jit.LOOP_WORK
+                                        if (on) { pc = t; break@dispatch }
+                                    }
                                 }
                                 pc = t
                             } else pc++
@@ -582,22 +778,30 @@ object Interpreter {
                         Op.JUMP_IF_NULLISH -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v === Undefined || v === Null) pc = code[pc] else pc++
+                            val on = v === Undefined || v === Null
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_NOT_NULLISH -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v !== Undefined && v !== Null) pc = code[pc] else pc++
+                            val on = v !== Undefined && v !== Null
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_UNDEFINED -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v === Undefined) pc = code[pc] else pc++
+                            val on = v === Undefined
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_IF_NOT_UNDEFINED -> {
                             val v = s[--sp]
                             s[sp] = null
-                            if (v !== Undefined) pc = code[pc] else pc++
+                            val on = v !== Undefined
+                            prof?.way(opStart, on)
+                            pc = if (on) code[pc] else pc + 1
                         }
                         Op.JUMP_TABLE -> {
                             val r = code[pc++]
@@ -608,6 +812,7 @@ object Interpreter {
                         Op.RETURN -> {
                             val v = s[--sp]
                             f.sp = sp
+                            if (cb.loopWork != work) cb.loopWork = work
                             return v
                         }
                         Op.CALL -> {
@@ -620,7 +825,7 @@ object Interpreter {
                             f.pc = opStart
                             if (recordCalls) {
                                 if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
-                                else if (fnv is NativeFunction && fnv.intrinsic != 0) recordIntrinsic(cb, opStart, fnv.intrinsic)
+                                else work = recordOther(cb, opStart, fnv, thisV, args, work)
                             }
                             s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                             else throw Rt.notCallable(fnv, cb, opStart)
@@ -634,6 +839,10 @@ object Interpreter {
                             s[sp] = null
                             val fnv = s[sp - 1]
                             f.pc = opStart
+                            if (recordCalls) {
+                                if (fnv is JSClosure) recordCall(cb, opStart, fnv.code)
+                                else work = recordOther(cb, opStart, fnv, thisV, args, work)
+                            }
                             val r = tailCall(f, fnv, thisV, args)
                             if (r === TAIL) return r
                             s[sp - 1] = r
@@ -645,7 +854,7 @@ object Interpreter {
                             val fnv = s[sp - 1]
                             f.pc = opStart
                             if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) throw JSException.typeError("${Rt.calleeText(cb, opStart, fnv)} is not a constructor")
-                            if (recordCalls && fnv is JSClosure) recordCall(cb, opStart, fnv.code)
+                            if (recordCalls) recordNew(cb, opStart, fnv)
                             s[sp - 1] = fnv.construct(args, fnv)
                         }
                         Op.NEW_OBJECT -> s[sp++] = JSObject(realm.objectPrototype)
@@ -653,9 +862,9 @@ object Interpreter {
                             val site = k[code[pc++]] as ObjectLiteralSite
                             val n = code[pc++]
                             sp -= n
-                            val vals = s.copyOfRange(sp, sp + n)
+                            val o = site.create(realm.objectPrototype, s, sp)
                             for (i in sp until sp + n) s[i] = null
-                            s[sp++] = site.create(realm.objectPrototype, vals)
+                            s[sp++] = o
                         }
                         Op.NEW_ARRAY -> s[sp++] = JSArray(realm.arrayPrototype)
                         Op.ARRAY_PUSH -> {
@@ -675,18 +884,29 @@ object Interpreter {
                             val v = Iteration.stepInLoop(rec)
                             if (v === NotFound) {
                                 pc = t
-                                if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
+                                if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1, 0) }
                             } else {
                                 s[sp++] = v
                                 prof?.record(opStart, v)
+                                if (recordCalls) recordNext(cb, opStart, rec)
                             }
                         }
+                        Op.HOSTED_ELEM -> {
+                            val v = dev.mooner.neonjs.jit.JitRt.hostedElem(s[code[pc]], s[code[pc + 1]])
+                            if (v === NotFound) pc = code[pc + 2]
+                            else {
+                                s[sp++] = v
+                                pc += 3
+                                prof?.record(opStart, v)
+                            }
+                        }
+                        Op.HOSTED_REST -> return dev.mooner.neonjs.jit.opt.HostedSite.rest(f, code[pc])
                         Op.FOR_IN_NEXT -> {
                             val it = s[code[pc++]] as ForInIterator
                             val t = code[pc++]
                             val key = it.next()
                             if (key == null) pc = t else s[sp++] = key
-                            if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1) }
+                            if (--budget <= 0) { budget = dev.mooner.neonjs.jit.Jit.LOOP_CHECK; backEdge(f, -1, 0) }
                         }
                         Op.GENERATOR_INIT -> {
                             f.pc = pc
@@ -776,15 +996,16 @@ object Interpreter {
     }
 
     /**
-     * Every [dev.mooner.neonjs.jit.Jit.LOOP_CHECK] loop iterations of interpreted code: the agent's limits, and the
-     * JIT's tier-up policy (Jit.loop). At a backward jump to a loop header ([sp]: the operand stack there, -1
+     * Every [dev.mooner.neonjs.jit.Jit.LOOP_CHECK] loop iterations of interpreted code ([budget] is 0 then): the agent's
+     * limits, which count them; and then as well as every Jit.LOOP_WORK of code run in loops the JIT's tier-up policy
+     * (Jit.loop). At a backward jump to a loop header ([sp]: the operand stack there, -1
      * elsewhere), returns whether the loop continues in the block's compiled code (Jit.osr), which takes only an empty
      * operand stack.
      */
     @JvmStatic
-    private fun backEdge(f: Frame, sp: Int): Boolean {
+    private fun backEdge(f: Frame, sp: Int, budget: Int): Boolean {
         val agent = f.realm.agent
-        agent.checkInterrupt()
+        if (budget <= 0) agent.checkInterrupt()
         val cb = f.code
         return dev.mooner.neonjs.jit.Jit.loop(cb, agent) && sp == cb.numRegs
     }
@@ -811,7 +1032,7 @@ object Interpreter {
                     var e = f.env
                     var h = code[pc++]
                     while (h-- > 0) e = e!!.parent
-                    val v = (e as DeclEnv).slots[code[pc++]]
+                    val v = (e as DeclEnv).at(code[pc++])
                     val nk = code[pc++]
                     if (v === Uninitialized) throw tdzError(k[nk] as String)
                 }
@@ -867,8 +1088,8 @@ object Interpreter {
                     while (h-- > 0) e = e!!.parent
                     val slot = code[pc++]
                     val de = e as DeclEnv
-                    if (de.slots[slot] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
-                    de.slots[slot] = s[--sp]
+                    if (de.vars[slot] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+                    de.vars[slot] = s[--sp]
                     s[sp] = null
                 }
                 Op.INIT_THIS_NAME -> {
@@ -920,40 +1141,29 @@ object Interpreter {
                     val thisV = s[sp - 1]
                     s[sp - 1] = Rt.getSuperProp(realm, thisV, baseObj, k[code[pc++]] as PropSite)
                 }
-                Op.GET_PRIVATE -> {
-                    val pn = s[--sp]
-                    s[sp] = null
-                    s[sp - 1] = Rt.privateGet(s[sp - 1], pn as PrivateName)
-                }
-                Op.PUT_PRIVATE -> {
-                    val v = s[--sp]
-                    val pn = s[--sp]
-                    s[sp] = null; s[sp + 1] = null
-                    Rt.privateSet(s[sp - 1], pn as PrivateName, v)
-                    s[sp - 1] = v
-                }
                 Op.HAS_PRIVATE -> {
                     val o = s[--sp]
                     s[sp] = null
-                    s[sp - 1] = Rt.privateIn(s[sp - 1] as PrivateName, o)
+                    s[sp - 1] = PrivateElements.has(s[sp - 1] as PrivateName, o)
                 }
                 Op.MOD -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.mod(s[sp - 1], b) }
                 Op.EXP -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.exp(s[sp - 1], b) }
                 Op.EQ -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.looseEquals(s[sp - 1], b) }
                 Op.NE -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = !Ops.looseEquals(s[sp - 1], b) }
-                Op.INSTANCEOF -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.instanceOf(s[sp - 1], b) }
+                Op.INSTANCEOF -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.instanceOf(s[sp - 1], b, k[code[pc++]] as InstanceOfSite) }
                 Op.IN -> { val b = s[--sp]; s[sp] = null; s[sp - 1] = Ops.hasPropertyOp(s[sp - 1], b) }
                 Op.NEG -> s[sp - 1] = Ops.neg(s[sp - 1])
                 Op.TO_NUMBER -> { val v = s[sp - 1]; if (v !is Double) s[sp - 1] = Ops.toNumber(v) }
                 Op.BNOT -> s[sp - 1] = Ops.bitNot(s[sp - 1])
                 Op.TYPEOF -> s[sp - 1] = Ops.typeOf(s[sp - 1])
-                Op.TO_STRING -> { val v = s[sp - 1]; if (v !is CharSequence) s[sp - 1] = Ops.toString(v) }
+                Op.TO_PART -> { s[sp - 1] = Concat.part(s[sp - 1], code[pc]); pc++ }
                 Op.CONCAT -> {
-                    val b = s[--sp]
-                    s[sp] = null
-                    s[sp - 1] = Rope.concat(s[sp - 1] as CharSequence, b as CharSequence)
+                    val at = sp - code[pc++]
+                    s[at] = Concat.concat(s, at, sp - at)
+                    while (sp > at + 1) s[--sp] = null
                 }
                 Op.TO_OBJECT -> s[sp - 1] = Ops.toObject(realm, s[sp - 1])
+                Op.PROMISE_OF -> s[sp - 1] = Rt.promiseOf(realm, s[sp - 1], code[pc++])
                 Op.REQUIRE_COERCIBLE -> {
                     val v = s[sp - 1]
                     if (v === Undefined || v === Null) throw JSException.typeError("Cannot destructure '${Ops.toDisplayString(v)}' as it is ${Ops.toDisplayString(v)}.")
@@ -969,6 +1179,7 @@ object Interpreter {
                     val fnv = s[sp - 1]
                     f.pc = opStart
                     val args = Rt.arrayToArgs(arr)
+                    recordSpreadCall(cb, opStart, fnv, thisV, args)
                     s[sp - 1] = if (fnv is JSObject && fnv.special and JSObject.CALLABLE != 0) fnv.call(thisV, args)
                     else throw Rt.notCallable(fnv, cb, opStart)
                 }
@@ -978,6 +1189,7 @@ object Interpreter {
                     val fnv = s[sp - 1]
                     f.pc = opStart
                     if (fnv !is JSObject || fnv.special and JSObject.CONSTRUCTOR == 0) throw JSException.typeError("${Rt.calleeText(cb, opStart, fnv)} is not a constructor")
+                    if (fnv is JSClosure && profiled(cb)) recordCall(cb, opStart, fnv.code)
                     s[sp - 1] = fnv.construct(Rt.arrayToArgs(arr), fnv)
                 }
                 Op.CALL_EVAL -> {
@@ -1029,6 +1241,7 @@ object Interpreter {
                     s[sp] = null; s[sp + 1] = null
                     val func = s[sp - 1]
                     f.pc = opStart
+                    if (func is JSClosure && profiled(cb)) recordCall(cb, opStart, func.code)
                     s[sp - 1] = Rt.superCall(func, Rt.arrayToArgs(arr), nt)
                 }
                 Op.GET_PROTO_OF -> s[sp - 1] = (s[sp - 1] as JSObject).getPrototypeOf() ?: Null
@@ -1038,9 +1251,37 @@ object Interpreter {
                     Rt.initializeInstanceElements(s[sp - 1] as JSObject, fnv as JSClosure)
                 }
                 Op.ARRAY_HOLE -> (s[sp - 1] as JSArray).pushHoleInit()
+                Op.HOSTED_COPY -> s[sp - 1] = dev.mooner.neonjs.jit.JitRt.hostedCopy(s[sp - 1], f)
+                Op.ARGS_LENGTH -> s[sp++] = Rt.argumentsLength(f)
+                Op.ARGS_ELEM -> {
+                    val v = Rt.argumentsElem(f, s[sp - 1], code[pc++])
+                    s[sp - 1] = v
+                    cb.profile?.record(opStart, v)
+                }
+                Op.APPLY_ARGS -> {
+                    val form = code[pc++]
+                    val thisArg = s[--sp]
+                    val target = s[--sp]
+                    s[sp] = null; s[sp + 1] = null
+                    f.pc = opStart
+                    recordApply(cb, opStart, s[sp - 1], target, f.args)
+                    s[sp - 1] = Rt.applyArguments(f, s[sp - 1], target, thisArg, form, cb, opStart)
+                    cb.profile?.record(opStart, s[sp - 1])
+                }
+                Op.SPREAD_ARGS -> {
+                    recordArguments(cb, opStart, f.args)
+                    Rt.spreadArguments(f, s[sp - 1] as JSArray, code[pc++])
+                }
+                Op.HOSTED_SORTED -> {
+                    val v = s[--sp]
+                    s[sp] = null
+                    s[sp - 1] = dev.mooner.neonjs.jit.JitRt.hostedSorted(s[sp - 1], v)
+                }
+                Op.NEW_ARRAY_OF -> s[sp - 1] = dev.mooner.neonjs.jit.JitRt.newArrayOf(s[sp - 1], f)
                 Op.ARRAY_SPREAD -> {
                     val v = s[--sp]
                     s[sp] = null
+                    recordSpread(cb, opStart, v)
                     Rt.arraySpread(realm, s[sp - 1] as JSArray, v)
                 }
                 Op.DEFINE_FIELD_ELEM -> {
@@ -1057,10 +1298,11 @@ object Interpreter {
                     s[sp] = null; s[sp + 1] = null
                     Rt.defineMethod(s[sp - 1] as JSObject, key!!, fnv as JSFunction, op, enumerable)
                 }
+                Op.SPREAD_OBJECT -> s[sp - 1] = (k[code[pc++]] as SpreadSite).create(realm.objectPrototype, s[sp - 1])
                 Op.COPY_DATA_PROPS -> {
                     val src = s[--sp]
                     s[sp] = null
-                    Rt.copyDataProperties(s[sp - 1] as JSObject, src, null)
+                    (k[code[pc++]] as SpreadSite).add(s[sp - 1] as JSObject, src)
                 }
                 Op.COPY_DATA_PROPS_EXCL -> {
                     val n = code[pc++]
@@ -1125,6 +1367,7 @@ object Interpreter {
                     var fl = ctor.fields
                     if (fl == null) { fl = ArrayList(); ctor.fields = fl }
                     fl.add(FieldRecord(key!!, init))
+                    ctor.instancePlan = null
                 }
                 Op.ADD_PRIVATE_METHOD -> {
                     val kind = code[pc++]
@@ -1132,7 +1375,7 @@ object Interpreter {
                     val pn = s[--sp] as PrivateName
                     val ctor = s[--sp] as JSClosure
                     s[sp] = null; s[sp + 1] = null; s[sp + 2] = null
-                    Rt.addPrivateMethod(ctor, pn, fnv, kind)
+                    PrivateElements.declare(ctor, pn, fnv, kind)
                 }
                 Op.STATIC_PRIVATE_METHOD -> {
                     val kind = code[pc++]
@@ -1140,7 +1383,7 @@ object Interpreter {
                     val pn = s[--sp] as PrivateName
                     val ctor = s[--sp] as JSObject
                     s[sp] = null; s[sp + 1] = null; s[sp + 2] = null
-                    Rt.staticPrivateMethod(ctor, pn, fnv, kind)
+                    PrivateElements.define(ctor, pn, fnv, kind)
                 }
                 Op.RUN_FIELD -> {
                     val fnv = s[--sp]
@@ -1150,7 +1393,7 @@ object Interpreter {
                     f.pc = opStart
                     Rt.defineField(obj, FieldRecord(key!!, fnv))
                 }
-                Op.GET_ITERATOR -> s[sp - 1] = Iteration.getIterator(realm, s[sp - 1], false)
+                Op.GET_ITERATOR -> s[sp - 1] = iterator(cb, opStart, realm, s[sp - 1])
                 Op.GET_ASYNC_ITERATOR -> s[sp - 1] = Iteration.getIterator(realm, s[sp - 1], true)
                 Op.ITER_STEP_U -> {
                     val rec = s[code[pc++]] as IteratorRecord
@@ -1159,6 +1402,7 @@ object Interpreter {
                         val v = Iteration.stepInLoop(rec)
                         s[sp++] = if (v === NotFound) Undefined else v
                     }
+                    cb.profile?.record(opStart, s[sp - 1])
                 }
                 Op.ITER_REST -> s[sp++] = Iteration.rest(realm, s[code[pc++]] as IteratorRecord)
                 Op.ITER_CLOSE -> Iteration.closeNormal(s[code[pc++]] as IteratorRecord)
@@ -1185,7 +1429,7 @@ object Interpreter {
                     val r = Iteration.asyncCloseCall(rec, mode == 1)
                     if (r === NotFound) pc = t else s[sp++] = r
                 }
-                Op.FOR_IN_START -> s[sp - 1] = ForInIterator(Ops.toObject(realm, s[sp - 1]))
+                Op.FOR_IN_START -> s[sp - 1] = ForInIterator.of(s[sp - 1], realm)
                 Op.RESUME_DISPATCH -> {
                     val t = code[pc++]
                     when (f.resumeMode) {

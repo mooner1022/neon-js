@@ -13,6 +13,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     /** Emits a `return` of the value on top of the stack (through finally blocks / iterator closes). */
     abstract fun emitReturnValue()
 
+    /** Whether the function is one of [CodeBlock.PROMISES]. */
+    protected var returnsPromise = false
+
     val isAsyncGenerator get() = fi.isAsync && fi.isGenerator
 
     // ================================================================== entry points
@@ -94,6 +97,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     }
 
     fun emitAwait() {
+        check(!returnsPromise) { "an async function awaits unseen" }
         emit(Op.AWAIT)
     }
 
@@ -114,13 +118,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
 
     // ================================================================== identifiers
 
-    fun identLoad(n: Identifier) {
-        if (n.name == "undefined" && n.ref is GlobalRef) {
-            emit(Op.LOAD_GLOBAL, const("undefined"))
-            return
-        }
-        emitLoadRef(n.ref, n.name)
-    }
+    fun identLoad(n: Identifier) = emitLoadRef(n.ref, n.name)
 
     fun thisLoad(n: Node) {
         val ref = n.ref
@@ -285,17 +283,109 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
     }
 
+    /** Whether [n]'s value is a string, by its form. */
+    private fun isStringValued(n: Node, deep: Int = 4): Boolean = n is StringLiteral || n is TemplateLiteral ||
+        n is UnaryExpression && n.op == "typeof" ||
+        n is BinaryExpression && n.op == "+" && deep > 0 && (isStringValued(n.left, deep - 1) || isStringValued(n.right, deep - 1))
+
+    /** The parts of a string that a CONCAT makes, pushed one after another; strings known here are joined. */
+    private inner class Parts {
+        private var count = 0
+        private var string = false
+        private var known = ""
+
+        /** A string part known here. */
+        fun add(s: String) { known += s }
+
+        /** A part just pushed: a string by its form ([string]), or any value TO_PART makes one of ([kind]). */
+        fun pushed(string: Boolean, kind: Int = 0) {
+            if (!string) emit(Op.TO_PART, kind)
+            count(string)
+        }
+
+        private fun count(s: Boolean) {
+            string = s
+            if (++count == dev.mooner.neonjs.runtime.Concat.MAX_PARTS) join()
+        }
+
+        fun flush() {
+            if (known.isEmpty()) return
+            emit(Op.PUSH_CONST, const(known))
+            known = ""
+            count(true)
+        }
+
+        private fun join() {
+            emit(Op.CONCAT, count)
+            count = 1
+            string = true
+        }
+
+        /** The string on the stack. */
+        fun end() {
+            flush()
+            if (count == 0) emit(Op.PUSH_CONST, const("")) else if (count > 1 || !string) join()
+        }
+    }
+
+    /**
+     * `a + b + c ...`: additions one after another up to the first operand that is a string by its form (a literal, a
+     * template, typeof); from there every `+` concatenates, and the parts are joined at once. Each operand is converted
+     * where its `+` would convert it, before the next one is evaluated.
+     */
+    private fun additions(n: BinaryExpression) {
+        val ops = ArrayList<BinaryExpression>()
+        var left: Node = n
+        while (left is BinaryExpression && left.op == "+") {
+            ops.add(left)
+            left = left.left
+        }
+        ops.reverse()
+        fun operand(j: Int) = if (j == 0) left else ops[j - 1].right
+        val first = (0..ops.size).firstOrNull { isStringValued(operand(it)) } ?: -1
+        val parts = Parts()
+        var j = 0
+        if (first != 0) {
+            // the additions before it; and with it where it is no literal: what it does comes before the conversion of the other
+            val sums = if (first < 0) ops.size else if (first == 1 && operand(1) !is StringLiteral) 1 else first - 1
+            expr(left)
+            for (k in 0 until sums) {
+                expr(ops[k].right)
+                mark(ops[k])
+                emit(Op.ADD)
+            }
+            if (first < 0) return
+            mark(ops[sums.coerceAtMost(ops.size - 1)])
+            parts.pushed(sums >= first)
+            j = sums + 1
+        }
+        while (j <= ops.size) {
+            val e = operand(j)
+            if (e is StringLiteral) parts.add(e.value)
+            else {
+                parts.flush()
+                expr(e)
+                mark(ops[maxOf(j - 1, 0)])
+                parts.pushed(isStringValued(e))
+            }
+            j++
+        }
+        parts.end()
+    }
+
     private fun binary(n: BinaryExpression) {
+        if (n.op == "+") return additions(n)
         expr(n.left)
         expr(n.right)
         mark(n)
+        if (n.op == "instanceof") return emit(Op.INSTANCEOF, const(dev.mooner.neonjs.runtime.InstanceOfSite()))
         emit(
             when (n.op) {
-                "+" -> Op.ADD; "-" -> Op.SUB; "*" -> Op.MUL; "/" -> Op.DIV; "%" -> Op.MOD; "**" -> Op.EXP
+                "-" -> Op.SUB; "*" -> Op.MUL; "/" -> Op.DIV; "%" -> Op.MOD; "**" -> Op.EXP
                 "<<" -> Op.SHL; ">>" -> Op.SAR; ">>>" -> Op.SHR; "&" -> Op.BAND; "|" -> Op.BOR; "^" -> Op.BXOR
                 "==" -> Op.EQ; "!=" -> Op.NE; "===" -> Op.SEQ; "!==" -> Op.SNE
                 "<" -> Op.LT; ">" -> Op.GT; "<=" -> Op.LE; ">=" -> Op.GE
-                "instanceof" -> Op.INSTANCEOF; "in" -> Op.IN
+                "in" -> Op.IN
                 else -> throw CompileError("binary ${n.op}")
             }
         )
@@ -363,7 +453,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                         privateNameLoad(t.property)
                         expr(n.value)
                         mark(t)
-                        emit(Op.PUT_PRIVATE)
+                        emit(Op.PUT_PRIVATE, 0)
                     } else if (t.computed) {
                         expr(t.property)
                         expr(n.value)
@@ -430,10 +520,10 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)     // o pn
                     emit(Op.DUP2)                   // o pn o pn
-                    emit(Op.GET_PRIVATE)            // o pn v
+                    emit(Op.GET_PRIVATE, 0)            // o pn v
                     expr(n.value)
                     emit(binop)
-                    emit(Op.PUT_PRIVATE)
+                    emit(Op.PUT_PRIVATE, 0)
                 } else if (t.computed) {
                     expr(t.property)
                     emit(Op.TO_KEY_FOR_BASE)      // o k  (converted after base check)
@@ -531,12 +621,12 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)
                     emit(Op.DUP2)
-                    emit(Op.GET_PRIVATE)       // o pn v
+                    emit(Op.GET_PRIVATE, 0)       // o pn v
                     emit(Op.DUP)
                     emitJump(jumpOp, skip)
                     emit(Op.POP)
                     exprNamed(n.value, null)
-                    emit(Op.PUT_PRIVATE)       // v
+                    emit(Op.PUT_PRIVATE, 0)       // v
                 } else if (t.computed) {
                     expr(t.property)
                     emit(Op.TO_KEY_FOR_BASE)
@@ -637,18 +727,18 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 if (t.property is PrivateIdentifier) {
                     privateNameLoad(t.property)   // o pn
                     emit(Op.DUP2)
-                    emit(Op.GET_PRIVATE)          // o pn v
+                    emit(Op.GET_PRIVATE, 0)          // o pn v
                     emit(Op.TO_NUMERIC)
                     if (n.prefix) {
                         emit(op)
-                        emit(Op.PUT_PRIVATE)      // v'
+                        emit(Op.PUT_PRIVATE, 0)      // v'
                         if (!keep) emit(Op.POP)
                     } else {
                         val tmp = allocReg()
                         emit(Op.DUP)
                         emit(Op.STORE_REG, tmp)
                         emit(op)
-                        emit(Op.PUT_PRIVATE)
+                        emit(Op.PUT_PRIVATE, 0)
                         emit(Op.POP)
                         if (keep) emit(Op.LOAD_REG, tmp)
                         freeReg(tmp)
@@ -735,10 +825,23 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             emit(Op.GET_SUPER)
             return
         }
+        if (isPlainArguments(n.obj) && !n.optional) {
+            if (n.computed) expr(n.property)
+            mark(n)
+            if (n.computed) emit(Op.ARGS_ELEM, argumentsForm()) else emit(Op.ARGS_LENGTH)
+            return
+        }
         expr(n.obj)
         if (n.optional) optionalCheck()
         memberGet(n)
     }
+
+    /** Whether [n] is an `arguments` no object is made for (FnInfo.plainArguments). */
+    private fun isPlainArguments(n: Node): Boolean =
+        n is Identifier && n.name == "arguments" && fi.plainArguments && (n.ref as? LocalRef)?.binding === fi.argumentsBinding
+
+    /** The operand of the instructions that take its place: 1 where it would have the function as its `callee`. */
+    private fun argumentsForm(): Int = if (!strict && (fi.node as? FunctionNode)?.hasSimpleParams == true) 1 else 0
 
     /** With the object on the stack, performs the property get of [n]. */
     fun memberGet(n: MemberExpression) {
@@ -746,7 +849,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         if (p is PrivateIdentifier) {
             privateNameLoad(p)
             mark(n)
-            emit(Op.GET_PRIVATE)
+            emit(Op.GET_PRIVATE, 0)
         } else if (n.computed) {
             expr(p)
             mark(n)
@@ -888,15 +991,22 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
         emit(Op.NEW_ARRAY)
         for (a in args) {
-            if (a is SpreadElement) {
-                expr(a.argument)
-                emit(Op.ARRAY_SPREAD)
-            } else {
+            if (a is SpreadElement) spread(a)
+            else {
                 expr(a)
                 emit(Op.ARRAY_PUSH)
             }
         }
         return -1
+    }
+
+    /** (array -- array) what [e] iterates over pushed. */
+    private fun spread(e: SpreadElement) {
+        if (isPlainArguments(e.argument)) emit(Op.SPREAD_ARGS, argumentsForm())
+        else {
+            expr(e.argument)
+            emit(Op.ARRAY_SPREAD)
+        }
     }
 
     // ================================================================== proper tail calls
@@ -978,6 +1088,14 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             optionalCheck()
             emit(Op.SWAP)
         }
+        if (n.arguments.size == 2 && isPlainArguments(n.arguments[1])) {
+            // (f.apply(x, arguments): Function.prototype.apply, by all appearances)
+            expr(n.arguments[0])
+            mark(n)
+            markCallee(c)
+            emit(Op.APPLY_ARGS, argumentsForm())
+            return
+        }
         val argc = arguments(n.arguments)
         mark(n)
         markCallee(c)
@@ -1018,17 +1136,15 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     // ================================================================== templates
 
     private fun template(n: TemplateLiteral) {
-        emit(Op.PUSH_CONST, const(n.quasis[0].cooked ?: ""))
+        val parts = Parts()
+        parts.add(n.quasis[0].cooked ?: "")
         for (i in n.expressions.indices) {
+            parts.flush()
             expr(n.expressions[i])
-            emit(Op.TO_STRING)
-            emit(Op.CONCAT)
-            val q = n.quasis[i + 1].cooked ?: ""
-            if (q.isNotEmpty()) {
-                emit(Op.PUSH_CONST, const(q))
-                emit(Op.CONCAT)
-            }
+            parts.pushed(isStringValued(n.expressions[i]), 1)
+            parts.add(n.quasis[i + 1].cooked ?: "")
         }
+        parts.end()
     }
 
     private fun taggedTemplate(n: TaggedTemplate) {
@@ -1049,10 +1165,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         for (e in n.elements) {
             when (e) {
                 null -> emit(Op.ARRAY_HOLE)
-                is SpreadElement -> {
-                    expr(e.argument)
-                    emit(Op.ARRAY_SPREAD)
-                }
+                is SpreadElement -> spread(e)
                 else -> {
                     expr(e)
                     emit(Op.ARRAY_PUSH)
@@ -1098,8 +1211,13 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             emit(Op.NEW_OBJECT_LITERAL, const(dev.mooner.neonjs.runtime.ObjectLiteralSite(keys)), keys.size)
             return
         }
-        emit(Op.NEW_OBJECT)
         val needsHome = n.properties.any { it is Property && (it.method || it.kind != PropKind.INIT) }
+        val spread = n.properties.first() as? SpreadElement
+        if (spread != null && !needsHome) {
+            // (nothing sees the object before the source is evaluated)
+            expr(spread.argument)
+            emit(Op.SPREAD_OBJECT, const(dev.mooner.neonjs.runtime.SpreadSite()))
+        } else emit(Op.NEW_OBJECT)
         var homeReg = -1
         if (needsHome) {
             homeReg = allocReg()
@@ -1108,8 +1226,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         }
         for (p in n.properties) {
             if (p is SpreadElement) {
+                if (p === spread && !needsHome) continue
                 expr(p.argument)
-                emit(Op.COPY_DATA_PROPS)
+                emit(Op.COPY_DATA_PROPS, const(dev.mooner.neonjs.runtime.SpreadSite()))
                 continue
             }
             p as Property
@@ -1155,7 +1274,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
     /** The canonical keys of a literal eligible for NEW_OBJECT_LITERAL, else null. */
     private fun literalKeys(n: ObjectLiteral): Array<Any>? {
         val props = n.properties
-        if (props.isEmpty() || props.size > dev.mooner.neonjs.runtime.PropertyMap.MAX_LAYOUT) return null
+        if (props.size > dev.mooner.neonjs.runtime.ObjectLiteralSite.MAX_KEYS) return null
         val keys = ArrayList<Any>(props.size)
         for (p in props) {
             if (p !is Property || p.kind != PropKind.INIT || p.method || p.computed) return null
@@ -1544,7 +1663,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
         if (t.property is PrivateIdentifier) {
             privateNameLoad(t.property)
             emit(Op.LOAD_REG, tmp)
-            emit(Op.PUT_PRIVATE)
+            emit(Op.PUT_PRIVATE, 0)
         } else if (t.computed) {
             expr(t.property)
             emit(Op.LOAD_REG, tmp)
@@ -1578,7 +1697,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
             expr(t.obj)
             if (t.property is PrivateIdentifier) {
                 privateNameLoad(t.property)
-                return { emit(Op.PUT_PRIVATE); emit(Op.POP) }
+                return { emit(Op.PUT_PRIVATE, 0); emit(Op.POP) }
             } else if (t.computed) {
                 expr(t.property)
                 return { emit(Op.PUT_ELEM); emit(Op.POP) }

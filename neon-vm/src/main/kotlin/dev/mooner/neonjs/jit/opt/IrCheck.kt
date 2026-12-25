@@ -34,7 +34,8 @@ object IrPrinter {
 /**
  * Checks the invariants the passes and the code generator rely on: every block ends with its one terminator, its
  * predecessors are the blocks whose terminators target it (as often as they do), every phi has an input per
- * predecessor, and every value is defined before its uses on every path (SSA dominance).
+ * predecessor, and every value is defined before its uses on every path (SSA dominance), those an exception takes into a
+ * handler included.
  */
 object IrVerifier {
     class Error(msg: String) : IllegalStateException(msg)
@@ -71,6 +72,10 @@ object IrVerifier {
             }
             return false
         }
+        for (b in g.blocks) b.raises?.let { h ->
+            val d = idom[h]
+            if (d == null || d === b || !dominates(d, b)) fail("an exception in $b goes to $h, which $d dominates but not $b")
+        }
         for (b in g.blocks) {
             for (p in b.phis) for ((k, v) in p.inputs.withIndex()) {
                 val d = defined[v] ?: continue // a constant
@@ -78,11 +83,14 @@ object IrVerifier {
             }
             val seen = HashSet<Value>()
             for (i in b.insts) {
-                for (v in i.inputs + (i.state?.values ?: emptyArray())) {
+                // (an exit in a call compiled inlined reads the calls' records too, a virtual object what it is made of)
+                val read = i.inputs.toList() + (i.state?.let { it.values.toList() + (it.site?.values() ?: emptyList()) } ?: emptyList())
+                for (v in read) {
                     if (v is Const) continue
                     val d = defined[v] ?: fail("$i uses $v, defined nowhere")
                     if (d === b) {
-                        if (v is Inst && v !in seen) fail("$i uses $v before its definition")
+                        // (allocations not made may hold each other)
+                        if (v is Inst && v !in seen && !(i.virtual && v.virtual)) fail("$i uses $v before its definition")
                     } else if (!dominates(d, b)) fail("$i uses $v (in $d), which does not dominate $b")
                 }
                 seen.add(i)
@@ -95,42 +103,43 @@ object IrVerifier {
      * from a root that is no block ([ROOT], index -1).
      */
     fun dominators(g: Graph, index0: Map<Block, Int>): Map<Block, Block> {
-        val index = HashMap(index0)
-        index[ROOT] = -1
-        val idom = HashMap<Block, Block>()
-        idom[ROOT] = ROOT
-        val roots = g.blocks.filter { it === g.entry || it.preds.isEmpty() }
-        for (r in roots) idom[r] = ROOT
+        // (by the blocks' places, the root's being 0: this runs for every loop of a function)
+        val n = g.blocks.size
+        val preds = Array(n) { k -> g.blocks[k].preds.let { p -> IntArray(p.size) { (index0[p[it]] ?: -2) + 1 } } }
+        val idom = IntArray(n + 1) { -1 }
+        idom[0] = 0
+        for (k in 0 until n) if (g.blocks[k] === g.entry || preds[k].isEmpty()) idom[k + 1] = 0
         var changed = true
         while (changed) {
             changed = false
-            for (b in g.blocks) {
-                if (b in roots) continue
-                var d: Block? = null
-                for (p in b.preds) {
-                    if (idom[p] == null) continue
-                    d = if (d == null) p else intersect(p, d, idom, index)
+            for (k in 0 until n) {
+                if (g.blocks[k] === g.entry || preds[k].isEmpty()) continue
+                var d = -1
+                for (p in preds[k]) {
+                    if (p < 0 || idom[p] < 0) continue
+                    if (d < 0) {
+                        d = p
+                        continue
+                    }
+                    var a = p
+                    while (a != d) {
+                        while (a > d) a = idom[a]
+                        while (d > a) d = idom[d]
+                    }
                 }
-                if (d != null && idom[b] !== d) {
-                    idom[b] = d
+                if (d >= 0 && idom[k + 1] != d) {
+                    idom[k + 1] = d
                     changed = true
                 }
             }
         }
-        return idom
+        val out = HashMap<Block, Block>(2 * n + 2)
+        out[ROOT] = ROOT
+        for (k in 0 until n) if (idom[k + 1] >= 0) out[g.blocks[k]] = if (idom[k + 1] == 0) ROOT else g.blocks[idom[k + 1] - 1]
+        return out
     }
 
     private val ROOT = Block(-1, -1)
-
-    private fun intersect(a0: Block, b0: Block, idom: Map<Block, Block>, index: Map<Block, Int>): Block {
-        var a = a0
-        var b = b0
-        while (a !== b) {
-            while (index[a]!! > index[b]!!) a = idom[a]!!
-            while (index[b]!! > index[a]!!) b = idom[b]!!
-        }
-        return a
-    }
 
     private fun fail(msg: String): Nothing = throw Error(msg)
 }

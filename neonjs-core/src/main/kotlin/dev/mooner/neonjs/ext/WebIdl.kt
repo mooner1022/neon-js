@@ -3,8 +3,12 @@ package dev.mooner.neonjs.ext
 import dev.mooner.neonjs.builtins.JSArrayBuffer
 import dev.mooner.neonjs.builtins.JSDataView
 import dev.mooner.neonjs.builtins.JSTypedArray
+import dev.mooner.neonjs.builtins.define
+import dev.mooner.neonjs.builtins.function
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import dev.mooner.neonjs.vm.Promises
+import dev.mooner.neonjs.vm.Rt
 
 /**
  * A web interface as WebIDL's ECMAScript binding defines it: an interface object that must be called with `new` (and
@@ -14,38 +18,27 @@ import dev.mooner.neonjs.runtime.*
  */
 internal class WebInterface private constructor(@JvmField val realm: Realm, @JvmField val name: String, @JvmField val proto: JSObject, @JvmField val ctor: NativeFunction) {
     /** A regular operation: an enumerable method of the prototype. */
-    fun operation(name: Any, length: Int, impl: NativeImpl): NativeFunction {
-        val f = NativeFunction(realm, name, length, impl)
-        proto.defineOwn(name, f, Attr.ALL)
-        return f
-    }
+    fun operation(name: Any, length: Int, impl: NativeImpl) = proto.define(realm, NativeDef.method(name, length, impl), Attr.ALL)
 
     /**
      * An operation returning a promise: [impl] returns the value to resolve it with, and an exception it throws (the
      * receiver check and argument conversions included) rejects the promise instead of propagating, as WebIDL has it.
      */
-    fun promiseOperation(name: Any, length: Int, impl: NativeImpl): NativeFunction = operation(name, length) { f, t, a, nt ->
+    fun promiseOperation(name: Any, length: Int, impl: NativeImpl) = operation(name, length) { f, t, a, nt ->
         try {
-            dev.mooner.neonjs.vm.Promises.promiseResolve(f.realm, f.realm.promiseConstructor, impl.invoke(f, t, a, nt))
-        } catch (e: JSException) {
-            val p = dev.mooner.neonjs.vm.Promises.newPromise(f.realm)
-            dev.mooner.neonjs.vm.Promises.rejectPromise(f.realm, p, e.value)
-            p
+            Promises.promiseResolve(f.realm, f.realm.promiseConstructor, impl.invoke(f, t, a, nt))
+        } catch (e: Throwable) {
+            Promises.rejected(f.realm, Rt.thrownValue(e, f.realm))
         }
     }
 
     /** A static operation: an enumerable method of the interface object. */
-    fun staticOperation(name: String, length: Int, impl: NativeImpl): NativeFunction {
-        val f = NativeFunction(realm, name, length, impl)
-        ctor.defineOwn(name, f, Attr.ALL)
-        return f
-    }
+    fun staticOperation(name: String, length: Int, impl: NativeImpl) =
+        ctor.define(realm, NativeDef.method(name, length, impl), Attr.ALL)
 
     /** A regular attribute: an enumerable accessor of the prototype, read-only without [set]. */
     fun attribute(name: String, get: NativeImpl, set: NativeImpl? = null) {
-        val g = NativeFunction(realm, name, 0, get, namePrefix = "get")
-        val s = if (set == null) Undefined else NativeFunction(realm, name, 1, set, namePrefix = "set")
-        proto.defineAccessor(name, g, s, Attr.ENUMERABLE or Attr.CONFIGURABLE)
+        proto.define(realm, NativeDef.accessor(name, get, set), Attr.ENUMERABLE or Attr.CONFIGURABLE or Attr.ACCESSOR)
     }
 
     /** An iterator of a pair iterable: the object iterated, the kind (0 keys, 1 values, 2 entries) and the next index. */
@@ -63,7 +56,7 @@ internal class WebInterface private constructor(@JvmField val realm: Realm, @Jvm
         fun self(t: Any?, member: String): T =
             if (cls.isInstance(t)) cls.cast(t) else typeErr("$name.$member called on ${Ops.describe(t)}, which is not a $name")
         val iface = name
-        val itProto = JSObject(realm.iteratorPrototype)
+        val itProto = BuiltinObject(realm, realm.iteratorPrototype)
         itProto.defineOwn("next", NativeFunction(realm, "next", 0, { f, t, _, _ ->
             val it = t as? PairIterator
             if (it == null || it.proto !== itProto) typeErr("$iface Iterator.next called on ${Ops.describe(t)}")
@@ -79,7 +72,7 @@ internal class WebInterface private constructor(@JvmField val realm: Realm, @Jvm
         }), Attr.ALL)
         itProto.defineOwn(JSSymbol.toStringTag, "$iface Iterator", Attr.CONFIGURABLE)
         fun iterator(kind: Int, member: String) = NativeImpl { _, t, _, _ -> PairIterator(itProto, self(t, member), kind) }
-        val entries = operation("entries", 0, iterator(2, "entries"))
+        val entries = proto.function(realm, "entries", 0, Attr.ALL, iterator(2, "entries"))
         operation("keys", 0, iterator(0, "keys"))
         operation("values", 0, iterator(1, "values"))
         operation("forEach", 1) { _, t, a, _ ->
@@ -115,7 +108,7 @@ internal class WebInterface private constructor(@JvmField val realm: Realm, @Jvm
             realm: Realm, name: String, length: Int, parent: String? = null, protoParent: JSObject? = null,
             construct: ((args: Array<Any?>, proto: JSObject) -> JSObject)? = null,
         ): WebInterface {
-            val proto = JSObject(protoParent ?: parent?.let { realm.intrinsic("%$it.prototype%") } ?: realm.objectPrototype)
+            val proto = BuiltinObject(realm, protoParent ?: parent?.let { realm.intrinsic("%$it.prototype%") } ?: realm.objectPrototype)
             val protoKey = "%$name.prototype%"
             val ctor = NativeFunction(realm, name, length, { _, _, args, nt ->
                 if (nt == null) typeErr("Failed to construct '$name': use the 'new' operator")
@@ -132,11 +125,8 @@ internal class WebInterface private constructor(@JvmField val realm: Realm, @Jvm
         }
 
         /** An operation of the global object (`setTimeout`, `atob`...): an enumerable function property of it. */
-        fun globalOperation(realm: Realm, name: String, length: Int, impl: NativeImpl): NativeFunction {
-            val f = NativeFunction(realm, name, length, impl)
-            realm.globalObject.defineOwn(name, f, Attr.ALL)
-            return f
-        }
+        fun globalOperation(realm: Realm, name: String, length: Int, impl: NativeImpl) =
+            realm.globalObject.define(realm, NativeDef.method(name, length, impl), Attr.ALL)
     }
 }
 

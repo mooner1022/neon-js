@@ -26,10 +26,21 @@ than in NeonJS's own (ahead-of-time compiled) interpreter. Whether that is slowe
 
 Much of the expansion is dx's register assignment without its optimizer: each JVM local and stack slot gets a
 register of its own. With the optimizer, `nbody` above takes 4,570 code units (68 registers instead of 503), but the
-translation takes about twice as long. So `DxConverter` optimizes only classes with a method that unoptimized dx could
-make 9,000 code units or more (`-Dneonjs.dx.optimizeFrom`). It estimates that from the method's bytes of JVM code: at
-most 1.5 code units a byte with 256 locals and stack slots or fewer, 2.4 with more. The optimizing tier keeps its code
-under 8,000 bytes (HotSpot's own limit), which optimized dx keeps under 10,000 code units. Beyond that, dx is frozen: the current path can only reject classes after
+translation takes about twice as long, four times for large classes, and ART's code is no faster for it. So
+`DxConverter` optimizes only classes with a method that is past 10,000 code units without
+(`-Dneonjs.dx.optimizeFrom`). It is translated without first where the method's bytes of JVM code leave that open: 1 to
+1.6 code units a byte with 256 locals and stack slots or fewer, 1.5 to 2.6 with more. (Until 2026-12-23 the most of
+that estimate decided: of 605 methods of 3,000 bytes and more of a large wasm program 5 are past the limit, but every
+class of a split function was optimized, for one region that might be.) The regions a method is split into are kept
+under what needs no optimizer (`DexConverter.splitSize`), since one that does has its whole class optimized. The
+optimizing tier keeps its code under 8,000 bytes (HotSpot's own limit), which optimized dx keeps under 10,000 code
+units.
+
+dx also keeps a table of every register spec it made, one for each constant and register, and never clears it: 108,585
+after 333 classes. `DxConverter` clears it before each translation. Translations without the optimizer share nothing
+else that changes, so the JIT's threads make them at the same time.
+
+Beyond that, dx is frozen: the current path can only reject classes after
 conversion (read `insns_size` of the `code_item`s in the dex just produced and fail that class, so the function stays
 in NeonJS's interpreter). A direct backend knows the size while emitting and can stop early.
 

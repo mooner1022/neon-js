@@ -6,11 +6,13 @@ import dev.mooner.neonjs.builtins.method
 import dev.mooner.neonjs.runtime.*
 
 internal object PlainDateTimeBuiltins {
+    private val CALENDAR = CalendarGetters.of(CalendarGetters.KIND_DATE, { t, n -> thisDT(t, n).calendar }, { t, n -> thisDT(t, n).dt.date })
+
     private fun thisDT(t: Any?, name: String): JSTemporalPlainDateTime =
         t as? JSTemporalPlainDateTime ?: tTypeErr("Temporal.PlainDateTime.prototype.$name called on incompatible receiver")
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_DATETIME] = proto
         val ctor = makeCtor(realm, "PlainDateTime", 3, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.PlainDateTime requires 'new'")
@@ -37,7 +39,7 @@ internal object PlainDateTimeBuiltins {
             TM.compareDateTime(a.dt, b.dt).toDouble()
         }
         proto.defineOwn(JSSymbol.toStringTag, "Temporal.PlainDateTime", Attr.CONFIGURABLE)
-        CalendarGetters.install(realm, proto, CalendarGetters.KIND_DATE, { t, n -> thisDT(t, n).calendar }, { t, n -> thisDT(t, n).dt.date })
+        CALENDAR.installOn(proto, realm)
         proto.getter(realm, "hour") { _, t, _, _ -> thisDT(t, "hour").dt.time.hour.toDouble() }
         proto.getter(realm, "minute") { _, t, _, _ -> thisDT(t, "minute").dt.time.minute.toDouble() }
         proto.getter(realm, "second") { _, t, _, _ -> thisDT(t, "second").dt.time.second.toDouble() }

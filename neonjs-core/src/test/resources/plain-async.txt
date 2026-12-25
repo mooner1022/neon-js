@@ -1,0 +1,80 @@
+round 0
+twice: 0
+same: 5
+fails: !RangeError(no 0)
+default: !default
+default given: 0
+pattern: 0
+pattern of nothing: !TypeError
+method: 3
+itself: true
+taken: false
+super: 4
+static: [1,2]
+finally
+finally: 0
+finally
+finally, thrown: !0
+overrides: kept
+catches: caught 0
+catches nothing: 0
+rejected inside: !0
+nothing: undefined
+then
+thenable: 0
+get then
+bad then: !then 0
+down: bottom
+arguments: 3 true
+closure: 2
+early: undefined
+hoisted: inner
+many: zero
+a promise: 0
+itself given: !0
+round 29
+twice: 58
+same: text
+fails: !RangeError(no 29)
+default: !default
+default given: 29
+pattern: 29
+pattern of nothing: !TypeError
+method: 32
+itself: true
+taken: false
+super: 4
+static: [1,2]
+finally
+finally: 29
+finally
+finally, thrown: !29
+overrides: kept
+catches: caught 29
+catches nothing: 29
+rejected inside: !29
+nothing: undefined
+then
+thenable: 29
+get then
+bad then: !then 29
+down: bottom
+arguments: 3 true
+closure: 31
+early: !1
+hoisted: inner
+many: [29]
+a promise: 58
+itself given: !29
+then
+called, value, error, value 2, error 2, thenable, value 3, promise, value 4
+[object AsyncFunction] length,name true false
+[object AsyncFunction] length,name true false
+[object AsyncFunction] length,name true false
+[object AsyncFunction] length,name true false
+TypeError
+false
+true
+1
+twice
+async x => x

@@ -3,7 +3,8 @@ package dev.mooner.neonjs.runtime
 import java.math.BigInteger
 
 /**
- * BigInt operations that charge their cost before they run. java.math.BigInteger's multiplication, division, powers,
+ * BigInt operations that charge their cost before they run, of the [JSBigInt]s that are large (the others take no time to
+ * speak of). java.math.BigInteger's multiplication, division, powers,
  * parsing and printing run to the end once called, with no interrupt check, in time superlinear in the operands'
  * size (a product of two 100M-bit numbers took 20 s, a power 95 s, a parse of 3M digits two minutes). Each is charged
  * first: its result's size against the allocation budget, an estimate of its time against the time limit and the
@@ -24,6 +25,8 @@ internal object BigInts {
 
     private fun ints(b: BigInteger): Long = ints(b.bitLength().toLong())
 
+    private fun ints(b: JSBigInt): Long = ints(b.bitLength().toLong())
+
     /** Estimated time (ns) of a product of an [n]-int and an [m]-int number: schoolbook, or Karatsuba / Toom-Cook. */
     fun mulNanos(n: Long, m: Long): Double =
         if (minOf(n, m) < KARATSUBA) n.toDouble() * m * 0.25 else Math.pow(n.toDouble() * m, 0.7325)
@@ -43,25 +46,26 @@ internal object BigInts {
 
     private fun tooBig(): Nothing = throw JSException.rangeError("Maximum BigInt size exceeded")
 
-    fun multiply(a: BigInteger, b: BigInteger): BigInteger {
+    fun multiply(a: JSBigInt, b: JSBigInt): JSBigInt {
+        if (!a.isLarge && !b.isLarge) return a.multiply(b)
         val bits = a.bitLength().toLong() + b.bitLength()
         if (bits > Ops.MAX_BIGINT_BITS) tooBig()
         charge(bits, mulNanos(ints(a), ints(b)))
         return a.multiply(b)
     }
 
-    fun divide(a: BigInteger, b: BigInteger): BigInteger {
-        charge(0, divNanos(ints(a), ints(b)))
+    fun divide(a: JSBigInt, b: JSBigInt): JSBigInt {
+        if (a.isLarge) charge(0, divNanos(ints(a), ints(b)))
         return a.divide(b)
     }
 
-    fun rem(a: BigInteger, b: BigInteger): BigInteger {
-        charge(0, divNanos(ints(a), ints(b)))
+    fun rem(a: JSBigInt, b: JSBigInt): JSBigInt {
+        if (a.isLarge) charge(0, divNanos(ints(a), ints(b)))
         return a.rem(b)
     }
 
     /** [base] to the power [e], for |base| > 1. */
-    fun pow(base: BigInteger, e: Int): BigInteger {
+    fun pow(base: JSBigInt, e: Int): JSBigInt {
         val bits = base.bitLength().toLong() * e
         if (bits > Ops.MAX_BIGINT_BITS) tooBig()
         // the last squaring is most of the time
@@ -70,17 +74,25 @@ internal object BigInts {
         return base.pow(e)
     }
 
-    fun shiftLeft(x: BigInteger, n: Int): BigInteger {
+    fun shiftLeft(x: JSBigInt, n: Int): JSBigInt {
         val bits = x.bitLength().toLong() + n
         if (bits > Ops.MAX_BIGINT_BITS) tooBig()
         charge(bits, 0.0)
         return x.shiftLeft(n)
     }
 
-    /** 2^[n] (n at most [Ops.MAX_BIGINT_BITS]), charged. */
-    fun powerOfTwo(n: Int): BigInteger {
+    /** The lowest [n] bits of [b] (n at most [Ops.MAX_BIGINT_BITS]) as a number not negative, charged. */
+    fun lowBits(b: JSBigInt, n: Int): JSBigInt {
+        if (b.signum() >= 0 && b.bitLength() <= n) return b
         charge(n.toLong(), 0.0)
-        return BigInteger.ONE.shiftLeft(n)
+        return b.lowBits(n)
+    }
+
+    /** The lowest [n] bits of [b] (not none) as a two's complement, charged. */
+    fun signedLowBits(b: JSBigInt, n: Int): JSBigInt {
+        if (b.bitLength() < n) return b
+        charge(n.toLong(), 0.0)
+        return b.signedLowBits(n)
     }
 
     /**
@@ -95,12 +107,14 @@ internal object BigInts {
         return if (n < KARATSUBA) n.toDouble() * n * 0.25 else mulNanos(n, n) * levels
     }
 
-    fun toString(b: BigInteger, radix: Int = 10): String {
-        val n = ints(b)
-        if (n <= 16) return b.toString(radix)
-        val chars = (b.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
+    fun toString(v: JSBigInt, radix: Int = 10): String {
+        val n = ints(v)
+        if (n <= 16) return v.toString(radix)
+        val chars = (v.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
         val agent = Agent.current.get()
         agent?.checkStringLength(chars)
+        if (!v.isLarge) return v.toString(radix)
+        val b = v.toBigInteger()
         if (Integer.bitCount(radix) == 1) return printPowerOfTwo(b, Integer.numberOfTrailingZeros(radix), chars, agent)
         // the whole conversion, charged before it starts
         charge(chars * 16, printNanos(n))
@@ -202,15 +216,16 @@ internal object BigInts {
      * The non-negative integer of [s]'s digits in [from, to) in [radix], every one a digit of it (the caller checked);
      * [negative] negates it.
      */
-    fun parse(cs: CharSequence, from: Int, to: Int, radix: Int, negative: Boolean = false): BigInteger {
+    fun parse(cs: CharSequence, from: Int, to: Int, radix: Int, negative: Boolean = false): JSBigInt {
         val s = cs.toString() // once: a rope's pieces would each flatten it
         var i = from
         while (i < to - 1 && s[i] == '0') i++
+        if (to - i <= FEW_DIGITS) return JSBigInt.parse(s, i, to, radix).let { if (negative) it.negate() else it }
         val bitsPerDigit = Math.log(radix.toDouble()) / Math.log(2.0)
         if ((to - i) * bitsPerDigit > Ops.MAX_BIGINT_BITS + 1) tooBig()
         val v = if (Integer.bitCount(radix) == 1) parsePowerOfTwo(s, i, to, Integer.numberOfTrailingZeros(radix))
         else parseDivided(s, i, to, radix, HashMap())
-        return if (negative) v.negate() else v
+        return JSBigInt.of(if (negative) v.negate() else v)
     }
 
     private fun parsePowerOfTwo(s: String, from: Int, to: Int, bitsPerDigit: Int): BigInteger {
@@ -233,6 +248,9 @@ internal object BigInts {
         return BigInteger(1, bytes)
     }
 
+    /** [JSBigInt.parse] takes these in some microseconds. */
+    private const val FEW_DIGITS = 400
+
     /** BigInteger parses this many digits in a few ms, allocating less than the products that would replace it. */
     private const val SMALL_DIGITS = 20_000
 
@@ -243,7 +261,7 @@ internal object BigInts {
         val low = len / 2
         val hi = parseDivided(s, from, to - low, radix, powers)
         val lo = parseDivided(s, to - low, to, radix, powers)
-        val p = powers.getOrPut(low) { pow(BigInteger.valueOf(radix.toLong()), low) }
-        return multiply(hi, p).add(lo)
+        val p = powers.getOrPut(low) { pow(JSBigInt.of(radix.toLong()), low).toBigInteger() }
+        return multiply(JSBigInt.of(hi), JSBigInt.of(p)).toBigInteger().add(lo)
     }
 }

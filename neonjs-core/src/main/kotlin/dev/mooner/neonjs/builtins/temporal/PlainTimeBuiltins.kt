@@ -11,7 +11,7 @@ internal object PlainTimeBuiltins {
         t as? JSTemporalPlainTime ?: tTypeErr("Temporal.PlainTime.prototype.$name called on incompatible receiver")
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_TIME] = proto
         val ctor = makeCtor(realm, "PlainTime", 0, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.PlainTime requires 'new'")

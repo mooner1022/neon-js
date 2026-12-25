@@ -1,7 +1,9 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.builtins.Builtins
+import dev.mooner.neonjs.compiler.InlinePlace
 import dev.mooner.neonjs.jit.JvmCompiler
+import dev.mooner.neonjs.jit.opt.IrBuilder
 import dev.mooner.neonjs.runtime.Realm
 import dev.mooner.neonjs.vm.Evaluator
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -28,8 +30,8 @@ class InliningTest {
         function all() { return Array.prototype.map.call(arguments, show).join(' '); }
     """.trimIndent() + "\n"
 
-    private fun run(code: String, mode: ExecutionMode, policy: SandboxPolicy? = null, threshold: Int = 2): String {
-        val b = NeonEngine.builder().executionMode(mode).console(null)
+    private fun run(code: String, mode: ExecutionMode, policy: SandboxPolicy? = null, threshold: Int = 2, t2: Boolean = true): String {
+        val b = NeonEngine.builder().executionMode(mode).optimizingTier(t2).console(null)
         if (mode == ExecutionMode.ADAPTIVE) b.jitThreshold(threshold).backgroundCompilation(false)
         if (policy != null) b.sandbox(policy)
         return b.build().newContext().use { it.eval(prelude + code).asString() }
@@ -48,11 +50,15 @@ class InliningTest {
 
     /**
      * As [same], against compiled code without inlining: where compiled code and the interpreter already differ (the
-     * position of an error raised inside an operator, e.g. by valueOf: compiled code records the expression's).
+     * position of an error raised inside an operator, e.g. by valueOf: compiled code records the expression's). Code of
+     * the optimizing tier leaves such an operator to the interpreter, or runs it as compiled code does.
      */
     private fun sameAsCompiled(code: String) {
         val inlined = JvmCompiler.inlinedCalls.get()
-        assertEquals(run(code, ExecutionMode.COMPILED), run(code, ExecutionMode.ADAPTIVE), "adaptive: $code")
+        val compiled = run(code, ExecutionMode.COMPILED, t2 = false)
+        assertEquals(compiled, run(code, ExecutionMode.ADAPTIVE, t2 = false), "adaptive: $code")
+        val optimized = run(code, ExecutionMode.ADAPTIVE)
+        assertTrue(optimized == compiled || optimized == run(code, ExecutionMode.INTERPRETER), "optimizing tier: $optimized: $code")
         assertTrue(JvmCompiler.inlinedCalls.get() > inlined, "nothing inlined: $code")
     }
 
@@ -77,6 +83,40 @@ class InliningTest {
             "function f(a, b, c = 7) { return all(a, b, c) } function g(x, y) { return x + y } function caller(n) { var r = []; for (var k = 0; k < n; k++) r.push(f(k), f(k, 2), f(k, 2, 3, 4), g(k, 1, 2), g()); return r.join('|') }" +
                 "caller(20); caller(20); caller(3)",
         )
+    }
+
+    /** Calls inlined into one another: their stack traces, exceptions that leave some of them, the depth that is given back. */
+    @Test
+    fun callsInlinedIntoOneAnother() = Programs.assertAsTheInterpreter("nested-inlines.js", 64, 6, 30, 110)
+
+    /** A small body is built in place deeper than others, as deep as the frame can tell the calls apart (InlinePlace.MOST). */
+    @Test
+    fun smallBodiesAreInlinedDeeper() {
+        val small = (1..8).joinToString("") { "function f$it(x) { return f${it + 1}(x) + 1 } " } + "function f9(x) { return x + x } "
+        val ir = Programs.ir("$small function f(x) { return f1(x) }", "f", "f(w)")
+        assertEquals(InlinePlace.MOST, Regex("InlineEnter").findAll(ir).count(), ir)
+        assertEquals(1, Regex("= CALL").findAll(ir).count(), ir)
+        val large = (1..5).joinToString("") { "function g$it(x) { ${"if (x === -1) return [x, x]; ".repeat(12)} return g${it + 1}(x) + 1 } " } + "function g6(x) { return x + x } "
+        val less = Programs.ir("$large function g(x) { return g1(x) }", "g", "g(w)")
+        assertEquals(IrBuilder.MAX_INLINE_DEPTH, Regex("InlineEnter").findAll(less).count(), less)
+    }
+
+    /** The depth limit counts the calls inlined around one that is made, whoever makes it: a direct call, a builtin, a generator. */
+    @Test
+    fun theDepthLimitCountsInlinedCallsDeeper() {
+        val calls = "function h1(k, n) { return h2(k, n) } function h2(k, n) { return h3(k, n) } function h3(k, n) { return h4(k, n) + 0 } function h4(k, n) { return h5(k, n) } function h5(k, n) { return k(n - 1) + 1 }"
+        val policy = SandboxPolicy.builder().maxCallDepth(120).build()
+        for (next in listOf("n > 0 ? h1(down, n) : 0", "n > 0 ? [n].map(x => h1(down, x))[0] : 0", "n > 0 ? h1(m => [...function* () { yield down(m) }()][0], n) : 0")) {
+            val code = "$calls function down(n) { return $next } function probe() { for (var n = 1; ; n++) { try { down(n) } catch (e) { return n + ' ' + e.name } } }" +
+                "for (var w = 0; w < 200; w++) down(9); var r = [probe(), probe()]; try { down(1e5) } catch (e) { r.push(e.name) } r.push(probe()); r.join()"
+            fun run(mode: ExecutionMode, t2: Boolean) =
+                NeonEngine.builder().executionMode(mode).jitThreshold(40).backgroundCompilation(false).sandbox(policy).console(null).build().newContext().use {
+                    it.agent.config.tier2 = t2
+                    it.eval(code).asString()
+                }
+            val expected = run(ExecutionMode.INTERPRETER, false)
+            for (t2 in listOf(false, true)) assertEquals(expected, run(ExecutionMode.ADAPTIVE, t2), "$next, tier2 $t2")
+        }
     }
 
     @Test

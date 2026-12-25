@@ -259,6 +259,37 @@ class SecurityLimitsTest {
         }
     }
 
+    /** The same of what compiled code does in place, without the function, once it has seen short operands. */
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun builtInsDoneInPlaceStopAtTheTimeLimit() {
+        val n = "'a'.repeat(1e6)"
+        val keys = "Object.fromEntries(Array.from({ length: 5e4 }, (_, i) => ['k' + i, i]))"
+        for ((expression, short, long) in listOf(
+            Triple("a.localeCompare(b)", "'abc', 'abd'", "$n, $n + 'b'"),
+            Triple("a.localeCompare(b)", "'abc', 'abd'", "$n, $n + '\u00e9'"),
+            Triple("a.split(b)", "'a,b', ','", "'a,'.repeat(5e5), ','"),
+            Triple("a.split(b)", "'a,b', 'x'", "$n, 'x'"),
+            Triple("b.startsWith(a)", "'a', 'abc'", "$n, $n + 'b'"),
+            Triple("b.endsWith(a)", "'a', 'cba'", "$n, 'b' + $n"),
+            Triple("a.includes(b)", "'abc', 'x'", "$n, 'aax'"),
+            Triple("a.replace('x', b)", "'abc', 'x'", "$n, 'y'"),
+            Triple("a.replace(/a/g, b)", "'abc', 'x'", "$n, 'y'"),
+            Triple("a.replace(/a/g, () => b)", "'abc', 'x'", "$n, 'y'"),
+            Triple("encodeURIComponent(a)", "'a%', 0", "'%'.repeat(1e6), 0"),
+            Triple("decodeURIComponent(a)", "'%41', 0", "'%41'.repeat(1e6), 0"),
+            Triple("Object.values(a)", "{ x: 1 }, 0", "$keys, 0"),
+            Triple("Object.entries(a)", "{ x: 1 }, 0", "$keys, 0"),
+        )) ctx(timeLimit(), ExecutionMode.ADAPTIVE).use { c ->
+            c.agent.config.tier2 = true
+            c.eval("var out; function op(a, b) { return $expression } function loop(a, b, n) { for (var i = 0; i < n; i++) out = op(a, b) }")
+            repeat(30) { c.eval("loop($short, 200)") }
+            c.eval("var args = [$long]")
+            val ms = timed(c, "loop(args[0], args[1], Infinity)")
+            assertTrue(ms in 400 until 2000, "took $ms ms: $expression")
+        }
+    }
+
     @Test
     @Timeout(60, unit = TimeUnit.SECONDS)
     fun aStoppedScriptLeavesNothingPending() {
@@ -531,6 +562,23 @@ class SecurityLimitsTest {
         assertEndsWithin(1500, "'use strict'; var s = ','.repeat(1e6); for (;;) { try { s.then = 1 } catch (e) {} }")
         ctx(timeLimit(10_000)).use { c ->
             assertEquals("Cannot create property 'x' on string '${"a".repeat(40)}...'", c.eval("'use strict'; try { 'a'.repeat(100).x = 1 } catch (e) { e.message }").asString())
+        }
+    }
+
+    /** Arrays, Maps and Sets copied at once (spreads, Array.from) count what they copy: the budget and the clock end them. */
+    @Test
+    @Timeout(120, unit = TimeUnit.SECONDS)
+    fun copiesMadeAtOnceAreCounted() {
+        val doubling = listOf(
+            "var a = [1]; for (;;) a = [...a, ...a]",
+            "var a = new Set(); for (var i = 0; i < 1e5; i++) a.add(i); a = [a]; for (;;) a.push([...a[0]], Array.from(a[0]), [...a[0].entries()])",
+        )
+        for (code in doubling) ctx(SandboxPolicy.builder().maxExecutionTime(60_000).maxAllocatedBytes(64L shl 20).build()).use { c ->
+            assertThrows<NeonResourceLimitException>(code) { c.eval(code) }
+        }
+        val copies = "[...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s, ...s];".repeat(400)
+        for (s in listOf("new Set(a)", "a")) {
+            assertEndsWithin(5000, "var a = Array.from({ length: 2e5 }, (x, i) => i), s = $s; $copies")
         }
     }
 }

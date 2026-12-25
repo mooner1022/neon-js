@@ -33,7 +33,7 @@ class JSException(@JvmField val value: Any?) : RuntimeException(null, null, fals
 
     /** (made outside the evaluation's limits, by the host: a huge BigInt shown by its size, not millions of digits) */
     private fun display(x: Any?): String =
-        if (x is java.math.BigInteger && x.bitLength() > 1024) Ops.describeBigInt(x) else Ops.toDisplayString(x)
+        if (x is JSBigInt && x.bitLength() > 1024) Ops.describeBigInt(x) else Ops.toDisplayString(x)
 
     /** JS stack trace string if the thrown value is an error object with a captured stack. */
     val jsStack: String?

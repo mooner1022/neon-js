@@ -30,6 +30,9 @@ internal object JT {
     /** Registers only: still the initial `undefined`. */
     const val UNDEF: Byte = 3
     const val INT: Byte = 4
+    /** The optimizing tier only: a BigInt from -2^63 to 2^63 - 1, or from 0 to 2^64 - 1, held as a JVM `long` (BigWords). */
+    const val S64: Byte = 5
+    const val U64: Byte = 6
 
     fun isNum(k: Byte) = k == NUM || k == INT
 
@@ -72,19 +75,20 @@ internal object JT {
     fun pops(op: Int, a: Int): Int = when (op) {
         Op.PUSH_UNDEF, Op.PUSH_NULL, Op.PUSH_CONST, Op.LOAD_THIS, Op.LOAD_FUNCTION, Op.LOAD_NEW_TARGET, Op.LOAD_HOME,
         Op.LOAD_ARG, Op.LOAD_ENV, Op.LOAD_ENV_TDZ, Op.CHECK_ENV_TDZ, Op.LOAD_IMPORT, Op.LOAD_NAME, Op.LOAD_NAME_TYPEOF,
-        Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.LOAD_NAME_CALL, Op.GET_ENV, Op.CREATE_ARGUMENTS, Op.CREATE_REST,
+        Op.LOAD_GLOBAL, Op.LOAD_GLOBAL_TYPEOF, Op.LOAD_NAME_CALL, Op.GET_ENV, Op.CREATE_ARGUMENTS, Op.CREATE_REST, Op.ARGS_LENGTH,
         Op.NEW_OBJECT, Op.NEW_ARRAY, Op.MAKE_CLOSURE, Op.TEMPLATE_OBJECT, Op.NEW_REGEXP, Op.IMPORT_META, Op.THROW_ERROR,
         Op.LOAD_REG_TDZ, Op.CHECK_REG_TDZ -> 0
         Op.STORE_ENV, Op.STORE_GLOBAL, Op.STORE_NAME, Op.STORE_NAME_VAR, Op.INIT_NAME, Op.INIT_GLOBAL_LEX, Op.SET_ENV,
-        Op.PUSH_WITH, Op.GET_PROP, Op.TO_STRING, Op.TYPEOF, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.TO_PROPERTY_KEY,
+        Op.PUSH_WITH, Op.GET_PROP, Op.TO_PART, Op.TYPEOF, Op.TO_OBJECT, Op.REQUIRE_COERCIBLE, Op.TO_PROPERTY_KEY,
         Op.RETURN, Op.THROW, Op.DELETE_PROP, Op.GET_ITERATOR, Op.CHECK_OBJECT, Op.GET_PROTO_OF, Op.GET_SUPER_BASE,
-        Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC -> 1
-        Op.PUT_PROP, Op.GET_ELEM, Op.CONCAT, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
+        Op.NEG, Op.BNOT, Op.INC, Op.DEC, Op.TO_NUMERIC, Op.ARGS_ELEM, Op.SPREAD_ARGS, Op.PROMISE_OF -> 1
+        Op.PUT_PROP, Op.GET_ELEM, Op.TO_KEY_FOR_BASE, Op.ARRAY_PUSH, Op.IN, Op.INSTANCEOF, Op.DELETE_ELEM, Op.GET_PRIVATE, Op.GET_SUPER_PROP,
         Op.HAS_PRIVATE, Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR,
         Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT, Op.LE, Op.GE -> 2
-        Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD -> 3
+        Op.PUT_ELEM, Op.PUT_PRIVATE, Op.CALL_SPREAD, Op.APPLY_ARGS -> 3
         Op.CALL, Op.TAIL_CALL -> a + 2
         Op.NEW -> a + 1
+        Op.CONCAT -> a
         else -> -1
     }
 
@@ -289,6 +293,16 @@ internal class TypeAnalysis(
             }
             Op.JUMP -> merge(a, regs, s.toArray(), work)
             Op.GET_ELEM -> { s.pop(); s.pop(); s.push(JT.ANY); next() }
+            // (obj key -- obj key'): a number stays the number it is
+            Op.TO_KEY_FOR_BASE -> {
+                val k = s.pop()
+                s.pop()
+                s.push(JT.ANY)
+                s.push(if (JT.isNum(k)) k else JT.ANY)
+                next()
+            }
+            // (a number stays the number it is)
+            Op.TO_PART -> { val k = s.pop(); s.push(if (JT.isNum(k)) k else JT.ANY); next() }
             Op.RETURN, Op.THROW, Op.THROW_ERROR -> {}
             else -> generic(pc, op, len, a, b, regs, s, work)
         }
@@ -342,6 +356,7 @@ internal class TypeAnalysis(
         return when (op) {
             Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
             Op.NEW -> -a
+            Op.CONCAT -> 1 - a
             Op.NEW_OBJECT_LITERAL -> 1 - b
             Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
             Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b

@@ -65,6 +65,11 @@ A stack machine with registers. A `CodeBlock` has an `IntArray` of instructions,
 - Named property accesses (`GET_PROP`/`PUT_PROP`) and global accesses (`LOAD_GLOBAL`/`STORE_GLOBAL`) carry a
   per-instruction `PropSite`/`GlobalSite` constant that holds the inline cache. Every emitted instruction gets its
   own site; a site is never shared between a load and a store.
+- A function's bytecode, line table and callee positions are packed (`PackedInts`: small numbers in a byte) until something
+  reads them, which for most functions of a library is never; its inline caches are made then too, their constants being
+  the keys until that (`CodeUnit.pack`, `CodeBlock.unpacked`). Whatever runs or compiles a block reads `code` before
+  `constants`. Contexts on several threads may unpack a block at once, and unpacking that ran out of stack goes on at the
+  next call. typescript.js (9.1 M characters) keeps 13.3 MB besides its text, 20.7 MB before, and loads as fast.
 - Calls in tail position of strict functions are emitted as `TAIL_CALL` (proper tail calls).
 - Derived constructors return a `DerivedResult` and the realm-sensitive checks run in the caller.
 - Strictness is a property of the code block, with one exception: all parts of a class are strict, including the
@@ -86,7 +91,36 @@ JIT-compiles larger methods, which silently makes the whole interpreter several 
 `MethodSizeTest` enforces this for the `vm`, `runtime`, `jit`, `builtins` and `interop` packages.
 
 Generators and async functions suspend by returning `SUSPENDED` from `run`; their frame keeps registers, stack and
-pc. Async functions, async generators and async module bodies are resumed by promise reactions.
+pc. Async functions, async generators and async module bodies are resumed by promise reactions. A generator suspended in
+a `yield*` of another generator (by its intrinsic `next`) runs that one's frame in its place, and the innermost of a chain
+of them (`JSGenerator.advance`): a value passes the others without their frames being resumed or a result object made. They
+are all "executing" meanwhile and below the running frame for an error's stack; an end or a throw resumes the next one out,
+at its `yield*`. A walk of a tree of 1,000 nodes by `yield*`: 1,669 -> 588 ns a value in the baseline tier on HotSpot.
+
+Promises, and the async functions on them, make no object a program cannot see where it left the builtins involved alone
+(`vm/Promises.kt`); the turns of the job queue are the specification's either way, which `AsyncStepsTest` holds against
+Node.js, with the builtins changed as well:
+
+- A reaction (`PromiseReaction`) is itself the job queued when its promise settles. A promise has none, one or a list of
+  them, whichever way it settles. An activation of an async function has one for all its AWAITs, and awaiting a value that
+  is no thenable queues it without a promise.
+- Resolving with a promise whose `then` is the original one looks nothing up twice and hands out no resolving functions
+  (`Adoption`); `then`, `catch`, the combinators and `await` do the same after checking the constructor and
+  `Symbol.species` (`Promises.plain`). `new Promise(resolve => ...)` makes `reject` only where the executor's code can see
+  a second argument (`CodeBlock.seesSecondArgument`).
+- Each resumption counts as a call to the JIT: a function called once whose loop awaits is never seen running long.
+- An async function without an `await` never suspends. Its code is a plain function's (`CodeBlock.PROMISES`) that makes the
+  promise where it returns, and in a handler around all of it where it throws (`PROMISE_OF`): no activation to keep, no
+  steps, compiled and inlined as any function, and the promise not made where nothing takes it. One with a loop, or with a
+  direct `eval`, is compiled as before: ART does not optimize loops in a method with a handler. Where the stack ends, the
+  call throws, as V8's does, and not its promise.
+
+ns an operation, before and after, HotSpot with the baseline tier | ART with the optimizing tier: `await` of a value in a
+loop 131 -> 40 | 559 -> 168, a call of an async function 162 -> 51 | 496 -> 171, awaiting one 248 -> 116 | 810 -> 376,
+`new Promise` awaited 432 -> 163 | 1,435 -> 622, a chain of `then` 274 -> 83 | 872 -> 348, `Promise.all` of ten, each
+518 -> 172 | 1,556 -> 441, a step of `for await` over an async generator 509 -> 225 | 1,554 -> 589. Of a function that awaits
+nothing, HotSpot with the baseline tier | with the optimizing one | ART with that: a call whose promise is kept 45 -> 19 | 51 -> 10 |
+174 -> 54, one whose promise nothing takes 39 -> 7 | 51 -> 1 | 172 -> 8, one awaited 140 -> 78 | 126 -> 58 | 382 -> 249.
 
 Every call allocates a `Frame`, so it is kept small (64 bytes on ART, where each allocation costs: going from 96 made
 calls 10-17% faster). The state only generators, async functions, pending tail calls and eval code use (resume mode,
@@ -98,16 +132,20 @@ inline functions): ART's ahead-of-time code does not inline across the three, an
 Together with the smaller frame this made calls 15-30% faster on HotSpot; each change alone gained little.
 
 On ART, calls and constructions of compiled code also reuse frames: the agent keeps up to 64 frames of such calls
-that returned
-(`Agent.framePool`, without extra state and while no debugger hook may hold one), and `Frame.reuse` makes one the next
-call's. Allocating and collecting frames took about 45% of a recursive call there (the StarLight benchmark: 330 -> 290 ms
-per loop in T1, 130 -> 82 ms with the optimizing tier), and so do the arrays of 1 to 4 arguments compiled code passes
-to JS functions (`Agent.argsPool`: 82 -> 76 ms; not where the callee's frame lives on, a generator's or an async
-function's). Nothing else holds a frame or its arguments once its call returned: stack traces
-are strings, arguments objects hold the arguments and the environment, and an error object holds the frame it was made
-in weakly, with that frame's activation (`Frame.activation`, bumped on reuse). HotSpot's compilers remove the
-allocation of a frame that does not escape, which the pool would defeat (calls of closures 40% slower), so it is off
-there; `-Dneonjs.framePool=true|false` decides instead.
+that returned (`Agent.framePool`, without extra state and while no debugger hook may hold one), and `Frame.reuse` makes
+one the next call's. Allocating and collecting frames took about 45% of a recursive call there (the StarLight benchmark:
+330 -> 290 ms per loop in T1, 130 -> 82 ms with the optimizing tier), and so do the arrays of 1 to 4 arguments compiled
+code passes to JS functions (`Agent.argsPool`: 82 -> 76 ms; not where the callee's frame lives on, a generator's or an
+async function's). The frames of async functions that returned are kept the same way, with their slots
+(`Agent.asyncPool`). Nothing else holds a frame or its arguments once its call returned: stack traces are strings,
+arguments objects hold the arguments and the environment, and an error object holds the frame it was made in weakly, with
+that frame's activation (`Frame.activation`, bumped on reuse). HotSpot's compilers remove the allocation of a frame that
+does not escape, which the pool would defeat (calls of closures 40% slower), so it is off there;
+`-Dneonjs.framePool=true|false` decides instead.
+
+The code of the texts last given to `new Function` and to indirect `eval` is kept by the realm (`vm/CodeCache.kt`, from a
+text's second time on, 64 of them, softly): a function made of the same text in a loop and called 1,559 -> 73 ns on
+HotSpot, 7,975 -> 362 ns on ART.
 
 Proper tail calls: `TAIL_CALL` to a plain closure stores the callee in the frame and returns `TAIL`; `callClosure`
 loops (a trampoline), so tail-recursive code runs in constant JS and JVM stack. Other callees (natives, proxies,
@@ -120,7 +158,7 @@ maps to the JVM operand stack and registers map to JVM locals; exception handler
 converting the throwable with the same `catchValue` logic as the interpreter; loop back-edges count down an
 interrupt budget. Operations call static helpers in `JitRt`, which HotSpot inlines; the call each instruction gets
 when nothing about it is specialized is emitted by `JvmEmitter` (`jit/JvmEmitter.kt`), which every code generator
-extends. Generators and async functions are not compiled by this generator: the optimizing tier's pipeline makes their
+extends. Generators and async functions that suspend are not compiled by this generator: the optimizing tier's pipeline makes their
 code (docs/IR_NEUTRALITY.md, §9); the rare unsupported instruction or oversized function stays in the interpreter.
 
 Generated classes (JIT code and `Java.extend` adapters) become classes through a `CodeDefiner`
@@ -151,9 +189,9 @@ instead of calling a helper: HotSpot compiles a boolean helper inlined into a lo
 times slower. Values are boxed where paths with different kinds meet and before every instruction that is not
 specialised. The rules that keep this sound:
 
-- No speculation in this tier (T1; the optimizing tier planned in `docs/OPTIMIZING_TIER.md` speculates under rules of
-  its own). Kinds come from what instructions produce (number constants, arithmetic results), never from
-  profiles; no check is removed because of a kind and nothing deoptimizes. A wrong kind could only surface as a JVM
+- No speculation in this tier (T1; the optimizing tier, `docs/OPTIMIZING_TIER.md`, speculates under rules of its own).
+  Kinds come from what instructions produce (number constants, arithmetic results), never from profiles; no check is
+  removed because of a kind and nothing deoptimizes. A wrong kind could only surface as a JVM
   `ClassCastException` (every unbox is a `checkcast`, and every double taken as an INT goes through `exactInt`, which
   throws unless it is an int32 and not -0) or a verifier error, never as one value read as another.
 - A closed list of instructions is specialised; every other instruction gets Object operands and the same code as
@@ -211,10 +249,11 @@ loop before any call) uses the compiler's static targets instead (`CodeBlock.cal
 name that a function declaration, or a `var`/`let`/`const` declaration with a function or arrow, binds (the emitter
 records the call sites and `ScopeAnalyzer.resolveCallSites` looks the bindings up once the whole source is compiled,
 so a function declared after its caller is found too). At most 8 calls per function are inlined, and never further
-inside an inlined body. The callee must be an ordinary function (not a generator, async function or class constructor)
-of at most 96 bytecode ints, with no exception handlers, its parameters in registers and only instructions from a
-closed list: none reads the callee's own frame (`arguments`, `new.target`, the function), creates scopes or closures,
-or resolves names dynamically. `this` is bound when the body is entered (`JitRt.inlineThis`), by the same
+inside an inlined body. The callee must be an ordinary function (not a generator, a function that awaits or a class constructor)
+of at most 96 bytecode ints, with no exception handlers and only instructions from a closed list: none reads the
+callee's own frame (`arguments`, `new.target`, the function), creates scopes or closures, or resolves names
+dynamically. A parameter with a default value or a pattern is read with `LOAD_ARG`: in an inlined body, the call's
+argument itself. `this` is bound when the body is entered (`JitRt.inlineThis`), by the same
 `Interpreter.thisFor` that binds it for a call (the closure's lexical `this` for an arrow, the receiver as is in
 strict code, the global `this` for `undefined` and `null` in sloppy code, a wrapper object for a primitive there). The
 inlined body runs behind a guard: the function called is a `JSClosure` whose code block is that very block
@@ -227,19 +266,18 @@ and jumps to the end of the body; when every return gives a number of one kind a
 number, the instructions after the call are compiled twice as for `GET_ELEM` above, the fast copy with the result
 unboxed. The rules that keep calls the same as before:
 
-- Depth and interrupts: `JitRt.inlineEnter` counts the call against the depth limit and the interrupt budget as
-  `Interpreter.execute` would, and the depth is given back on the way out of the body: by `inlineExit`, by
-  `JitRt.catchValue` when the caller catches an exception from it, by `JitRt.leaveCompiled` when the exception leaves
-  the caller.
-- Stack traces: while the body runs, `Frame.inlineFn` is the callee and `Frame.inlinePc` its position (compiled code
+- Depth: `JitRt.inlineEnter` records the call in the frame (`Frame.inlined`), and a call made from the body counts it
+  against the depth limit with its own (`Frame.inlinedDepth`). The record ends on the way out of the body: by
+  `inlineExit`, by `JitRt.catchValue` when the caller catches an exception from it, by `JitRt.leaveCompiled` when the
+  exception leaves the caller.
+- Stack traces: while the body runs, `Frame.inlineFn1` is the callee and `Frame.inlinePc` its position (compiled code
   stores positions there instead of `Frame.pc`, which stays at the call). `Agent.captureStack` prints the inlined
   call as a frame of its own; errors raised by the body (and messages such as "f is not a function", which quote the
   source) name the callee's code. An exception caught by the caller gets its stack before the frame leaves the body.
 - Realms: one code block runs in several realms (a script compiled once, Test262's `createRealm`) and compiled code
   reads globals and intrinsics from the frame's realm, so a closure of the same code from another realm is called.
 - Strictness: the helpers that behave differently in strict code (`PUT_PROP`, `PUT_ELEM`, `STORE_GLOBAL`: a failed
-  assignment throws) read that of the innermost call the frame records (`JitRt.strict`: `Frame.inlineFn`'s, else the
-  frame's function's), so a callee of the other strictness (class methods are strict, scripts mostly sloppy) is
+  assignment throws) read that of the innermost call the frame records (`JitRt.strict`, `Frame.body`), so a callee of the other strictness (class methods are strict, scripts mostly sloppy) is
   inlined as any other; its `this` is bound by its own strictness.
 - Identity: the inlined sites and the callees' own `JitInput`s are part of the caller's `JitInput`, and
   `CodeBlock.inlineTargets` is set before the code is installed through the volatile `compiled` field. A block whose
@@ -266,7 +304,10 @@ interchangeable at call boundaries, and at loop headers:
 
 On-stack replacement (`Jit.loop`, `Jit.osr`): every 4096 back-edges of an interpreted loop (`Jit.LOOP_CHECK`, also the
 period of the interrupt checks), `Jit.loop` credits 64 calls toward the block's threshold and, in adaptive mode, queues
-the block once it is due, without waiting for its next call. Once its code is installed, a backward `JUMP`,
+the block once it is due, without waiting for its next call. So does every 64K of code gone over in loops
+(`Jit.LOOP_WORK`: the lengths of the backward jumps, counted from one activation to the next, `CodeUnit.loopWork`): a turn
+of a loop a thousand statements long takes as long as hundreds of turns of a small one, and a loop of fewer than 4096
+iterations a call was never seen before. Once its code is installed, a backward `JUMP`,
 `JUMP_IF_TRUE` or `JUMP_IF_FALSE` with an empty operand stack continues the frame in it: `run` leaves its exception
 dispatch first (compiled code runs the handlers of what it throws, and its exceptions leave through
 `JitRt.leaveCompiled`), then calls the code with the interpreted frame. Generated code recognizes such a frame by its
@@ -293,7 +334,7 @@ that instruction: unboxed registers whose kind there is a number, and every stac
 or `int` without a number in it there is passed as `undefined`, since no load reads it before a store (every load of
 such a register sees a number on every path) and registers are invisible outside the function.
 
-Optimizing tier (`jit/opt/`, being built: docs/OPTIMIZING_TIER.md). `IrBuilder` turns a code block into a control
+Optimizing tier (`jit/opt/`: docs/OPTIMIZING_TIER.md). `IrBuilder` turns a code block into a control
 flow graph in SSA form (`Ir.kt`): registers and operand stack slots become values, with a phi for each of them at every
 merge, then phis merging one value are replaced by it and unused ones dropped; `Kinds` gives every value the kind
 T1's type analysis would, by the same rules; `IrVerifier` checks terminators, predecessors and dominance. `IrCodegen`
@@ -302,14 +343,18 @@ stored: a parallel copy), so the JVM operand stack is empty at every block bound
 instruction (`JvmEmitter`); its on-stack replacement entries load each register into the local of the value it holds
 at the loop header. Blocks with exception handlers or instructions the IR does not have yet keep their baseline.
 Calls that feedback or static targets name, and `Inlining.eligible` accepts, have the callee's body built in place,
-up to three levels deep, behind a guard (the closure's code block and realm) that exits before the `CALL` when it
+up to three levels deep (small ones six), behind a guard (the closure's code block and realm) that exits before the `CALL` when it
 fails. An exit (`FrameState` on the instruction) is a private method of the generated class (a `T2Code`) that boxes
-the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 64 exits
-the block's baseline runs again for good (`CodeBlock.t2Off`). The innermost inlined call is `Frame.inlineFn` as in T1,
-the ones around it a stack in `FrameExt` (`JitRt.inlineEnterNested`), and `JitRt.dropInlined` gives back the call
-depth of every level when an exception leaves the frame or it deoptimizes. Nothing uses the tier yet but
-`-Dneonjs.jit.t2Stress`, which compiles every block right after its baseline is installed and installs the result
-over it (`Jit.install`); Test262 passes that way in every mode, with `-Dneonjs.jit.deoptStress` too.
+the interpreter's state, with a `Deopt.Inlined` per call inlined around it, and calls `Deopt.resume`; past 16 exits,
+or 4 of one speculation, the block's baseline runs again while the block is compiled again without the speculations that
+failed, three times at most (`CodeBlock.t2Off` then), or with them made on the shapes the caches hold now, where the program
+changed a prototype or declared a global for good (`Grounds`), or with a check asked in its place that had moved before a
+loop which did not get to it (`Inst.early`). The inlined calls the code is in are one number in the frame
+(`Frame.inlined`: which of the block's `InlinePlace`s, and how deep) and a closure for each level. The tier is on by
+default (`optimizingTier(false)` of the engine's builder and `-Dneonjs.jit.tier2=false` turn it off); without it, it still
+makes the compiled code of generators and async functions. `-Dneonjs.jit.t2Stress` compiles every block right after its baseline is
+installed and installs the result over it (`Jit.install`); Test262 passes that way in every mode, with
+`-Dneonjs.jit.deoptStress` too.
 
 Contracts for other code generators (an optimizing tier with its own IR, or front ends other than JS bytecode). The
 present generator follows them, and so must anything added next to it:
@@ -341,25 +386,39 @@ present generator follows them, and so must anything added next to it:
 ## Object model (`runtime/`)
 
 - **Values**: `Undefined`, `Null`, `Boolean`, `Double` (all numbers), `String`/`Rope` (`CharSequence`),
-  `BigInteger`, `JSSymbol`, `JSObject`. Internal sentinels: `Uninitialized` (TDZ), `Hole`, `NotFound`.
+  `JSBigInt`, `JSSymbol`, `JSObject`. Internal sentinels: `Uninitialized` (TDZ), `Hole`, `NotFound`.
+- **BigInts**: a `JSBigInt` holds a long, a magnitude of 64 bits and a sign, or up to 16 ints (32 on Android), with its own
+  arithmetic; beyond that a `java.math.BigInteger`. `BigInts` charges what operations of the last kind will take. On older
+  Androids a BigInteger is a number in native memory, whatever its size, and about a microsecond to make. Hosts give and
+  get `BigInteger`s.
+- **Strings that grow**: a concatenation of some length is a `Rope`, flattened when its characters are asked for. One that
+  short strings were appended to several times in a row goes on in a buffer its versions share, each the start of it; only
+  the longest appends in place, and only on the thread that made the buffer. A string that leaves its context (a
+  `NeonValue`, a structured clone) is flat.
+- **Numbers as decimals** are written and read by `Decimals`: the shortest digits that read back as the number (which
+  `Double.toString` gives since JDK 19, and not on Android), and the nearest number to a literal, with the platform's
+  `parseDouble` for the few the 128-bit product does not decide.
 - **Property keys**: `Int` for array indices ≤ `Int.MAX_VALUE`, otherwise `String`; or `JSSymbol` (`PK`).
 - **`JSObject`** implements the ordinary internal methods; exotic objects override them and must set `special`
   bits (`EXOTIC_OWN`, `SPECIAL_GET/SET/HAS`) so generic algorithms and caches treat them correctly.
-- **`PropertyMap`** stores keys, values, flags and key hashes in insertion order (linear search for small maps, an
-  open-addressing index beyond 8 entries).
+- **`PropertyMap`** stores properties in insertion order. It is `JSObject`'s superclass: an object is its own map, of a
+  `Shape`, the values of its first four properties (`s0` to `s3`) and an array of the others' (`more`), so an object of up
+  to four properties is one allocation. The keys, flags, hashes and index are the shape's (`Shape.layout`, a `Layout`:
+  linear search for small maps, an open-addressing index beyond 8 entries). An object without properties has no map:
+  `shape` is null then, and so is `JSObject.props`, which is the object itself otherwise.
 
 ### Shapes and inline caches
 
-Every `PropertyMap` carries a `Shape` token. Shared shapes form transition trees rooted per *(prototype object,
+Every map carries a `Shape` token. Shared shapes form transition trees rooted per *(prototype object,
 Java class)*; appending a property follows a transition. Any other structural change — delete, attribute change,
 compaction, prototype change that cannot be replayed — gives the map a fresh unique token. Hence two maps with the
 same cacheable shape have the same keys, slots, attributes, prototype and class.
 
-So maps of one shared shape can share their keys, attributes and hashes: an object literal's map takes its site's
-layout (`ObjectLiteralSite`), and a map that starts empty with a shared shape takes, at each property added along a
-transition, the layout of the shape it moves to (`Shape.layout`, made by the first map there, up to 8 properties). Such
-a map owns its values only (three allocations an object less: on ART, objects made in a loop 2x faster); any other
-change copies the layout first (`ownLayout`).
+So a map owns its values only, and what its entries are is the shape's. The shapes of a transition tree share `Layout`s
+too: a shape's entries are its layout's first `size` ones, the first shape made from another goes on in the other's
+layout, and the next ones copy it. Any change that is not an addition along a transition gives the map a shape and a
+layout of its own first (`PropertyMap.own`). A value is written before the shape that has it, so that an object is never
+seen with a property that has no value. `PropertyMapTest` changes objects at random against a model.
 
 `PropCache` (property sites) caches own data/accessor hits, prototype-chain hits (validated by the shapes of every
 object on the chain), absent properties, existing-slot stores, add-property transitions and prototype setters, up
@@ -371,8 +430,17 @@ by shape. Cache entries are immutable and published with a single field write be
 are shared by contexts running on different threads; shapes belong to one context, so entries never hit across
 contexts. Objects with exotic `[[Get]]`/`[[Set]]` use `Shape.UNCACHEABLE`.
 
-**Invariant:** never write `PropertyMap.keys`/`flags` directly (they may be a shared layout) — use `add`, `setFlags`, `removeAt`
-(`JSObject.defineOwn`, `defineOwnProperty`...). Writing `values[i]` for an existing data slot is fine.
+**Invariant:** never write what a `Layout` holds directly (it is shared) — use `add`, `setFlags`, `removeAt`
+(`JSObject.defineOwn`, `defineOwnProperty`...). Writing an existing data slot (`put(i, v)`) is fine; reading a value
+goes through `at(i)`, since a slot may hold a `NumberCell`: a number property that the optimizing tier's code writes
+again and again is changed in place there instead of being boxed each time. A cell belongs to one slot and never leaves
+the map: `at` gives the number and puts its box back, a copied map gets boxes. Only the tier's code makes cells.
+`PropertyMap.cells` says whether a map ever had one, which is all other maps' reads test. `Object.values` and `entries`
+read the slots and leave the cells where they are: compiled code that holds one takes them to write nothing.
+
+A cacheable shape keeps the enumerable string keys of its objects and their slots (`EnumCache`), which `for-in`,
+`Object.keys`, `values` and `entries` and `JSON.stringify` read (each key's text in JSON with it), and the shape its
+objects have frozen (`Shape.frozen`).
 
 ## Environments
 
@@ -386,6 +454,17 @@ An `Agent` (one per `NeonContext`, thread-local while entered) holds the job que
 stack used for stack traces, and all limits (deadline, instruction budget, depth, allocation budget). A `Realm`
 holds the intrinsics and the global environment; `$262.createRealm` and `ShadowRealm` create more realms in the same
 agent (a ShadowRealm gets fresh built-ins only, shares the module loader but not host-defined modules).
+
+**Builtin functions** are made when they are first read. A realm has some nine hundred, of which a program reads a few
+tens. Its objects (`BuiltinObject`) hold a `NativeDef` for each instead, in their `Layout`, and `PropertyMap.LAZY` in the
+slot, which `at` replaces by the function. While a realm is set up (`Realm.settingUp`) its objects have no shape for each
+property added; at the end each gets the layout of an equal object of another realm, where there is one
+(`Layout.common`): the same keys, flags and definitions. Definitions are equal where their Kotlin captures nothing (on
+ART, where a lambda is a new object each time, by its class: `NativeDef.same`), so what tells one builtin from the next, a
+name or a type, is in static lists (`NativeDefs`). Changing such an object gives it a layout of its own first, as any
+other. The functions of Array.prototype are made at once: it is an array, and `JSArray` stays final for ART. A context
+keeps 52 KB on HotSpot and 49 KB on ART, 223 and 199 KB when all were made at its start; one with the web APIs 119 and
+105 KB, 324 and 284 KB before.
 
 **External jobs.** Work completing on other threads — host `CompletionStage`s handed to JS, timers, Atomics.waitAsync
 wake-ups, `$262.agent` reports — never runs guest code there: the other thread posts a job
@@ -420,9 +499,50 @@ A regexp whose flags, `exec` and Symbol methods are the intrinsic ones (`RegExpB
 `lastIndex`, the flag getters and methods of RegExp.prototype unchanged) has its flags taken from its program, and the
 String methods call its Symbol methods directly; the `flags` getter alone made nine property reads and eight calls per
 `replace`. Redefining a getter changes its `Accessor` in place, without a new shape, so the check compares the getters
-each time, not only the prototype's shape. Exec results get `index`, `input` and `groups` from one shared layout.
+each time, not only the prototype's shape. `test` needs `exec` unchanged and no more (`plainExec`). Exec results get `index`, `input` and `groups` from one shared layout.
 `split` by such a regexp, whose species is %RegExp%, makes no splitter regexp: the splitter would be unreachable
 and made by reading intrinsics only, so the regexp's own program searches for it.
+
+A search skips the positions no match can start at: `RegExpProgram` works out, once, the first character, the first
+set, or the set of characters any path of the pattern starts with (assertions taken as passed; none where a path
+consumes nothing). A program tried a thousand times (`RegExpProgram.heat`) is compiled to a JVM method by `RegExpJit`,
+on the thread that makes host invokers: the interpreter's loop (`RegExpMatcher.run`) unrolled over the program, on the
+matcher's own captures and stack, so choice points, undo records, interrupt checks and the stack's limit are the
+interpreter's. A greedy loop over one character set makes no choice points where what follows cannot match a character
+of the set, or cannot fail (`RegExpJit.exclusive`): each would fail at once, or never be needed. Rare instructions
+(back references, class strings, the end of a lookaround) call the matcher. Programs over 4,000 ints or whose method
+the platform's JIT would not compile stay interpreted, and so does everything in the interpreter's execution mode.
+`-Dneonjs.regexp.jitThreshold=0` compiles each program before its first match (tests), `-Dneonjs.regexp.jit=false` none.
+
+A pattern that matches one character of a set and captures nothing (`/[A-Za-z_]/`, `/\d/`: `RegExpProgram.single`) is
+looked for by `test` without a matcher. The optimizing tier calls `test` of a literal that nothing else sees, neither
+global nor sticky, without its object (`IrBuilder.literalTests`, `HeldRegExp`): `test` is read of the prototype the realm's
+literals have, `exec` is compared as above, and an exit in between makes the object. `/[A-Za-z0-9_]/.test(s[i])` took 51 ns on
+HotSpot and 209 on ART, 15 and 44 now; `/^[a-z]+$/.test(word)` 47 and 196, 25 and 79 now.
+
+Whether the arrays of a realm do as they were made to is asked at each `for...of`, destructuring, spread, `slice`,
+`concat` and push past the end: Array.prototype's `Symbol.iterator` and `constructor`, the iterator's `next`, `return`
+nowhere among its prototypes, Array's species, no `Symbol.isConcatSpreadable`, no element in a prototype. The answer is one
+bit of Array.prototype (`PlainArrays`, `JSObject.INTACT`), found out once. The five objects it depends on are watched
+(`PropertyMap.watch`) from when the realm is set up: they have shapes of their own, no cache holds a write of theirs, and any change of their properties
+takes the bit back, a getter's change in place too; the next question finds out again. Elements of Array.prototype
+itself are looked at each time. Before, each question compared the shapes and values of up to five objects, a fifth of the
+time of a program that joins small arrays on ART.
+
+The species of a typed array is found in the same way (`TypedArrayBuiltins.defaultSpecies`): with the shapes of its type's
+prototype and constructor and of %TypedArray% as they were, the values of `constructor` and the getter of
+`Symbol.species` are compared each time, and `subarray`, `slice` and the others make their result without a call.
+
+Maps and Sets (`OrderedTable`) keep their entries in arrays in the order added, chained by index within a bucket, with
+each key's hash; a deleted entry is a tombstone until half are, when a compaction moves the others over them. The table
+knows of no iterator: entries are numbered in the order added, an iterator keeps the number of the last one it gave, and
+after a compaction finds its place by it. So `map.keys().next().value`, the oldest key of a cache, costs no more than the
+iterator, however many were dropped half way. From the first chain of more than 64 on, keys go by a hash of the
+process's seed, as in `PropertyMap`: keys of one hash are easy to make.
+
+A `PromiseCapability` of the realm's own Promise constructor starts without its resolving functions and settles its
+promise itself, as a call of them would; they are made, once, where a program can see them (`withResolvers`, `race`, a
+thenable's `then`).
 
 The array methods that call back (`map`, `filter`, `forEach`, `some`, `every`, `reduce`) read an element of a dense
 `JSArray` directly and add elements to a result array without a property descriptor (`JSArray.createIndexFast`), the
@@ -434,7 +554,8 @@ read before the callback.
 
 for-of over an array iterator whose `next` is the intrinsic one steps it without its result object
 (`Iteration.stepValue` → `ArrayBuiltins.step`): the object would be fresh, so reading its `done` and `value` is
-unobservable. The iterator record keeps the `next` read when the loop started, as the specification has it.
+unobservable. The iterator record keeps the `next` read when the loop started, as the specification has it. The same
+holds of generators, strings, Maps and Sets (`Iteration.builtinStep`); results that are made come from one layout.
 An array iterated by the original iterator (made without a lookup, `Iteration.getIterator`) has its record name the
 array, and the steps of for-of and of destructuring read its dense element in place (`Iteration.stepInLoop`): the loops
 of interpreted and compiled code check the limits at their back edges, so no call is counted there.
@@ -465,6 +586,11 @@ A Java `Map` under map access is a foreign hash map in the same way:
 - `Map.prototype` is its prototype (`JSObject.FOREIGN_MAP`).
 - `Map.prototype`'s methods reach its entries through `ForeignMap`. Iteration runs over a snapshot of the keys,
   skipping removed ones.
+
+The buffer a typed array's constructor makes for elements of more than a byte holds them as a `double[]`, `float[]`,
+`int[]`, `short[]` or, of BigInts, `long[]` (`JSArrayBuffer.store`): ART has no fast view of a `byte[]`. Whatever needs the bytes (`data`:
+another view, DataView, Atomics, the host, a transfer) turns them into a `byte[]` once, for good. Shared, resizable and
+immutable buffers are bytes from the start.
 
 A host `ByteBuffer` under buffer access is a `ForeignBuffer`: the TypedArray and DataView constructors take the
 ArrayBuffer it gives (`ArrayBufferBuiltins.overHostBuffer`). That ArrayBuffer shares a writable heap buffer's array

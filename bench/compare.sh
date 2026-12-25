@@ -1,6 +1,7 @@
 #!/bin/bash
 # usage: bench/compare.sh OUT_DIR RHINO_JAR
-# Runs bench/compare.js on V8 (node), NeonJS (each execution mode, and adaptive with the optimizing tier) and Rhino
+# Runs bench/compare.js on V8 (node), NeonJS (each execution mode, and adaptive with the optimizing tier: the default;
+# the other two without it) and Rhino
 # (interpreted and compiled), one engine at a time, each in its own process. One file per configuration in OUT_DIR;
 # docs/PERFORMANCE.md describes the results.
 set -u
@@ -18,8 +19,8 @@ run() {
 }
 run v8 node
 run neonjs-interpreter "$NEONJS" --interpreter
-run neonjs-compiled "$NEONJS" --compiled
-run neonjs-adaptive "$NEONJS" --adaptive
-JAVA_OPTS="-Dneonjs.jit.tier2=true" run neonjs-adaptive-t2 "$NEONJS" --adaptive
+JAVA_OPTS="-Dneonjs.jit.tier2=false" run neonjs-compiled "$NEONJS" --compiled
+JAVA_OPTS="-Dneonjs.jit.tier2=false" run neonjs-adaptive "$NEONJS" --adaptive
+run neonjs-adaptive-t2 "$NEONJS" --adaptive
 run rhino-compiled java -Xss16m -jar "$RHINO" -version 200 -opt 9
 run rhino-interpreted java -Xss16m -jar "$RHINO" -version 200 -opt -1

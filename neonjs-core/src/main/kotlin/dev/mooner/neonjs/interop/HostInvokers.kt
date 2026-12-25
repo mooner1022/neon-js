@@ -6,6 +6,7 @@ import dev.mooner.neonjs.jit.CodeDefiners
 import dev.mooner.neonjs.jit.GeneratedClass
 import dev.mooner.neonjs.runtime.Null
 import dev.mooner.neonjs.runtime.Undefined
+import dev.mooner.neonjs.runtime.JSBigInt
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
@@ -15,7 +16,6 @@ import java.lang.reflect.Field
 import java.lang.reflect.Member
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
-import java.math.BigInteger
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -80,7 +80,7 @@ abstract class HostInvoker {
 
         /** A `long` result, as [HostBridge.toJS] gives it. */
         @JvmStatic fun ofLong(v: Long): Any =
-            if (v in -HostBridge.MAX_SAFE_LONG..HostBridge.MAX_SAFE_LONG) v.toDouble() else BigInteger.valueOf(v)
+            if (v in -HostBridge.MAX_SAFE_LONG..HostBridge.MAX_SAFE_LONG) v.toDouble() else JSBigInt.of(v)
 
         @JvmStatic fun ofChar(c: Char): Any = c.toString()
 

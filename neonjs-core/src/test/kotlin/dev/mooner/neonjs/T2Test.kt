@@ -66,6 +66,24 @@ class T2Test {
         )
     }
 
+    /**
+     * A `continue` out of a `try` with a `finally`: the `finally` block and the loop's header each start a loop the other
+     * is in, entered at both. What was moved before one of the two did not run on the way in through the other
+     * (Licm.natural): the JVM rejected the class, and the block had no code of the tier's.
+     */
+    @Test
+    fun loopsWithTwoWaysIn() {
+        same(
+            """
+            function a(k) { var y = 0, s = 0, c = 0, t = [1, 2, 3, 4]; for (var i = 0; i < k; i++) { y += t[2 & 3]; try { if (i % 4 === 1) continue; s ^= 5 } finally { c++ } } return [y, s, c] }
+            function b(o, k) { var c = 0; for (var i = 0; i < k; i++) { o.n = i; y = o.m * 2; try { if (i % 3 === 1) continue; if (i > 7) throw i } catch (e) { c += e } finally { c++ } } return [c, o.n, y] }
+            var y;
+            """.trimIndent(),
+            listOf("a", "b"),
+            "[a(0), a(1), a(20), b({ m: 1, n: 0 }, 12), b({ n: 'x', z: 1, m: 3 }, 5)].join('|')",
+        )
+    }
+
     @Test
     fun objectsStringsAndCalls() {
         same(
@@ -263,10 +281,8 @@ class T2Test {
                     Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
                 }
                 // (Mixed: a, n and b together, over the sum computed between them)
-                assertEquals(mapOf("make2" to 1, "make4" to 1, "makeMixed" to 1, "makeK" to 1), fused.filterKeys { it in setOf("make2", "make4", "makeMixed", "makeK") }, fused.toString())
-                // (a class with a field starts with it, a derived one with its base's properties: additions to objects
-                // that have some are left as they are)
-                assertEquals(0, fused["makeField"], fused.toString())
+                // (and a class's field with what its constructor adds, a derived class's with its base's: MadeObjects)
+                assertEquals(names.associateWith { 1 }, fused.toMap(), fused.toString())
                 assertEquals(expected, ctx.eval(expr).asString())
             }
     }
@@ -295,8 +311,11 @@ class T2Test {
                     val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
                     if (n == "quiet" || n == "thrown") {
                         val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
-                        // i and k come back from their homes as numbers; the comparison of the loop is of numbers
-                        assertTrue(Regex("LoadHome :(int|num)").findAll(ir).count() >= 2, ir)
+                        // k comes back from its home as a number (i is the same all through the try: the handler needs no home
+                        // for it); the comparison of the loop is of numbers
+                        if (n == "thrown") assertEquals(1, Regex("LoadHome :(int|num)").findAll(ir).count(), ir)
+                        // (nothing it covers throws: no handler)
+                        else assertFalse("LoadHome" in ir || "CatchValue" in ir, ir)
                         assertTrue(Regex("= LT v\\d+, v\\d+ :bool").containsMatchIn(ir), ir)
                         assertFalse(Regex("= phi [^\\n:]*\\n").containsMatchIn(ir.substringAfter("loop")), ir)
                     }
@@ -526,7 +545,8 @@ class T2Test {
             dev.mooner.neonjs.parser.Parser.parse(src, dev.mooner.neonjs.parser.ParseOptions(sourceName = "t.js")),
             dev.mooner.neonjs.compiler.Source("t.js", src)).constants.filterIsInstance<CodeBlock>().first { it.name == "lit" },
             ints = true, elems = true).build()
-        assertTrue(dev.mooner.neonjs.jit.opt.IrPrinter.print(g).contains("virtual"), dev.mooner.neonjs.jit.opt.IrPrinter.print(g))
+        val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(g)
+        assertFalse(ir.lines().any { "NewInstance" in it || "AddSlots" in it || "NEW_OBJECT" in it || "LoadSlot" in it }, ir)
         val before = JvmCompiler.DEOPT_STRESS
         try {
             for (stress in intArrayOf(0, 2)) {
@@ -579,7 +599,7 @@ class T2Test {
                 JvmCompiler.DEOPT_STRESS = 0
             }
         }
-        assertTrue(irOf(src, "pi").contains("LoadGlobalSlot"), irOf(src, "pi"))
+        assertTrue(irOf(src, "pi").let { "CheckEpoch" in it && "GlobalObject" in it && "LOAD_GLOBAL" !in it }, irOf(src, "pi"))
         assertTrue(irOf(src, "both").contains("LoadGlobalLex"), irOf(src, "both"))
     }
 
@@ -691,7 +711,7 @@ class T2Test {
                 for (n in listOf("sum", "sumInts", "grow", "shrink", "first", "nested", "throws")) {
                     val cb: CodeBlock = (ctx.eval(n).raw as JSClosure).code
                     val ir = dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder(cb, ints = true, elems = true).build())
-                    assertTrue(Regex("Check(Number|Int32) v\\d+ \\[pc").containsMatchIn(ir.substringAfter("ITER_STEP")), "$n: $ir")
+                    assertTrue(Regex("Check(Number|Int32) v\\d+ \\[pc|ElemLoad \\d+\\.1 ").containsMatchIn(ir), "$n: $ir")
                     cb.baseline ?: JvmCompiler.compile(cb)!!.also { cb.baseline = it; cb.compiled = it }
                     Jit.install(cb, T2.compile(cb, CodeDefiners.default) ?: fail("$n not compiled"))
                 }
@@ -742,7 +762,7 @@ class T2Test {
         val src = """
             function pass(o) { return o.x }
             function store(o, p) { p.y = o.x; return p.y }
-            function arg(o) { return String(o.x) }
+            function arg(o) { return encodeURI(o.x) }
             function used(o) { return o.x * 2 }
             function both(o) { var v = o.x; return [v, v + 1] }
             """.trimIndent()
@@ -855,7 +875,7 @@ class T2Test {
             Number.prototype.self = function () { return this };
             function wrappers(n) { var a = []; for (var i = 0; i < n; i++) a.push((5).self()); return a[0] === a[1] }
             """.trimIndent()
-        val warm = "for (var w = 0; w < 30; w++) { repeatf(20, radius); writes({ x: 1 }, 5); calls(3); sometimes({ p: 2 }, 5); viaMethod(new P(w), 5); wrappers(2) }"
+        val warm = "for (var w = 0; w < 30; w++) { repeatf(20, radius); writes({ x: 1 }, 5); calls(3); sometimes(w === 3 ? null : { p: 2 }, 5); viaMethod(new P(w), 5); wrappers(2) }"
         // a strict method's `this` moves with the loads through it; a sloppy one's (a new wrapper each call) does not
         val expr = "[repeatf(100, radius), repeatf(0, 5), repeatf(3, x => x), writes({ x: 1 }, 10), calls(10), sometimes(null, 5)," +
             " sometimes({ p: 3 }, 4), viaMethod(new P(4), 10), viaMethod({ twice: () => 1 }, 3), wrappers(3), (Math.PI = 3, repeatf(4, radius))].join('|')"
@@ -879,11 +899,12 @@ class T2Test {
                         }
                         if (stress == 0) {
                             // (repeatf's callback is a parameter: its loop is copied, Unswitch, the closure tested before)
-                            assertTrue(moved["repeatf"]!!.containsAll(listOf("ClosureEnv", "LoadGlobalSlot", "LoadSlot", "CheckNumber")), "$moved")
+                            assertTrue(moved["repeatf"]!!.containsAll(listOf("ClosureEnv", "CheckEpoch", "GlobalObject", "LoadSlot", "CheckNumber")), "$moved")
                             assertFalse(moved["writes"]!!.contains("LoadSlot"), "$moved")
                             assertFalse(moved["calls"]!!.contains("LoadGlobalLex"), "$moved")
                             assertFalse(moved["sometimes"]!!.contains("LoadSlot"), "$moved")
-                            assertTrue(moved["viaMethod"]!!.containsAll(listOf("InlineThis", "LoadSlot")), "$moved")
+                            // (strict code's `this` is the receiver itself)
+                            assertTrue(moved["viaMethod"]!!.containsAll(listOf("CheckClosure", "LoadSlot")) && "InlineThis" !in moved["viaMethod"]!!, "$moved")
                             assertFalse(moved["wrappers"]!!.contains("InlineThis"), "$moved")
                         }
                         assertEquals(expected, ctx.eval(expr).asString())
@@ -1033,7 +1054,10 @@ class T2Test {
             for (var r = 0; r < 40; r++) { makeP(3); makeF(3); makeFn(r); makeRet(r); makeChk(r); makeTwo({ k: r }); viaWrap(r) }
             """.trimIndent()
         val names = listOf("makeP", "makeF", "makeFn", "makeRet", "makeChk", "makeTwo", "viaWrap")
-        for (n in names) assertTrue(irOf(src, n).contains("NewThis"), n)
+        // (makeChk's one is the error's)
+        for (n in names) irOf(src, n).let { ir -> assertTrue(ir.contains("InlineEnter") && Regex(" NEW ").findAll(ir).count() == (if (n == "makeChk") 1 else 0), "$n: $ir") }
+        // (what is only read is not made: MadeObjects)
+        irOf(src, "makeP").let { ir -> assertTrue(!ir.contains("NewThis") && !ir.contains("NewInstance"), "makeP: $ir") }
         val expr = "[makeP(100), makeF(10), makeFn(2.5), makeRet(3), makeRet(500), makeChk(4), makeChk(-1), makeTwo({ k: 2 }), " +
             "makeTwo({ k: 'z' }), viaWrap(5), viaWrap('w')].join('|')"
         val expected = interpreted(src, expr)
@@ -1048,6 +1072,9 @@ class T2Test {
             }
         }
     }
+
+    /** Whether [ir] makes a derived class's object itself, or needs none (JsIr.NEW_THIS with the class, NEW_INSTANCE, HELD_OBJECT). */
+    private fun madeInPlace(ir: String) = Regex("NewThis v\\d+, v\\d+|NewInstance v\\d+|HeldObject v\\d+").containsMatchIn(ir)
 
     @Test
     fun derivedConstructionsAreInlined() {
@@ -1086,11 +1113,11 @@ class T2Test {
             """.trimIndent()
         val names = listOf("mb", "mc", "mf", "mdf", "mnt", "mcond", "mtw", "mea", "mret", "mdt", "mdo", "mgr", "msw", "mdd", "mfz", "sum", "msb", "B", "C", "NT")
         // the derived body and its parent's at the `new` (no construction left to call), the parent's in the constructor itself
-        for (n in listOf("mb", "mdo", "msb")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL") && !ir.contains(" NEW "), "$n: $ir") }
+        for (n in listOf("mb", "mdo", "msb")) irOf(src, n).let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL") && !ir.contains(" NEW "), "$n: $ir") }
         // (a parent only this class extends: its property and the class's own are one addition)
         irOf(src, "msb").let { ir -> assertTrue(Regex("AddSlots v\\d+, v\\d+, 1.0").containsMatchIn(ir), "one addition of both properties: $ir") }
-        irOf(src, "B").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "B: $ir") }
-        irOf(src, "mdd").let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains("SUPER_CALL"), "mdd: $ir") }
+        irOf(src, "B").let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL"), "B: $ir") }
+        irOf(src, "mdd").let { ir -> assertTrue(madeInPlace(ir) && !ir.contains("SUPER_CALL"), "mdd: $ir") }
         val expr = "[sum(50), show(mb(4)), mb(4) instanceof B, mb(4).get2(), show(mc(4)), mc(4) instanceof C, show(mf(4)), show(mdf()), show(mnt(1)), show(Reflect.construct(NT, [1], B))," +
             " Reflect.construct(NT, [1], B) instanceof B, show(Reflect.construct(B, [2], Other)), show(mcond(3)), show(mcond(-3)), show(mtw(5)), run(() => mtw(77)), show(mea(5)), run(() => mea(77))," +
             " show(mret(77)), run(() => mret(78)), show(mret(1)), show(mdt(1)), run(() => mdt(77)), show(mdo(1)), mdo(1).old, show(mgr(3)), show(mgr(4)), show(mdd(9)), mdd(9) instanceof DefP," +
@@ -1132,7 +1159,7 @@ class T2Test {
             for (var w = 1; w < 60; w++) { md(w, w); me(w); mdn(); mdw(); mdf(w); mdo(w); msw(w); mdt(w); mdr(w); sum(3) }
             """.trimIndent()
         val names = listOf("md", "me", "mdn", "mdw", "mdf", "mdo", "msw", "mdt", "mdr", "sum")
-        for (n in listOf("md", "mdn", "mdw", "mdo", "sum")) irOf(src, n).let { ir -> assertTrue(Regex("NewThis v\\d+, v\\d+").containsMatchIn(ir) && !ir.contains(" NEW "), "$n: $ir") }
+        for (n in listOf("md", "mdn", "mdw", "mdo", "sum")) irOf(src, n).let { ir -> assertTrue(madeInPlace(ir) && !ir.contains(" NEW "), "$n: $ir") }
         for (n in listOf("me", "mdf")) irOf(src, n).let { ir -> assertTrue(ir.contains(" NEW "), "$n: $ir") }
         val expr = "[sum(40), show(md(1, 2)), md(1) instanceof D, md(3).m2(), show(md(4)), show(me(5)), me(5) instanceof E, show(mdn()), mdn().tag(), mdn() instanceof NoBody, show(mdw()), show(mdf(1))," +
             " show(mdo(2)), mdo(2) instanceof Old, show(mdt(1)), run(() => mdt(77)), show(mdr(1)), show(mdr(77)), mdr(77) instanceof DR, show(Reflect.construct(D, [7], Other))," +
@@ -1256,8 +1283,9 @@ class T2Test {
         assertTrue(ir.contains("known=5"), ir)
         // the constructor's second property added without a check, its properties then read as the values added
         val mk = irOf(src, "make", profiled = true)
-        // (the two additions are one instruction: IrBuilder.fuseAdds)
-        assertTrue(mk.contains("AddSlots") && !mk.contains("LoadSlot"), mk)
+        // (and so the object is not made at all: MadeObjects)
+        assertTrue(!mk.contains("AddSlot") && !mk.contains("NewInstance"), mk)
+        assertFalse(mk.substringAfter(" loop\n").contains("LoadSlot"), mk)
         same(src, listOf("len2", "make", "addBoth", "storeLoad", "viaCall", "shadowed", "guarded"),
             "var o = { x: 5 }; var r1 = addBoth(o, o); var q = { x: 0 }; [len2({ x: 3, y: 4 }), make(10), r1, JSON.stringify(o), " +
                 "storeLoad(q, q), viaCall({ x: 1 }, bump), viaCall({ x: 1 }, keep), addBoth({ x: 1 }, { x: 2 }), " +
@@ -1514,6 +1542,19 @@ class T2Test {
                 assertNull(T2.compile(cb, CodeDefiners.default))
                 assertTrue(T2.failureReasons.keys.any { it.contains("past what the JVM compiles") }, "${T2.failureReasons.keys}")
             }
+    }
+
+    /** A `try` that no path reaches: its handler goes with it (the registers it reads are stored nowhere). */
+    @Test
+    fun handlersOfCodeThatIsNotReached() {
+        same(
+            """
+            function g(x) { if (x > 3) throw x; return x }
+            function f(k, a) { let v = a, t = 0; for (let i = 0; i < 3; i++) { if (k) t += i; else { continue;
+              try { v = 1; g(t) } catch (e) { t = 7; v = e } for (let j = 0; j < 2; j++) t++ } v = t * 2 } return v + t }
+            """.trimIndent(),
+            listOf("f"), "[f(1, 2.5), f(0, 1), f(0, 'x'), f(2, null)].join('|')",
+        )
     }
 
     /** The IR of function [name] after [src] ran in the interpreter (its caches and profiles filled). */

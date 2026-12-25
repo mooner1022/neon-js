@@ -247,6 +247,26 @@ class UtilTest {
             """))
         }
     }
+
+    /** Each call compiled inlined is a call site of its own, not only the innermost of those in one frame. */
+    @Test
+    fun callSitesOfInlinedCalls() {
+        val engine = NeonEngine.builder().console(null).webGlobals(true).optimizingTier(true).extension(NodeExtension()).build()
+        engine.newContext().use { c ->
+            assertEquals("c4,c3,c2,c1,once | c4,c3,c2 | c4", c.str("""
+                const util = require('util');
+                let at = 0;
+                function c4(n) { return at ? util.getCallSites(at).map(s => s.functionName) : n }
+                function c3(n) { return c4(n) }
+                function c2(n) { return c3(n) }
+                function c1(n) { return c2(n) }
+                function once(n) { return c1(n) }
+                for (let i = 0; i < 5000; i++) once(i);
+                [5, 3, 1].map(n => { at = n; return once(0).join() }).join(' | ')
+            """))
+        }
+    }
+
     // expectations checked against Node v26.11.1 (and DotEnv against its util.parseEnv on Node's own .env fixtures
     // and 4,000 random texts)
     @Test

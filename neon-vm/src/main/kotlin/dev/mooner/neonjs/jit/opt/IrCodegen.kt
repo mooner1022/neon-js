@@ -7,6 +7,7 @@ import org.objectweb.asm.Opcodes.*
 import org.objectweb.asm.tree.IincInsnNode
 import org.objectweb.asm.tree.MethodNode
 import org.objectweb.asm.tree.VarInsnNode
+import java.util.BitSet
 
 
 /**
@@ -31,9 +32,10 @@ abstract class IrCodegen(
      * `run`'s tree and the exit methods' ([exitMethods]).
      */
     @Suppress("UNUSED_PARAMETER") cw: org.objectweb.asm.ClassWriter,
-    private val className: String,
+    protected val className: String,
 ) : JvmEmitter(mv) {
-    private var next = L_REGS
+    // (a direct entry's parameters come in the first locals)
+    private var next = firstLocal(g)
     override fun alloc(n: Int): Int = next.also { next += n }
 
     protected val local = HashMap<Value, Int>()
@@ -55,13 +57,19 @@ abstract class IrCodegen(
         val label: Label, val state: FrameState, val counted: Boolean, val spec: Int = -1, val suspend: Inst? = null,
         /** A move to a later version of the code at a loop header (Graph.tierUp), with the header's registers. */
         val tierUp: Boolean = false,
+        /** A loop that leaves the code to enter it again (Graph.reenters), with the registers of its header. */
+        val reenter: Boolean = false,
     )
 
     /** The exit of a speculation [i] makes (counted, and noted where it failed: T2Code.exit). */
-    protected fun specExit(l: Label, i: Inst): Exit {
+    protected fun specExit(l: Label, i: Inst, state: FrameState = i.state!!, cold: Boolean = false, loop: Boolean = false): Exit {
         val code = i.origin ?: i.block!!.site?.code ?: g.code
-        return Exit(l, i.state!!, counted = true, spec = g.dataIndex(Speculation(code, if (i.pc < 0) code.code.size else i.pc)))
+        val grounds = if (onGrounds(i)) g.grounds[code]?.get(i.pc) else null
+        return Exit(l, state, counted = true, spec = g.dataIndex(Speculation(code, i.place(code), cold, loop, grounds, i.early)))
     }
+
+    /** Whether [i] checks what its place's [Grounds] say (Graph.grounds), and nothing else. */
+    protected open fun onGrounds(i: Inst): Boolean = false
     protected val exits = ArrayList<Exit>()
 
     /** The exit methods, in the order of [exits]: written to the class before `run` ([Emitted]). */
@@ -106,9 +114,43 @@ abstract class IrCodegen(
         allocate()
         prologue()
         osrEntries()
+        if (g.forLoops && !g.baselineCode) {
+            mv.visitVarInsn(ALOAD, 0)
+            mv.visitVarInsn(ALOAD, L_AGENT)
+            mv.visitMethodInsn(INVOKESTATIC, VM_RT, "started", "(${OBJ}Ldev/mooner/neonjs/runtime/VmAgent;)V", false)
+        }
         for (b in g.blocks) emitBlock(b)
-        for ((n, e) in exits.withIndex()) emitExit(n, e)
+        emitExits()
+        otherKind?.let {
+            mv.visitLabel(it)
+            if (g.baselineCode) osrDeclined() else {
+                mv.visitVarInsn(ALOAD, 0)
+                frame()
+                iconst(g.dataIndex(Speculation(g.code, g.code.code.size + 1)))
+                mv.visitMethodInsn(INVOKESTATIC, SUPER, "resumeDeclined", "(L$SUPER;${VM_FRAME_D}I)$OBJ", false)
+                returnValue()
+            }
+        }
+        end()
     }
+
+    /** Returns the value on the stack, an Object, from the function compiled. */
+    protected fun returnValue() {
+        if (g.numResult) {
+            frame()
+            mv.visitMethodInsn(INVOKESTATIC, VM_RT, "asNumber", "($OBJ$VM_FRAME_D)D", false)
+        }
+        returnResult()
+    }
+
+    /** [returnValue] of the value as the method returns it (Graph.numResult: a double). */
+    protected open fun returnResult() = mv.visitInsn(if (g.numResult) DRETURN else ARETURN)
+
+    /** The code at an exit that enters the code again with the registers [s], where the language has its own (else false). */
+    protected open fun reenter(s: FrameState): Boolean = false
+
+    /** After all other code of the method. */
+    protected open fun end() {}
 
     // ------------------------------------------------------------------ exits
 
@@ -118,24 +160,63 @@ abstract class IrCodegen(
      * for it) boxes them into the interpreter's registers and stack and leaves for the interpreter: T2Code.exit for an
      * assumption that failed (counted against the code), JitRt.deopt for the stress mode's.
      */
-    private fun emitExit(n: Int, e: Exit) {
-        mv.visitLabel(e.label)
+    private fun emitExit(n: Int, e: Exit, spec: Int = -1) {
         val params = expand(e.state.values.asList() + (e.state.site?.values() ?: emptyList()) + (e.suspend?.inputs?.asList() ?: emptyList()))
+        if (e.reenter && reenter(e.state)) return
         mv.visitVarInsn(ALOAD, 0)
         frame()
         for (v in params) load(v, v.kind)
-        val desc = "($frameDesc" + params.joinToString("") { typeOf(it.kind) } + ")$OBJ"
+        if (spec >= 0) mv.visitVarInsn(ILOAD, spec)
+        val desc = "($frameDesc" + params.joinToString("") { typeOf(it.kind) } + (if (spec >= 0) "I" else "") + ")$OBJ"
         mv.visitMethodInsn(INVOKESPECIAL, className, "exit$n", desc, false)
-        mv.visitInsn(ARETURN)
-        exitMethod(n, e, params, desc)
+        returnValue()
+        exitMethod(n, e, params, desc, spec >= 0)
+    }
+
+    /** What makes the exits of failed assumptions the same but for the assumption: the state, by its values. */
+    private class ExitState(private val s: FrameState) {
+        override fun hashCode(): Int = s.values.fold(s.pc) { h, v -> h * 31 + System.identityHashCode(v) }
+        override fun equals(other: Any?): Boolean = other is ExitState && s.pc == other.s.pc && s.site === other.s.site &&
+            s.values.size == other.s.values.size && s.values.indices.all { s.values[it] === other.s.values[it] }
+    }
+
+    /**
+     * Every exit's code. Those to one state (the guards moved before a loop, the checks of one element access) share
+     * it, the assumption that failed passed as a number: the code at an exit loads the whole state, and `run` must stay
+     * within the size the platform compiles.
+     */
+    private fun emitExits() {
+        val groups = LinkedHashMap<Any, ArrayList<Exit>>()
+        for (e in exits) groups.getOrPut(if (e.counted && e.suspend == null && !e.tierUp) ExitState(e.state) else e) { ArrayList() }.add(e)
+        var spec = -1
+        for ((n, g) in groups.values.withIndex()) {
+            if (g.size == 1) {
+                mv.visitLabel(g[0].label)
+                emitExit(n, g[0])
+                continue
+            }
+            if (spec < 0) spec = temp()
+            val all = Label()
+            for ((k, e) in g.withIndex()) {
+                mv.visitLabel(e.label)
+                iconst(e.spec)
+                if (k < g.size - 1) mv.visitJumpInsn(GOTO, all)
+            }
+            mv.visitLabel(all)
+            mv.visitVarInsn(ISTORE, spec)
+            emitExit(n, g[0], spec)
+        }
     }
 
     /** [values] without constants, a virtual allocation standing for its inputs (recursively), each once. */
     private fun expand(values: List<Value>): List<Value> {
         val out = LinkedHashSet<Value>()
+        val seen = HashSet<Value>()
         fun add(v: Value) {
             if (v is Const) return
-            if (v is Inst && v.virtual) v.inputs.forEach { add(it) } else out.add(v)
+            if (v is Inst && v.virtual) {
+                if (seen.add(v)) v.inputs.forEach { add(it) }
+            } else out.add(v)
         }
         values.forEach { add(it) }
         return out.toList()
@@ -143,7 +224,7 @@ abstract class IrCodegen(
 
     private fun typeOf(kind: Byte) = ks.rep(kind).desc
 
-    private fun exitMethod(n: Int, e: Exit, params: List<Value>, desc: String) {
+    private fun exitMethod(n: Int, e: Exit, params: List<Value>, desc: String, specParam: Boolean) {
         val m = MethodNode(ASM9, ACC_PRIVATE or ACC_FINAL, "exit$n", desc, null, null)
         exitMethods.add(m)
         m.visitCode()
@@ -153,15 +234,45 @@ abstract class IrCodegen(
             slot[v] = next
             next += ks.rep(v.kind).slots
         }
+        val specLocal = next
+        if (specParam) next++
         val firstFree = next
         val em = newEmitter(m, firstFree)
         val made = HashMap<Value, Int>()
+        val boxed = HashMap<Value, Int>()
         fun value(v: Value) {
-            if (v is Const) constObject(em, v)
+            if (v === KEEP) em.getstatic(VM_DEOPT, "KEEP", OBJ)
+            else if (v is Const) constObject(em, v)
             else if (v is Inst && v.virtual) {
                 // an object not allocated: allocated now from its inputs (an array of them), once for every place the
                 // state holds it
                 made[v]?.let { m.visitVarInsn(ALOAD, it); return }
+                fun keep() {
+                    m.visitInsn(DUP)
+                    val l = em.temp()
+                    m.visitVarInsn(ASTORE, l)
+                    made[v] = l
+                }
+                // (one of its inputs may hold it, and have made it by now)
+                fun madeByNow(): Boolean {
+                    val l = made[v] ?: return false
+                    m.visitInsn(POP)
+                    m.visitVarInsn(ALOAD, l)
+                    return true
+                }
+                if (holdsItself(v)) {
+                    value(v.inputs[0])
+                    if (madeByNow()) return
+                    allocateEmpty(em, v)
+                    keep()
+                    for (j in 1 until v.inputs.size) {
+                        m.visitInsn(DUP)
+                        em.iconst(j - 1)
+                        value(v.inputs[j])
+                        fillVirtual(em, v)
+                    }
+                    return
+                }
                 em.iconst(v.inputs.size)
                 m.visitTypeInsn(ANEWARRAY, "java/lang/Object")
                 for ((j, x) in v.inputs.withIndex()) {
@@ -170,11 +281,16 @@ abstract class IrCodegen(
                     value(x)
                     m.visitInsn(AASTORE)
                 }
+                if (madeByNow()) return
                 allocateVirtual(em, v)
+                keep()
+            } else if (e.suspend != null && ks.rep(v.kind) != Rep.OBJECT) {
+                // (what a generator yields is often in a register too: one box for both)
+                boxed[v]?.let { m.visitVarInsn(ALOAD, it); return }
+                m.visitVarInsn(ks.rep(v.kind).load, slot[v]!!)
+                ks.convert(em, v.kind, ks.any)
                 m.visitInsn(DUP)
-                val l = em.temp()
-                m.visitVarInsn(ASTORE, l)
-                made[v] = l
+                m.visitVarInsn(ASTORE, em.temp().also { boxed[v] = it })
             } else {
                 m.visitVarInsn(ks.rep(v.kind).load, slot[v]!!)
                 ks.convert(em, v.kind, ks.any)
@@ -189,6 +305,10 @@ abstract class IrCodegen(
                 value(v)
                 m.visitInsn(AASTORE)
             }
+        }
+        /** The language's own registers of the function compiled to the frame (those the interpreter reads yet). */
+        fun hidden() {
+            for (k in 0 until g.hidden) hiddenOf(s0(e.state), k)?.let { v -> leaveHidden(em, k) { value(v) } }
         }
         // the calls compiled inlined, innermost first (the language's records, each inside the next), then the frame's state
         val inner = em.temp()
@@ -208,7 +328,11 @@ abstract class IrCodegen(
             m.visitVarInsn(ALOAD, L_FRAME)
             m.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
             m.visitVarInsn(ASTORE, slots)
-            for ((k, v) in s.values.withIndex()) {
+            hidden()
+            val held = slotsOf(s)
+            val headers = headersBefore(e.suspend.block!!)
+            for ((k, v) in held.withIndex()) {
+                if (stillIn(k, v, headers)) continue
                 m.visitVarInsn(ALOAD, slots)
                 em.iconst(k)
                 value(v)
@@ -216,31 +340,36 @@ abstract class IrCodegen(
             }
             m.visitVarInsn(ALOAD, L_FRAME)
             em.iconst(s.pc)
-            em.iconst(s.values.size)
+            em.iconst(held.size)
             suspendCall(em, e.suspend, ::value)
             m.visitInsn(ARETURN)
             m.visitMaxs(0, 0)
             m.visitEnd()
             return
         }
-        if (e.tierUp) {
-            // (at a loop header of the function compiled) the later version goes on, from the header's registers
+        if (e.tierUp || e.reenter) {
+            // (at a loop header of the function compiled) the later version goes on, from the header's registers, or this one
+            hidden()
             m.visitVarInsn(ALOAD, L_FRAME)
             em.iconst(s.pc)
-            array(s.values)
-            m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "tierUp", "(${VM_FRAME_D}I$CONSTS_D)$OBJ", false)
+            array(slotsOf(s))
+            if (e.reenter) {
+                m.visitVarInsn(ALOAD, 0)
+                m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "reenter", "(${VM_FRAME_D}I${CONSTS_D}L$COMPILED_CODE;)$OBJ", false)
+            } else m.visitMethodInsn(INVOKESTATIC, VM_DEOPT, "tierUp", "(${VM_FRAME_D}I$CONSTS_D)$OBJ", false)
             m.visitInsn(ARETURN)
             m.visitMaxs(0, 0)
             m.visitEnd()
             return
         }
+        hidden()
         if (e.counted) m.visitVarInsn(ALOAD, 0)
         m.visitVarInsn(ALOAD, L_FRAME)
         em.iconst(s.pc)
-        array(s.values)
+        array(slotsOf(s))
         m.visitVarInsn(ALOAD, inner)
         if (e.counted) {
-            em.iconst(e.spec)
+            if (specParam) m.visitVarInsn(ILOAD, specLocal) else em.iconst(e.spec)
             m.visitMethodInsn(INVOKESTATIC, SUPER, "exit", "(L$SUPER;${VM_FRAME_D}I$CONSTS_D${OBJ}I)$OBJ", false)
         } else stressExit(em)
         m.visitInsn(ARETURN)
@@ -248,9 +377,81 @@ abstract class IrCodegen(
         m.visitEnd()
     }
 
+    /**
+     * Whether slot [k] of the frame still holds [v] at a suspension: read from there where the activation resumed (nothing
+     * writes the slots until it suspends again), or register [k]'s value around a loop, each way in the same. An activation
+     * that came into the code at one of [headers], the loops on the way to the suspension, has in the slots what the
+     * registers were there: register [k] has to have been the same then.
+     */
+    private fun stillIn(k: Int, v: Value, headers: List<Block>): Boolean {
+        val seen = HashSet<Value>()
+        fun still(x: Value): Boolean = when (x) {
+            is Inst -> x.op == Ir.RESUME_SLOT && x.a == k && x.b == 0 && (x in seen || seen.add(x))
+            is Phi -> !seen.add(x) || x.block.entryRegs.let { it == null || it.getOrNull(k) === x } && x.inputs.all { still(it) }
+            else -> false
+        }
+        return still(v) && headers.all { it.entryRegs!![k] in seen }
+    }
+
+    /** The headers of loops of the function compiled from which [b] is reached without a suspension between. */
+    private fun headersBefore(b: Block): List<Block> {
+        val seen = HashSet<Block>()
+        val work = ArrayDeque(listOf(b))
+        while (work.isNotEmpty()) {
+            val x = work.removeLast()
+            if (!seen.add(x) || x.resumeEntry) continue
+            work.addAll(x.preds)
+            if (x.catchEntry) for (y in g.blocks) if (y.raises === x) work.add(y)
+        }
+        return seen.filter { it.loopHeader && it.site == null && it.entryRegs != null }
+    }
+
+    /** State [s] of the function compiled at the outermost of the calls [s] is in. */
+    private fun s0(s: FrameState): FrameState {
+        var x = s
+        while (true) x = (x.site ?: return x).callerState
+    }
+
+    /** The values of [s] that the interpreter's frame has slots for: the bytecode's registers, then the operand stack. */
+    protected fun slotsOf(s: FrameState): Array<Value> {
+        val h = s.site?.hidden ?: g.hidden
+        if (h == 0) return s.values
+        val n = (s.site?.code ?: g.code).numRegs
+        return Array(s.values.size - h) { s.values[if (it < n) it else it + h] }
+    }
+
+    /** The language's own register [k] in [s] (GraphBuilder.Body.hidden), null where it is dead or the frame has it. */
+    protected fun hiddenOf(s: FrameState, k: Int): Value? =
+        s.values[(s.site?.code ?: g.code).numRegs + k].takeIf { it !== KEEP && !(it is Const && it.dead) }
+
+    /** In an exit method: the frame's own register [k] becomes what [value] pushes. */
+    protected open fun leaveHidden(em: Emit, k: Int, value: () -> Unit): Unit = throw JitBailout("no registers of its own")
+
+    /** Pushes the frame's own register [k] (an Object). */
+    protected open fun loadHidden(k: Int): Unit = throw JitBailout("no registers of its own")
+
     // ------------------------------------------------------------------ values
 
+    /**
+     * Whether the code of every instruction reads its inputs' locals before it stores its result, and those are read
+     * nowhere else: a phi may then share a local with its inputs ([Coalesce]).
+     */
+    protected open val storesLast: Boolean get() = false
+
+    /**
+     * The input that [i]'s result is, a check's: it has that one's local. Each local of its own would be held in a register
+     * all through a loop that the check was moved out of. Null: a value of its own.
+     */
+    protected open fun itself(i: Inst): Value? = null
+
+    /** The graph's phis and instructions, each at its number ([Value.id]). */
+    private val values = ArrayList<Value>()
+
     private fun allocate() {
+        for (b in g.blocks) {
+            for (p in b.phis) { p.id = values.size; values.add(p) }
+            for (i in b.insts) { i.id = values.size; values.add(i) }
+        }
         val used = HashSet<Value>()
         for (b in g.blocks) {
             for (p in b.phis) used.addAll(p.inputs)
@@ -258,15 +459,87 @@ abstract class IrCodegen(
                 used.addAll(i.inputs)
                 i.state?.let { s -> used.addAll(s.values); s.site?.let { used.addAll(it.values()) } } // an exit reads them
             }
-            // an inlined body reads its environment from its local
-            b.site?.let { used.addAll(siteLocals(it)) }
+            // a loop that leaves the code to enter it again passes its header's registers
+            if (g.reenters && ks.speculates && b.site == null && b.loopHeader) b.entryRegs?.let { used.addAll(it) }
             // a move to the tier's code at a loop header passes the header's registers as each back edge gives them
             if (g.tierUp && b.site == null && b.loopHeader) b.entryRegs?.let { regs -> for (p in b.preds) used.addAll(edgeRegs(p, b, regs)) }
         }
-        for (b in g.blocks) {
-            for (p in b.phis) local[p] = slotFor(p.kind)
-            for (i in b.insts) if (i.hasResult && i in used && !i.virtual) local[i] = slotFor(i.kind)
+        // a value read in its own block only shares its local with others of the block (an instruction on a local past
+        // the first 256 takes 4 bytes, and `run` must stay within the size the platform compiles)
+        val last = blockLocals(used)
+        if (storesLast) for (web in Coalesce(g, used, values).run()) {
+            val l = slotFor(web[0].kind)
+            for (v in web) {
+                local[v] = l
+                last.remove(v)
+            }
         }
+        val same = HashMap<Inst, Value>()
+        for (b in g.blocks) for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in local) {
+            var v: Value = itself(i) ?: continue
+            v = same[v] ?: v
+            // (one with a local that is used again after it has none to give)
+            if (v is Const || v in last || v in local || v.kind != i.kind) continue
+            same[i] = v
+            last.remove(i)
+        }
+        for (b in g.blocks) {
+            for (p in b.phis) if (p !in local) local[p] = slotFor(p.kind)
+            for (i in b.insts) if (i.hasResult && i in used && !i.virtual && i !in last && i !in local && i !in same) local[i] = slotFor(i.kind)
+        }
+        for ((i, v) in same) local[i] = local[v] ?: throw JitBailout("v${v.id}, which v${i.id} is, has no local")
+        val base = next
+        var end = base
+        for (b in g.blocks) {
+            next = base
+            val free = Array(3) { ArrayList<Int>() }
+            val held = ArrayList<Inst>()
+            for ((k, i) in b.insts.withIndex()) {
+                // (kept past its last reader and the instruction after that: what one computes may be emitted with the next)
+                val it = held.iterator()
+                while (it.hasNext()) {
+                    val v = it.next()
+                    if (last[v]!! + 1 >= k) continue
+                    free[ks.rep(v.kind).slots].add(local[v]!!)
+                    it.remove()
+                }
+                if (i !in last) continue
+                local[i] = free[ks.rep(i.kind).slots].removeLastOrNull() ?: slotFor(i.kind)
+                held.add(i)
+            }
+            end = maxOf(end, next)
+        }
+        next = end
+    }
+
+    /**
+     * Of the values [used], those only their own block reads (its instructions, their exits, the copies into the next
+     * block's phis at its end), with the index of the last instruction that does. Not a value a register of a block's
+     * start or a record of an inlined call holds: other code reads those.
+     */
+    private fun blockLocals(used: Set<Value>): HashMap<Inst, Int> {
+        val last = HashMap<Inst, Int>()
+        val shared = HashSet<Value>()
+        val at = HashMap<Value, Block>()
+        for (b in g.blocks) for (i in b.insts) if (i.hasResult && i in used && !i.virtual) at[i] = b
+        fun read(v: Value, b: Block, k: Int) {
+            if (v !is Inst) return
+            if (at[v] === b) last.merge(v, k, ::maxOf) else shared.add(v)
+        }
+        for (b in g.blocks) {
+            b.entryRegs?.let { shared.addAll(expand(it.asList())) }
+            b.site?.let { shared.addAll(expand(it.values())) }
+            for (p in b.phis) for ((k, v) in p.inputs.withIndex()) read(v, b.preds[k], b.preds[k].insts.size)
+            for ((k, i) in b.insts.withIndex()) {
+                for (v in expand(i.inputs.asList())) read(v, b, k)
+                i.state?.let { s ->
+                    for (v in expand(s.values.asList())) read(v, b, k)
+                    s.site?.let { shared.addAll(expand(it.values())) }
+                }
+            }
+        }
+        last.keys.removeAll(shared)
+        return last
     }
 
     protected fun slotFor(kind: Byte): Int = alloc(ks.rep(kind).slots)
@@ -276,11 +549,21 @@ abstract class IrCodegen(
     /** Pushes [v] as kind [want]: unchanged, an int widened, or boxed. */
     protected fun load(v: Value, want: Byte) {
         if (v is Const) return pushConst(v, want)
+        duals[v]?.let { return loadDual(v, it, want) }
         val l = local[v] ?: throw JitBailout("v${v.id} has no local (${v.javaClass.simpleName} ${(v as? Inst)?.let { g.ops.info(it.op).name + " result " + it.hasResult } ?: ""})")
         val k = v.kind
         mv.visitVarInsn(ks.rep(k).load, l)
         ks.convert(this, k, want)
     }
+
+    /**
+     * Values held unboxed though of kind "any": the local of the double each is where its own local ([local]) holds null.
+     * For values that are numbers wherever they are used, but for exits, which box them.
+     */
+    protected val duals = HashMap<Value, Int>()
+
+    /** [load] of a value of [duals]: [d] is the local of its number. */
+    protected open fun loadDual(v: Value, d: Int, want: Byte): Unit = throw IllegalStateException()
 
     /** Stores the value of kind [k] on the JVM stack as [i]'s result, or drops it when nothing uses [i]. */
     protected fun done(i: Inst, k: Byte) {
@@ -302,7 +585,7 @@ abstract class IrCodegen(
         mv.visitVarInsn(ASTORE, L_CONSTS)
         loadAgent()
         mv.visitVarInsn(ASTORE, L_AGENT)
-        iconst(4096)
+        iconst(BUDGET)
         mv.visitVarInsn(ISTORE, L_BUDGET)
         // homes start with a value of their kind (the verifier wants them assigned where a handler reads them)
         for ((r, k) in homeKind) {
@@ -353,14 +636,7 @@ abstract class IrCodegen(
         for ((k, b) in g.blocks.withIndex()) index[b] = k
         val bodies = HashMap<Block, Set<Block>>()
         for (h in g.blocks) if (h.loopHeader && h.loopEntry != null) {
-            val body = HashSet<Block>()
-            body.add(h)
-            val work = ArrayDeque(h.preds.filter { index[it]!! >= index[h]!! })
-            while (work.isNotEmpty()) {
-                val b = work.removeLast()
-                if (body.add(b)) work.addAll(b.preds)
-            }
-            bodies[h] = body
+            bodies[h] = Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! })
         }
         /** The entry blocks of the loops around [b], outermost first. */
         fun around(b: Block): List<Block> = g.blocks.filter { h -> h !== b && bodies[h]?.contains(b) == true }.map { it.loopEntry!! }
@@ -370,12 +646,38 @@ abstract class IrCodegen(
          */
         fun enterable(b: Block, regs: Array<Value>, made: List<Block>, more: List<Value> = emptyList()): Boolean {
             val defined = HashSet<Value>()
-            fun ok(v: Value) = v is Const || v in defined || (regs.any { it === v } && local[v] != null)
+            fun ok(v: Value) = v is Const || v in defined || (regs.any { it === v } && local[v] != null) || fromFrame(v)
             for (e in made) for (i in e.insts) if (!i.isTerminator) {
                 if (!i.inputs.all { ok(it) }) return false
                 defined.add(i)
             }
             return live[b]!!.all { ok(it) } && more.all { ok(it) }
+        }
+        // what a block where an activation resumes, and those after it, take from before the suspension: only what the frame
+        // has all along, read again before the block (its handler's range begins there)
+        val kept = HashMap<Block, List<Inst>>()
+        val resumeAt = LinkedHashMap<Block, Label>()
+        for (r in resumes) {
+            for (v in live[r]!!) if (!fromFrame(v)) throw JitBailout("a value kept across a suspension")
+            val frames = g.entry.insts.filter { fromFrame(it) && local[it] != null }
+            if (frames.isEmpty()) continue
+            val after = HashSet<Block>()
+            val work = ArrayDeque(listOf(r))
+            while (work.isNotEmpty()) {
+                val b = work.removeLast()
+                if (!after.add(b)) continue
+                if (b.term.op != Ir.SUSPEND) work.addAll(b.succs)
+                b.handler?.let { work.add(it) }
+            }
+            val read = HashSet<Value>()
+            for (b in after) {
+                for (i in b.insts) {
+                    read.addAll(i.inputs)
+                    i.state?.let { read.addAll(expand(it.values.asList() + (it.site?.values() ?: emptyList()))) }
+                }
+                for (p in b.phis) read.addAll(p.inputs)
+            }
+            kept[r] = frames.filter { it in read }
         }
         var declined = 0
         // (a loop copied on a closure test, Unswitch: entered at its header, which tests first, the copy's header not)
@@ -383,9 +685,8 @@ abstract class IrCodegen(
             val regs = b.entryRegs
             val tw = b.twin
             if (b.site != null || regs == null || b.entryDepth != 0 || b.twinOf != null || java.util.Arrays.binarySearch(targets, b.pc) < 0) return@filter false
-            // (a pc where an activation resumes is that entry, with the stack it resumes with; pc 0 of code whose frames
-            // start interpreted is the start)
-            if (resumes.any { it.pc == b.pc } || (start && b.pc == 0)) return@filter false
+            // (a pc where an activation resumes is that entry, with the stack it resumes with)
+            if (resumes.any { it.pc == b.pc }) return@filter false
             val out = around(b)
             val can = if (tw == null) enterable(b, regs, out + listOfNotNull(b.loopEntry)) else {
                 val test = b.dispatch!!
@@ -393,12 +694,19 @@ abstract class IrCodegen(
                     enterable(tw, tw.entryRegs!!, out + test + listOfNotNull(tw.loopEntry))
             }
             if (!can) declined++
+            else if (g.reenters && !ks.speculates) entryReads[b] = HashSet<Value>(live[b]!!).also { reads ->
+                for (h in listOfNotNull(b, tw)) {
+                    reads.addAll(live[h]!!)
+                    for (e in out + listOfNotNull(b.dispatch.takeIf { tw != null }, h.loopEntry)) for (i in e.insts) reads.addAll(i.inputs)
+                }
+            }
             can
         }.sortedBy { it.pc }
         g.osrDeclined = declined
         g.osrPcs = entries.map { it.pc }.distinct().toIntArray()
         val normal = Label()
         val none = Label()
+        beforeOsr(normal)
         frame()
         mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
         getstatic(frameClass, "NO_SLOTS", CONSTS_D)
@@ -410,61 +718,104 @@ abstract class IrCodegen(
             if (resumes.isEmpty() && !start) mv.visitLookupSwitchInsn(none, IntArray(entries.size) { entries[it].pc }, starts)
             else {
                 val keys = java.util.TreeMap<Int, Label>()
-                for ((k, b) in entries.withIndex()) keys[b.pc] = starts[k]
-                for (r in resumes) keys[r.pc] = label[r]!!
+                // (pc 0 is the start of an activation; a loop there is entered with a pc of its own, by Jit.osr)
+                for ((k, b) in entries.withIndex()) keys[if (b.pc == 0) VmRt.LOOP_AT_START else b.pc] = starts[k]
+                for (r in resumes) keys[r.pc] = if (kept[r].isNullOrEmpty()) label[r]!! else Label().also { resumeAt[r] = it }
                 keys[0] = normal
                 mv.visitLookupSwitchInsn(none, keys.keys.toIntArray(), keys.values.toTypedArray())
             }
             val slots = temp()
             /**
-             * The interpreter's registers into the locals of header [b]'s values. A kind may rest on a speculation the
-             * interpreter did not make (a profiled load, say): a register live at the header without a value of it there
-             * means no entry this time (osrKinds, before the frame is read); a register dead at the header (undefined
-             * where an exit left it out) takes any value of the kind.
+             * The interpreter's registers into the locals of header [b]'s values. What the code takes for granted of one may
+             * rest on a speculation the interpreter did not make: a kind (a profiled load's, say), a constant (what a call
+             * compiled inlined returned, a property that was absent), what a test of it gives, two registers holding one
+             * value. Each register live at the header is held against it, used by the code or not (what was decided by it may
+             * be all it was for), before any is read; one that is not so means no entry this time.
              */
             fun registers(b: Block) {
                 frame()
                 mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
                 mv.visitVarInsn(ASTORE, slots)
                 val regs = b.entryRegs!!
-                val kinds = CharArray(regs.size) { r ->
-                    val v = regs[r]
-                    if (v is Const || local[v] == null || v !in live[b]!!) '.' else ks.osrCode(v.kind)
-                }
+                val named = g.code.numRegs
+                val kinds = CharArray(regs.size) { r -> regs[r].let { v -> if (v is Const || r >= named) '.' else ks.osrCode(v) } }
                 if (kinds.any { it != '.' }) {
                     mv.visitVarInsn(ALOAD, slots)
                     ks.osrCheck(this, String(kinds).trimEnd('.'))
                     mv.visitJumpInsn(IFEQ, none)
                 }
+                val first = LinkedHashMap<Value, Int>()
                 for ((r, v) in regs.withIndex()) {
-                    if (v is Const || local[v] == null) continue
+                    if (r >= named) continue
+                    if (!ks.speculates) {
+                        if (v !is Const) first.putIfAbsent(v, r)
+                        continue
+                    }
+                    val same = if (v is Const) (if (v.dead) continue else -1) else first.putIfAbsent(v, r) ?: continue
                     mv.visitVarInsn(ALOAD, slots)
                     iconst(r)
-                    ks.osrRead(this, v.kind)
+                    if (v is Const) pushConst(v, ks.any) else {
+                        mv.visitVarInsn(ALOAD, slots)
+                        iconst(same)
+                        mv.visitInsn(AALOAD)
+                    }
+                    mv.visitMethodInsn(INVOKESTATIC, VM_RT, "slotIs", "(${CONSTS_D}I$OBJ)Z", false)
+                    mv.visitJumpInsn(IFEQ, none)
+                }
+                for ((v, r) in first) {
+                    if (local[v] == null) continue
+                    mv.visitVarInsn(ALOAD, slots)
+                    iconst(r)
+                    ks.osrRead(this, v)
                     store(v)
+                }
+                // the language's own, which no slot holds
+                for (r in named until regs.size) regs[r].let { v ->
+                    if (v is Const) return@let
+                    if (v in first) {
+                        // (a register has the same one)
+                        loadHidden(r - named)
+                        mv.visitVarInsn(ALOAD, slots)
+                        iconst(first[v]!!)
+                        mv.visitInsn(AALOAD)
+                        mv.visitJumpInsn(IF_ACMPNE, none)
+                    } else if (local[v] != null) {
+                        loadHidden(r - named)
+                        store(v)
+                    }
                 }
             }
             /**
              * Block [e]'s code again (an entry block, the test before a copied loop), its exits resuming at header [b]
-             * (a register's value without a local, dead there, as undefined).
+             * (a register's value without a local, which nothing of the code reads: what the frame has in it).
              */
             fun again(e: Block, b: Block) {
                 val regs = b.entryRegs!!
-                val state = FrameState(b.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Const || local[v] != null) v else Const(deadValue) } }, b.site)
+                val state = FrameState(b.pc, Array(regs.size) { r -> regs[r].let { v -> if (v is Const || local[v] != null) v else KEEP } }, b.site)
+                // (all of them first: an instruction may exit to the state of the one before it)
+                val own = e.insts.map { it.state }
+                for (i in e.insts) if (i.state != null) i.state = state
+                beginBlock(e)
                 for (i in e.insts) if (!i.isTerminator) {
-                    val s = i.state
-                    if (s != null) i.state = state
                     inst(i)
-                    i.state = s
+                    afterInst(i)
                 }
+                for ((k, i) in e.insts.withIndex()) i.state = own[k]
+            }
+            for ((r, l) in resumeAt) {
+                mv.visitLabel(l)
+                for (v in kept[r]!!) inst(v)
+                mv.visitJumpInsn(GOTO, label[r])
             }
             /** Into header [b]: what LICM moved before the loop, its exits resuming at the header with the registers loaded. */
             fun enter(b: Block) {
                 b.loopEntry?.let { again(it, b) }
                 mv.visitJumpInsn(GOTO, label[b])
             }
+            val always = g.entry.insts.filter { fromFrame(it) && local[it] != null }
             for ((k, b) in entries.withIndex()) {
                 mv.visitLabel(starts[k])
+                for (v in always) inst(v)
                 registers(b)
                 for (e in around(b)) again(e, b)
                 val tw = b.twin
@@ -484,77 +835,237 @@ abstract class IrCodegen(
             }
         }
         mv.visitLabel(none)
-        getstatic(VM_RT, "NO_OSR", OBJ)
-        mv.visitInsn(ARETURN)
+        osrDeclined()
         mv.visitLabel(normal)
     }
 
-    /** The values live when each block starts (its phis included), but constants. */
+    /**
+     * Whether the frame has [v], an instruction of the entry block, for as long as the activation runs: where the code is
+     * entered from the frame (a loop, a resumption) it is read again.
+     */
+    protected open fun fromFrame(v: Value): Boolean = false
+
+    /** Before the entries by on-stack replacement read the frame: jumps to [normal] where there is none (an EntryMethod's). */
+    protected open fun beforeOsr(normal: Label) {}
+
+    /** Returns from code without an entry at the frame's pc, having changed nothing: VmRt.NO_OSR. */
+    protected open fun osrDeclined() {
+        getstatic(VM_RT, "NO_OSR", OBJ)
+        returnValue()
+    }
+
+    /** The number of [v], which it gets now where it is of no block of the graph. */
+    private fun numberOf(v: Value): Int {
+        if (v.id !in values.indices || values[v.id] !== v) {
+            v.id = values.size
+            values.add(v)
+        }
+        return v.id
+    }
+
+    /** The values live when each block with registers of its start, or where an activation resumes, begins (its phis included), but constants. */
     private fun liveIn(): Map<Block, Set<Value>> {
-        val liveIn = HashMap<Block, HashSet<Value>>()
-        for (b in g.blocks) liveIn[b] = HashSet()
-        var changed = true
-        while (changed) {
-            changed = false
-            for (b in g.blocks.asReversed()) {
-                val live = HashSet<Value>()
-                for (s in b.succs) {
-                    for (v in liveIn[s]!!) if (!(v is Phi && v.block === s)) live.add(v)
-                    val k = s.preds.indexOf(b)
-                    for (p in s.phis) p.inputs[k].let { if (it !is Const) live.add(it) }
+        // by the values' numbers (allocate gave them): what each block reads before it is assigned there, and assigns
+        val n = values.size
+        val blocks = g.blocks
+        val at = HashMap<Block, Int>(blocks.size * 2)
+        for ((k, b) in blocks.withIndex()) at[b] = k
+        val reads = Array(blocks.size) { BitSet(n) }
+        val assigns = Array(blocks.size) { BitSet(n) }
+        for ((k, b) in blocks.withIndex()) {
+            val r = reads[k]
+            val a = assigns[k]
+            fun read(v: Value) {
+                if (v !is Const) numberOf(v).let { if (!a.get(it)) r.set(it) }
+            }
+            for (i in b.insts) {
+                for (v in i.inputs) read(v)
+                i.state?.let { s ->
+                    for (v in expand(s.values.asList() + (s.site?.values() ?: emptyList()))) read(v)
                 }
-                for (i in b.insts.asReversed()) {
-                    live.remove(i)
-                    for (v in i.inputs) if (v !is Const) live.add(v)
-                    i.state?.let { s ->
-                        for (v in expand(s.values.asList() + (s.site?.values() ?: emptyList()))) live.add(v)
-                    }
-                }
-                live.addAll(b.phis)
-                if (live != liveIn[b]) {
-                    liveIn[b] = live
-                    changed = true
-                }
+                a.set(i.id)
+            }
+            for (s in b.succs) {
+                val e = s.preds.indexOf(b)
+                for (p in s.phis) read(p.inputs[e])
+            }
+            // (a block's phis are live at its start, and end there for the blocks before it)
+            for (p in b.phis) r.set(p.id)
+        }
+        val live = Array(blocks.size) { reads[it].clone() as BitSet }
+        val work = java.util.ArrayDeque<Int>()
+        val queued = BitSet()
+        for (k in blocks.indices.reversed()) { work.add(k); queued.set(k) }
+        val out = BitSet(n)
+        while (work.isNotEmpty()) {
+            val k = work.poll()
+            queued.clear(k)
+            out.clear()
+            for (s in blocks[k].succs) {
+                val l = live[at[s]!!]
+                if (s.phis.isEmpty()) out.or(l) else out.or((l.clone() as BitSet).also { for (p in s.phis) it.clear(p.id) })
+            }
+            out.andNot(assigns[k])
+            // (an exception leaves a block anywhere in it)
+            blocks[k].raises?.let { out.or(live[at[it]!!]) }
+            val l = live[k]
+            val had = l.cardinality()
+            l.or(out)
+            if (l.cardinality() != had) {
+                for (p in blocks[k].preds) at[p]?.let { if (!queued.get(it)) { queued.set(it); work.add(it) } }
+                if (blocks[k].catchEntry) for ((p, b) in blocks.withIndex()) if (b.raises === blocks[k] && !queued.get(p)) { queued.set(p); work.add(p) }
             }
         }
-        return liveIn
+        val sets = HashMap<Block, Set<Value>>()
+        for ((k, b) in blocks.withIndex()) if (b.entryRegs != null || b.resumeEntry) {
+            val set = HashSet<Value>()
+            var v = live[k].nextSetBit(0)
+            while (v >= 0) {
+                set.add(values[v])
+                v = live[k].nextSetBit(v + 1)
+            }
+            sets[b] = set
+        }
+        return sets
     }
 
     // ------------------------------------------------------------------ blocks
+
+    /** Where the temporaries of an instruction start: past the locals kept to the end of the block ([keptTemp]). */
+    private var kept = 0
+
+    /** A local the rest of the block keeps (taken before the instruction's own temporaries, which it is past). */
+    protected fun keptTemp(): Int = temp().also { kept = next }
+
+    /** Before the instructions of [b]. */
+    protected open fun beginBlock(b: Block) {}
+
+    /** After the code of [i]. */
+    protected open fun afterInst(i: Inst) {}
 
     private fun emitBlock(b: Block) {
         mv.visitLabel(label[b])
         storedPc = -2
         curSite = b.site
+        val blockTemps = next
+        kept = next
+        beginBlock(b)
         for (i in b.insts) {
             if (i.isTerminator) terminator(b, i)
             else if (i.op == Ir.RESUME_SLOT) resumeSlot(i)
             else inst(i)
+            afterInst(i)
+            // (the temporaries of an instruction are the next one's)
+            next = kept
         }
+        next = blockTemps
         mv.visitLabel(endLabel[b])
     }
 
     /** Where a suspended activation resumes: slot [Inst.a] of the frame, as the interpreter holds it. */
     private fun resumeSlot(i: Inst) {
-        frame()
-        mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
-        iconst(i.a)
-        mv.visitInsn(AALOAD)
-        done(i, ks.any)
+        if (i.b == 1) loadHidden(i.a) else {
+            frame()
+            mv.visitFieldInsn(GETFIELD, frameClass, "slots", CONSTS_D)
+            iconst(i.a)
+            mv.visitInsn(AALOAD)
+        }
+        if (i.kind == ks.any) return done(i, ks.any)
+        val t = temp()
+        mv.visitVarInsn(ASTORE, t)
+        ks.resumed(this, i.kind, t, otherKind ?: Label().also { otherKind = it })
+        done(i, i.kind)
     }
+
+    /** Where the code leaves, nothing changed yet, when what an activation resumes with is not of the kind it takes it for. */
+    private var otherKind: Label? = null
 
     /** The edge from [b] to [s]: the interrupt check of a back edge, the copies into [s]'s phis, the jump. */
     protected fun edge(b: Block, s: Block) {
-        if (index[s]!! <= index[b]!!) {
-            if (g.tierUp && s.site == null && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0) tierUpCheck(b, s)
-            else interruptCheck()
-        }
+        val back = index[s]!! <= index[b]!!
+        val tierUp = back && g.tierUp && s.site == null && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0
+        if (tierUp) tierUpCheck(b, s)
         if (s.phis.isNotEmpty()) {
             val k = s.preds.indexOf(b)
-            for (p in s.phis) load(p.inputs[k], p.kind)
-            for (p in s.phis.asReversed()) store(p)
+            // (an input in the phi's own local is there already)
+            fun there(p: Phi) = local[p].let { it != null && it == local[p.inputs[k]] }
+            for (p in s.phis) if (!there(p)) load(p.inputs[k], p.kind)
+            for (p in s.phis.asReversed()) if (!there(p)) store(p)
+        }
+        if (back && !tierUp) {
+            if (g.reenters && reenterable(s)) reenterCheck(s) else interruptCheck(label[s]!!)
         }
         mv.visitJumpInsn(GOTO, label[s])
+    }
+
+    /**
+     * The interrupt check at the end of a back edge to [header]: jumps there itself but where its budget is down to [to]
+     * (at least that: it has run out, or the turns since the last check are worth one here).
+     */
+    private fun interruptCheck(header: Label, to: Int = 0) {
+        mv.visitIincInsn(L_BUDGET, -1)
+        mv.visitVarInsn(ILOAD, L_BUDGET)
+        if (to == 0) mv.visitJumpInsn(IFGT, header) else {
+            iconst(to)
+            mv.visitJumpInsn(IF_ICMPGT, header)
+        }
+        mv.visitVarInsn(ALOAD, L_AGENT)
+        mv.visitMethodInsn(INVOKEVIRTUAL, agentClass, "checkInterrupt", "()V", false)
+        iconst(BUDGET)
+        mv.visitVarInsn(ISTORE, L_BUDGET)
+    }
+
+    /**
+     * Whether a loop at header [s] may leave the code and enter it again there: it has an entry, and the header's registers.
+     * (Those the code does not hold are not read there again. But where it speculates, an entry looks at each.)
+     */
+    private fun reenterable(s: Block): Boolean =
+        s.site == null && s.entryDepth == 0 && java.util.Arrays.binarySearch(g.osrPcs, s.pc) >= 0 &&
+            (if (ks.speculates) s.entryRegs.let { regs -> regs != null && regs.all { it is Const || local[it] != null } } else s in entryReads)
+
+    /**
+     * What an entry by on-stack replacement at a loop's header reads, by the header: the values live there, and what the
+     * code made again before it (what LICM moved out of the loops around) is computed from, which may be of no use in them.
+     */
+    private val entryReads = HashMap<Block, Set<Value>>()
+
+    /**
+     * The registers of header [s] as an exit passes them to enter the code again there ([reenterable]). Where the entry
+     * does not look at each, null for those it does not read ([entryReads]): passed, they would be held to the loop's end
+     * for it, in registers that ART then lacks in the loop.
+     */
+    private fun reenterState(s: Block): FrameState {
+        val regs = s.entryRegs!!
+        if (ks.speculates) return FrameState(s.pc, regs.clone(), null)
+        val read = entryReads[s]!!
+        return FrameState(s.pc, Array(regs.size) { r -> regs[r].takeIf { it in read && local[it] != null } ?: NULL }, null)
+    }
+
+
+    /** The headers of loops with other loops in them, whatever call those are of. */
+    private val outer: Set<Block> by lazy {
+        g.blocks.filterTo(HashSet()) { h ->
+            h.loopHeader && Licm.body(g, h, h.preds.filter { index[it]!! >= index[h]!! }).any { it !== h && it.loopHeader }
+        }
+    }
+
+    /** The exits that leave the code to enter it again at a loop's header, by that. */
+    private val reentries = HashMap<Block, Label>()
+
+    /**
+     * The end of a back edge to loop header [s], the header's phis assigned: the interrupt check, and where it is made,
+     * whether the loop is to leave the code and enter it again (T2Code.reenter). Turns of loops in this one use up the same
+     * budget, and those of calls compiled inlined have no entry to leave for: a loop around others looks as soon as half
+     * of it is gone, or it would hardly ever be its turn.
+     */
+    private fun reenterCheck(s: Block) {
+        interruptCheck(label[s]!!, if (T2.REENTER_STRESS > 0) BUDGET else if (s in outer) BUDGET / 2 else 0)
+        mv.visitVarInsn(ALOAD, 0)
+        mv.visitMethodInsn(INVOKESTATIC, VM_RT, "reenter", "($OBJ)Z", false)
+        mv.visitJumpInsn(IFEQ, label[s])
+        mv.visitJumpInsn(GOTO, reentries.getOrPut(s) {
+            Label().also { exits.add(Exit(it, reenterState(s), counted = false, reenter = true)) }
+        })
     }
 
     protected fun trivialEdge(b: Block, s: Block) = s.phis.isEmpty() && index[s]!! > index[b]!!
@@ -577,7 +1088,7 @@ abstract class IrCodegen(
         mv.visitJumpInsn(IFGT, ok)
         mv.visitVarInsn(ALOAD, L_AGENT)
         mv.visitMethodInsn(INVOKEVIRTUAL, agentClass, "checkInterrupt", "()V", false)
-        iconst(4096)
+        iconst(BUDGET)
         mv.visitVarInsn(ISTORE, L_BUDGET)
         frame()
         mv.visitVarInsn(ALOAD, 0)
@@ -585,8 +1096,7 @@ abstract class IrCodegen(
         mv.visitMethodInsn(INVOKESTATIC, VM_RT, "canTierUp", "(${VM_FRAME_D}${OBJ}I)Z", false)
         mv.visitJumpInsn(IFEQ, ok)
         val l = Label()
-        // (a phi without a local was removed, nothing reading it: the register is dead at the header, where the
-        // bytecode reads it only for something unused, and any value does, as at an entry)
+        // (a phi without a local was removed: the register is dead at the header, GraphBuilder.removeDeadPhis)
         val regs = edgeRegs(b, s, s.entryRegs!!)
         for (r in regs.indices) regs[r].let { v -> if (v is Phi && local[v] == null) regs[r] = Const(deadValue) }
         exits.add(Exit(l, FrameState(s.pc, regs, null), counted = false, tierUp = true))
@@ -596,7 +1106,7 @@ abstract class IrCodegen(
 
     private fun terminator(b: Block, i: Inst) {
         when (i.op) {
-            Ir.GOTO -> edge(b, i.targets[0])
+            Ir.GOTO, Ir.TRY -> edge(b, i.targets[0])
             Ir.SWITCH -> {
                 switchIndex(i)
                 val stubs = Array(i.targets.size) { Label() }
@@ -624,8 +1134,30 @@ abstract class IrCodegen(
                 }
             }
             Ir.RETURN -> {
-                load(i.inputs[0], ks.any)
-                mv.visitInsn(ARETURN)
+                val v = i.inputs[0]
+                val dual = duals[v]
+                if (g.numResult && ks.isNumeric(kindOf(v))) {
+                    load(v, g.dialect.number)
+                    returnResult()
+                } else if (g.numResult && dual != null) {
+                    // the number as it is held; what is none, as such
+                    val odd = Label()
+                    mv.visitVarInsn(ALOAD, local[v]!!)
+                    mv.visitJumpInsn(IFNONNULL, odd)
+                    mv.visitVarInsn(DLOAD, dual)
+                    returnResult()
+                    mv.visitLabel(odd)
+                    mv.visitVarInsn(ALOAD, local[v]!!)
+                    returnValue()
+                } else {
+                    load(v, ks.any)
+                    returnValue()
+                }
+            }
+            Ir.LEAVE -> {
+                val l = Label()
+                exits.add(specExit(l, i, loop = true))
+                mv.visitJumpInsn(GOTO, l)
             }
             // (its target, where the activation resumes, is entered by the entry dispatch only)
             Ir.SUSPEND -> {
@@ -688,6 +1220,14 @@ abstract class IrCodegen(
     protected abstract fun allocateVirtual(em: Emit, v: Inst)
 
     /**
+     * Whether what [v]'s inputs after the first hold may be [v] itself: it is then made of the first alone ([allocateEmpty]:
+     * on the stack, the object left there) and given the others one by one ([fillVirtual]: the object, k and the value taken).
+     */
+    protected open fun holdsItself(v: Inst): Boolean = false
+    protected open fun allocateEmpty(em: Emit, v: Inst): Unit = throw IllegalStateException()
+    protected open fun fillVirtual(em: Emit, v: Inst): Unit = throw IllegalStateException()
+
+    /**
      * In an exit method: the record of call [site] compiled inlined, at [state] in its body, the record of the call
      * inlined in it in local [inner] (or null), left on the JVM stack: what the language's resumer ([T2Code.resumer])
      * takes. [value] pushes one value as the interpreter holds it, [array] several in an Object[].
@@ -704,9 +1244,6 @@ abstract class IrCodegen(
      * SUSPENDED) on the stack.
      */
     protected abstract fun suspendCall(em: Emit, i: Inst, value: (Value) -> Unit)
-
-    /** The values the code of an inlined call's body reads from locals besides its instructions' (its environment). */
-    protected abstract fun siteLocals(site: InlineSite): List<Value>
 
     /** An emitter of the language's code for exit method [m], its locals from [first] on. */
     protected abstract fun newEmitter(m: MethodVisitor, first: Int): Emit
@@ -743,8 +1280,37 @@ abstract class IrCodegen(
     private var lastLine = -1
 
     companion object {
+        /** In the state of an exit taken as a loop is entered: what the frame has in the register (VmDeopt.KEEP). */
+        private val KEEP = Const(null)
+        private val NULL = Const(null)
+
         /** The class [name] (internal form) implementing CompiledCode with [g]'s code, for class file [version]. */
+        /** The first local past those `run` keeps for good and the parameters of the method (Graph.direct). */
+        private fun firstLocal(g: Graph) =
+            g.method?.let { maxOf(L_REGS, 1 + it.slots) } ?: if (g.direct < 0) L_REGS else maxOf(L_REGS, (if (g.body) 2 else 4) + paramSlots(g.direct, g.numbers))
+
+        /** The locals [n] parameters take, those of [numbers] doubles (then with `odd`). */
+        fun paramSlots(n: Int, numbers: Int) = n + Integer.bitCount(numbers) + (if (numbers != 0) 1 else 0)
+
+        private fun paramsDesc(n: Int, numbers: Int) =
+            (0 until n).joinToString("") { if (numbers shr it and 1 != 0) "D" else OBJ } + (if (numbers != 0) OBJ else "")
+
+        /**
+         * The descriptor of T2Code.direct[n]: the caller's frame, the function, `this`, [n] arguments, those of
+         * [numbers] doubles; or, with [num], of T2Code.number[n].
+         */
+        fun directDesc(n: Int, numbers: Int = 0, num: Boolean = false) =
+            "($VM_FRAME_D$OBJ$OBJ" + paramsDesc(n, numbers) + ")" + (if (num) "D" else OBJ)
+
+        fun directName(n: Int, num: Boolean = false) = (if (num) "number" else "direct") + n
+
+        /** The descriptor of a method with [n] parameters whose frame is made already (Graph.body). */
+        fun bodyDesc(g: Graph) = "($VM_FRAME_D" + paramsDesc(g.direct, g.numbers) + ")" + (if (g.numResult) "D" else OBJ)
+
         const val SUPER = "dev/mooner/neonjs/jit/opt/T2Code"
+
+        /** The back edges between two interrupt checks. */
+        private const val BUDGET = 4096
         private const val INIT_D = "([Ljava/lang/Object;$CODE_UNIT_D)V"
 
         /**
@@ -787,16 +1353,19 @@ abstract class IrCodegen(
         /** The code of [g] for class [name] (internal form), generated once: written as it is, or with `run` split. */
         internal fun emit(g: Graph, name: String, version: Int): Emitted {
             // run is made in a tree first, to number its locals by use (renumber), and to split it where it is too large
-            val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+            val desc = g.method?.desc ?: if (g.direct < 0) "($VM_FRAME_D)$OBJ" else if (g.body) bodyDesc(g) else directDesc(g.direct, g.numbers, g.numResult)
+            val mv = MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, g.codeMethod, desc, null, null)
             mv.visitCode()
             // (the generator is handed a class writer for the dialects' sake: it writes nothing to it)
             val gen = g.dialect.codegen(g, mv, Kinds(g.kindSystem), JitClassWriter(), name)
             gen.emit()
             mv.visitMaxs(0, 0)
             mv.visitEnd()
-            renumber(mv, L_REGS)
+            renumber(mv, firstLocal(g))
             val source = if (LINE_NUMBERS && !g.baselineCode) g.dialect.sourceNameOf(g.code) else null
-            return Emitted(name, version, source, gen.exitMethods, mv, gen.hotCode, "$name ${g.code.name}")
+            return Emitted(name, version, source, gen.exitMethods, mv, gen.hotCode, "$name ${g.code.name}",
+                if (g.direct >= 0 || g.method != null) { cw -> g.dialect.directEntries(g, cw, name) } else null, g.dialect.codeClass,
+                { cw, init -> g.dialect.members(g, cw, init, name) })
         }
 
         /**
@@ -809,6 +1378,14 @@ abstract class IrCodegen(
             private val hotCode: HotCode? = null,
             /** What the code is called where the splitting is told of (`-Dneonjs.jit.splitDebug`). */
             private val label: String = name,
+            /** Writes the methods a direct entry's class has besides (Graph.direct). */
+            private val entries: ((org.objectweb.asm.ClassWriter) -> Unit)? = null,
+            /** The class's superclass ([Dialect.codeClass]). */
+            private val superName: String = SUPER,
+            /** Writes its fields and what its constructor gives them ([Dialect.members]). */
+            private val members: (org.objectweb.asm.ClassWriter, MethodVisitor) -> Unit = { _, _ -> },
+            /** Writes the class's header and its constructor, where they are not a [T2Code]'s. */
+            private val head: ((org.objectweb.asm.ClassWriter) -> Unit)? = null,
         ) {
             /** The regions of the last [split], and the bytes of the largest. */
             @JvmField var regions = 0
@@ -816,14 +1393,16 @@ abstract class IrCodegen(
 
             /** [cw] with the class started: its header and its constructor. */
             private fun <W : org.objectweb.asm.ClassWriter> writer(cw: W): W {
-                cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, SUPER, null)
+                if (head != null) return cw.also(head)
+                cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, superName, null)
                 source?.let { cw.visitSource(it, null) }
                 val init = cw.visitMethod(ACC_PUBLIC, "<init>", INIT_D, null, null)
                 init.visitCode()
                 init.visitVarInsn(ALOAD, 0)
                 init.visitVarInsn(ALOAD, 1)
                 init.visitVarInsn(ALOAD, 2)
-                init.visitMethodInsn(INVOKESPECIAL, SUPER, "<init>", INIT_D, false)
+                init.visitMethodInsn(INVOKESPECIAL, superName, "<init>", INIT_D, false)
+                members(cw, init)
                 init.visitInsn(RETURN)
                 init.visitMaxs(0, 0)
                 init.visitEnd()
@@ -835,6 +1414,7 @@ abstract class IrCodegen(
                 val cw = writer(JitClassWriter())
                 for (m in exits) m.accept(cw)
                 run.accept(cw)
+                entries?.invoke(cw)
                 cw.visitEnd()
                 return cw.toByteArray()
             }
@@ -854,9 +1434,10 @@ abstract class IrCodegen(
                 val cw = writer(org.objectweb.asm.ClassWriter(0))
                 for (m in exits) m.accept(cw)
                 run.accept(cw)
+                entries?.invoke(cw)
                 cw.visitEnd()
                 return try {
-                    codeLength(cw.toByteArray(), "run")
+                    codeLength(cw.toByteArray(), run.name)
                 } catch (e: org.objectweb.asm.MethodTooLargeException) {
                     tooLarge = e
                     Int.MAX_VALUE
@@ -875,9 +1456,13 @@ abstract class IrCodegen(
 
             /**
              * The class with `run` split into regions of [target] bytes or so, none of more than [limit]
-             * ([MethodSplitter]); a JitBailout where the code cannot be split so.
+             * ([MethodSplitter]), nor of [wide] where it has more than 256 locals and stack slots; a JitBailout where
+             * the code cannot be split so.
              */
-            fun split(target: Int, limit: Int): ByteArray {
+            fun split(target: Int, limit: Int, wide: Int = limit): ByteArray {
+                this.wide = wide
+                separate(run, L_REGS)
+                MethodSplitter.breakBlocks(run)
                 // (with what an earlier run counted, SplitProfile: the blocks that ran seldom put at the end; in a
                 // run that counts, the blocks made to count. Of `run` as it was generated, which is what has the
                 // same blocks in both runs)
@@ -964,6 +1549,9 @@ abstract class IrCodegen(
                 return split(null, target, limit)
             }
 
+            /** The most bytes of a region of more than 256 locals and stack slots. */
+            private var wide = Int.MAX_VALUE
+
             /** The bytes of the region the last split failed for, where it failed for one that cannot be cut and is too large. */
             private var oversize = 0
 
@@ -1012,14 +1600,19 @@ abstract class IrCodegen(
                 var size = 0
                 repeat(12) {
                     val s = splitter.split(starts)
-                    val cw = writer(JitClassWriter())
-                    for (m in s.regions) m.accept(cw)
-                    s.run.accept(cw)
-                    for (m in exits) m.accept(cw)
-                    cw.visitEnd()
+                    fun written(cw: org.objectweb.asm.ClassWriter): ByteArray {
+                        writer(cw)
+                        for (m in s.regions) m.accept(cw)
+                        s.run.accept(cw)
+                        for (m in exits) m.accept(cw)
+                        cw.visitEnd()
+                        return cw.toByteArray()
+                    }
                     val large = BooleanArray(s.regions.size)
+                    // (where one may be too large, the sizes first, without the frames: those take most of the time)
+                    val sure = MethodSplitter.estimate(s.run) <= limit && s.regions.all { MethodSplitter.estimate(it) <= minOf(limit, wide) }
                     val bytes = try {
-                        cw.toByteArray()
+                        written(if (sure) JitClassWriter() else org.objectweb.asm.ClassWriter(org.objectweb.asm.ClassWriter.COMPUTE_MAXS))
                     } catch (e: org.objectweb.asm.MethodTooLargeException) {
                         size = e.codeSize
                         if (!e.methodName.startsWith("r$")) throw JitBailout("split: ${e.methodName} of $size bytes")
@@ -1027,24 +1620,27 @@ abstract class IrCodegen(
                         null
                     }
                     if (bytes != null) {
-                        if (codeLength(bytes, "run") > limit) throw JitBailout("split: ${s.regions.size} regions")
+                        val sizes = codeSizes(bytes)
+                        if (sizes["run"]!!.bytes > limit) throw JitBailout("split: ${s.regions.size} regions")
                         size = 0
-                        for ((r, m) in s.regions.withIndex()) codeLength(bytes, m.name).let {
-                            size = maxOf(size, it)
-                            large[r] = it > limit
+                        var fit = true
+                        for ((r, m) in s.regions.withIndex()) sizes[m.name]!!.let {
+                            size = maxOf(size, it.bytes)
+                            large[r] = it.bytes > limit || it.slots > 256 && it.bytes > wide
+                            if (large[r]) fit = false
                         }
                         if (SPLIT_DEBUG) System.err.println("T2 split $label: code ${estimate()} regions ${s.regions.size}" +
-                            " bytes ${s.regions.sumOf { codeLength(bytes, it.name) }} largest $size nums ${s.nums} refs ${s.refs}" +
+                            " bytes ${s.regions.sumOf { sizes[it.name]!!.bytes }} largest $size nums ${s.nums} refs ${s.refs}" +
                             " entries ${s.counts.sumOf { it[0] }} reads ${s.counts.sumOf { it[1] }} exits ${s.counts.sumOf { it[2] }}" +
                             " writes ${s.counts.sumOf { it[3] }} copied ${s.counts.sumOf { it[4] }} calls ${s.counts.sumOf { it[5] }}" +
                             " in ${s.counts.count { it[5] > 0 }} shared blocks copied $unshared")
-                        if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${codeLength(bytes, m.name)}" +
+                        if (SPLIT_REGIONS) for ((r, m) in s.regions.withIndex()) System.err.println("  ${m.name}: bytes ${sizes[m.name]!!.bytes} slots ${sizes[m.name]!!.slots}" +
                             " entries ${s.counts[r][0]} reads ${s.counts[r][1]} exits ${s.counts[r][2]} writes ${s.counts[r][3]}" +
                             " copied ${s.counts[r][4]} calls ${s.counts[r][5]}")
-                        if (size <= limit) {
+                        if (fit) {
                             regions = s.regions.size
                             largest = size
-                            return bytes
+                            return if (sure) bytes else written(JitClassWriter())
                         }
                     }
                     starts = splitter.halve(starts, large) ?: throw JitBailout("split: a region of $size bytes").also { oversize = size }
@@ -1090,36 +1686,75 @@ abstract class IrCodegen(
             }
         }
 
+        /**
+         * Gives the locals of [m] from [first] on that hold values of several kinds (blockLocals: the values of one block
+         * share locals by their size) one local for each kind. A load reads what a store of its kind left, or the JVM's
+         * verifier would not take the method; so the code does what it did. The splitter needs it: a local a region
+         * hands to another has a home of one kind (MethodSplitter).
+         */
+        internal fun separate(m: MethodNode, first: Int) {
+            fun kind(insn: VarInsnNode) = if (insn.opcode >= ISTORE) insn.opcode - ISTORE else insn.opcode - ILOAD
+            val kinds = HashMap<Int, Int>()
+            var next = first
+            for (insn in m.instructions) when (insn) {
+                is VarInsnNode -> {
+                    kinds.merge(insn.`var`, 1 shl kind(insn), Int::or)
+                    next = maxOf(next, insn.`var` + 2)
+                }
+                is IincInsnNode -> {
+                    kinds.merge(insn.`var`, 1, Int::or)
+                    next = maxOf(next, insn.`var` + 2)
+                }
+            }
+            // (a wide value's second half used on its own as well)
+            fun wide(v: Int) = (kinds[v] ?: 0) and 0b1010 != 0
+            val mixed = kinds.filter { (v, k) -> v >= first && (Integer.bitCount(k) > 1 || wide(v) && kinds.containsKey(v + 1) || wide(v - 1)) }.keys
+            if (mixed.isEmpty()) return
+            val to = HashMap<Int, Int>()
+            fun local(v: Int, k: Int) = if (v !in mixed) v else to.getOrPut(v * 8 + k) { next.also { next += if (k == 1 || k == 3) 2 else 1 } }
+            for (insn in m.instructions) when (insn) {
+                is VarInsnNode -> insn.`var` = local(insn.`var`, kind(insn))
+                is IincInsnNode -> insn.`var` = local(insn.`var`, 0)
+            }
+            m.maxLocals = maxOf(m.maxLocals, next)
+        }
+
         private val WIDE_VARS = intArrayOf(DLOAD, DSTORE, LLOAD, LSTORE)
 
         /** The bytes of code of method [method] of class file [bytes] (its first of that name), or -1 without one. */
-        internal fun codeLength(bytes: ByteArray, method: String): Int {
+        internal fun codeLength(bytes: ByteArray, method: String): Int = codeSizes(bytes)[method]?.bytes ?: -1
+
+        /** A method's bytes of code, and the slots its locals and its stack take. */
+        internal class CodeSize(@JvmField val bytes: Int, @JvmField val slots: Int)
+
+        /** The sizes of the methods with code of class file [bytes], by name (the first's of a name). */
+        internal fun codeSizes(bytes: ByteArray): Map<String, CodeSize> {
+            val sizes = HashMap<String, CodeSize>()
             val r = org.objectweb.asm.ClassReader(bytes)
             val buf = CharArray(r.maxStringLength)
             var p = r.header + 6
             p += 2 + 2 * r.readUnsignedShort(p) // interfaces
-            fun skipMembers(): Int {
-                var q = p + 2
-                repeat(r.readUnsignedShort(p)) {
-                    var attrs = r.readUnsignedShort(q + 6)
-                    q += 8
-                    while (attrs-- > 0) q += 6 + r.readInt(q + 2)
-                }
-                return q
-            }
-            p = skipMembers() // fields
             var q = p + 2
-            repeat(r.readUnsignedShort(p)) {
+            repeat(r.readUnsignedShort(p)) { // fields
+                var attrs = r.readUnsignedShort(q + 6)
+                q += 8
+                while (attrs-- > 0) q += 6 + r.readInt(q + 2)
+            }
+            val methods = r.readUnsignedShort(q)
+            q += 2
+            repeat(methods) {
                 val name = r.readUTF8(q + 2, buf)
                 var attrs = r.readUnsignedShort(q + 6)
                 q += 8
                 while (attrs-- > 0) {
                     // Code: max_stack, max_locals, code_length
-                    if (name == method && r.readUTF8(q, buf) == "Code") return r.readInt(q + 10)
+                    if (r.readUTF8(q, buf) == "Code") {
+                        sizes.putIfAbsent(name, CodeSize(r.readInt(q + 10), r.readUnsignedShort(q + 6) + r.readUnsignedShort(q + 8)))
+                    }
                     q += 6 + r.readInt(q + 2)
                 }
             }
-            return -1
+            return sizes
         }
     }
 }

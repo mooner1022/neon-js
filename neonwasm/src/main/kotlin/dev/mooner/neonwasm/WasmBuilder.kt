@@ -202,12 +202,13 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
                 Op.GLOBAL_SET, Op.GLOBAL_SET_REF -> inst(op, arrayOf(pop()), result = false)
                 Op.TABLE_GET -> inst(op, arrayOf(pop()), result = true)
                 Op.TABLE_SET -> inst(op, take(2), result = false)
-                in Op.I32_LOAD..Op.I64_LOAD32_U -> inst(op, arrayOf(pop()), result = true)
-                in Op.I32_STORE..Op.I64_STORE32 -> inst(op, take(2), result = false)
+                // (an offset that differs between the class's functions: field Inst.b, from 1, in place of Inst.a)
+                in Op.I32_LOAD..Op.I64_LOAD32_U -> slot().let { make(op, arrayOf(pop()), if (it > 0) 0 else a, it, 0, result = true) }
+                in Op.I32_STORE..Op.I64_STORE32 -> slot().let { make(op, take(2), if (it > 0) 0 else a, it, 0, result = false) }
                 Op.MEMORY_SIZE -> inst(op, NO_VALUES, result = true)
                 Op.MEMORY_GROW -> inst(op, arrayOf(pop()), result = true)
-                Op.I32_CONST, Op.F32_CONST -> stack.add(Const(a))
-                Op.I64_CONST, Op.F64_CONST -> stack.add(Const((a.toLong() and 0xFFFFFFFFL) or (bb.toLong() shl 32)))
+                Op.I32_CONST, Op.F32_CONST -> if (slot() > 0) varying(at, ValType.I32) else stack.add(Const(a))
+                Op.I64_CONST, Op.F64_CONST -> if (slot() > 0) varying(at, ValType.I64) else stack.add(Const((a.toLong() and 0xFFFFFFFFL) or (bb.toLong() shl 32)))
                 Op.REF_NULL -> stack.add(Const(null))
                 Op.REF_IS_NULL -> inst(op, arrayOf(pop()), result = true)
                 Op.REF_FUNC -> inst(op, NO_VALUES, result = true)
@@ -220,14 +221,41 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
             false
         }
 
+        /** The field, from 1, of the class for the constant of the instruction (0: it is the same in every function of it). */
+        private fun At.slot(): Int = unit.slotAt?.get(pc) ?: 0
+
+        private var varyingIn: Block? = null
+        private val varying = HashMap<Pair<Int, Int>, Value>()
+
+        /** The value of the field for the constant of the instruction ([WasmShapes]), of [type]: read once in a block. */
+        private fun varying(at: At, type: Int) = with(at) {
+            if (varyingIn !== cur) {
+                varying.clear()
+                varyingIn = cur
+            }
+            val k = slot() - 1 to type
+            varying[k]?.let { stack.add(it) } ?: make(WasmIr.VARYING, NO_VALUES, k.first, 0, type, result = true).also { varying[k] = it }
+        }
+
         /**
          * A call of a function of type [t]: its arguments (and [extra] operands after them: `call_indirect`'s element)
-         * are the instruction's inputs, written to the frame at the height the interpreter has them at, and its results
-         * are read from there after it.
+         * are the instruction's inputs, passed as JVM parameters where the type allows it ([FuncType.direct]). Where it
+         * does not, they are written to the frame at the height the interpreter has them at, and the results are read
+         * from there after the call.
          */
         private fun call(at: At, t: FuncType, op: Int, a: Int, b: Int, extra: Int) = with(at) {
             val inputs = take(t.paramSlots + extra)
             val base = nregs + stack.size
+            if (t.direct && b < 1 shl 23) {
+                val result = if (t.resultSlots == 0) 0 else t.resultSlotTypes[0]
+                val defined = a - module.importedFuncs
+                when {
+                    op == Op.CALL_INDIRECT -> make(WasmIr.CALL_ELEMENT, inputs, a, (b shl 8) or result, base, result != 0)
+                    defined >= 0 -> make(WasmIr.CALL, inputs, defined, result, base, result != 0)
+                    else -> make(WasmIr.CALL_IMPORT, inputs, a, result, base, result != 0)
+                }
+                return@with
+            }
             make(op, inputs, a, b, base, result = false)
             for ((k, r) in t.resultSlotTypes.withIndex()) make(WasmIr.RESULT, NO_VALUES, base + k, 0, r, result = true)
         }

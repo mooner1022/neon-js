@@ -2,6 +2,7 @@ package dev.mooner.neonjs.jit
 
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.jit.opt.T2
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
@@ -148,7 +149,7 @@ object JvmCompiler {
     /** Most instructions after a GET_ELEM compiled twice (Gen.planSplit). */
     private const val MAX_SPLIT = 6
 
-    fun canCompile(cb: CodeBlock): Boolean = !cb.isGenerator && !cb.isAsync && cb.flags and CodeBlock.NO_JIT == 0
+    fun canCompile(cb: CodeBlock): Boolean = !cb.suspends && cb.flags and CodeBlock.NO_JIT == 0
 
     /**
      * The targets of the backward jumps (`JUMP`, `JUMP_IF_TRUE`, `JUMP_IF_FALSE`) in [code], sorted: the loop headers
@@ -221,7 +222,7 @@ object JvmCompiler {
         val classes = ArrayList<GeneratedClass>(inputs.size)
         for ((id, input) in inputs) {
             try {
-                val (name, bytes) = generate(input, definer.classFileVersion)
+                val (name, bytes) = generate(input, definer.classFileVersion, definer)
                 ids.add(id)
                 classes.add(GeneratedClass(name, bytes))
             } catch (e: Throwable) {
@@ -286,11 +287,11 @@ object JvmCompiler {
      * the input's [JitInput.identity]: equal names mean equal class files, in every run, so classes can be shared
      * between code blocks and a dex-converting definer can cache conversions across launches.
      */
-    fun generate(input: JitInput, version: Int = V17): Pair<String, ByteArray> {
+    fun generate(input: JitInput, version: Int = V17, definer: CodeDefiner? = null): Pair<String, ByteArray> {
         val suffix = if (JvmCodeDefiner.VISIBLE_CLASSES) counter.incrementAndGet().toString() else input.identity
         val name = $$"dev/mooner/neonjs/jit/JS$$${input.name}$$$suffix"
         val bytes = try {
-            classBytes(input, name, version, typed = TYPED, inline = true)
+            classBytes(input, name, version, typed = TYPED, inline = true, definer)
         } catch (e: Exception) {
             // inlined bodies make code larger, unboxed code too, and the type analysis gives up on some shapes: such
             // blocks get the code without inlined calls, or the Object code, as before them (deterministic, so equal
@@ -299,16 +300,48 @@ object JvmCompiler {
             try {
                 if (input.inlineSites.isEmpty()) throw e
                 notInlinedReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
-                classBytes(input, name, version, typed = true, inline = false)
+                classBytes(input, name, version, typed = true, inline = false, definer)
             } catch (e2: Exception) {
                 if (e2 !is org.objectweb.asm.MethodTooLargeException && e2 !is JitBailout) throw e2
                 untypedReasons.computeIfAbsent(reason(e2)) { AtomicLong() }.incrementAndGet()
-                classBytes(input, name, version, typed = false, inline = false)
+                classBytes(input, name, version, typed = false, inline = false, definer)
             }
         }
         DUMP_DIR?.let { dir -> runCatching { java.io.File(dir, name.substringAfterLast('/') + ".class").writeBytes(bytes) } }
         return name.replace('/', '.') to bytes
     }
+
+    /**
+     * Whether class [name], whose `run` takes [size] bytes, is written with `run` split into methods (T2.splitBaseline):
+     * where the platform would not compile it (HotSpot past 8,000 bytes: the code ran in the JVM's interpreter, slower
+     * than this engine's), or, a function with loops, where HotSpot would inline nothing more into it
+     * (CodeDefiner.clipsInlining). [whole] is the class with it as one method, which only some definers are asked of.
+     */
+    private fun splits(input: JitInput, name: String, size: Int, definer: CodeDefiner, whole: () -> ByteArray): Boolean {
+        val stress = T2.SPLIT_STRESS
+        if (size > CodeDefiner.HOTSPOT_MAX &&
+            (size > WHOLE_MAX || !definer.compilesLargeMethods() || !definer.compilesMethod(name, whole(), "run", size))) return true
+        return stress in 1 until size || ROOMY in 1 until size && definer.clipsInlining() && backEdgeTargets(input.code).isNotEmpty()
+    }
+
+    private fun split(input: JitInput, name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, definer: CodeDefiner): ByteArray =
+        T2.splitBaseline(name, version, run, if (T2.SPLIT_STRESS > 0) T2.SPLIT_STRESS else ROOMY_REGION, definer) { header(it, input, name, version) }
+
+    /**
+     * The most bytes a function with loops may have before it is split for what it calls to be inlined, and those of the
+     * regions then. `-Dneonjs.jit.roomy=0`: only what the platform would not compile is split.
+     */
+    private val ROOMY = Integer.getInteger("neonjs.jit.roomy", 3000)
+    private val ROOMY_REGION = Integer.getInteger("neonjs.jit.roomyRegion", 2500)
+
+    /**
+     * The bytes past which no definer is asked whether its platform compiles a method: hardly any so large does (ART's
+     * limit is 10,000 code units), and writing its class to ask takes a time that grows with the square of its size.
+     */
+    private const val WHOLE_MAX = 3 * CodeDefiner.HOTSPOT_MAX
+
+    /** The ints of bytecode from which a function may take more than [ROOMY] bytes (four or five an int, seldom more than ten). */
+    private const val TREE_FIRST = 250
 
     /**
      * Whether generated code keeps numbers in unboxed `double` locals (see [TypeAnalysis]); `-Dneonjs.jit.typed=false`
@@ -348,8 +381,8 @@ object JvmCompiler {
     /** Blocks compiled without unboxed values, by reason (see [generate]). */
     @JvmField val untypedReasons = java.util.concurrent.ConcurrentHashMap<String, AtomicLong>()
 
-    private fun classBytes(input: JitInput, name: String, version: Int, typed: Boolean, inline: Boolean): ByteArray {
-        val cw = JitClassWriter()
+    /** The class but for `run`. */
+    private fun header(cw: org.objectweb.asm.ClassWriter, input: JitInput, name: String, version: Int) {
         cw.visit(version, ACC_PUBLIC or ACC_FINAL or ACC_SUPER, name, null, "java/lang/Object", arrayOf("dev/mooner/neonjs/jit/CompiledCode"))
         input.sourceName?.let { cw.visitSource(it, null) }
         val init = cw.visitMethod(ACC_PUBLIC, "<init>", "()V", null, null)
@@ -359,7 +392,35 @@ object JvmCompiler {
         init.visitInsn(RETURN)
         init.visitMaxs(0, 0)
         init.visitEnd()
-        val mv = cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+    }
+
+    private fun runNode() = org.objectweb.asm.tree.MethodNode(ASM9, ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null)
+
+    private fun classBytes(input: JitInput, name: String, version: Int, typed: Boolean, inline: Boolean, definer: CodeDefiner?): ByteArray {
+        fun whole(): ByteArray {
+            val cw = JitClassWriter()
+            header(cw, input, name, version)
+            emitRun(input, cw.visitMethod(ACC_PUBLIC or ACC_FINAL, "run", "($VM_FRAME_D)$OBJ", null, null), typed, inline)
+            cw.visitEnd()
+            return cw.toByteArray()
+        }
+        if (definer == null || !T2.SPLIT || input.code.size < TREE_FIRST && T2.SPLIT_STRESS <= 0) return whole()
+        // A function that may have to be split: as a tree, whose size is found without the frames of the whole method.
+        // Those take a time that grows with the square of its size (a script of 21,000 ints of code: 4.5 s).
+        val run = runNode()
+        emitRun(input, run, typed, inline)
+        val size = T2.baselineSize(name, version, run) { header(it, input, name, version) }
+        var bytes: ByteArray? = null
+        if (!splits(input, name, size, definer) { whole().also { bytes = it } }) return bytes ?: whole()
+        return try {
+            split(input, name, version, run, definer)
+        } catch (e: JitBailout) {
+            if (size == Int.MAX_VALUE) throw e
+            bytes ?: whole()
+        }
+    }
+
+    private fun emitRun(input: JitInput, mv: MethodVisitor, typed: Boolean, inline: Boolean) {
         mv.visitCode()
         // (CompiledCode.run takes the core's VmFrame: JavaScript's frame from here on)
         mv.visitVarInsn(ALOAD, L_FRAME)
@@ -368,8 +429,6 @@ object JvmCompiler {
         Gen(input, mv, typed, inlining = inline).emit()
         mv.visitMaxs(0, 0)
         mv.visitEnd()
-        cw.visitEnd()
-        return cw.toByteArray()
     }
 
     internal fun sanitize(s: String): String {
@@ -381,11 +440,11 @@ object JvmCompiler {
     /**
      * What the body of a call compiled inlined reads instead of its own frame's state (see Gen.emitInlineCall), and what
      * an exit in it needs of the call: its pc, the kinds of the caller's values below its operands (on the JVM stack
-     * while the body runs), the function and the arguments.
+     * while the body runs, or in locals: belowTemps), the function and the arguments.
      */
     private class InlineCtx(
         val constsLocal: Int, val envLocal: Int, val thisLocal: Int, val resultLocal: Int, val resultKind: Byte, val exit: Label,
-        val callPc: Int, val below: ByteArray, val fnLocal: Int, val argLocals: IntArray, val argKinds: ByteArray,
+        val callPc: Int, val below: ByteArray, val belowTemps: IntArray?, val fnLocal: Int, val argLocals: IntArray, val argKinds: ByteArray,
     )
 
     private class Gen(
@@ -910,6 +969,9 @@ object JvmCompiler {
             for (i in n - 1 downTo 0) temps[i] = storeTemp(kinds[i])
             repeat(n) { st.pop() }
             val below = st.toArray()
+            // (HotSpot compiles a running loop only where nothing else is on the operand stack: "stack not empty at OSR
+            // entry point". A function that goes round a loop of the body for long would stay in its interpreter.)
+            val belowTemps = if (below.isNotEmpty() && backEdgeTargets(callee.code).isNotEmpty()) spill(below) else null
             var end = first
             if (r != JT.ANY) simulateRegion(first, below.copyOf(below.size + 1).also { it[below.size] = r }, allowPop = true, ta)?.let { end = it.end }
             val slow = Label()
@@ -966,12 +1028,13 @@ object JvmCompiler {
             val exit = Label()
             callee.inl = InlineCtx(
                 constsLocal, envLocal, thisLocal, resultLocal, r, exit,
-                pc, below, fn, IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] },
+                pc, below, belowTemps, fn, IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] },
             )
             callee.emitInlined(IntArray(argc) { temps[2 + it] }, ByteArray(argc) { kinds[2 + it] })
             mv.visitLabel(exit)
             frame()
             rt("inlineExit", "($FRAME_D)V")
+            belowTemps?.let { unspill(below, it) }
             st.set(below)
             loadTemp(r, resultLocal)
             st.push(r)
@@ -980,6 +1043,7 @@ object JvmCompiler {
             mv.visitJumpInsn(GOTO, merge)
             // the ordinary call
             mv.visitLabel(slow)
+            belowTemps?.let { unspill(below, it) }
             st.set(below)
             for (i in 0 until n) {
                 loadTemp(kinds[i], temps[i])
@@ -994,6 +1058,17 @@ object JvmCompiler {
             mv.visitLabel(merge)
             inlinedCalls.incrementAndGet()
             return end
+        }
+
+        /** The values on the JVM operand stack, of [kinds], into locals; [unspill] puts them back. */
+        private fun spill(kinds: ByteArray): IntArray {
+            val temps = IntArray(kinds.size)
+            for (k in kinds.indices.reversed()) temps[k] = storeTemp(kinds[k])
+            return temps
+        }
+
+        private fun unspill(kinds: ByteArray, temps: IntArray) {
+            for (k in kinds.indices) loadTemp(kinds[k], temps[k])
         }
 
         /**
@@ -1023,8 +1098,7 @@ object JvmCompiler {
                     rt("deopt", "(${FRAME_D}I$CONSTS_D)$OBJ")
                 } else {
                     val o = outer!!
-                    val belowTemps = IntArray(inl.below.size)
-                    for (k in inl.below.indices.reversed()) belowTemps[k] = storeTemp(inl.below[k])
+                    val belowTemps = inl.belowTemps ?: spill(inl.below)
                     frame()
                     iconst(inl.callPc)
                     o.values(ByteArray(o.cb.numRegs) { o.ta!!.regKind(inl.callPc, it) }, inl.below, belowTemps)
@@ -1430,6 +1504,18 @@ object JvmCompiler {
                         return
                     }
                 }
+                Op.TO_KEY_FOR_BASE -> {
+                    val key = st.peek(0)
+                    if (JT.isNum(key)) {
+                        // (obj key -- obj key): only the base is checked
+                        convertTo(st.toArray().also { it[it.size - 2] = JT.ANY })
+                        val t = storeTemp(key)
+                        mv.visitInsn(DUP)
+                        loadTemp(key, t)
+                        if (key == JT.INT) rt("keyForBaseI", "(${OBJ}I)I") else rt("keyForBaseD", "(${OBJ}D)D")
+                        return
+                    }
+                }
                 Op.PUT_ELEM -> {
                     val key = st.peek(1)
                     val stored = ta.putElemResult(key, st.peek(0))
@@ -1458,6 +1544,18 @@ object JvmCompiler {
                         st.push(JT.ANY)
                         return
                     }
+                }
+            }
+            if (op == Op.TO_PART && JT.isNum(st.peek(0))) return
+            if (op == Op.CONCAT && a <= 4) {
+                // one part a number: written into the string without a box
+                val at = (0 until a).firstOrNull { JT.isNum(st.peek(a - 1 - it)) }
+                if (at != null) {
+                    convertTo(st.toArray().also { k -> for (i in 0 until a) k[k.size - a + i] = if (i == at) JT.NUM else JT.ANY })
+                    concat(a, at)
+                    repeat(a) { st.pop() }
+                    st.push(JT.ANY)
+                    return
                 }
             }
             // everything else: the Object code; its results are Objects
@@ -1581,6 +1679,7 @@ object JvmCompiler {
             return when (op) {
                 Op.CALL, Op.TAIL_CALL, Op.CALL_EVAL, Op.SUPER_CALL, Op.COPY_DATA_PROPS_EXCL -> -(a + 1)
                 Op.NEW -> -a
+                Op.CONCAT -> 1 - a
                 Op.NEW_OBJECT_LITERAL -> 1 - b
                 Op.MAKE_CLASS -> 2 - ((if (b and 1 != 0) 1 else 0) + (if (b and 2 != 0) 1 else 0))
                 Op.DECLARE_GLOBALS, Op.DECLARE_EVAL -> -b
@@ -1608,6 +1707,15 @@ object JvmCompiler {
                     val t4 = temp(); val t3 = temp(); val t2 = temp(); val t1 = temp()
                     mv.visitVarInsn(ASTORE, t4); mv.visitVarInsn(ASTORE, t3); mv.visitVarInsn(ASTORE, t2); mv.visitVarInsn(ASTORE, t1)
                     for (t in intArrayOf(t4, t1, t2, t3)) mv.visitVarInsn(ALOAD, t)
+                }
+                Op.LOAD_ARG -> {
+                    val inl = inl
+                    if (inl == null) emitHelper(op, pc, a, b, c)
+                    else if (a < inl.argLocals.size) {
+                        // (an inlined body: the call's argument, undefined past them)
+                        loadTemp(inl.argKinds[a], inl.argLocals[a])
+                        convert(inl.argKinds[a], JT.ANY)
+                    } else pushUndefined()
                 }
                 Op.LOAD_REG -> mv.visitVarInsn(ALOAD, reg(a))
                 Op.STORE_REG -> mv.visitVarInsn(ASTORE, reg(a))

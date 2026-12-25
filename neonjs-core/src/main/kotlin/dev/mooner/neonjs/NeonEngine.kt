@@ -161,7 +161,7 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
         var executionMode = ExecutionMode.ADAPTIVE
         var jitThreshold = 1000
         var backgroundCompilation = true
-        var optimizingTier = java.lang.Boolean.getBoolean("neonjs.jit.tier2")
+        var optimizingTier = dev.mooner.neonjs.runtime.VmConfig.TIER2
         var sandbox = SandboxPolicy.UNRESTRICTED
         var hostAccess = HostAccess.NONE
         var directHostCalls = true
@@ -226,10 +226,10 @@ class NeonEngine private constructor(b: Builder) : AutoCloseable {
         fun backgroundCompilation(enabled: Boolean) = apply { backgroundCompilation = enabled }
 
         /**
-         * Experimental, off by default (`-Dneonjs.jit.tier2=true` turns it on too): compiled functions are compiled again
-         * by the optimizing tier (docs/OPTIMIZING_TIER.md), which speculates on the types the interpreter saw and
-         * inlines calls deeply, and leaves to the interpreter when a speculation fails. The second compilation runs on a
-         * background thread of its own; the first code runs meanwhile.
+         * Whether hot compiled functions are compiled again by the optimizing tier (docs/OPTIMIZING_TIER.md), which
+         * speculates on the types the interpreter saw and inlines calls deeply, and leaves to the interpreter when a
+         * speculation fails. The second compilation runs on a background thread of its own; the first code runs
+         * meanwhile. On by default (`-Dneonjs.jit.tier2=false` turns it off for every engine).
          */
         fun optimizingTier(enabled: Boolean) = apply { optimizingTier = enabled }
         fun sandbox(p: SandboxPolicy) = apply { sandbox = p }

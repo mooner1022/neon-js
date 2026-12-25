@@ -20,7 +20,7 @@ class Kinds(@JvmField val system: KindSystem) {
      * of what the code stores in it (SET_HOME), found with the phis: a handler's entry waits for the kinds of the
      * values stored, so a loop around a `try` keeps its numbers where the handler keeps them too. (Read as "anything"
      * until then, a counter the handler changes made every value of the loop an Object: the handler's result meets the
-     * loop's phis.)
+     * loop's phis.) So is what a suspended activation resumes with (RESUME_SLOT): of the kind of what the suspension wrote.
      */
     fun infer(g: Graph) {
         if (!infer(g, waitForHomes = true)) infer(g, waitForHomes = false)
@@ -66,7 +66,15 @@ class Kinds(@JvmField val system: KindSystem) {
                     if (!i.hasResult) continue
                     // an input without a kind yet (a phi of a loop not seen through): wait for it
                     if (i.inputs.any { of(it) == none }) continue
-                    val k = if (i.op != Ir.LOAD_HOME) result(i) else homes[i.a] ?: if (waitForHomes) continue else any
+                    val k = when (i.op) {
+                        Ir.LOAD_HOME -> homes[i.a] ?: if (waitForHomes) continue else any
+                        Ir.RESUME_SLOT -> {
+                            val was = (if (g.resumeKinds) g.resumed(i) else null)?.let { of(it) } ?: any
+                            if (was == none) continue
+                            system.resumeKind(was)
+                        }
+                        else -> result(i)
+                    }
                     if (k != i.kind) {
                         i.kind = k
                         changed = true
@@ -74,6 +82,8 @@ class Kinds(@JvmField val system: KindSystem) {
                 }
             }
         }
+        // (a home nothing is stored in has any value: what was found without it does not hold)
+        if (waitForHomes && g.blocks.any { b -> b.insts.any { it.op == Ir.LOAD_HOME && it.kind == none } }) return false
         // a phi whose inputs never got a kind only merges itself: nothing reads a number from it
         for (b in g.blocks) {
             for (p in b.phis) if (p.kind == none) p.kind = any

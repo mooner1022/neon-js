@@ -27,6 +27,13 @@ interface CodeDefiner {
     fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*>
 
     /**
+     * [define] for a class no other run of the program makes again: the optimizing tier's, made for the shapes and values
+     * one context saw and named by a counter. A definer that keeps classes across runs (DexCodeDefiner's cache
+     * directory) has nothing to gain from keeping it.
+     */
+    fun defineOnce(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> = define(name, bytes, parent)
+
+    /**
      * Defines [classes] (distinct names, none referring to another) together; element i of the result is the class
      * of `classes[i]`. Definers whose unit of definition is costly (a dex file and a class loader on Android)
      * override this to define a batch at once; if it throws, the caller defines the classes one by one.
@@ -47,6 +54,18 @@ interface CodeDefiner {
      * platform compiles none (the optimizing tier then splits such a method without writing its class to ask).
      */
     fun compilesLargeMethods(): Boolean = true
+
+    /**
+     * The most bytes of JVM code a method that a larger one is split into may have, [wide] one of more than 256 locals
+     * and stack slots: at most the size every platform compiles, less where the definer's work on smaller ones is less.
+     */
+    fun splitSize(wide: Boolean): Int = HOTSPOT_MAX
+
+    /**
+     * Whether the platform's JIT inlines nothing more into a method once its bytes and those of what it inlined come to
+     * 8,000: HotSpot's `ClipInlining`. Every call of a method near that size stays one, however small what it calls.
+     */
+    fun clipsInlining(): Boolean = true
 
     companion object {
         /** The largest method HotSpot compiles by default (`-XX:+DontCompileHugeMethods`). */

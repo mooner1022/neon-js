@@ -103,8 +103,12 @@ class ReleasingTest {
                 }
                 null
             }
-            c.eval("setTimeout(() => record('timer'), 100)")
+            val looping = CountDownLatch(1)
+            c.setFunction("looping") { looping.countDown(); null }
+            c.eval("setTimeout(looping, 0); setTimeout(() => record('timer'), 100)")
             val loop = thread { c.runEventLoop(10_000) }
+            // (the loop has the context until it waits: a call that came first would have the loop run in it, timer and all)
+            assertTrue(looping.await(10, TimeUnit.SECONDS))
             // a call into the context while its loop waits for the timer, which lets go in turn
             val call = thread { c.eval("hold(); record('call resumed')") }
             assertTrue(held.await(10, TimeUnit.SECONDS))

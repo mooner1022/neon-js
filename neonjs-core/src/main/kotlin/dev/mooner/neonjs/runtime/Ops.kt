@@ -1,6 +1,5 @@
 package dev.mooner.neonjs.runtime
 
-import java.math.BigInteger
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.pow
@@ -42,17 +41,20 @@ object Ops {
 
     // ------------------------------------------------------------------ type tests
 
+    // (in all of these an object is told before a string: whether an object's class has an interface, CharSequence, takes a
+    // search of all it has, ~15 ns on HotSpot and ART, and its superclass a load or two)
+
     @JvmStatic
-    fun typeOf(v: Any?): String = when (v) {
-        Undefined -> "undefined"
-        Null -> "object"
-        is Boolean -> "boolean"
-        is Double -> "number"
-        is CharSequence -> "string"
-        is JSSymbol -> "symbol"
-        is BigInteger -> "bigint"
-        is JSObject -> if (v.special and JSObject.HTMLDDA != 0) "undefined" else if (v.isCallable) "function" else "object"
-        null -> "undefined"
+    fun typeOf(v: Any?): String = when {
+        v is JSObject -> if (v.special and JSObject.HTMLDDA != 0) "undefined" else if (v.isCallable) "function" else "object"
+        v is Double -> "number"
+        v is String -> "string"
+        v === Undefined || v == null -> "undefined"
+        v === Null -> "object"
+        v is Boolean -> "boolean"
+        v is CharSequence -> "string"
+        v is JSSymbol -> "symbol"
+        v is JSBigInt -> "bigint"
         else -> "object"
     }
 
@@ -62,13 +64,14 @@ object Ops {
     // ------------------------------------------------------------------ conversions
 
     @JvmStatic
-    fun toBoolean(v: Any?): Boolean = when (v) {
-        is Boolean -> v
-        is Double -> !(v == 0.0 || v.isNaN())
-        is CharSequence -> v.isNotEmpty()
-        Undefined, Null, null -> false
-        is BigInteger -> v.signum() != 0
-        is JSObject -> v.special and JSObject.HTMLDDA == 0
+    fun toBoolean(v: Any?): Boolean = when {
+        v is Boolean -> v
+        v is JSObject -> v.special and JSObject.HTMLDDA == 0
+        v === Undefined || v === Null || v == null -> false
+        v is Double -> !(v == 0.0 || v.isNaN())
+        v is String -> v.length != 0
+        v is CharSequence -> v.length != 0
+        v is JSBigInt -> v.signum() != 0
         else -> true
     }
 
@@ -114,20 +117,20 @@ object Ops {
         Null -> 0.0
         is CharSequence -> NumberConv.stringToNumber(v)
         is JSSymbol -> throw JSException.typeError("Cannot convert a Symbol value to a number")
-        is BigInteger -> throw JSException.typeError("Cannot convert a BigInt value to a number")
+        is JSBigInt -> throw JSException.typeError("Cannot convert a BigInt value to a number")
         is JSObject -> toNumber(toPrimitive(v, HINT_NUMBER))
         null -> Double.NaN
         is Number -> v.toDouble()
         else -> Double.NaN
     }
 
-    /** ToNumeric: returns Double or BigInteger. */
+    /** ToNumeric: returns Double or JSBigInt. */
     @JvmStatic
     fun toNumeric(v: Any?): Any {
         if (v is Double) return v
-        if (v is BigInteger) return v
+        if (v is JSBigInt) return v
         val p = toPrimitive(v, HINT_NUMBER)
-        if (p is BigInteger) return p
+        if (p is JSBigInt) return p
         return toNumber(p)
     }
 
@@ -186,7 +189,7 @@ object Ops {
         is Boolean -> if (v) "true" else "false"
         Undefined -> "undefined"
         Null -> "null"
-        is BigInteger -> BigInts.toString(v)
+        is JSBigInt -> BigInts.toString(v)
         is JSSymbol -> throw JSException.typeError("Cannot convert a Symbol value to a string")
         is JSObject -> toString(toPrimitive(v, HINT_STRING))
         null -> "undefined"
@@ -220,7 +223,7 @@ object Ops {
         is Double -> JSPrimitiveWrapper(realm.numberPrototype, v)
         is CharSequence -> JSStringObject(realm.stringPrototype, v.toString())
         is JSSymbol -> JSPrimitiveWrapper(realm.symbolPrototype, v)
-        is BigInteger -> JSPrimitiveWrapper(realm.bigintPrototype, v)
+        is JSBigInt -> JSPrimitiveWrapper(realm.bigintPrototype, v)
         else -> throw JSException.typeError("Cannot convert to object")
     }
 
@@ -247,7 +250,8 @@ object Ops {
     const val MAX_BIGINT_BITS = 1 shl 30
 
     @JvmStatic
-    fun checkBigInt(b: BigInteger): BigInteger {
+    fun checkBigInt(b: JSBigInt): JSBigInt {
+        if (!b.isLarge) return b
         val bits = b.bitLength()
         if (bits > MAX_BIGINT_BITS) throw JSException.rangeError("Maximum BigInt size exceeded")
         // the linear operations (add, subtract, not, the bitwise ones) on large values count against the limits
@@ -256,9 +260,9 @@ object Ops {
     }
 
     @JvmStatic
-    fun stringToBigInt(str: CharSequence): BigInteger? {
+    fun stringToBigInt(str: CharSequence): JSBigInt? {
         val s = NumberConv.trim(str)
-        if (s.isEmpty()) return BigInteger.ZERO
+        if (s.isEmpty()) return JSBigInt.ZERO
         try {
             if (s.length > 2 && s[0] == '0') {
                 val radix = when (s[1]) { 'x', 'X' -> 16; 'o', 'O' -> 8; 'b', 'B' -> 2; else -> 0 }
@@ -278,10 +282,10 @@ object Ops {
     }
 
     @JvmStatic
-    fun toBigInt(v: Any?): BigInteger {
+    fun toBigInt(v: Any?): JSBigInt {
         return when (val p = toPrimitive(v, HINT_NUMBER)) {
-            is BigInteger -> p
-            is Boolean -> if (p) BigInteger.ONE else BigInteger.ZERO
+            is JSBigInt -> p
+            is Boolean -> if (p) JSBigInt.ONE else JSBigInt.ZERO
             is CharSequence -> stringToBigInt(p) ?: throw JSException.syntaxError("Cannot convert $p to a BigInt")
             Undefined, Null -> throw JSException.typeError("Cannot convert ${toString(p)} to a BigInt")
             is Double -> throw JSException.typeError("Cannot convert ${NumberConv.toString(p)} to a BigInt")
@@ -291,7 +295,7 @@ object Ops {
     }
 
     @JvmStatic
-    fun bigIntFromDouble(d: Double): BigInteger = java.math.BigDecimal(d).toBigIntegerExact()
+    fun bigIntFromDouble(d: Double): JSBigInt = JSBigInt.of(d)
 
     @JvmStatic
     fun isIntegral(d: Double): Boolean = d == floor(d) && !d.isInfinite()
@@ -304,10 +308,11 @@ object Ops {
         // the common case of strings (`cmd === "help"`, a switch's cases): String.equals, an intrinsic comparing lengths
         // first, instead of two interface calls of CharSequence.length and two toString()s
         if (a is String && b is String) return a == b
+        if (a is JSObject) return a === b
         if (a is CharSequence) return b is CharSequence && (a === b || contentEquals(a, b))
-        if (a is BigInteger) {
-            if (b !is BigInteger) return false
-            if (a.bitLength() >= 1 shl 18) Agent.current.get()?.work((a.bitLength() ushr 3).toLong())
+        if (a is JSBigInt) {
+            if (b !is JSBigInt) return false
+            if (a.isLarge && a.bitLength() >= 1 shl 18) Agent.current.get()?.work((a.bitLength() ushr 3).toLong())
             return a == b
         }
         if (a is Boolean) return b is Boolean && a == b
@@ -345,6 +350,8 @@ object Ops {
         var y = b
         while (true) {
             if (x is Double && y is Double) return x == y
+            if (x is JSObject && y is JSObject) return x === y
+            if (x is String && y is String) return x == y
             if (x is CharSequence && y is CharSequence) return contentEquals(x, y)
             if (sameType(x, y)) return strictEquals(x, y)
             val xn = x === Undefined || x === Null || (x is JSObject && x.special and JSObject.HTMLDDA != 0)
@@ -354,39 +361,38 @@ object Ops {
             if (x === Undefined || x === Null || y === Undefined || y === Null) return false
             if (x is Double && y is CharSequence) return x == NumberConv.stringToNumber(y)
             if (x is CharSequence && y is Double) return NumberConv.stringToNumber(x) == y
-            if (x is BigInteger && y is CharSequence) {
+            if (x is JSBigInt && y is CharSequence) {
                 val n = stringToBigInt(y) ?: return false
                 return x == n
             }
-            if (x is CharSequence && y is BigInteger) {
+            if (x is CharSequence && y is JSBigInt) {
                 val n = stringToBigInt(x) ?: return false
                 return n == y
             }
             if (x is Boolean) { x = if (x) 1.0 else 0.0; continue }
             if (y is Boolean) { y = if (y) 1.0 else 0.0; continue }
-            if ((x is Double || x is CharSequence || x is BigInteger || x is JSSymbol) && y is JSObject) { y = toPrimitive(y); continue }
-            if (x is JSObject && (y is Double || y is CharSequence || y is BigInteger || y is JSSymbol)) { x = toPrimitive(x); continue }
-            if (x is BigInteger && y is Double) return bigIntEqualsNumber(x, y)
-            if (x is Double && y is BigInteger) return bigIntEqualsNumber(y, x)
+            if ((x is Double || x is CharSequence || x is JSBigInt || x is JSSymbol) && y is JSObject) { y = toPrimitive(y); continue }
+            if (x is JSObject && (y is Double || y is CharSequence || y is JSBigInt || y is JSSymbol)) { x = toPrimitive(x); continue }
+            if (x is JSBigInt && y is Double) return bigIntEqualsNumber(x, y)
+            if (x is Double && y is JSBigInt) return bigIntEqualsNumber(y, x)
             return false
         }
     }
 
-    private fun bigIntEqualsNumber(b: BigInteger, d: Double): Boolean {
+    private fun bigIntEqualsNumber(b: JSBigInt, d: Double): Boolean {
         if (d != d || d.isInfinite()) return false
-        if (d != floor(d)) return false
-        return b == bigIntFromDouble(d)
+        return compareBigIntToDouble(b, d) == 0
     }
 
-    private fun sameType(x: Any?, y: Any?): Boolean = when (x) {
-        Undefined -> y === Undefined
-        Null -> y === Null
-        is Boolean -> y is Boolean
-        is Double -> y is Double
-        is CharSequence -> y is CharSequence
-        is JSSymbol -> y is JSSymbol
-        is BigInteger -> y is BigInteger
-        is JSObject -> y is JSObject
+    private fun sameType(x: Any?, y: Any?): Boolean = when {
+        x is JSObject -> y is JSObject
+        x === Undefined -> y === Undefined
+        x === Null -> y === Null
+        x is Boolean -> y is Boolean
+        x is Double -> y is Double
+        x is CharSequence -> y is CharSequence
+        x is JSSymbol -> y is JSSymbol
+        x is JSBigInt -> y is JSBigInt
         else -> false
     }
 
@@ -396,22 +402,22 @@ object Ops {
     @JvmStatic
     fun lessThanPrim(px: Any?, py: Any?): Boolean? {
         if (px is CharSequence && py is CharSequence) return px.toString() < py.toString()
-        if (px is BigInteger && py is CharSequence) {
+        if (px is JSBigInt && py is CharSequence) {
             val ny = stringToBigInt(py) ?: return null
             return px < ny
         }
-        if (px is CharSequence && py is BigInteger) {
+        if (px is CharSequence && py is JSBigInt) {
             val nx = stringToBigInt(px) ?: return null
             return nx < py
         }
-        val nx = px as? BigInteger ?: toNumber(px)
-        val ny = py as? BigInteger ?: toNumber(py)
+        val nx = px as? JSBigInt ?: toNumber(px)
+        val ny = py as? JSBigInt ?: toNumber(py)
         if (nx is Double && ny is Double) {
             if (nx.isNaN() || ny.isNaN()) return null
             return nx < ny
         }
-        if (nx is BigInteger && ny is BigInteger) return nx < ny
-        if (nx is BigInteger) {
+        if (nx is JSBigInt && ny is JSBigInt) return nx < ny
+        if (nx is JSBigInt) {
             val d = ny as Double
             if (d != d) return null
             if (d == Double.POSITIVE_INFINITY) return true
@@ -422,21 +428,24 @@ object Ops {
         if (d != d) return null
         if (d == Double.POSITIVE_INFINITY) return false
         if (d == Double.NEGATIVE_INFINITY) return true
-        return compareBigIntToDouble(ny as BigInteger, d) > 0
+        return compareBigIntToDouble(ny as JSBigInt, d) > 0
     }
 
     /**
      * The sign of [b] - [d], for a finite [d]. A finite double is below 2^1024, so a longer BigInt is beyond every one:
-     * through BigDecimal, `(1n << 100000000n) < 0.5` scaled the BigInt by a power of ten, seconds with no check.
+     * `(1n << 100000000n) < 0.5` takes no arithmetic.
      */
-    private fun compareBigIntToDouble(b: BigInteger, d: Double): Int {
+    private fun compareBigIntToDouble(b: JSBigInt, d: Double): Int {
         if (b.bitLength() > 1024) return b.signum()
-        return java.math.BigDecimal(b).compareTo(java.math.BigDecimal(d))
+        val whole = floor(d)
+        val c = b.compareTo(JSBigInt.of(whole))
+        return if (c == 0 && d > whole) -1 else c
     }
 
     @JvmStatic
     fun lt(a: Any?, b: Any?): Boolean {
         if (a is Double && b is Double) return a < b
+        if (a is JSBigInt && b is JSBigInt) return a < b
         val pa = toPrimitive(a, HINT_NUMBER)
         val pb = toPrimitive(b, HINT_NUMBER)
         return lessThanPrim(pa, pb) == true
@@ -445,6 +454,7 @@ object Ops {
     @JvmStatic
     fun gt(a: Any?, b: Any?): Boolean {
         if (a is Double && b is Double) return a > b
+        if (a is JSBigInt && b is JSBigInt) return a > b
         val pa = toPrimitive(a, HINT_NUMBER)
         val pb = toPrimitive(b, HINT_NUMBER)
         return lessThanPrim(pb, pa) == true
@@ -453,6 +463,7 @@ object Ops {
     @JvmStatic
     fun le(a: Any?, b: Any?): Boolean {
         if (a is Double && b is Double) return a <= b
+        if (a is JSBigInt && b is JSBigInt) return a <= b
         val pa = toPrimitive(a, HINT_NUMBER)
         val pb = toPrimitive(b, HINT_NUMBER)
         val r = lessThanPrim(pb, pa)
@@ -462,6 +473,7 @@ object Ops {
     @JvmStatic
     fun ge(a: Any?, b: Any?): Boolean {
         if (a is Double && b is Double) return a >= b
+        if (a is JSBigInt && b is JSBigInt) return a >= b
         val pa = toPrimitive(a, HINT_NUMBER)
         val pb = toPrimitive(b, HINT_NUMBER)
         val r = lessThanPrim(pa, pb)
@@ -473,38 +485,41 @@ object Ops {
     @JvmStatic
     fun add(a: Any?, b: Any?): Any? {
         if (a is Double && b is Double) return a + b
+        if (a is JSBigInt && b is JSBigInt) return checkBigInt(a.add(b))
         if (a is CharSequence && b is CharSequence) return Rope.concat(a, b)
         val pa = toPrimitive(a)
         val pb = toPrimitive(b)
-        if (pa is CharSequence || pb is CharSequence) return Rope.concat(toJSString(pa), toJSString(pb))
+        if (pa is CharSequence || pb is CharSequence) return Concat.concat2(Concat.part(pa, 0), Concat.part(pb, 0))
         val na = toNumericPrim(pa)
         val nb = toNumericPrim(pb)
         if (na is Double && nb is Double) return na + nb
-        if (na is BigInteger && nb is BigInteger) return checkBigInt(na.add(nb))
+        if (na is JSBigInt && nb is JSBigInt) return checkBigInt(na.add(nb))
         throw mixError()
     }
 
-    private fun toNumericPrim(p: Any?): Any = p as? BigInteger ?: toNumber(p)
+    private fun toNumericPrim(p: Any?): Any = p as? JSBigInt ?: toNumber(p)
 
     private fun mixError() = JSException.typeError("Cannot mix BigInt and other types, use explicit conversions")
 
     @JvmStatic
     fun sub(a: Any?, b: Any?): Any? {
         if (a is Double && b is Double) return a - b
+        if (a is JSBigInt && b is JSBigInt) return checkBigInt(a.subtract(b))
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return na - nb
-        if (na is BigInteger && nb is BigInteger) return checkBigInt(na.subtract(nb))
+        if (na is JSBigInt && nb is JSBigInt) return checkBigInt(na.subtract(nb))
         throw mixError()
     }
 
     @JvmStatic
     fun mul(a: Any?, b: Any?): Any? {
         if (a is Double && b is Double) return a * b
+        if (a is JSBigInt && b is JSBigInt) return BigInts.multiply(a, b)
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return na * nb
-        if (na is BigInteger && nb is BigInteger) {
+        if (na is JSBigInt && nb is JSBigInt) {
             return BigInts.multiply(na, nb)
         }
         throw mixError()
@@ -516,7 +531,7 @@ object Ops {
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return na / nb
-        if (na is BigInteger && nb is BigInteger) {
+        if (na is JSBigInt && nb is JSBigInt) {
             if (nb.signum() == 0) throw JSException.rangeError("Division by zero")
             return BigInts.divide(na, nb)
         }
@@ -529,7 +544,7 @@ object Ops {
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return na % nb
-        if (na is BigInteger && nb is BigInteger) {
+        if (na is JSBigInt && nb is JSBigInt) {
             if (nb.signum() == 0) throw JSException.rangeError("Division by zero")
             return BigInts.rem(na, nb)
         }
@@ -541,7 +556,7 @@ object Ops {
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return pow(na, nb)
-        if (na is BigInteger && nb is BigInteger) return bigPow(na, nb)
+        if (na is JSBigInt && nb is JSBigInt) return bigPow(na, nb)
         throw mixError()
     }
 
@@ -549,18 +564,21 @@ object Ops {
     fun pow(x: Double, y: Double): Double {
         if (y != y) return Double.NaN
         if (y == 0.0) return 1.0
+        // (rounded as exactly, and what compiled code computes: JsCodegen.power)
+        if (y == 2.0) return x * x
+        if (y == 0.5 && x > 0.0) return Math.sqrt(x)
         if ((x == 1.0 || x == -1.0) && y.isInfinite()) return Double.NaN
         return x.pow(y)
     }
 
     @JvmStatic
-    fun bigPow(base: BigInteger, e: BigInteger): BigInteger {
+    fun bigPow(base: JSBigInt, e: JSBigInt): JSBigInt {
         if (e.signum() < 0) throw JSException.rangeError("Exponent must be non-negative")
-        if (e.signum() == 0) return BigInteger.ONE
-        if (base.signum() == 0 || base == BigInteger.ONE) return base
-        if (base == BigInteger.ONE.negate()) return if (e.testBit(0)) base else BigInteger.ONE
+        if (e.signum() == 0) return JSBigInt.ONE
+        if (base.signum() == 0 || base == JSBigInt.ONE) return base
+        if (base == JSBigInt.MINUS_ONE) return if (e.isOdd) base else JSBigInt.ONE
         if (e.bitLength() > 31) throw JSException.rangeError("Maximum BigInt size exceeded")
-        return BigInts.pow(base, e.toInt())
+        return BigInts.pow(base, e.toLong().toInt())
     }
 
     @JvmStatic
@@ -568,36 +586,37 @@ object Ops {
         if (a is Double) return -a
         val n = toNumeric(a)
         if (n is Double) return -n
-        return checkBigInt(n.cast<BigInteger>().negate())
+        return checkBigInt(n.cast<JSBigInt>().negate())
     }
 
     @JvmStatic
     fun bitNot(a: Any?): Any? {
         val n = toNumeric(a)
         if (n is Double) return toInt32(n).inv().toDouble()
-        return checkBigInt(n.cast<BigInteger>().not())
+        return checkBigInt(n.cast<JSBigInt>().not())
     }
 
     @JvmStatic
     fun inc(a: Any?): Any? {
         if (a is Double) return a + 1.0
-        if (a is BigInteger) return checkBigInt(a.add(BigInteger.ONE))
+        if (a is JSBigInt) return checkBigInt(a.add(JSBigInt.ONE))
         throw IllegalStateException("inc on non-numeric")
     }
 
     @JvmStatic
     fun dec(a: Any?): Any? {
         if (a is Double) return a - 1.0
-        if (a is BigInteger) return checkBigInt(a.subtract(BigInteger.ONE))
+        if (a is JSBigInt) return checkBigInt(a.subtract(JSBigInt.ONE))
         throw IllegalStateException("dec on non-numeric")
     }
 
-    private inline fun bitwise(a: Any?, b: Any?, opI: (Int, Int) -> Int, opB: (BigInteger, BigInteger) -> BigInteger): Any? {
+    private inline fun bitwise(a: Any?, b: Any?, opI: (Int, Int) -> Int, opB: (JSBigInt, JSBigInt) -> JSBigInt): Any? {
         if (a is Double && b is Double) return opI(toInt32(a), toInt32(b)).toDouble()
+        if (a is JSBigInt && b is JSBigInt) return checkBigInt(opB(a, b))
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return opI(toInt32(na), toInt32(nb)).toDouble()
-        if (na is BigInteger && nb is BigInteger) return checkBigInt(opB(na, nb))
+        if (na is JSBigInt && nb is JSBigInt) return checkBigInt(opB(na, nb))
         throw mixError()
     }
 
@@ -606,10 +625,10 @@ object Ops {
     @JvmStatic fun bitXor(a: Any?, b: Any?): Any? = bitwise(a, b, { x, y -> x xor y }, { x, y -> x.xor(y) })
 
     @JvmStatic
-    fun shl(a: Any?, b: Any?): Any? = bitwise(a, b, { x, y -> x shl (y and 31) }, { x, y -> bigShift(x, y) })
+    fun shl(a: Any?, b: Any?): Any? = bitwise(a, b, { x, y -> x shl (y and 31) }, { x, y -> bigShift(x, y, left = true) })
 
     @JvmStatic
-    fun sar(a: Any?, b: Any?): Any? = bitwise(a, b, { x, y -> x shr (y and 31) }, { x, y -> bigShift(x, y.negate()) })
+    fun sar(a: Any?, b: Any?): Any? = bitwise(a, b, { x, y -> x shr (y and 31) }, { x, y -> bigShift(x, y, left = false) })
 
     @JvmStatic
     fun shr(a: Any?, b: Any?): Any? {
@@ -617,21 +636,22 @@ object Ops {
         val na = toNumeric(a)
         val nb = toNumeric(b)
         if (na is Double && nb is Double) return ((toInt32(na).toLong() and 0xFFFFFFFFL) ushr (toInt32(nb) and 31)).toDouble()
-        if (na is BigInteger && nb is BigInteger) throw JSException.typeError("BigInts have no unsigned right shift, use >> instead")
+        if (na is JSBigInt && nb is JSBigInt) throw JSException.typeError("BigInts have no unsigned right shift, use >> instead")
         throw mixError()
     }
 
-    private fun bigShift(x: BigInteger, y: BigInteger): BigInteger {
-        if (x.signum() == 0) return x
-        if (y.bitLength() > 31) {
-            if (y.signum() < 0) return if (x.signum() < 0) BigInteger.ONE.negate() else BigInteger.ZERO
-            throw JSException.rangeError("Maximum BigInt size exceeded")
+    /** [x] by [y] bits to the [left], or the right: the other way where [y] is negative. */
+    private fun bigShift(x: JSBigInt, y: JSBigInt, left: Boolean): JSBigInt {
+        if (x.isZero) return x
+        val n = y.toLong()
+        val leftwards = y.signum() >= 0 == left
+        // (all of any number, or more than any has)
+        if (!y.isLong() || n <= Int.MIN_VALUE || n > Int.MAX_VALUE) {
+            if (leftwards) throw JSException.rangeError("Maximum BigInt size exceeded")
+            return if (x.signum() < 0) JSBigInt.MINUS_ONE else JSBigInt.ZERO
         }
-        val n = y.toInt()
-        if (n > 0) {
-            return BigInts.shiftLeft(x, n)
-        }
-        return x.shiftRight(-n)
+        val by = Math.abs(n.toInt())
+        return if (leftwards) BigInts.shiftLeft(x, by) else x.shiftRight(by)
     }
 
     // ------------------------------------------------------------------ objects & properties
@@ -651,7 +671,7 @@ object Ops {
             is Double -> return realm.numberPrototype.get(key, v)
             is Boolean -> return realm.booleanPrototype.get(key, v)
             is JSSymbol -> return realm.symbolPrototype.get(key, v)
-            is BigInteger -> return realm.bigintPrototype.get(key, v)
+            is JSBigInt -> return realm.bigintPrototype.get(key, v)
             Undefined, Null, null -> throw JSException.typeError("Cannot read properties of ${toString(v)} (reading '${PK.toStringKey(key)}')")
             else -> throw JSException.typeError("Cannot read property of host value")
         }
@@ -671,7 +691,7 @@ object Ops {
             is Double -> realm.numberPrototype
             is Boolean -> realm.booleanPrototype
             is JSSymbol -> realm.symbolPrototype
-            is BigInteger -> realm.bigintPrototype
+            is JSBigInt -> realm.bigintPrototype
             else -> throw JSException.typeError("Cannot set properties of ${toString(base)} (setting '${PK.toStringKey(key)}')")
         }
         return proto.set(key, value, base)
@@ -714,10 +734,15 @@ object Ops {
     @JvmStatic
     fun createListFromArrayLike(v: Any?, onlyPropertyKeys: Boolean = false): Array<Any?> {
         if (v !is JSObject) throw JSException.typeError("CreateListFromArrayLike called on non-object")
-        val len = lengthOfArrayLike(v)
-        if (len > 10_000_000) throw JSException.rangeError("Too many arguments")
+        return listOfElements(v, lengthOfArrayLike(v), onlyPropertyKeys)
+    }
+
+    /** [createListFromArrayLike] of [v], whose length was read. */
+    internal fun listOfElements(v: JSObject, len: Long, onlyPropertyKeys: Boolean = false): Array<Any?> {
+        if (len > dev.mooner.neonjs.builtins.ArgumentLists.MOST) throw JSException.rangeError("Too many arguments")
         val agent = Agent.current.get()
         if (len > 8192) agent?.reserveAllocation(len * 8)
+        if (!onlyPropertyKeys) dev.mooner.neonjs.builtins.ArgumentLists.of(v, len.toInt())?.let { return it }
         val out = arrayOfNulls<Any?>(len.toInt())
         for (i in 0 until len.toInt()) {
             if (i and 1023 == 1023) agent?.checkInterrupt()
@@ -746,6 +771,41 @@ object Ops {
         if (handler !== Undefined) return toBoolean(handler.cast<JSObject>().call(target, arrayOf(v)))
         if (!target.isCallable) throw JSException.typeError("Right-hand side of 'instanceof' is not callable")
         return ordinaryHasInstance(target, v)
+    }
+
+    /** As [instanceOf], a function's properties found through [site]'s caches. */
+    @JvmStatic
+    fun instanceOf(v: Any?, target: Any?, site: InstanceOfSite): Boolean {
+        if (target !is JSFunction) return instanceOf(v, target)
+        val handler = PropCache.get(target, site.handler)
+        if (handler === Undefined || handler === Null) return ordinaryHasInstance(target, v)
+        if (handler !is NativeFunction || handler.impl !== InstanceOfSite.ORDINARY) {
+            if (!isCallable(handler)) throw JSException.typeError("${describeKey(JSSymbol.hasInstance)} is not a function")
+            return toBoolean(handler.cast<JSObject>().call(target, arrayOf(v)))
+        }
+        if (site.ordinary !== handler) site.ordinary = handler
+        if (v !is JSObject) return false
+        val p = PropCache.get(target, site.prototype)
+        if (p is JSObject) return inPrototypes(v, p)
+        // (an error of the builtin's realm)
+        val ag = handler.realm.agent
+        val prev = ag.currentRealm
+        ag.currentRealm = handler.realm
+        try {
+            throw JSException.typeError("Function has non-object prototype in instanceof check")
+        } finally {
+            ag.currentRealm = prev
+        }
+    }
+
+    /** Whether [p] is among the prototypes of [o]. */
+    @JvmStatic
+    fun inPrototypes(o: JSObject, p: JSObject): Boolean {
+        var x = o
+        while (true) {
+            x = (if (x is ProxyObject) x.getPrototypeOf() else x.proto) ?: return false
+            if (x === p) return true
+        }
     }
 
     @JvmStatic
@@ -781,6 +841,7 @@ object Ops {
 
     @JvmStatic
     fun getPrototypeFromConstructor(ctor: JSObject, default: (Realm) -> JSObject): JSObject {
+        if (ctor is NativeFunction) ctor.instances?.let { return it }
         val p = ctor.get("prototype", ctor)
         if (p is JSObject) return p
         return default(getFunctionRealm(ctor))
@@ -877,7 +938,7 @@ object Ops {
         is JSArray -> "[object Array]"
         is JSObject -> if (v.isCallable) "function" else "#<${constructorNameOf(v)}>"
         is JSSymbol -> v.toString()
-        is BigInteger -> describeBigInt(v)
+        is JSBigInt -> describeBigInt(v)
         else -> toDisplayString(v)
     }
 
@@ -886,7 +947,7 @@ object Ops {
      * millions of digits, uncharged, sometimes after the evaluation had ended.
      */
     @JvmStatic
-    fun describeBigInt(v: BigInteger): String =
+    fun describeBigInt(v: JSBigInt): String =
         if (v.bitLength() <= 1024) "${v}n" else "${if (v.signum() < 0) "-" else ""}<${v.bitLength()}-bit BigInt>"
 
     private fun constructorNameOf(o: JSObject): String {
@@ -898,7 +959,7 @@ object Ops {
                 if (pm != null) {
                     val i = pm.find("constructor")
                     if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) {
-                        val c = pm.values[i]
+                        val c = pm.at(i)
                         if (c is JSFunction) {
                             val n = c.debugName()
                             if (n.isNotEmpty()) return n
@@ -925,7 +986,7 @@ object Ops {
         is Boolean -> v.toString()
         Undefined, null -> "undefined"
         Null -> "null"
-        is BigInteger -> BigInts.toString(v)
+        is JSBigInt -> BigInts.toString(v)
         is JSSymbol -> v.toString()
         is JSObject -> if (v.isCallable) "function" else "[object ${v.className}]"
         else -> v.toString()

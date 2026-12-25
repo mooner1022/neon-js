@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.jit
 
 import dev.mooner.neonjs.compiler.Op
+import dev.mooner.neonjs.runtime.PropertyMap
 import org.objectweb.asm.Label
 import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
@@ -8,6 +9,7 @@ import org.objectweb.asm.Opcodes.*
 // JavaScript's names in the generated code (the core's: Emit.kt)
 internal const val FRAME = "dev/mooner/neonjs/vm/Frame"
 internal const val RT = "dev/mooner/neonjs/jit/JitRt"
+private const val CONCAT = "dev/mooner/neonjs/runtime/Concat"
 internal const val FRAME_D = "Ldev/mooner/neonjs/vm/Frame;"
 internal const val AGENT = "dev/mooner/neonjs/runtime/Agent"
 internal const val CLOSURE = "dev/mooner/neonjs/vm/JSClosure"
@@ -43,12 +45,14 @@ internal interface JsEmit : Emit {
         mv.visitInsn(AALOAD)
     }
     fun pushUndefined() = getstatic("dev/mooner/neonjs/runtime/Undefined", "INSTANCE", "Ldev/mooner/neonjs/runtime/Undefined;")
+    /** Returns the value on the stack from the method. */
+    fun returnTail() = mv.visitInsn(ARETURN)
     fun returnIfTail() {
         mv.visitInsn(DUP)
         getstatic("dev/mooner/neonjs/vm/Interpreter", "TAIL", OBJ)
         val cont = Label()
         mv.visitJumpInsn(IF_ACMPNE, cont)
-        mv.visitInsn(ARETURN)
+        returnTail()
         mv.visitLabel(cont)
     }
     fun box(kind: Byte) {
@@ -56,6 +60,8 @@ internal interface JsEmit : Emit {
             JT.NUM -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(D)$OBJ", false)
             JT.INT -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/Ops", "num", "(I)$OBJ", false)
             JT.BOOL -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", false)
+            JT.S64 -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/JSBigInt", "of", "(J)Ldev/mooner/neonjs/runtime/JSBigInt;", false)
+            JT.U64 -> mv.visitMethodInsn(INVOKESTATIC, "dev/mooner/neonjs/runtime/JSBigInt", "ofUnsigned", "(J)Ldev/mooner/neonjs/runtime/JSBigInt;", false)
         }
     }
 
@@ -186,6 +192,17 @@ internal interface JsEmit : Emit {
      * results are left there: a `JitRt` (or runtime) call. False, with nothing emitted, for the instructions every
      * generator compiles its own way: stack shuffles, registers, jumps, iteration steps and returns.
      */
+    /** CONCAT of the [n] parts on the stack, all Objects but the one at [num] (-1: none), a double. */
+    fun concat(n: Int, num: Int) {
+        if (n > 4) {
+            packArray(n)
+            return mv.visitMethodInsn(INVOKESTATIC, CONCAT, "concatN", "($CONSTS_D)$OBJ", false)
+        }
+        val desc = StringBuilder("(")
+        for (k in 0 until n) desc.append(if (k == num) "D" else OBJ)
+        mv.visitMethodInsn(INVOKESTATIC, CONCAT, "concat$n" + (if (num < 0) "" else "At$num"), desc.append(")$OBJ").toString(), false)
+    }
+
     fun emitHelper(op: Int, pc: Int, a: Int, b: Int, c: Int): Boolean {
         when (op) {
             Op.NOP -> {}
@@ -277,8 +294,8 @@ internal interface JsEmit : Emit {
             Op.PUT_SUPER -> { frame(); rt("putSuper", "($OBJ$OBJ$OBJ$OBJ$FRAME_D)$OBJ") }
             Op.GET_SUPER_BASE -> rt("superBase", "($OBJ)$OBJ")
             Op.GET_SUPER_PROP -> { constant(a); frame(); rt("getSuperProp", "($OBJ$OBJ$OBJ$FRAME_D)$OBJ") }
-            Op.GET_PRIVATE -> rt("getPrivate", "($OBJ$OBJ)$OBJ")
-            Op.PUT_PRIVATE -> rt("putPrivate", "($OBJ$OBJ$OBJ)$OBJ")
+            Op.GET_PRIVATE -> { constant(a); rt("getPrivate", "($OBJ$OBJ$OBJ)$OBJ") }
+            Op.PUT_PRIVATE -> { constant(a); rt("putPrivate", "($OBJ$OBJ$OBJ$OBJ)$OBJ") }
             Op.HAS_PRIVATE -> rt("hasPrivate", "($OBJ$OBJ)$OBJ")
             Op.ADD -> rt("add", "($OBJ$OBJ)$OBJ")
             Op.SUB -> rt("sub", "($OBJ$OBJ)$OBJ")
@@ -300,7 +317,7 @@ internal interface JsEmit : Emit {
             Op.GT -> rt("gt", "($OBJ$OBJ)$OBJ")
             Op.LE -> rt("le", "($OBJ$OBJ)$OBJ")
             Op.GE -> rt("ge", "($OBJ$OBJ)$OBJ")
-            Op.INSTANCEOF -> rt("instanceOf", "($OBJ$OBJ)$OBJ")
+            Op.INSTANCEOF -> { constant(a); rt("instanceOf", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.IN -> rt("inOp", "($OBJ$OBJ)$OBJ")
             Op.NEG -> rt("neg", "($OBJ)$OBJ")
             Op.TO_NUMBER -> rt("toNumber", "($OBJ)$OBJ")
@@ -310,8 +327,8 @@ internal interface JsEmit : Emit {
             Op.TO_NUMERIC -> rt("toNumeric", "($OBJ)$OBJ")
             Op.INC -> rt("inc", "($OBJ)$OBJ")
             Op.DEC -> rt("dec", "($OBJ)$OBJ")
-            Op.TO_STRING -> rt("toStr", "($OBJ)$OBJ")
-            Op.CONCAT -> rt("concat", "($OBJ$OBJ)$OBJ")
+            Op.TO_PART -> { iconst(a); mv.visitMethodInsn(INVOKESTATIC, CONCAT, "part", "(${OBJ}I)$OBJ", false) }
+            Op.CONCAT -> concat(a, -1)
             Op.TO_OBJECT -> { frame(); rt("toObject", "($OBJ$FRAME_D)$OBJ") }
             Op.REQUIRE_COERCIBLE -> rt("requireCoercible", "($OBJ)$OBJ")
             Op.CHECK_OBJECT -> { iconst(a); consts(); rt("checkObject", "(${OBJ}I$CONSTS_D)$OBJ") }
@@ -328,9 +345,9 @@ internal interface JsEmit : Emit {
                     else -> { packArray(a); frame(); iconst(pc); rt(c, "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
                 }
             }
-            Op.CALL_SPREAD -> { frame(); iconst(pc); rt("callSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.CALL_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "icallSpread" else "callSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.NEW -> { packArray(a); frame(); iconst(pc); rt(if (inInlinedBody) "iconstruct" else "construct", "($OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
-            Op.NEW_SPREAD -> { frame(); iconst(pc); rt("newSpread", "($OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.NEW_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "inewSpread" else "newSpread", "($OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.CALL_EVAL -> {
                 packArray(a); frame(); iconst(b); iconst(pc); rt("callEval", "($OBJ$OBJ$CONSTS_D${FRAME_D}II)$OBJ")
                 if (b and 2 != 0) returnIfTail()
@@ -340,34 +357,46 @@ internal interface JsEmit : Emit {
                 returnIfTail()
             }
             Op.CALL_EVAL_SPREAD -> { frame(); iconst(a); iconst(pc); rt("callEvalSpread", "($OBJ$OBJ$OBJ${FRAME_D}II)$OBJ") }
-            Op.SUPER_CALL -> { packArray(a); frame(); iconst(pc); rt("superCall", "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
-            Op.SUPER_CALL_SPREAD -> { frame(); iconst(pc); rt("superCallSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
+            Op.SUPER_CALL -> { packArray(a); frame(); iconst(pc); rt(if (inInlinedBody) "isuperCall" else "superCall", "($OBJ$OBJ$CONSTS_D${FRAME_D}I)$OBJ") }
+            Op.SUPER_CALL_SPREAD -> { frame(); iconst(pc); rt(if (inInlinedBody) "isuperCallSpread" else "superCallSpread", "($OBJ$OBJ$OBJ${FRAME_D}I)$OBJ") }
             Op.GET_PROTO_OF -> rt("getProtoOf", "($OBJ)$OBJ")
             Op.INIT_INSTANCE -> rt("initInstance", "($OBJ$OBJ)$OBJ")
             Op.NEW_OBJECT -> { frame(); rt("newObject", "($FRAME_D)$OBJ") }
             Op.NEW_OBJECT_LITERAL -> {
-                // (v1..vn -- obj): move the values into an Object[] that becomes the object's values array
-                iconst(b)
-                mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
-                for (i in b - 1 downTo 0) {
-                    mv.visitInsn(DUP_X1)   // .. arr v arr
-                    mv.visitInsn(SWAP)     // .. arr arr v
-                    iconst(i)
-                    mv.visitInsn(SWAP)     // .. arr arr i v
-                    mv.visitInsn(AASTORE)  // .. arr
+                // (v1..vn -- obj): those past the object's own slots into an Object[] that becomes its array of them
+                val own = minOf(b, PropertyMap.INLINE)
+                if (b > own) {
+                    iconst(b - own)
+                    mv.visitTypeInsn(ANEWARRAY, "java/lang/Object")
+                    for (i in b - own - 1 downTo 0) {
+                        mv.visitInsn(DUP_X1)   // .. arr v arr
+                        mv.visitInsn(SWAP)     // .. arr arr v
+                        iconst(i)
+                        mv.visitInsn(SWAP)     // .. arr arr i v
+                        mv.visitInsn(AASTORE)  // .. arr
+                    }
                 }
                 constant(a)
                 frame()
-                rt("newObjectLiteral", "([$OBJ$OBJ$FRAME_D)$OBJ")
+                rt(if (b > own) "literalN" else "literal$b", "(" + OBJ.repeat(own) + (if (b > own) CONSTS_D else "") + "$OBJ$FRAME_D)$OBJ")
             }
             Op.NEW_ARRAY -> { frame(); rt("newArray", "($FRAME_D)$OBJ") }
             Op.ARRAY_PUSH -> rt("arrayPush", "($OBJ$OBJ)$OBJ")
             Op.ARRAY_HOLE -> rt("arrayHole", "($OBJ)$OBJ")
+            Op.HOSTED_COPY -> { frame(); rt("hostedCopy", "($OBJ$FRAME_D)$OBJ") }
+            Op.ARGS_LENGTH -> { frame(); rt("argsLength", "($FRAME_D)$OBJ") }
+            Op.ARGS_ELEM -> { frame(); iconst(a); rt("argsElem", "($OBJ${FRAME_D}I)$OBJ") }
+            Op.APPLY_ARGS -> { frame(); iconst(a); iconst(pc); rt("applyArgs", "($OBJ$OBJ$OBJ${FRAME_D}II)$OBJ") }
+            Op.PROMISE_OF -> { frame(); iconst(a); rt("promiseOf", "($OBJ${FRAME_D}I)$OBJ") }
+            Op.SPREAD_ARGS -> { frame(); iconst(a); rt("spreadArgs", "($OBJ${FRAME_D}I)$OBJ") }
+            Op.HOSTED_SORTED -> rt("hostedSorted", "($OBJ$OBJ)$OBJ")
+            Op.NEW_ARRAY_OF -> { frame(); rt("newArrayOf", "($OBJ$FRAME_D)$OBJ") }
             Op.ARRAY_SPREAD -> { frame(); rt("arraySpread", "($OBJ$OBJ$FRAME_D)$OBJ") }
             Op.DEFINE_FIELD -> { constant(a); rt("defineField", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.DEFINE_FIELD_ELEM -> rt("defineFieldElem", "($OBJ$OBJ$OBJ)$OBJ")
             Op.DEFINE_GETTER, Op.DEFINE_SETTER, Op.DEFINE_METHOD -> { iconst(op); iconst(a); rt("defineMethod", "($OBJ$OBJ${OBJ}II)$OBJ") }
-            Op.COPY_DATA_PROPS -> rt("copyDataProps", "($OBJ$OBJ)$OBJ")
+            Op.SPREAD_OBJECT -> { constant(a); frame(); rt("spreadObject", "($OBJ$OBJ$FRAME_D)$OBJ") }
+            Op.COPY_DATA_PROPS -> { constant(a); rt("copyDataProps", "($OBJ$OBJ$OBJ)$OBJ") }
             Op.COPY_DATA_PROPS_EXCL -> { packArray(a); rt("copyDataPropsExcl", "($OBJ$OBJ$CONSTS_D)$OBJ") }
             Op.SET_PROTO -> rt("setProto", "($OBJ$OBJ)$OBJ")
             Op.SET_FUNCTION_NAME -> { mv.visitInsn(DUP2); iconst(a); consts(); rt("setFunctionName", "($OBJ${OBJ}I$CONSTS_D)V") }

@@ -26,7 +26,7 @@ internal object RelativeTimeFormatBuiltins {
     private val NUMERICS = arrayOf("always", "auto")
 
     fun install(realm: Realm, intl: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics["%Intl.RelativeTimeFormat.prototype%"] = proto
         val ctor = makeCtor(realm, "RelativeTimeFormat", 0, proto) { f, _, args, nt ->
             if (nt == null) typeErr("Constructor Intl.RelativeTimeFormat requires 'new'")

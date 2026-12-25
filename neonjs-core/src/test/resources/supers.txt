@@ -1,0 +1,46 @@
+B B{"a":5,"b":2}true B{"a":"s","b":2}true B{"a":{},"b":2}true B{"b":2}true
+C C{"a":5,"b":6,"c":3}true C{"a":"s","b":"s1","c":3}true C{"a":{},"b":5,"c":3}true{v} TypeError
+D D{"a":5,"b":6,"c":3,"d":2}true D{"a":"s","b":"s1","c":3,"d":2}true D{"a":{},"b":5,"c":3,"d":2}true{v} TypeError
+E E{"a":5,"b":6,"c":3,"d":3,"e":11}true E{"a":"s","b":"s1","c":3,"d":3,"e":"ss1"}true E{"a":{},"b":5,"c":3,"d":3,"e":9}true{vv} TypeError
+Plain Plain{"a":5,"b":6,"c":3}true Plain{"a":"s","b":"s1","c":3}true Plain{"a":{},"b":5,"c":3}true{v} TypeError
+Fields Fields{"a":5,"b":6,"c":3,"f":4,"g":7}true Fields{"a":"s","b":"s1","c":3,"f":4,"g":7}true Fields{"a":{},"b":5,"c":3,"f":4,"g":7}true{v} TypeError
+OverFields OverFields{"a":5,"b":6,"c":3,"f":4,"g":7,"h":7,"i":11}true OverFields{"a":"s","b":"s1","c":3,"f":4,"g":7,"h":7,"i":11}true OverFields{"a":{},"b":5,"c":3,"f":4,"g":7,"h":7,"i":11}true{v} TypeError
+Method Method{"a":5,"b":6,"c":3,"m":12}true Method{"a":"s","b":"s1","c":3,"m":"ss11"}true Method{"a":{},"b":5,"c":3,"m":10}true{vv} TypeError
+OverDefault OverDefault{"a":5,"o":1}true OverDefault{"a":"s","o":1}true OverDefault{"a":{},"o":1}true OverDefault{"o":1}true
+OverOver OverOver{"a":5,"o":1,"p":2}true OverOver{"a":"s","o":1,"p":2}true OverOver{"a":{},"o":1,"p":2}true OverOver{"o":1,"p":2}true
+1,3,10,7,6,22,13,9,34,19,12,46
+["T1","T1",null,null]falsefalse ["T2","T2","T2true",null]truefalse ["T3","T3","T3false","T3"]truefalse ["T3","T3","T3false",null]truefalse ["Date","Date","Datefalse","Date"]falsetrue ["T1","T1",null,null]falsefalse
+8,3,9,18,true,noqr
+3,1,X3,NaN,true,noqr
+TypeError
+Errorf
+TypeError
+2,trueX3true,3,6,true,noqr
+true,true,true,true
+0 R4{"a":0,"z":0,"y":1,"last":0}true R3{"a":0,"z":0,"y":1}true R2{"a":0,"z":0}true
+1 Object{"returned":1,"z":1,"y":1,"last":1}false Object{"returned":1,"z":1,"y":1}false Object{"returned":1,"z":1}false
+2 R4{"a":2,"z":2,"y":1,"last":2}true R3{"a":2,"z":2,"y":1}true R2{"a":2,"z":2}true
+3 TypeError TypeError TypeError
+4 named41 function named() { } function named() { }
+5 Object{"early":1,"last":5}false Object{"early":1}false R2{"a":5,"z":5}true
+6 ReferenceError ReferenceError R2{"a":6,"z":6}true
+7 ReferenceError ReferenceError R2{"a":7,"z":7}true
+8 ReferenceError ReferenceError R2{"a":8,"z":8}true
+ways R4{"a":0,"z":0,"y":1,"last":0}true Object{"returned":1,"z":1,"y":1,"last":1}false R4{"a":2,"z":2,"y":1,"last":2}true TypeError named41 Object{"early":1,"last":5}false ReferenceError ReferenceError ReferenceError TypeError TypeError TypeError R4{"a":12,"z":12,"y":1,"last":12}true
+ways R3{"a":0,"z":0,"y":1}true Object{"returned":1,"z":1,"y":1}false R3{"a":2,"z":2,"y":1}true TypeError namedundefined1 Object{"early":1}false ReferenceError ReferenceError ReferenceError TypeError TypeError TypeError R3{"a":12,"z":12,"y":1}true
+ways R2{"a":0,"z":0}true Object{"returned":1,"z":1}false R2{"a":2,"z":2}true TypeError namedundefinedundefined R2{"a":5,"z":5}true R2{"a":6,"z":6}true R2{"a":7,"z":7}true R2{"a":8,"z":8}true R2{"a":9,"z":9}true TypeError TypeError R2{"a":12,"z":12}true
+ways 0 1 2 TypeError 4 5 ReferenceError ReferenceError ReferenceError TypeError TypeError TypeError 12
+Q2{"a":2,"p2":2,"q1":1,"q2":2}true
+TypeError
+TypeError
+Q2{"a":1,"p1":1,"q1":1,"q2":2}true
+Q2{"a":2,"q1":1,"q2":2}true{set1}
+Q2{"a":3,"p1":1,"q1":1,"q2":2}true
+Q2{"a":4,"p1":1,"q1":1,"q2":2}true
+F2{"f":1,"f1":1,"f2":2}false
+Object{"other":"o","f1":1,"f2":2}false
+4,52L3trueL3
+M2: y!1trueM2: y!
+6
+5
+9

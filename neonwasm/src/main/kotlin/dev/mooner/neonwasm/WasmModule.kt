@@ -146,6 +146,14 @@ class WasmModule internal constructor(
     /** The interpreter's code of each function defined here (not imported), set by validation. */
     internal lateinit var codes: Array<Code>
 
+    /** Where the calls of each function defined here go ([WasmLink]). */
+    internal val links: Array<WasmLink> by lazy(LazyThreadSafetyMode.PUBLICATION) { Array(codes.size) { codes[it].unit.link } }
+
+    /** Whether its functions were looked for among those compiled before ([WasmShapes.install]). */
+    internal @JvmField @Volatile var shared = false
+    /** What the code of its functions depends on besides them ([WasmShapes.signature]). */
+    internal val signature: java.nio.ByteBuffer by lazy(LazyThreadSafetyMode.PUBLICATION) { WasmShapes.signature(this) }
+
     fun funcType(index: Int): FuncType = types[funcTypes[index]]
 
     companion object {

@@ -323,7 +323,13 @@ internal object Interpreter {
         if (ctx.jit) {
             val unit = fn.code.unit
             val c = unit.compiled ?: Jit.prepare(unit, ctx.agent)
-            if (c != null) return WasmRt.run(ctx, fn, fp, c as CompiledCode)
+            if (c != null) {
+                if (c is WasmCode && c.form >= 0) {
+                    WasmRt.enter(ctx, fn, fp, c)
+                    return null
+                }
+                return WasmRt.run(ctx, fn, fp, c as CompiledCode)
+            }
         }
         return run(ctx, fn, fp)
     }
@@ -543,14 +549,11 @@ internal object Numeric {
         return when (op) {
             0x8B -> (bits and 0x7FFFFFFF).toLong()
             0x8C -> (bits xor Int.MIN_VALUE).toLong()
-            // (a NaN quieted: Math's roundings return it as it is)
-            else -> if (a.isNaN()) (bits or 0x00400000).toLong() else when (op) {
-                0x8D -> fb(Math.ceil(a.toDouble()).toFloat())
-                0x8E -> fb(Math.floor(a.toDouble()).toFloat())
-                0x8F -> fb((if (a < 0f) Math.ceil(a.toDouble()) else Math.floor(a.toDouble())).toFloat())
-                0x90 -> fb(Math.rint(a.toDouble()).toFloat())
-                else -> fb(Math.sqrt(a.toDouble()).toFloat())
-            }
+            0x8D -> fb(ceil(a.toDouble()).toFloat())
+            0x8E -> fb(floor(a.toDouble()).toFloat())
+            0x8F -> fb(trunc(a.toDouble()).toFloat())
+            0x90 -> fb(nearest(a.toDouble()).toFloat())
+            else -> fb(Math.sqrt(a.toDouble()).toFloat())
         }
     }
 
@@ -568,8 +571,8 @@ internal object Numeric {
             0x93 -> fb(a - x)
             0x94 -> fb(a * x)
             0x95 -> fb(a / x)
-            0x96 -> fb(if (a.isNaN() || x.isNaN()) a + x else Math.min(a, x))
-            0x97 -> fb(if (a.isNaN() || x.isNaN()) a + x else Math.max(a, x))
+            0x96 -> fb(min(a, x))
+            0x97 -> fb(max(a, x))
             else -> ((ab and 0x7FFFFFFF) or (xb and Int.MIN_VALUE)).toLong()
         }
     }
@@ -579,13 +582,11 @@ internal object Numeric {
         return when (op) {
             0x99 -> bits and Long.MAX_VALUE
             0x9A -> bits xor Long.MIN_VALUE
-            else -> if (a.isNaN()) bits or 0x0008000000000000L else when (op) {
-                0x9B -> db(Math.ceil(a))
-                0x9C -> db(Math.floor(a))
-                0x9D -> db(if (a < 0.0) Math.ceil(a) else Math.floor(a))
-                0x9E -> db(Math.rint(a))
-                else -> db(Math.sqrt(a))
-            }
+            0x9B -> db(ceil(a))
+            0x9C -> db(floor(a))
+            0x9D -> db(trunc(a))
+            0x9E -> db(nearest(a))
+            else -> db(Math.sqrt(a))
         }
     }
 
@@ -603,33 +604,33 @@ internal object Numeric {
             0xA1 -> db(a - x)
             0xA2 -> db(a * x)
             0xA3 -> db(a / x)
-            0xA4 -> db(if (a.isNaN() || x.isNaN()) a + x else Math.min(a, x))
-            0xA5 -> db(if (a.isNaN() || x.isNaN()) a + x else Math.max(a, x))
+            0xA4 -> db(min(a, x))
+            0xA5 -> db(max(a, x))
             else -> (ab and Long.MAX_VALUE) or (xb and Long.MIN_VALUE)
         }
     }
 
     /** Conversions, sign extensions and the saturating truncations. */
     private fun conv(op: Int, v: Long): Long = when (op) {
-        0xA8 -> fb32ToI32(f(v).toDouble(), true)
-        0xA9 -> fb32ToI32(f(v).toDouble(), false)
-        0xAA -> fb32ToI32(d(v), true)
-        0xAB -> fb32ToI32(d(v), false)
+        0xA8 -> truncS32(f(v).toDouble()).toLong()
+        0xA9 -> truncU32(f(v).toDouble()).toLong()
+        0xAA -> truncS32(d(v)).toLong()
+        0xAB -> truncU32(d(v)).toLong()
         0xAC -> v.toInt().toLong()
         0xAD -> v and MASK
-        0xAE -> toI64(f(v).toDouble(), true)
-        0xAF -> toI64(f(v).toDouble(), false)
-        0xB0 -> toI64(d(v), true)
-        0xB1 -> toI64(d(v), false)
+        0xAE -> truncS64(f(v).toDouble())
+        0xAF -> truncU64(f(v).toDouble())
+        0xB0 -> truncS64(d(v))
+        0xB1 -> truncU64(d(v))
         0xB2 -> fb(v.toInt().toFloat())
         0xB3 -> fb((v and MASK).toFloat())
         0xB4 -> fb(v.toFloat())
-        0xB5 -> fb(if (v >= 0) v.toFloat() else ((v ushr 1) or (v and 1)).toFloat() * 2f)
+        0xB5 -> fb(unsignedToF32(v))
         0xB6 -> fb(d(v).toFloat())
         0xB7 -> db(v.toInt().toDouble())
         0xB8 -> db((v and MASK).toDouble())
         0xB9 -> db(v.toDouble())
-        0xBA -> db(if (v >= 0) v.toDouble() else ((v ushr 1) or (v and 1)).toDouble() * 2.0)
+        0xBA -> db(unsignedToF64(v))
         0xBB -> db(f(v).toDouble())
         0xC0 -> v.toByte().toLong()
         0xC1 -> v.toShort().toLong()
@@ -637,9 +638,9 @@ internal object Numeric {
         0xC3 -> v.toShort().toLong()
         0xC4 -> v.toInt().toLong()
         Op.TRUNC_SAT_BASE -> f(v).toInt().toLong()
-        Op.TRUNC_SAT_BASE + 1 -> satU32(f(v).toDouble())
+        Op.TRUNC_SAT_BASE + 1 -> satU32(f(v).toDouble()).toLong()
         Op.TRUNC_SAT_BASE + 2 -> d(v).toInt().toLong()
-        Op.TRUNC_SAT_BASE + 3 -> satU32(d(v))
+        Op.TRUNC_SAT_BASE + 3 -> satU32(d(v)).toLong()
         Op.TRUNC_SAT_BASE + 4 -> f(v).toLong()
         Op.TRUNC_SAT_BASE + 5 -> satU64(f(v).toDouble())
         Op.TRUNC_SAT_BASE + 6 -> d(v).toLong()
@@ -647,37 +648,32 @@ internal object Numeric {
         else -> throw IllegalStateException("opcode $op")
     }
 
-    /** i32.trunc_*: the trap where the value is NaN or out of range. */
-    private fun fb32ToI32(x: Double, signed: Boolean): Long {
-        if (x.isNaN()) throw WasmTrap("invalid conversion to integer")
-        if (signed) {
-            if (!(x > -2147483649.0 && x < 2147483648.0)) throw WasmTrap("integer overflow")
-            return x.toInt().toLong()
-        }
-        if (!(x > -1.0 && x < 4294967296.0)) throw WasmTrap("integer overflow")
-        return x.toLong().toInt().toLong()
-    }
+    // Those the JVM has no instruction for, on the values: compiled code calls them too.
 
-    private fun toI64(x: Double, signed: Boolean): Long {
-        if (x.isNaN()) throw WasmTrap("invalid conversion to integer")
-        if (signed) {
-            if (!(x >= -TWO_63 && x < TWO_63)) throw WasmTrap("integer overflow")
-            return x.toLong()
-        }
-        if (!(x > -1.0 && x < TWO_64)) throw WasmTrap("integer overflow")
-        return if (x < TWO_63) x.toLong() else (x - TWO_63).toLong() + Long.MIN_VALUE
-    }
+    /** (A NaN quieted: Math's roundings may return it as it is.) */
+    @JvmStatic fun ceil(a: Double): Double = if (a != a) a + a else Math.ceil(a)
+    @JvmStatic fun floor(a: Double): Double = if (a != a) a + a else Math.floor(a)
+    @JvmStatic fun trunc(a: Double): Double = if (a != a) a + a else if (a < 0.0) Math.ceil(a) else Math.floor(a)
+    @JvmStatic fun nearest(a: Double): Double = if (a != a) a + a else Math.rint(a)
 
-    private fun satU32(x: Double): Long = when {
-        !(x > 0.0) -> 0L
-        x >= 4294967296.0 -> -1L
-        else -> x.toLong().toInt().toLong()
-    }
+    @JvmStatic fun min(a: Float, x: Float): Float = if (a != a || x != x) a + x else Math.min(a, x)
+    @JvmStatic fun max(a: Float, x: Float): Float = if (a != a || x != x) a + x else Math.max(a, x)
+    @JvmStatic fun min(a: Double, x: Double): Double = if (a != a || x != x) a + x else Math.min(a, x)
+    @JvmStatic fun max(a: Double, x: Double): Double = if (a != a || x != x) a + x else Math.max(a, x)
 
-    private fun satU64(x: Double): Long = when {
-        !(x > 0.0) -> 0L
-        x >= TWO_64 -> -1L
-        x < TWO_63 -> x.toLong()
-        else -> (x - TWO_63).toLong() + Long.MIN_VALUE
-    }
+    @JvmStatic fun unsignedToF32(v: Long): Float = if (v >= 0) v.toFloat() else ((v ushr 1) or (v and 1)).toFloat() * 2f
+    @JvmStatic fun unsignedToF64(v: Long): Double = if (v >= 0) v.toDouble() else ((v ushr 1) or (v and 1)).toDouble() * 2.0
+
+    /** What a truncation of [x] traps with, which is NaN or out of range. */
+    private fun untruncatable(x: Double) = WasmTrap(if (x != x) "invalid conversion to integer" else "integer overflow")
+
+    @JvmStatic fun truncS32(x: Double): Int = if (x > -2147483649.0 && x < 2147483648.0) x.toInt() else throw untruncatable(x)
+    @JvmStatic fun truncU32(x: Double): Int = if (x > -1.0 && x < 4294967296.0) x.toLong().toInt() else throw untruncatable(x)
+    @JvmStatic fun truncS64(x: Double): Long = if (x >= -TWO_63 && x < TWO_63) x.toLong() else throw untruncatable(x)
+    @JvmStatic fun truncU64(x: Double): Long =
+        if (x > -1.0 && x < TWO_64) (if (x < TWO_63) x.toLong() else (x - TWO_63).toLong() + Long.MIN_VALUE) else throw untruncatable(x)
+
+    @JvmStatic fun satU32(x: Double): Int = if (x > 0.0) (if (x < 4294967296.0) x.toLong().toInt() else -1) else 0
+    @JvmStatic fun satU64(x: Double): Long =
+        if (x > 0.0) (if (x < TWO_63) x.toLong() else if (x < TWO_64) (x - TWO_63).toLong() + Long.MIN_VALUE else -1L) else 0L
 }

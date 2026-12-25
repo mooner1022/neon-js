@@ -4,7 +4,6 @@ import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.JSPromise
 import dev.mooner.neonjs.vm.Promises
 import java.lang.ref.WeakReference
-import java.math.BigInteger
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -127,12 +126,9 @@ internal object AtomicsBuiltins {
     /** Maximum slice of a blocking wait between interrupt / deadline checks. */
     private val WAIT_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(50)
 
-    fun install(realm: Realm) {
-        val atomics = JSObject(realm.objectPrototype)
-        realm.intrinsics["%Atomics%"] = atomics
-        realm.global("Atomics", atomics)
+    private val READ_MODIFY_WRITE = NativeDefs {
         for ((name, op) in listOf("add" to OP_ADD, "and" to OP_AND, "exchange" to OP_EXCHANGE, "or" to OP_OR, "sub" to OP_SUB, "xor" to OP_XOR)) {
-            atomics.method(realm, name, 3) { _, _, args, _ ->
+            method(name, 3) { _, _, args, _ ->
                 val ta = validateIntegerTypedArray(args.arg(0), false, write = true)
                 val byteIndex = validateAtomicAccess(ta, args.arg(1))
                 val v = toIntegerValue(ta.type, args.arg(2))
@@ -146,6 +142,13 @@ internal object AtomicsBuiltins {
                 fromBits(ta.type, old)
             }
         }
+    }
+
+    fun install(realm: Realm) {
+        val atomics = BuiltinObject(realm, realm.objectPrototype)
+        realm.intrinsics["%Atomics%"] = atomics
+        realm.global("Atomics", atomics)
+        READ_MODIFY_WRITE.installOn(atomics, realm)
         atomics.method(realm, "compareExchange", 4) { _, _, args, _ ->
             val ta = validateIntegerTypedArray(args.arg(0), false, write = true)
             val byteIndex = validateAtomicAccess(ta, args.arg(1))
@@ -246,7 +249,7 @@ internal object AtomicsBuiltins {
     private fun toIntegerValue(t: ElementType, v: Any?): Any = if (t.isBigInt) Ops.toBigInt(v) else Ops.toIntegerOrInfinity(v)
 
     /** NumericToRawBytes as a bit pattern in the low bits of a Long. */
-    private fun rawBits(t: ElementType, v: Any): Long = if (t.isBigInt) (v as BigInteger).toLong() else Ops.toInt32(v as Double).toLong()
+    private fun rawBits(t: ElementType, v: Any): Long = if (t.isBigInt) (v as JSBigInt).toLong() else Ops.toInt32(v as Double).toLong()
 
     /** RawBytesToNumeric from a bit pattern. */
     private fun fromBits(t: ElementType, bits: Long): Any = when (t) {
@@ -256,7 +259,7 @@ internal object AtomicsBuiltins {
         ElementType.UINT16 -> (bits and 0xFFFF).toDouble()
         ElementType.INT32 -> bits.toInt().toDouble()
         ElementType.UINT32 -> (bits and 0xFFFFFFFFL).toDouble()
-        ElementType.BIGINT64 -> BigInteger.valueOf(bits)
+        ElementType.BIGINT64 -> JSBigInt.of(bits)
         ElementType.BIGUINT64 -> BufferOps.bigFromBits(bits, true)
         else -> throw IllegalStateException("not an integer element type: $t")
     }

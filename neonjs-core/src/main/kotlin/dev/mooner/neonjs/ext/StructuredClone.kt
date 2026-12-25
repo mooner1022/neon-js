@@ -60,7 +60,9 @@ internal class StructuredClone(private val realm: Realm) {
 
     private fun clone(v: Any?): Any? {
         when (v) {
-            null, Undefined, Null, is Boolean, is Double, is CharSequence, is java.math.BigInteger -> return v
+            null, Undefined, Null, is Boolean, is Double, is dev.mooner.neonjs.runtime.JSBigInt -> return v
+            // (flat: another thread may get it)
+            is CharSequence -> return v.toString()
             is JSSymbol -> throw dataCloneError("Symbol() could not be cloned")
             !is JSObject -> throw dataCloneError("${Ops.typeOf(v)} could not be cloned")
         }
@@ -141,7 +143,7 @@ internal class StructuredClone(private val realm: Realm) {
             }
         }
         // ordinary objects only: no exotic behaviour, no internal slots beyond [[Prototype]] / [[Extensible]]
-        if (v.javaClass != JSObject::class.java) throw dataCloneError("${Ops.describe(v)} could not be cloned")
+        if (v.javaClass != JSObject::class.java && v !is BuiltinObject) throw dataCloneError("${Ops.describe(v)} could not be cloned")
         val r = JSObject(realm.objectPrototype)
         memory[v] = r
         copyProperties(v, r)

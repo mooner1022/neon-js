@@ -166,6 +166,67 @@ class WasmJitTest {
     }
 
     /**
+     * What a loop carries round shares JVM locals where it can (Coalesce): not where two values trade places, where one
+     * is read past the assignment of the next, or where one is held through a loop inside.
+     */
+    @Test
+    fun valuesALoopCarriesKeepApart() {
+        fun get(k: Int) = bytes(0x20, k)
+        fun set(k: Int) = bytes(0x21, k)
+        val inc = bytes(0x20, 6, 0x41, 1, 0x6A, 0x22, 6, 0x20, 0, 0x49, 0x0D, 0, 0x0B) // if (++i < n) continue; end
+        // locals: n 0; a 1, b 2, c 3, d 4, s 5, i 6, j 7
+        val start = WasmBytes.cat(bytes(0x41, 1), set(1), bytes(0x41, 2), set(2), bytes(0x41, 3), set(3), bytes(0x41, 5), set(4))
+        val end = WasmBytes.cat(*(1..5).map { k -> WasmBytes.cat(if (k == 1) bytes(0x41, 0) else bytes(), get(k), bytes(0x41, 31, 0x6C, 0x6A), if (k < 5) bytes(0x41, 7, 0x77) else bytes()) }.toTypedArray(), bytes(0x0B))
+        val loops = listOf(
+            // a, b = b, a + 1
+            WasmBytes.cat(get(1), get(2), set(1), bytes(0x41, 1, 0x6A), set(2)),
+            // a, b, c, d = b, c, d, a ^ i
+            WasmBytes.cat(get(2), get(3), get(4), get(1), get(6), bytes(0x73), set(4), set(3), set(2), set(1)),
+            // t = a; a = a * 3 + 1; s = s + t; if (a & 4) b = t else { c = t; d = a }
+            WasmBytes.cat(get(1), get(1), bytes(0x41, 3, 0x6C, 0x41, 1, 0x6A), set(1), bytes(0x22, 7), get(5), bytes(0x6A), set(5),
+                get(1), bytes(0x41, 4, 0x71, 0x04, 0x40), get(7), set(2), bytes(0x05), get(7), set(3), get(1), set(4), bytes(0x0B)),
+            // j = 0; do { a, b = b, a + j; s = s ^ c } while (++j < 3); c, d = d, c
+            WasmBytes.cat(bytes(0x41, 0), set(7), bytes(0x03, 0x40), get(2), get(1), get(7), bytes(0x6A), set(2), set(1), get(5), get(3), bytes(0x73), set(5),
+                bytes(0x20, 7, 0x41, 1, 0x6A, 0x22, 7, 0x41, 3, 0x49, 0x0D, 0, 0x0B), get(4), get(3), set(4), set(3)),
+            // switch (i % 3) { 0: a, c = c, a; 1: b = a; a = i; 2: d, a = a, d } with s = s + a at each
+            WasmBytes.cat(bytes(0x02, 0x40, 0x02, 0x40, 0x02, 0x40, 0x02, 0x40), get(6), bytes(0x41, 3, 0x70, 0x0E, 2, 0, 1, 2, 0x0B),
+                get(1), get(3), set(1), set(3), get(5), get(1), bytes(0x6A), set(5), bytes(0x0C, 2, 0x0B),
+                get(1), set(2), get(6), set(1), get(5), get(1), bytes(0x6A), set(5), bytes(0x0C, 1, 0x0B),
+                get(4), get(1), set(4), set(1), get(5), get(1), bytes(0x6A), set(5), bytes(0x0B)),
+        )
+        val module = module(
+            types(funcType(listOf(I32), listOf(I32))),
+            funcs(*IntArray(loops.size)),
+            exports(*loops.indices.map { export("f$it", ExternKind.FUNC, it) }.toTypedArray()),
+            code(*loops.map { body(listOf(7 to I32), WasmBytes.cat(start, bytes(0x03, 0x40), it, inc, end)) }.toTypedArray()),
+        )
+        fun expected(f: Int, n: Int): Int {
+            var a = 1; var b = 2; var c = 3; var d = 5; var s = 0
+            for (i in 0 until maxOf(n, 1)) when (f) {
+                0 -> { val t = a; a = b; b = t + 1 }
+                1 -> { val t = a xor i; a = b; b = c; c = d; d = t }
+                2 -> { val t = a; a = a * 3 + 1; s += t; if (a and 4 != 0) b = t else { c = t; d = a } }
+                3 -> { for (j in 0 until 3) { val t = a + j; a = b; b = t; s = s xor c }; val t = c; c = d; d = t }
+                else -> {
+                    when (i % 3) {
+                        0 -> { val t = a; a = c; c = t }
+                        1 -> { b = a; a = i }
+                        else -> { val t = d; d = a; a = t }
+                    }
+                    s += a
+                }
+            }
+            var r = 0
+            for ((k, v) in intArrayOf(a, b, c, d, s).withIndex()) r = (r + v * 31).let { if (k < 4) Integer.rotateLeft(it, 7) else it }
+            return r
+        }
+        for ((name, config) in modes) {
+            val inst = WasmContext(config()).instantiate(WasmModule.decode(module))
+            for (f in loops.indices) for (n in intArrayOf(1, 2, 3, 4, 7, 100, 20_000)) assertEquals(expected(f, n), inst.function("f$f")!!.call(n)[0], "f$f($n), $name")
+        }
+    }
+
+    /**
      * `big(n)`: a loop of `n` iterations over a `br_table` of [arms] ways, each of [steps] steps that mix the counter
      * into a sum: the shape of an interpreter's main loop, and of whatever size it is asked to be.
      */

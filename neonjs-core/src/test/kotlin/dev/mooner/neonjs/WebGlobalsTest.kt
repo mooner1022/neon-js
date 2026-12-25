@@ -68,8 +68,11 @@ class WebGlobalsTest {
         }
         // an exception in a timer surfaces to the host; an interval keeps running
         ctx().use { c ->
-            c.eval("var k = 0; var iv = setInterval(() => { if (++k === 1) throw new Error('tick'); if (k === 2) clearInterval(iv) }, 1)")
-            val e = assertThrows<NeonException> { c.runEventLoop(5_000) }
+            // (eval runs what is due when the script ends: on a loaded machine the first tick is)
+            val e = assertThrows<NeonException> {
+                c.eval("var k = 0; var iv = setInterval(() => { if (++k === 1) throw new Error('tick'); if (k === 2) clearInterval(iv) }, 1)")
+                c.runEventLoop(5_000)
+            }
             assertEquals("Error: tick", e.message)
             assertTrue(c.runEventLoop(5_000))
             assertEquals(2, c.eval("k").asInt())
@@ -97,8 +100,11 @@ class WebGlobalsTest {
         }
         // by default the same tasks share the budget of the runEventLoop call
         ctx(SandboxPolicy.builder().maxStatements(1_000_000).build()).use { c ->
-            c.eval(steps)
-            assertThrows<NeonResourceLimitException> { c.runEventLoop(5_000) }
+            // (or of the eval: a timer due while the script still runs is run by it)
+            assertThrows<NeonResourceLimitException> {
+                c.eval(steps)
+                c.runEventLoop(5_000)
+            }
         }
         // a new task's budget keeps an interrupt (requested until the loop ends: one before the loop starts is cleared)
         ctx(perTaskTime).use { c ->

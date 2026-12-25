@@ -20,11 +20,37 @@ class WrappedIteratorObject(proto: JSObject?, @JvmField val rec: IteratorRecord)
 internal object IteratorBuiltins {
     private const val MAX_SAFE_INTEGER = 9007199254740991.0
 
+    private val SEARCH = NativeDefs {
+        for ((name, kind) in listOf("some" to 0, "every" to 1, "find" to 2)) {
+            method(name, 1) { _, t, args, _ ->
+                val o = requireIterObj(t)
+                val pred = args.arg(0)
+                if (!Ops.isCallable(pred)) closeAndThrow(o, "${Ops.describe(pred)} is not a function")
+                val rec = getIteratorDirect(o)
+                var counter = 0.0
+                var result: Any? = when (kind) { 0 -> false; 1 -> true; else -> Undefined }
+                while (true) {
+                    val v = Iteration.stepValue(rec)
+                    if (v === NotFound) break
+                    val r = try {
+                        Ops.toBoolean((pred as JSObject).call(Undefined, arrayOf(v, counter++)))
+                    } catch (t: Throwable) {
+                        Iteration.closeAndRethrow(rec, t)
+                    }
+                    if (kind == 0 && r) { Iteration.closeNormal(rec); result = true; break }
+                    if (kind == 1 && !r) { Iteration.closeNormal(rec); result = false; break }
+                    if (kind == 2 && r) { Iteration.closeNormal(rec); result = v; break }
+                }
+                result
+            }
+        }
+    }
+
     fun install(realm: Realm) {
-        val ip = JSObject(realm.objectPrototype)
+        val ip = BuiltinObject(realm, realm.objectPrototype)
         realm.iteratorPrototype = ip
         ip.method(realm, JSSymbol.iterator, 0) { _, t, _, _ -> t }
-        val aip = JSObject(realm.objectPrototype)
+        val aip = BuiltinObject(realm, realm.objectPrototype)
         realm.asyncIteratorPrototype = aip
         aip.method(realm, JSSymbol.asyncIterator, 0) { _, t, _, _ -> t }
 
@@ -36,7 +62,7 @@ internal object IteratorBuiltins {
         realm.global("Iterator", ctor)
         realm.intrinsics["%Iterator%"] = ctor
         // constructor / @@toStringTag are accessors per the iterator helpers spec
-        ip.accessor(realm, "constructor", { _, _, _, _ -> ctor }, { f, t, args, _ ->
+        ip.accessor(realm, "constructor", { f, _, _, _ -> f.realm.intrinsic("%Iterator%") }, { f, t, args, _ ->
             setterThatIgnoresPrototypeProperties(t, f.realm.iteratorPrototype, "constructor", args.arg(0)); Undefined
         })
         ip.accessor(realm, JSSymbol.toStringTag, { _, _, _, _ -> "Iterator" }, { f, t, args, _ ->
@@ -51,22 +77,23 @@ internal object IteratorBuiltins {
             val cap = Promises.newPromiseCapability(f.realm, f.realm.promiseConstructor)
             try {
                 val ret = Ops.getMethod(t, "return")
-                if (ret === Undefined) Ops.call(cap.resolve, Undefined, arrayOf(Undefined))
+                if (ret === Undefined) cap.resolveWith(Undefined)
                 else {
                     val r = Ops.call(ret, t, EMPTY_ARGS)
                     val p = Promises.promiseResolve(f.realm, f.realm.promiseConstructor, r)
                     val onFul = NativeFunction(f.realm, "", 1, { _, _, _, _ -> Undefined })
                     Promises.performThen(f.realm, p as JSPromise, onFul, Undefined, cap)
                 }
-            } catch (e: JSException) {
-                Ops.call(cap.reject, Undefined, arrayOf(e.value))
+            } catch (e: Throwable) {
+                cap.rejectWith(Rt.thrownValue(e, f.realm))
             }
             cap.promise
         }
 
         // helper prototype
-        val hp = JSObject(ip)
+        val hp = BuiltinObject(realm, ip)
         realm.intrinsics["%IteratorHelperPrototype%"] = hp
+        realm.iteratorHelperPrototype = hp
         hp.method(realm, "next", 0) { f, t, _, _ ->
             val h = t as? IteratorHelperObject ?: typeErr("Iterator Helper next called on incompatible receiver")
             helperNext(f.realm, h)
@@ -96,7 +123,8 @@ internal object IteratorBuiltins {
         hp.value(JSSymbol.toStringTag, "Iterator Helper", Attr.CONFIGURABLE)
 
         // wrap-for-valid-iterator prototype
-        val wp = JSObject(ip)
+        val wp = BuiltinObject(realm, ip)
+        realm.intrinsics["%WrapForValidIteratorPrototype%"] = wp
         wp.method(realm, "next", 0) { _, t, _, _ ->
             val w = t as? WrappedIteratorObject ?: typeErr("incompatible receiver")
             Ops.call(w.rec.nextMethod, w.rec.iterator, EMPTY_ARGS)
@@ -112,10 +140,10 @@ internal object IteratorBuiltins {
         ctor.method(realm, "from", 1) { f, _, args, _ ->
             val o = args.arg(0)
             val rec = getIteratorFlattenable(o, true)
-            if (Ops.ordinaryHasInstance(ctor, rec.iterator)) rec.iterator
-            else WrappedIteratorObject(wp, rec)
+            if (Ops.ordinaryHasInstance(f.realm.intrinsic("%Iterator%"), rec.iterator)) rec.iterator
+            else WrappedIteratorObject(f.realm.intrinsic("%WrapForValidIteratorPrototype%"), rec)
         }
-        ctor.method(realm, "concat", 0) { _, _, args, _ ->
+        ctor.method(realm, "concat", 0) { f, _, args, _ ->
             val iterables = ArrayList<Pair<JSObject, Any?>>()
             for (a in args) {
                 if (a !is JSObject) typeErr("Iterator.concat requires iterable objects")
@@ -125,7 +153,7 @@ internal object IteratorBuiltins {
             }
             var idx = 0
             val dummy = IteratorRecord(JSObject(null), Undefined, true)
-            val h = IteratorHelperObject(hp, dummy) { self ->
+            val h = IteratorHelperObject(f.realm.iteratorHelperPrototype, dummy) { self ->
                 var result: Any? = NotFound
                 while (true) {
                     val cur = self.inner
@@ -152,12 +180,12 @@ internal object IteratorBuiltins {
         }
 
         val proto = ip
-        proto.method(realm, "map", 1) { _, t, args, _ ->
+        proto.method(realm, "map", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val mapper = args.arg(0)
             if (!Ops.isCallable(mapper)) closeAndThrow(o, "${Ops.describe(mapper)} is not a function")
             val rec = getIteratorDirect(o)
-            IteratorHelperObject(hp, rec) { h ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { h ->
                 val v = Iteration.stepValue(rec)
                 if (v === NotFound) NotFound
                 else {
@@ -169,12 +197,12 @@ internal object IteratorBuiltins {
                 }
             }
         }
-        proto.method(realm, "filter", 1) { _, t, args, _ ->
+        proto.method(realm, "filter", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val pred = args.arg(0)
             if (!Ops.isCallable(pred)) closeAndThrow(o, "${Ops.describe(pred)} is not a function")
             val rec = getIteratorDirect(o)
-            IteratorHelperObject(hp, rec) { h ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { h ->
                 var res: Any? = NotFound
                 while (true) {
                     val v = Iteration.stepValue(rec)
@@ -189,12 +217,12 @@ internal object IteratorBuiltins {
                 res
             }
         }
-        proto.method(realm, "take", 1) { _, t, args, _ ->
+        proto.method(realm, "take", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val limit = numericLimit(o, args.arg(0))
             val rec = getIteratorDirect(o)
             var remaining = limit
-            IteratorHelperObject(hp, rec) { _ ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { _ ->
                 if (remaining == 0.0) {
                     Iteration.closeNormal(rec)
                     NotFound
@@ -205,12 +233,12 @@ internal object IteratorBuiltins {
                 }
             }
         }
-        proto.method(realm, "drop", 1) { _, t, args, _ ->
+        proto.method(realm, "drop", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val limit = numericLimit(o, args.arg(0))
             val rec = getIteratorDirect(o)
             var remaining = limit
-            IteratorHelperObject(hp, rec) { _ ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { _ ->
                 var res: Any? = NotFound
                 var done = false
                 while (remaining > 0) {
@@ -227,7 +255,7 @@ internal object IteratorBuiltins {
             val mapper = args.arg(0)
             if (!Ops.isCallable(mapper)) closeAndThrow(o, "${Ops.describe(mapper)} is not a function")
             val rec = getIteratorDirect(o)
-            IteratorHelperObject(hp, rec) { h ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { h ->
                 var res: Any? = NotFound
                 while (true) {
                     val inner = h.inner
@@ -312,35 +340,13 @@ internal object IteratorBuiltins {
             }
             Undefined
         }
-        for ((name, kind) in listOf("some" to 0, "every" to 1, "find" to 2)) {
-            proto.method(realm, name, 1) { _, t, args, _ ->
-                val o = requireIterObj(t)
-                val pred = args.arg(0)
-                if (!Ops.isCallable(pred)) closeAndThrow(o, "${Ops.describe(pred)} is not a function")
-                val rec = getIteratorDirect(o)
-                var counter = 0.0
-                var result: Any? = when (kind) { 0 -> false; 1 -> true; else -> Undefined }
-                while (true) {
-                    val v = Iteration.stepValue(rec)
-                    if (v === NotFound) break
-                    val r = try {
-                        Ops.toBoolean((pred as JSObject).call(Undefined, arrayOf(v, counter++)))
-                    } catch (t: Throwable) {
-                        Iteration.closeAndRethrow(rec, t)
-                    }
-                    if (kind == 0 && r) { Iteration.closeNormal(rec); result = true; break }
-                    if (kind == 1 && !r) { Iteration.closeNormal(rec); result = false; break }
-                    if (kind == 2 && r) { Iteration.closeNormal(rec); result = v; break }
-                }
-                result
-            }
-        }
+        SEARCH.installOn(ip, realm)
         proto.method(realm, "chunks", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val chunkSize = chunkingSize(o, args.arg(0), "chunkSize")
             val rec = getIteratorDirect(o)
             var buffer = ArrayList<Any?>()
-            IteratorHelperObject(hp, rec) { _ ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { _ ->
                 var res: Any? = NotFound
                 // once the final partial chunk was yielded the closure returns without stepping the iterator again
                 while (!rec.done) {
@@ -371,7 +377,7 @@ internal object IteratorBuiltins {
             }
             val rec = getIteratorDirect(o)
             val buffer = ArrayDeque<Any?>()
-            IteratorHelperObject(hp, rec) { _ ->
+            IteratorHelperObject(f.realm.iteratorHelperPrototype, rec) { _ ->
                 var res: Any? = NotFound
                 while (!rec.done) {
                     val v = Iteration.stepValue(rec)
@@ -416,7 +422,7 @@ internal object IteratorBuiltins {
             }
             found
         }
-        proto.method(realm, "join", 1) { _, t, args, _ ->
+        proto.method(realm, "join", 1) { f, t, args, _ ->
             val o = requireIterObj(t)
             val separator = args.arg(0)
             val sep = if (separator === Undefined) "," else try {
@@ -434,7 +440,7 @@ internal object IteratorBuiltins {
                     if (!first) sb.append(sep)
                     first = false
                     if (v !== Undefined && v !== Null) sb.append(Ops.toString(v))
-                    if (sb.length > 65536) realm.agent.checkStringLength(sb.length.toLong())
+                    if (sb.length > 65536) f.realm.agent.checkStringLength(sb.length.toLong())
                 } catch (e: Throwable) {
                     Iteration.closeAndRethrow(rec, e)
                 }
@@ -491,7 +497,7 @@ internal object IteratorBuiltins {
                     }
                 }
             }
-            iteratorZip(hp, iters, mode, padding) { results -> Builtins.arrayOf(f.realm, results) }
+            iteratorZip(f.realm.iteratorHelperPrototype, iters, mode, padding) { results -> Builtins.arrayOf(f.realm, results) }
         }
         ctor.method(realm, "zipKeyed", 1) { f, _, args, _ ->
             val iterables = args.arg(0) as? JSObject ?: typeErr("Iterator.zipKeyed requires an object")
@@ -531,7 +537,7 @@ internal object IteratorBuiltins {
                     padding.add(value)
                 }
             }
-            iteratorZip(hp, iters, mode, padding) { results ->
+            iteratorZip(f.realm.iteratorHelperPrototype, iters, mode, padding) { results ->
                 val obj = JSObject(null)
                 for (i in results.indices) obj.createDataPropertyOrThrow(keys[i], results[i])
                 obj
@@ -755,9 +761,9 @@ internal object IteratorBuiltins {
 internal object GeneratorBuiltins {
     fun install(realm: Realm) {
         // %GeneratorFunction%, %GeneratorFunction.prototype%, %GeneratorPrototype%
-        val gfp = JSObject(realm.functionPrototype)
+        val gfp = BuiltinObject(realm, realm.functionPrototype)
         realm.generatorFunctionPrototype = gfp
-        val gp = JSObject(realm.iteratorPrototype)
+        val gp = BuiltinObject(realm, realm.iteratorPrototype)
         realm.generatorPrototype = gp
         val gf = makeCtor(realm, "GeneratorFunction", 1, null, realm.functionConstructor) { f, _, args, nt ->
             Evaluator.createDynamicFunction(f.realm, nt ?: f, "generator", args)
@@ -770,12 +776,12 @@ internal object GeneratorBuiltins {
         gp.value(JSSymbol.toStringTag, "Generator", Attr.CONFIGURABLE)
         realm.intrinsics["%GeneratorFunction%"] = gf
         fun gen(t: Any?): JSGenerator = t as? JSGenerator ?: typeErr("next method called on incompatible receiver ${Ops.describe(t)}")
-        realm.generatorNext = gp.method(realm, "next", 1) { f, t, args, _ -> gen(t).resume(f.realm, args.arg(0), Frame.MODE_NEXT) }
+        realm.generatorNext = gp.function(realm, "next", 1) { f, t, args, _ -> gen(t).resume(f.realm, args.arg(0), Frame.MODE_NEXT) }
         gp.method(realm, "return", 1) { f, t, args, _ -> gen(t).resume(f.realm, args.arg(0), Frame.MODE_RETURN) }
         gp.method(realm, "throw", 1) { f, t, args, _ -> gen(t).resume(f.realm, args.arg(0), Frame.MODE_THROW) }
 
         // %AsyncFunction%
-        val afp = JSObject(realm.functionPrototype)
+        val afp = BuiltinObject(realm, realm.functionPrototype)
         realm.asyncFunctionPrototype = afp
         val af = makeCtor(realm, "AsyncFunction", 1, null, realm.functionConstructor) { f, _, args, nt ->
             Evaluator.createDynamicFunction(f.realm, nt ?: f, "async", args)
@@ -786,9 +792,9 @@ internal object GeneratorBuiltins {
         realm.intrinsics["%AsyncFunction%"] = af
 
         // %AsyncGeneratorFunction%
-        val agfp = JSObject(realm.functionPrototype)
+        val agfp = BuiltinObject(realm, realm.functionPrototype)
         realm.asyncGeneratorFunctionPrototype = agfp
-        val agp = JSObject(realm.asyncIteratorPrototype)
+        val agp = BuiltinObject(realm, realm.asyncIteratorPrototype)
         realm.asyncGeneratorPrototype = agp
         val agf = makeCtor(realm, "AsyncGeneratorFunction", 1, null, realm.functionConstructor) { f, _, args, nt ->
             Evaluator.createDynamicFunction(f.realm, nt ?: f, "asyncGenerator", args)
@@ -805,7 +811,7 @@ internal object GeneratorBuiltins {
         agp.method(realm, "throw", 1) { f, t, args, _ -> Generators.asyncGenEnqueue(f.realm, t, Frame.MODE_THROW, args.arg(0)) }
 
         // %AsyncFromSyncIteratorPrototype%
-        val afsp = JSObject(realm.asyncIteratorPrototype)
+        val afsp = BuiltinObject(realm, realm.asyncIteratorPrototype)
         realm.asyncFromSyncIteratorPrototype = afsp
         afsp.method(realm, "next", 1) { f, t, args, _ -> AsyncFromSyncIterator.method(f.realm, t, args, 0) }
         afsp.method(realm, "return", 1) { f, t, args, _ -> AsyncFromSyncIterator.method(f.realm, t, args, 1) }

@@ -1,5 +1,7 @@
 package dev.mooner.neonjs.parser
 
+import dev.mooner.neonjs.runtime.JSBigInt
+
 internal class SP(@JvmField val start: Int, @JvmField val line: Int, @JvmField val col: Int)
 
 internal abstract class ExpressionParser(src: String, options: ParseOptions) : ParserBase(src, options) {
@@ -387,7 +389,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 return fin(NumberLiteral(v), p)
             }
             T.BIGINT -> {
-                val v = lex.value as java.math.BigInteger
+                val v = lex.value as JSBigInt
                 next()
                 return fin(BigIntLiteral(v), p)
             }
@@ -750,7 +752,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 KeyInfo(fin(NumberLiteral(v), p), false)
             }
             T.BIGINT -> {
-                val v = lex.value as java.math.BigInteger
+                val v = lex.value as JSBigInt
                 next()
                 KeyInfo(fin(BigIntLiteral(v), p), false)
             }

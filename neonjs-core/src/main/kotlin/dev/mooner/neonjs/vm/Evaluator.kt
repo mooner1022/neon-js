@@ -56,13 +56,15 @@ object Evaluator {
         if (x !is CharSequence) return x
         checkCodeGen(realm)
         val text = x.toString()
-        val cb = realm.agent.uncounted {
-            val prog = try {
-                Parser.parse(text, ParseOptions(sourceName = "eval"))
-            } catch (e: JSSyntaxError) {
-                throw syntaxError(realm, e)
+        val cb = realm.codeCache.get(CodeCache.Key("eval", "", text)) {
+            realm.agent.uncounted {
+                val prog = try {
+                    Parser.parse(text, ParseOptions(sourceName = "eval"))
+                } catch (e: JSSyntaxError) {
+                    throw syntaxError(realm, e)
+                }
+                Compiler.compileEval(prog, Source("eval", text), direct = false)
             }
-            Compiler.compileEval(prog, Source("eval", text), direct = false)
         }
         val ge = realm.globalEnv
         val frame = Frame(null, cb, realm, ge.thisValue, EMPTY_ARGS, Undefined, ge)
@@ -254,7 +256,7 @@ object Evaluator {
     private fun setOrCreateVar(de: DeclEnv, name: String, value: Any?) {
         val i = de.info.lookup(name)
         if (i >= 0) {
-            de.slots[i] = value
+            de.vars[i] = value
             return
         }
         var ext = de.extension
@@ -280,19 +282,22 @@ object Evaluator {
         val bodyText = if (argCount > 0) Ops.toString(args[argCount - 1]) else ""
         val isAsync = kind == "async" || kind == "asyncGenerator"
         val isGen = kind == "generator" || kind == "asyncGenerator"
-        val (cb, full) = realm.agent.uncounted {
-            val (fnNode, text) = try {
-                Parser.parseDynamicFunction(sb.toString(), bodyText, isAsync, isGen)
-            } catch (e: JSSyntaxError) {
-                throw syntaxError(realm, e)
-            }
-            fnNode.srcStart = 0
-            fnNode.srcEnd = text.length
-            Pair(Compiler.compileFunction(fnNode, Source("anonymous", text)), text)
+        val params = sb.toString()
+        val cb = realm.codeCache.get(CodeCache.Key(kind, params, bodyText)) {
+            realm.agent.uncounted {
+                val (fnNode, text) = try {
+                    Parser.parseDynamicFunction(params, bodyText, isAsync, isGen)
+                } catch (e: JSSyntaxError) {
+                    throw syntaxError(realm, e)
+                }
+                fnNode.srcStart = 0
+                fnNode.srcEnd = text.length
+                Compiler.compileFunction(fnNode, Source("anonymous", text)).also {
+                    it.srcStart = 0
+                    it.srcEnd = text.length
+                }
+            }.also { dev.mooner.neonjs.jit.Jit.prefetch(it, realm.agent) }
         }
-        cb.srcStart = 0
-        cb.srcEnd = full.length
-        dev.mooner.neonjs.jit.Jit.prefetch(cb, realm.agent)
         val fallback = when (kind) {
             "generator" -> realm.generatorFunctionPrototype
             "async" -> realm.asyncFunctionPrototype
@@ -308,7 +313,7 @@ object Evaluator {
             }
         }
         val fn = Rt.makeClosure(realm, cb, realm.globalEnv, null)
-        fn.changeProto(proto)
+        if (proto !== fn.proto) fn.changeProto(proto)
         return fn
     }
 }

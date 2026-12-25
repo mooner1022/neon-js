@@ -1,6 +1,7 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.compiler.CodeBlock
+import dev.mooner.neonjs.compiler.CodeUnit
 import dev.mooner.neonjs.compiler.Compiler
 import dev.mooner.neonjs.compiler.Source
 import dev.mooner.neonjs.jit.ClassBackend
@@ -13,6 +14,7 @@ import dev.mooner.neonjs.jit.JitInput
 import dev.mooner.neonjs.jit.JitQueue
 import dev.mooner.neonjs.jit.JvmCodeDefiner
 import dev.mooner.neonjs.jit.JvmCompiler
+import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.parser.ParseOptions
 import dev.mooner.neonjs.parser.Parser
 import dev.mooner.neonjs.runtime.Agent
@@ -140,7 +142,8 @@ class JitTest {
     fun contextsOfAnEngineShareCompiledCode() {
         val d = CountingDefiner()
         // on the calling thread: g is inlined into the script, so nothing would wait for its own class otherwise
-        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).backgroundCompilation(false).codeDefiner(d).console(null).build()
+        // (the optimizing tier's code, made for what one context saw, is that context's)
+        val engine = NeonEngine.builder().executionMode(ExecutionMode.COMPILED).optimizingTier(false).backgroundCompilation(false).codeDefiner(d).console(null).build()
         val src = "function g(x) { return x * 2 } g(21)"
         engine.newContext().use { assertEquals(42, it.eval(src).asInt()) }
         val afterFirst = d.defined.get()
@@ -264,4 +267,74 @@ class JitTest {
             gate.countDown()
         }
     }
+
+    @Test
+    fun aContextNobodyHasIsNotKeptByItsQueuedBlocks() {
+        assumeTrue(JitQueue.THREADS > 0)
+        val gate = CountDownLatch(1)
+        val entered = Semaphore(0)
+        val recorder = ThreadRecorder(gate, entered)
+        val owner = Agent()
+        try {
+            for (i in 0 until JitQueue.THREADS) {
+                assertTrue(JitQueue.submit(function("function f(x) { return x" + " - x".repeat(i + 1) + " }"), ClassBackend(recorder), owner))
+                assertTrue(entered.tryAcquire(10, TimeUnit.SECONDS), "a worker took the block")
+            }
+            // a context with functions that wait, dropped and never closed
+            fun dropped(): WeakReference<NeonContext> {
+                val ctx = NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(5).codeDefiner(recorder).console(null).build().newContext()
+                ctx.eval("var a = []; for (let i = 0; i < 20; i++) { let f = new Function('x', 'return x * ' + i); for (let j = 0; j < 9; j++) f(j); a.push(f) }")
+                assertTrue(ctx.agent.jitQueued.get() >= 20, "${ctx.agent.jitQueued} wait")
+                return WeakReference(ctx)
+            }
+            val gone = dropped()
+            // and blocks that wait for one which goes on
+            for (i in 0 until 20) assertTrue(JitQueue.submit(function("function f(x) { return x * $i }"), ClassBackend(recorder), owner))
+            assertEquals(20, owner.jitQueued.get())
+            waitFor("the context to be collected") { System.gc(); gone.get() == null }
+            gate.countDown()
+            waitFor("the blocks nobody has to be passed over") { owner.jitQueued.get() == 0 }
+            val last = function("function f(x) { return x + x }")
+            assertTrue(JitQueue.submit(last, ClassBackend(recorder), owner))
+            waitFor("a block after them to be compiled") { last.compiled != null }
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    @Test
+    fun norByThoseTheOptimizingTierIsToCompile() {
+        val gate = CountDownLatch(1)
+        val entered = Semaphore(0)
+        // (the baselines on this thread, the tier's code on its own: at the gate with the first block)
+        val definer = object : CodeDefiner {
+            private val jvm = JvmCodeDefiner()
+            override fun define(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> {
+                if (Thread.currentThread().name == "neonjs-t2") {
+                    entered.release()
+                    gate.await()
+                }
+                return jvm.define(name, bytes, parent)
+            }
+        }
+        fun compiled(src: String): CodeBlock = function(src).also { T2.compileBaselines(listOf(it), definer)[0]!!.let { c -> it.baseline = c; it.compiled = c } }
+        try {
+            val first = compiled("function f(x) { return x * 3 + 1 }")
+            T2.submit(first, definer)
+            assertTrue(entered.tryAcquire(10, TimeUnit.SECONDS), "the tier's thread took the block")
+            fun dropped() = WeakReference(compiled("function f(x) { return x * 5 + 2 }").also { T2.submit(it, definer); T2.submit(it, definer) })
+            val gone = dropped()
+            val last = compiled("function f(x) { return x * 7 + 3 }")
+            T2.submit(last, definer)
+            T2.submit(last, definer)
+            waitFor("the block to be collected") { System.gc(); gone.get() == null }
+            assertNotNull(last.t2Work())
+            gate.countDown()
+            waitFor("the blocks around it to be compiled") { first.compiled !== first.baseline && last.compiled !== last.baseline && last.t2Work() == null }
+        } finally {
+            gate.countDown()
+        }
+    }
+
+    private fun CodeBlock.t2Work(): Any? = CodeUnit::class.java.getDeclaredField("t2Work").also { it.isAccessible = true }.get(this)
 }

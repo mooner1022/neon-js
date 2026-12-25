@@ -27,6 +27,9 @@ object T2 {
 
     /** Debugging: `-Dneonjs.jit.t2Print=name` prints the IR of every block compiled whose name contains `name`. */
     private val PRINT: String? = System.getProperty("neonjs.jit.t2Print")
+    /** Debugging: `-Dneonjs.jit.t2Trace` tells of every version made, given up, left and entered. */
+    @JvmField val TRACE = System.getProperty("neonjs.jit.t2Trace") != null
+    fun trace(cb: CodeUnit, what: String) = System.err.println("T2 ${System.nanoTime() / 1000000 % 1000000} ${cb.name}: $what")
     /** Testing: `-Dneonjs.jit.t2Verify` checks every graph (IrVerifier) before its code is generated. */
     private val VERIFY = System.getProperty("neonjs.jit.t2Verify") != null
 
@@ -53,6 +56,65 @@ object T2 {
      * that the code of nearly every function crosses regions; a split class the JVM rejects ends the process (code 86).
      */
     @JvmField val SPLIT_STRESS: Int = Integer.getInteger("neonjs.jit.splitStress", 0)
+
+    /**
+     * The most bytes of a method with loops that leaves HotSpot room to inline what the loops call
+     * (CodeDefiner.clipsInlining, Dialect.callsSmall): a larger one is split into regions of [ROOMY_REGION] bytes or
+     * so, though it would be compiled whole. `nbody`, whose code was 7,900 bytes, called a method for each number read
+     * or written: 2.1 s, and 0.9 s in regions. `-Dneonjs.jit.t2Roomy=0` turns it off.
+     */
+    @JvmField val ROOMY: Int = Integer.getInteger("neonjs.jit.t2Roomy", 5500)
+    @JvmField val ROOMY_REGION: Int = Integer.getInteger("neonjs.jit.t2RoomyRegion", 4500)
+
+    /** The bytes of code of method [method] of class file [bytes]. */
+    fun codeLength(bytes: ByteArray, method: String): Int = IrCodegen.codeLength(bytes, method)
+
+    /**
+     * The bytes of [run], such a class's (`splitBaseline`), as one method: Int.MAX_VALUE where they are more than a method
+     * holds. Found without its frames.
+     */
+    fun baselineSize(name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, head: (org.objectweb.asm.ClassWriter) -> Unit): Int =
+        IrCodegen.Companion.Emitted(name, version, null, emptyList(), run, head = head).size(0)
+
+    /**
+     * The class of a baseline compiler of a language's own (JavaScript's T1), whose method `run` is [run] and which
+     * [head] writes the rest of, with `run` in regions of [region] bytes or so (MethodSplitter): where it is too large
+     * for [definer]'s platform to compile, or to inline what it calls. A JitBailout where it cannot be split.
+     */
+    fun splitBaseline(name: String, version: Int, run: org.objectweb.asm.tree.MethodNode, region: Int, definer: CodeDefiner, head: (org.objectweb.asm.ClassWriter) -> Unit): ByteArray {
+        val emitted = IrCodegen.Companion.Emitted(name, version, null, emptyList(), run, head = head)
+        try {
+            val most = minOf(MAX_CODE, definer.splitSize(false))
+            return emitted.split(minOf(region, most), most, minOf(MAX_CODE, definer.splitSize(true))).also {
+                splits.incrementAndGet()
+                splitRegions.addAndGet(emitted.regions.toLong())
+                if (SPLIT_STRESS > 0) splitNames.add(name.replace('/', '.'))
+            }
+        } catch (e: JitBailout) {
+            splitsFailed.incrementAndGet()
+            splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
+            throw e
+        } catch (e: Throwable) {
+            throw splitError(name, e)
+        }
+    }
+
+    /**
+     * Whether loops of the tier's code (not of baselines it has code to follow) leave it now and then and enter it again at once (VmDeopt.reenter;
+     * `-Dneonjs.jit.reenter=true|false`; on where the platform is ART). ART compiles a method that is called once and runs
+     * long while it runs, for the loop it is in, and that code is not what it makes of the method for the next call: every
+     * loop counts as one that may be entered anywhere, so nothing is moved out of it and its values are in memory at each
+     * turn. Such a loop ran 2 to 4 times as long as in the code of the next call, which the activation never got to
+     * (docs/OPTIMIZING_TIER.md, "Loops that run on"). HotSpot's code for a loop that runs is as good as any.
+     */
+    @JvmField @Volatile var REENTER: Boolean =
+        System.getProperty("neonjs.jit.reenter")?.toBoolean() ?: (System.getProperty("java.vm.name") == "Dalvik")
+
+    /**
+     * Testing: with `-Dneonjs.jit.reenterStress=N` (3 without a value), loops look at each turn whether to leave the code to
+     * enter it again, and one look in N says so.
+     */
+    @JvmField @Volatile var REENTER_STRESS: Int = System.getProperty("neonjs.jit.reenterStress")?.let { it.toIntOrNull() ?: 3 } ?: 0
 
     /** Methods split and the regions they were split into; those that could not be, by reason. */
     @JvmField val splits = AtomicLong()
@@ -133,7 +195,7 @@ object T2 {
         // Debugging: `-Dneonjs.jit.t2Stats` prints the counters when the process exits
         if (System.getProperty("neonjs.jit.t2Stats") != null) Runtime.getRuntime().addShutdownHook(Thread {
             System.err.println("T2 compiled=$compiledCount not compiled=$failedCount reverted=$reverted calls inlined=$inlinedCalls" +
-                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} reasons=$failureReasons")
+                " tier-ups=${dev.mooner.neonjs.jit.VmDeopt.tierUps} entered again=${dev.mooner.neonjs.jit.VmDeopt.reentries} for calls=$forCalls for loops=$forLoops reasons=$failureReasons")
             System.err.println("T2 baselines=$baselines the only code=$baselinesWhole (not, for an entry: $baselinesNotWhole)" +
                 " shared=$baselinesShared by graph=$baselinesByGraph mismatches=$baselineMismatches" +
                 " not compiled=$baselinesFailed $baselineReasons ms: build=${buildNanos.get() / 1000000}" +
@@ -148,11 +210,12 @@ object T2 {
             if (cb.t2Off) throw JitBailout("deoptimized too often")
             val (g, c) = generate(cb, definer, baseline = false)
             val code = try {
-                instantiate(definer.define(c.name, c.bytes, loaderOf(cb)), g, cb, definer)
+                instantiate(definer.defineOnce(c.name, c.bytes, loaderOf(cb)), g, cb, definer)
             } catch (e: Throwable) {
                 throw defineFailed(c.name, e)
             }
             compiledCount.incrementAndGet()
+            if (TRACE) trace(cb, "made ${code.javaClass.simpleName.substringBefore('/')}, entries ${code.osrPcs.asList()}, without ${code.unseen.asList()}${if (code.closed) ", closed" else ""}")
             return code
         } catch (e: Throwable) {
             failedCount.incrementAndGet()
@@ -324,14 +387,32 @@ object T2 {
         val t1 = System.nanoTime()
         var wasSplit = false
         val bytes = try {
+            // (code split has no direct entry: MethodSplitter takes a `run`)
+            var direct = SPLIT_STRESS == 0
             lateinit var emitted: IrCodegen.Companion.Emitted
             /** The bytes of `run` (where they are more than [MAX_CODE]: how many; Int.MAX_VALUE past what a method holds). */
             fun generate(): Int {
                 g.baselineCode = baseline
+                g.method = if (direct) g.dialect.entryMethod(g) else null
+                if (!baseline && direct) {
+                    g.direct = g.dialect.directParams(g)
+                    // (a handler around the whole code keeps ART from optimizing its loops)
+                    g.body = g.blocks.any { it.loopHeader }
+                } else {
+                    g.direct = -1
+                    g.body = false
+                    g.numbers = 0
+                    g.numResult = false
+                }
                 emitted = IrCodegen.emit(g, name, definer.classFileVersion)
                 return emitted.size(MAX_CODE)
             }
             var size = generate()
+            // a direct entry's code made it too large: without one
+            if ((g.direct >= 0 || g.method != null) && size > MAX_CODE) {
+                direct = false
+                size = generate()
+            }
             // loops copied made the method too large: again without copies
             if (g.unswitched && size > MAX_CODE) {
                 g = again()
@@ -339,18 +420,36 @@ object T2 {
             }
             var bytes: ByteArray? = null
             // past the size every platform compiles, the platform decides (ART by the dex code a definer makes)
-            val past = size > MAX_CODE && (size == Int.MAX_VALUE || MAX_CODE_SET || !definer.compilesLargeMethods() ||
-                !definer.compilesMethod(name, emitted.bytes().also { bytes = it }, "run", size))
-            if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT) {
+            fun whole(): Boolean = size != Int.MAX_VALUE && !MAX_CODE_SET && definer.compilesLargeMethods() &&
+                definer.compilesMethod(name, emitted.bytes().also { bytes = it }, g.codeMethod, size)
+            // (or only where the method cannot be split, for a dialect whose methods are as fast split)
+            val later = SPLIT && !g.dialect.wholeIfCompiled
+            var past = size > MAX_CODE && (later || !whole())
+            val roomy = ROOMY in 1 until MAX_CODE && !baseline && g.dialect.callsSmall && definer.clipsInlining()
+            var crowded = SPLIT && SPLIT_STRESS == 0 && !past && roomy && size > ROOMY && g.blocks.any { it.loopHeader }
+            if (crowded && direct && (g.direct >= 0 || g.method != null)) {
+                direct = false
+                size = generate()
+            }
+            if (SPLIT_STRESS > 0 && emitted.estimate() > SPLIT_STRESS || past && SPLIT || crowded) {
                 // the method in regions the JVM compiles (MethodSplitter): the testing mode's of every method, small ones
                 try {
-                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else MAX_CODE, MAX_CODE)
+                    val most = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(false))
+                    val wide = if (MAX_CODE_SET) MAX_CODE else minOf(MAX_CODE, definer.splitSize(true))
+                    bytes = emitted.split(if (SPLIT_STRESS > 0) SPLIT_STRESS else if (roomy) minOf(ROOMY_REGION, most) else most, most, wide)
                     splits.incrementAndGet()
                     splitRegions.addAndGet(emitted.regions.toLong())
                     wasSplit = true
                 } catch (e: JitBailout) {
                     splitsFailed.incrementAndGet()
                     splitReasons.computeIfAbsent(reason(e)) { AtomicLong() }.incrementAndGet()
+                    if (later && past) past = !whole()
+                    if (crowded) {
+                        // (whole after all, as it was)
+                        direct = true
+                        size = generate()
+                        bytes = null
+                    }
                     // (the testing mode's, of a method the JVM compiles: the method as it was)
                     if (past) throw e
                 } catch (e: Throwable) {
@@ -411,6 +510,12 @@ object T2 {
     private fun instantiate(cls: Class<*>, g: Graph, cb: CodeUnit, definer: CodeDefiner): T2Code {
         val code = cls.getDeclaredConstructor(Array<Any?>::class.java, CodeUnit::class.java).newInstance(g.data.toTypedArray(), cb) as T2Code
         code.osrPcs = g.osrPcs
+        code.unseen = g.unseen
+        code.closed = g.closed
+        code.params = g.direct
+        code.numbers = g.numbers
+        code.numResult = g.numResult
+        code.direct = g.direct >= 0
         code.resumer = g.dialect.resumer
         code.definer = definer
         return code
@@ -427,6 +532,8 @@ object T2 {
 
     private fun build(cb: CodeUnit, unswitch: Boolean, baseline: Boolean): Graph {
         val g = Dialects.of(cb).build(cb, stressExits = Jit.DEOPT_STRESS > 0, unswitch = unswitch, baseline = baseline)
+        // (of a language that speculates on nothing, the code there is)
+        g.reenters = (!baseline || !Dialects.of(cb).speculates) && (REENTER || REENTER_STRESS > 0)
         if (PRINT != null && cb.name.contains(PRINT)) System.err.println("T2 ${cb.name}:\n${IrPrinter.print(g)}")
         if (VERIFY) IrVerifier.verify(g)
         return g
@@ -436,21 +543,94 @@ object T2 {
     private val queue = java.util.concurrent.ThreadPoolExecutor(
         1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(4096),
         { r -> Thread(null, r, "neonjs-t2", 16L * 1024 * 1024).also { it.isDaemon = true } },
-        java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(),
+        { w, _ -> (w as Waiting).take() },
     ).also { it.allowCoreThreadTimeOut(true) }
+
+    /** What is to be done for a block, which keeps it ([CodeUnit.t2Work]) until then; [next]: what else is. */
+    private class Work(@JvmField val cb: CodeUnit, @JvmField val run: () -> Unit) {
+        @JvmField var next: Work? = null
+    }
+
+    /** [Work] in the queue, which does not keep it, nor the block and its context (JitQueue's tasks wait the same way). */
+    private class Waiting(w: Work) : java.lang.ref.WeakReference<Work>(w), Runnable {
+        /** The work, no longer its block's; null where the block is gone. */
+        fun take(): Work? {
+            val w = get() ?: return null
+            synchronized(w.cb) {
+                val first = w.cb.t2Work as Work?
+                if (first === w) w.cb.t2Work = w.next
+                else {
+                    var b = first
+                    while (b != null && b.next !== w) b = b.next
+                    b?.next = w.next
+                }
+            }
+            return w
+        }
+
+        override fun run() {
+            take()?.run?.invoke()
+        }
+    }
+
+    private fun later(cb: CodeUnit, run: () -> Unit) {
+        val w = Work(cb, run)
+        synchronized(cb) {
+            w.next = cb.t2Work as Work?
+            cb.t2Work = w
+        }
+        queue.execute(Waiting(w))
+    }
 
     /**
      * Compiles [cb] on the tier's background thread (on the calling thread without [background]) and installs the code
-     * over its baseline, which runs meanwhile.
+     * over its baseline, which runs meanwhile. [atLoops]: the version its predecessor had for that ([T2Code.atLoops]).
      */
-    fun submit(cb: CodeUnit, definer: CodeDefiner, background: Boolean = true) {
+    fun submit(cb: CodeUnit, definer: CodeDefiner, background: Boolean = true, atLoops: T2Code? = null) {
         if (cb.t2Off || !Jit.canCompile(cb)) return
-        if (background) queue.execute { compileOver(cb, definer) } else compileOver(cb, definer)
+        if (background) later(cb) { compileOver(cb, definer, atLoops) } else compileOver(cb, definer, atLoops)
     }
 
+    /**
+     * Compiles the block of [code] ([T2Code.startedAgain]) once more, not to be entered at loops, and installs that over
+     * [code], which it names for them.
+     */
+    fun submitForCalls(code: T2Code, definer: CodeDefiner, background: Boolean) {
+        val cb = code.block
+        if (cb.t2Off) return
+        fun run() {
+            if (cb.compiled !== code) return
+            cb.enteredAtLoops = false
+            val c = compile(cb, definer) as T2Code? ?: return
+            c.atLoops = code
+            if (Jit.replace(cb, code, c)) forCalls.incrementAndGet()
+        }
+        if (background) later(cb, ::run) else run()
+    }
+
+    /** Compiles the block of [code] once more, a loop [code] left out having run now ([T2Code.seen]), and installs that over it. */
+    fun submitSeen(code: T2Code, definer: CodeDefiner, background: Boolean) {
+        val cb = code.block
+        fun run() {
+            if (cb.compiled !== code) return
+            val c = compile(cb, definer) as T2Code?
+            if (c == null) return code.giveWay()
+            code.atLoops?.let { if (!it.reverted) c.atLoops = it }
+            if (Jit.replace(cb, code, c)) forLoops.incrementAndGet()
+        }
+        if (background) later(cb, ::run) else run()
+    }
+
+    /** Versions made because a loop was reached that the one before had left out ([submitSeen]). */
+    @JvmField val forLoops = AtomicLong()
+
+    /** Versions made for calls after one made for loops ([submitForCalls]). */
+    @JvmField val forCalls = AtomicLong()
+
     /** Compiles [cb] with [definer] and installs the code over its baseline (the stress mode). */
-    fun compileOver(cb: CodeUnit, definer: CodeDefiner) {
+    fun compileOver(cb: CodeUnit, definer: CodeDefiner, atLoops: T2Code? = null) {
         val code = compile(cb, definer) ?: return
+        if (atLoops != null && !atLoops.reverted) (code as T2Code).atLoops = atLoops
         Jit.install(cb, code)
     }
 }

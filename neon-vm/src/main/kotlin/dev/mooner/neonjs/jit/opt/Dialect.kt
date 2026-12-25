@@ -48,6 +48,30 @@ interface Dialect {
      */
     fun codegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassWriter, className: String): IrCodegen
 
+    /** The parameters of [g]'s function where compiled code may call it directly (Graph.direct), or -1. */
+    fun directParams(g: Graph): Int = -1
+
+    /** The method [g]'s code is made in where it is not `run` ([EntryMethod]); null: `run`. */
+    fun entryMethod(g: Graph): EntryMethod? = null
+
+    /** The superclass of its code's classes (internal form): T2Code, or the language's subclass with its constructor. */
+    val codeClass: String get() = "dev/mooner/neonjs/jit/opt/T2Code"
+
+    /** The kind of a number held as a double ([directParams] of a graph with Graph.numResult). */
+    val number: Byte get() = throw UnsupportedOperationException()
+
+    /**
+     * Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod; with
+     * [entryMethod], what the class has besides that method.
+     */
+    fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
+
+    /**
+     * Writes what a class [name] of [g]'s code has besides its methods: fields, to [cw], and to [init], the end of its
+     * constructor (the object in local 0, [Graph.data] in 1), what they are given there.
+     */
+    fun members(g: Graph, cw: org.objectweb.asm.ClassWriter, init: MethodVisitor, name: String) {}
+
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
 
@@ -57,6 +81,20 @@ interface Dialect {
      * the calling thread where the block is compiled there: the limit is what bounds that time.
      */
     val maxCodeSize: Int get() = dev.mooner.neonjs.jit.Jit.MAX_CODE_SIZE
+
+    /**
+     * Whether a method past the size every platform compiles stays whole where the platform compiles it all the same
+     * (CodeDefiner.compilesMethod: on ART it takes the method's translation to tell). Otherwise such a method is split
+     * at once, and the platform asked only where it cannot be.
+     */
+    val wholeIfCompiled: Boolean get() = true
+
+    /**
+     * Whether what this language's code calls most is small methods that the platform's JIT has to inline (a box, a
+     * property's cell, an array's bounds): a method with a loop is then split before it is so large that HotSpot inlines
+     * nothing into it (CodeDefiner.clipsInlining, [T2.ROOMY]).
+     */
+    val callsSmall: Boolean get() = false
 
     /** The source line of the statement at [pc] of [cb], for the line numbers of generated code (profilers); -1 if unknown. */
     fun lineAt(cb: CodeUnit, pc: Int): Int = -1
@@ -97,6 +135,9 @@ interface Dialect {
      * singletons) and returns true; false for the core's way (by index in the constants, by value, by class and text).
      */
     fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean = false
+
+    /** What the code may hold of constant [value], of a sort of the language's own, besides reading it from the constants. */
+    fun constBits(value: Any): Long = 0
 }
 
 /** The dialect of each code block. */

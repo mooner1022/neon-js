@@ -210,7 +210,7 @@ class LanguageTest {
         both("var r = Array.prototype.slice.call({ length: 3, 0: 'a', 2: 'c' }); r.join() + ' ' + (1 in r) + ' ' + [1, 2].concat([3, , 5]).length", "a,,c false 5")
     }
 
-    /** Iterators of a Map or Set leave its list of cursors at their end; those still going are moved by a compaction. */
+    /** Iterators of a Map or Set go on where they were after a compaction moved the entries. */
     @Test
     fun mapAndSetIteratorsSurviveCompactionAndManyIterations() {
         // 200 iterators two steps in, then enough deletions to compact: each goes on at the first key left
@@ -218,7 +218,7 @@ class LanguageTest {
             var its = []; for (var i = 0; i < 200; i++) { var it = s.values(); it.next(); it.next(); its.push(it) }
             for (var i = 1; i <= 30; i++) s.delete(i);
             String(its.every(function (it) { return it.next().value === 31 })) + ' ' + s.size""", "true 10")
-        // many finished iterations between (their cursors are gone from the list), with one iterator kept across them
+        // many finished iterations between, with one iterator kept across them
         both("""var m = new Map(); for (var i = 0; i < 40; i++) m.set(i, i);
             var kept = m.keys(); kept.next(); var n = 0;
             for (var r = 0; r < 500; r++) { for (var e of m) n += e[1]; m.forEach(function (v) { n += v }); n += [...m.values()].length }
@@ -411,5 +411,42 @@ class LanguageTest {
             var m2 = { __proto__: new Proxy({}, { get(t, k, rc) { return () => String(k) + ':' + (rc === m2) } }), q() { return super.zz() } }; r.push(m2.q());
             r.join(' | ')""",
             "420000 | 2 | 103 | B>A.g:1 | B>A.g:2 | B>A.s:B | B>A.s:C |  | function |  | A.v=5@1 | 1 | 10 | o>proto.p:o | 1001 | 2101 | 2 | other1 | B>og | other1100 | 2 | 103 | getter:11 | getter:21100 | TypeError | 2 | TypeError | zz:true")
+    }
+
+    /** A return through finally leaves the scopes it is in: the block runs in the one its statement is in. */
+    @Test
+    fun finallyRunsInItsOwnScopeAfterReturn() {
+        both("""var r = [];
+            r.push((() => { let a = 1, b = 2, c = 3; const g = () => a + b + c; try { if (a) return a + g(); const f = () => g; f(); } finally { c--; r.push(g()); } })());
+            r.push((() => { let a = 1, c = 3; const g = () => a + c; try { const f = () => a; return f(); } catch (e) { return e } finally { c--; r.push(g()); } })());
+            r.push((() => { let a = 1; const out = []; for (let i = 0; i < 3; i++) { const h = () => i; try { for (let j = 0; j < 3; j++) { const k = () => i + j;
+              try { if (j == 1) return out.join() + k() + h() } finally { a += k(); out.push('in' + a); } } } finally { a += h() + 1; r.push('out' + a + out.join()); } } })());
+            r.push((() => { const o = []; function* gen() { let x = 5; const h = () => x; try { const y = 7, i = () => y; yield i(); } finally { x++; o.push(h()); } }
+              for (const v of gen()) { o.push(v); break } return o.join() })());
+            r.push((() => { let n = 0; class A {} class B extends A { constructor() { super(); const s = () => this; try { const q = 4, p = () => q; return } finally { n++; s().y = n } } } return new B().y })());
+            r.push(new Function('o', 'var d = 5; var g = function () { return d }; with (o) { try { let q = 1; var h = function () { return q + d }; with ({ e: 2 }) { return h() + e } } finally { d++; o.p = g() + p } }')(r.o = { p: 100 }), r.o.p);
+            r.join(' | ')""",
+            "5 | 7 | 3 | 1 | out3in1,in2 | in110 | 7,6 | 1 | 8 | 106")
+    }
+
+    /** A generator returned to in the middle of an expression drops what the expression had on the stack before finally. */
+    @Test
+    fun returnFromTheMiddleOfAnExpressionRunsFinally() {
+        both("""var r = [];
+            function drive(it) { var x = it.next(), c = 0; while (!x.done && c++ < 100) x = it.return(5); r.push(c + ':' + x.value); }
+            drive((function* (n) { var s = 1; for (var k = 0; k < n; k++) { try { s += yield k } finally { s += 0.5; continue } } return s })(50));
+            drive((function* (n) { var s = 1; for (var k = 0; k < n; k++) { try { s += [1, 2, k, yield k].length } finally { s += 0.5; if (k < n - 1) continue } } return s })(50));
+            function* inner(n) { try { yield n } finally { r.push(n) } }
+            drive((function* (n) { while (n-- > 0) try { [n, yield* inner(n)].length } finally { continue } return 'end' })(3));
+            drive((function* () { try { return Math.max(1, yield 1) } finally { r.push('f') } })());
+            r.join(' | ')""",
+            "50:26 | 50:5 | 2 | 1 | 0 | 3:end | f | 1:5")
+    }
+
+    @Test
+    fun parsedNumbersAreThemselves() = NeonEngine.builder().build().newContext().use { c ->
+        assertEquals("true,-1,1023,1024,-1024,-1025,123456789012345,-0.5,1,0", c.eval("""
+            const v = JSON.parse('[-0, -1, 1023, 1024, -1024, -1025, 123456789012345, -0.5, 1, 0]');
+            [Object.is(v[0], -0) && !Object.is(v[9], -0), ...v.slice(1)].join()""").toString())
     }
 }

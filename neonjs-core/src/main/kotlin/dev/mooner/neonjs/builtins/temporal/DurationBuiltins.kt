@@ -12,7 +12,7 @@ internal object DurationBuiltins {
         t as? JSTemporalDuration ?: tTypeErr("Temporal.Duration.prototype.$name called on incompatible receiver")
 
     fun install(realm: Realm, temporal: JSObject) {
-        val proto = JSObject(realm.objectPrototype)
+        val proto = BuiltinObject(realm, realm.objectPrototype)
         realm.intrinsics[TCreate.P_DURATION] = proto
         val ctor = makeCtor(realm, "Duration", 0, proto) { _, _, args, nt ->
             if (nt == null) tTypeErr("Constructor Temporal.Duration requires 'new'")

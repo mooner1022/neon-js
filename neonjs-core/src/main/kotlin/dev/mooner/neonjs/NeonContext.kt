@@ -79,18 +79,25 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
         var br: HostBridge? = null
         agent.enter {
             val realm = Realm(agent)
-            Builtins.install(realm)
-            r = realm
-            br = HostBridge(realm, engine.hostAccess, this, engine.directHostCalls)
-            realm.hostData = this
-            agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
-            if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, br) }
-            if (p.exposeJavaPackages) realm.enter { dev.mooner.neonjs.interop.JavaPackageObject.install(realm, br) { n -> packageClass(n) } }
-            engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, hostConsole(c)) } }
-            if (p.exposePrint) realm.enter { installPrint(realm) }
-            if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
-            for (e in engine.extensions) realm.enter { e.install(realm) }
-            Builtins.omitGlobals(realm)
+            // (an extension may run JavaScript: after it the realm is no longer being set up)
+            realm.settingUp {
+                Builtins.install(realm)
+                r = realm
+                val b = HostBridge(realm, engine.hostAccess, this, engine.directHostCalls)
+                br = b
+                realm.hostData = this
+                agent.hostExceptionHandler = { e, rr -> hostErrorToJS(e, rr) }
+                if (p.exposeJavaGlobal) realm.enter { installJavaGlobal(realm, b) }
+                if (p.exposeJavaPackages) realm.enter { dev.mooner.neonjs.interop.JavaPackageObject.install(realm, b) { n -> packageClass(n) } }
+                engine.console?.let { c -> realm.enter { dev.mooner.neonjs.ext.ConsoleBuiltins.install(realm, hostConsole(c)) } }
+                if (p.exposePrint) realm.enter { installPrint(realm) }
+                if (engine.webGlobals) realm.enter { dev.mooner.neonjs.ext.WebGlobals.install(realm, p.maxTimers) }
+                if (engine.extensions.isEmpty()) Builtins.omitGlobals(realm)
+            }
+            if (engine.extensions.isNotEmpty()) {
+                for (e in engine.extensions) realm.enter { e.install(realm) }
+                Builtins.omitGlobals(realm)
+            }
         }
         realm = r!!
         bridge = br!!
@@ -102,7 +109,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
 
     override fun <R> enter(block: () -> R): R {
         check(!closed) { "context is closed" }
-        val ts = Agent.state.get()
+        val ts = Agent.threadState()
         // already in this context on this thread (host code called from its JS calling back): the agent is current and
         // the limits run; only the realm may differ (host code reached from another realm of the agent)
         if (ts.context === this && lock.isHeldByCurrentThread) {
@@ -541,7 +548,7 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
             val gv = t.guestValue
             if (gv != null && gv.context === this) JSException(gv.raw) else HostException(t)
         }
-        is JSException, is TerminationException -> t
+        is JSException, is HostException, is TerminationException -> t
         // a checked exception too (Kotlin and Java lambdas may throw an IOException): a host error, not an internal one
         is Exception -> HostException(t)
         is StackOverflowError -> {
@@ -843,6 +850,6 @@ class NeonContext internal constructor(val engine: NeonEngine) : AutoCloseable, 
          * The context whose JS the calling thread is running, as host code called from JS sees it, or null outside
          * any: for [releasing] from host functions that don't know their context.
          */
-        @JvmStatic fun current(): NeonContext? = Agent.state.get().context as NeonContext?
+        @JvmStatic fun current(): NeonContext? = Agent.threadState().context as NeonContext?
     }
 }

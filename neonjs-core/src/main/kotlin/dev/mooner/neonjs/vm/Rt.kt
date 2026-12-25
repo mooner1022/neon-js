@@ -23,7 +23,7 @@ object Rt {
         val pm = g.props
         if (pm != null) {
             val i = pm.find(name)
-            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) return pm.values[i]
+            if (i >= 0 && pm.flags[i] and Attr.ACCESSOR == 0) return pm.at(i)
         }
         val v = g.getOwnValue(name, g)
         if (v !== NotFound) return v
@@ -49,7 +49,7 @@ object Rt {
         if (pm != null) {
             val i = pm.find(name)
             if (i >= 0 && pm.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) == Attr.WRITABLE) {
-                pm.values[i] = value
+                pm.put(i, value)
                 return
             }
         }
@@ -76,7 +76,7 @@ object Rt {
                 }
                 val i = e.info.lookup(name)
                 if (i >= 0) {
-                    e.slots[i] = value
+                    e.vars[i] = value
                     return
                 }
             }
@@ -98,8 +98,8 @@ object Rt {
             if (e is DeclEnv) {
                 val i = e.info.lookup("this")
                 if (i >= 0) {
-                    if (e.slots[i] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
-                    e.slots[i] = value
+                    if (e.vars[i] !== Uninitialized) throw JSException.referenceError("Super constructor may only be called once")
+                    e.vars[i] = value
                     return
                 }
             }
@@ -108,10 +108,19 @@ object Rt {
         throw JSException.syntaxError("'super' keyword unexpected here")
     }
 
+    /** Op.PROMISE_OF. */
+    @JvmStatic
+    fun promiseOf(realm: Realm, v: Any?, k: Int): Any? {
+        val p = Promises.newPromise(realm)
+        if (k == 0) Promises.resolvePromise(realm, p, v) else Promises.rejectPromise(realm, p, v)
+        return p
+    }
+
     // ------------------------------------------------------------------ properties
 
     @JvmStatic
-    fun getPrimitiveProp(realm: Realm, o: Any?, key: Any): Any? = Ops.getV(realm, o, key)
+    fun getPrimitiveProp(realm: Realm, o: Any?, site: PropSite): Any? =
+        if (o is Double) PropCache.getNumber(realm, o, site) else if (o is JSSymbol) PropCache.getSymbol(realm, o, site) else Ops.getV(realm, o, site.key)
 
     @JvmStatic
     fun readOnlyError(key: Any, o: Any?): JSException =
@@ -139,8 +148,8 @@ object Rt {
     }
 
     // Compiled code's loops call this for `a[i] += x` and for keys of unknown type, and HotSpot inlines a hot method
-    // of up to 325 bytes of bytecode only (-XX:FreqInlineSize): what is not an array's, a typed array's or an
-    // object's own read is in getForeignElem and getElemOfPrimitive, to keep this one under that
+    // of up to 325 bytes of bytecode only (-XX:FreqInlineSize): what is not an array's or a typed array's own read
+    // is in getElemOfObject and getElemOfPrimitive, to keep this one under that
     // (MethodSizeTest.elementReadsAndWritesStayInlinable).
     @JvmStatic
     fun getElem(realm: Realm, o: Any?, key: Any?): Any? {
@@ -157,11 +166,19 @@ object Rt {
             val i = key.toInt()
             if (i >= 0 && i.toDouble() == key) return o.getIndex(i)
         }
-        if (o is JSObject) {
-            if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) return getForeignElem(o, key)
-            return o.get(Ops.toPropertyKey(key), o)
+        return if (o is JSObject) getElemOfObject(o, key) else getElemOfPrimitive(realm, o, key)
+    }
+
+    /** [getElem] of an object by a key that is no index of its dense elements. */
+    private fun getElemOfObject(o: JSObject, key: Any?): Any? {
+        if (o.special and JSObject.FOREIGN_ARRAY != 0 && key is Double) return getForeignElem(o, key)
+        val pk = if (key is String) PK.fromString(key) else Ops.toPropertyKey(key)
+        // an own data property of an ordinary object (one used as a dictionary), without the general steps' calls
+        if (o.shape != null && o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET) == 0) {
+            val i = o.find(pk)
+            if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) return o.at(i)
         }
-        return getElemOfPrimitive(realm, o, key)
+        return o.get(pk, o)
     }
 
     /** [getElem] of a host List or array's element, without the property key and `length` lookups. */
@@ -184,6 +201,25 @@ object Rt {
             if (i >= 0 && i.toDouble() == key && i < o.length) return Ops.charString(o[i])
         }
         return Ops.getV(realm, o, Ops.toPropertyKey(key))
+    }
+
+    /**
+     * The entry of the own data property [key] (an array index) of [o], an ordinary object: one used as a dictionary of
+     * numbers. -1 where it has none, or [o] is any other value: the general steps' then.
+     */
+    @JvmStatic
+    fun entryToRead(o: Any?, key: Int): Int {
+        if (o !is JSObject || o.shape == null || o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_GET or JSObject.FOREIGN_ARRAY) != 0) return -1
+        val i = o.findIndex(key)
+        return if (i >= 0 && o.flags[i] and Attr.ACCESSOR == 0) i else -1
+    }
+
+    /** [entryToRead], of a property an assignment to [o] writes (ordinarySet's first case). */
+    @JvmStatic
+    fun entryToWrite(o: Any?, key: Int): Int {
+        if (o !is JSObject || o.shape == null || o.special and (JSObject.EXOTIC_OWN or JSObject.SPECIAL_SET or JSObject.FOREIGN_ARRAY) != 0) return -1
+        val i = o.findIndex(key)
+        return if (i >= 0 && o.flags[i] and (Attr.ACCESSOR or Attr.WRITABLE) == Attr.WRITABLE) i else -1
     }
 
     @JvmStatic
@@ -252,164 +288,53 @@ object Rt {
         if (!b.set(key, v, thisV) && strict) throw JSException.typeError("Cannot assign to read only property '${Ops.describeKey(key)}' of object")
     }
 
-    // ------------------------------------------------------------------ private names
-
-    @JvmStatic
-    fun privateGet(o: Any?, pn: PrivateName): Any? {
-        if (o !is JSObject) throw JSException.typeError("Cannot read private member ${pn.description} from an object whose class did not declare it")
-        val m = o.privateElements
-        if (m == null || !m.containsKey(pn)) throw JSException.typeError("Cannot read private member ${pn.description} from an object whose class did not declare it")
-        val v = m[pn]
-        if (v is PrivateElement) {
-            if (v.kind == PrivateElement.METHOD) return v.value
-            val g = v.getter
-            if (g !is JSObject) throw JSException.typeError("'${pn.description}' was defined without a getter")
-            return g.call(o, EMPTY_ARGS)
-        }
-        return v
-    }
-
-    @JvmStatic
-    fun privateSet(o: Any?, pn: PrivateName, value: Any?) {
-        if (o !is JSObject) throw JSException.typeError("Cannot write private member ${pn.description} to an object whose class did not declare it")
-        val m = o.privateElements
-        if (m == null || !m.containsKey(pn)) throw JSException.typeError("Cannot write private member ${pn.description} to an object whose class did not declare it")
-        val v = m[pn]
-        if (v is PrivateElement) {
-            if (v.kind == PrivateElement.METHOD) throw JSException.typeError("Private method ${pn.description} is not writable")
-            val s = v.setter
-            if (s !is JSObject) throw JSException.typeError("'${pn.description}' was defined without a setter")
-            s.call(o, arrayOf(value))
-            return
-        }
-        m[pn] = value
-    }
-
-    @JvmStatic
-    fun privateIn(pn: PrivateName, o: Any?): Boolean {
-        if (o !is JSObject) throw JSException.typeError("Cannot use 'in' operator to search for '${pn.description}' in ${Ops.toDisplayString(o)}")
-        val m = o.privateElements ?: return false
-        return m.containsKey(pn)
-    }
-
-    @JvmStatic
-    fun privateFieldAdd(o: JSObject, pn: PrivateName, value: Any?) {
-        var m = o.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            o.privateElements = m
-        }
-        if (m.containsKey(pn)) throw JSException.typeError("Cannot initialize ${pn.description} twice on the same object")
-        if (!o.isExtensible()) throw JSException.typeError("Cannot define private field ${pn.description} on a non-extensible object")
-        m[pn] = value
-    }
-
-    @JvmStatic
-    fun privateMethodAdd(o: JSObject, el: PrivateElement) {
-        var m = o.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            o.privateElements = m
-        }
-        if (m.containsKey(el.key)) throw JSException.typeError("Cannot initialize private methods of class twice on the same object")
-        if (!o.isExtensible()) throw JSException.typeError("Cannot add private methods to a non-extensible object")
-        m[el.key] = el
-    }
-
-    @JvmStatic
-    fun addPrivateMethod(ctor: JSClosure, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        var list = ctor.privateMethods
-        if (list == null) {
-            list = ArrayList()
-            ctor.privateMethods = list
-        }
-        mergePrivate(list, pn, fn, kind, rename)
-    }
-
-    private fun mergePrivate(list: MutableList<PrivateElement>, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        if (rename && fn is JSFunction) {
-            val nm = when (kind) { 1 -> "get ${pn.description}"; 2 -> "set ${pn.description}"; else -> pn.description }
-            fn.defineOwn("name", nm, Attr.CONFIGURABLE)
-        }
-        for (e in list) {
-            if (e.key === pn) {
-                if (kind == 1) e.getter = fn else if (kind == 2) e.setter = fn
-                return
-            }
-        }
-        list.add(
-            when (kind) {
-                0 -> PrivateElement(pn, PrivateElement.METHOD, fn, null, null)
-                1 -> PrivateElement(pn, PrivateElement.ACCESSOR, null, fn, null)
-                else -> PrivateElement(pn, PrivateElement.ACCESSOR, null, null, fn)
-            }
-        )
-    }
-
-    @JvmStatic
-    fun staticPrivateMethod(obj: JSObject, pn: PrivateName, fn: Any?, kind: Int, rename: Boolean = true) {
-        var m = obj.privateElements
-        if (m == null) {
-            m = java.util.IdentityHashMap(4)
-            obj.privateElements = m
-        }
-        val existing = m[pn]
-        if (existing is PrivateElement) {
-            val tmp = arrayListOf(existing)
-            mergePrivate(tmp, pn, fn, kind, rename)
-            return
-        }
-        val list = ArrayList<PrivateElement>()
-        mergePrivate(list, pn, fn, kind, rename)
-        m[pn] = list[0]
-    }
-
     // ------------------------------------------------------------------ class instances
 
+    /**
+     * InitializeInstanceElements of [o] for class [ctor]: its private methods, what its decorators added, its fields. What
+     * needs no code to run, up to the first that does, is added at once ([InstancePlan]).
+     */
     @JvmStatic
     fun initializeInstanceElements(o: JSObject, ctor: JSClosure) {
         val pm = ctor.privateMethods
-        if (pm != null) for (e in pm) privateMethodAdd(o, e)
         val extra = ctor.extraInitializers
+        val fields = ctor.fields
+        if (pm == null && extra == null && fields == null) return
+        var plan = ctor.instancePlan
+        if (plan == null || plan.methods != (pm?.size ?: 0) || plan.fields != (fields?.size ?: 0)) {
+            plan = instancePlan(pm, if (extra != null) null else fields, fields?.size ?: 0)
+            ctor.instancePlan = plan
+            val code = ctor.code
+            code.instancePlan = if (code.instancePlan == null && extra == null && plan.planned == plan.fields) plan else CodeBlock.NO_PLAN
+        }
+        val at = plan.stepFrom(o)
+        if (at != null) o.addAll(at.after, plan.values)
+        else if (pm != null) for (e in pm) PrivateElements.addMethod(o, e)
         if (extra != null) for (init in extra) init.call(o, EMPTY_ARGS)
-        val fields = ctor.fields ?: return
-        // the constant public fields the class starts with, on a new object without properties: its map at once (FieldPlan)
-        var plan = ctor.fieldPlan
-        if (plan == null || plan.total != fields.size) {
-            plan = fieldPlan(fields)
-            ctor.fieldPlan = plan
-        }
-        var from = 0
-        if (plan.count > 0 && o.props == null && o.special and JSObject.SPECIAL_ALL == 0 && o.extensible) {
-            val root = Shape.emptyShapeOf(o)
-            var l = plan.layout
-            if (l == null || l.root !== root) {
-                l = PropertyMap.layoutOf(root, plan.keys)
-                if (l != null) plan.layout = l
-            }
-            if (l != null) {
-                o.props = PropertyMap.withLayout(l, plan.values.clone())
-                from = plan.count
-            }
-        }
-        for (i in from until fields.size) defineField(o, fields[i])
+        if (fields != null) for (i in (if (at != null) plan.planned else 0) until fields.size) defineField(o, fields[i])
     }
 
-    /**
-     * The [FieldPlan] of [fields]: the public fields of distinct keys and constant values they start with (up to the
-     * first private or decorated field, or initializer to call), at most as many as a layout holds.
-     */
-    private fun fieldPlan(fields: ArrayList<FieldRecord>): FieldPlan {
+    /** The [InstancePlan] of private methods [pm] and of the constant fields of distinct keys [fields] starts with, [total] in all. */
+    private fun instancePlan(pm: List<PrivateElement>?, fields: List<FieldRecord>?, total: Int): InstancePlan {
         val keys = ArrayList<Any>()
         val values = ArrayList<Any?>()
-        for (fr in fields) {
+        val attrs = ArrayList<Int>()
+        if (pm != null) for (e in pm) {
+            keys.add(e.key)
+            values.add(e)
+            attrs.add(PrivateElements.ELEMENT)
+        }
+        var n = 0
+        if (fields != null) for (fr in fields) {
             val key = fr.key
-            if (keys.size == PropertyMap.MAX_LAYOUT || key is PrivateName || fr.decoratorInitializers != null || fr.extraInitializers != null) break
+            if (n == ObjectLiteralSite.MAX_KEYS || fr.decoratorInitializers != null || fr.extraInitializers != null) break
             if (fieldMode(fr) != FieldRecord.CONST || keys.contains(key)) break
+            n++
             keys.add(key)
             values.add(fr.constant)
+            attrs.add(if (key is PrivateName) PrivateElements.FIELD else Attr.ALL)
         }
-        return FieldPlan(keys.toTypedArray(), values.toTypedArray(), fields.size)
+        return InstancePlan(keys.toTypedArray(), attrs.toIntArray(), values.toTypedArray(), n, pm?.size ?: 0, total)
     }
 
     /**
@@ -447,7 +372,7 @@ object Rt {
                 mode = FieldRecord.CALL
                 var pc = 0
                 while (pc < n) {
-                    if (code[pc] == Op.LOAD_ARG || code[pc] == Op.CREATE_ARGUMENTS || code[pc] == Op.CREATE_REST) { mode = FieldRecord.CALL_KEY; break }
+                    if (code[pc] == Op.LOAD_ARG || code[pc] == Op.CREATE_ARGUMENTS || code[pc] == Op.CREATE_REST || code[pc] in Op.ARGS_LENGTH..Op.SPREAD_ARGS) { mode = FieldRecord.CALL_KEY; break }
                     pc += Op.length(code, pc)
                 }
                 if (cb.flags and CodeBlock.HAS_EVAL != 0) mode = FieldRecord.CALL_KEY
@@ -466,13 +391,12 @@ object Rt {
             else -> (fr.initializer as JSObject).call(o, arrayOf(if (key is PrivateName) key.description else PK.toValue(key)))
         }
         fr.decoratorInitializers?.let { inits -> for (i in inits) v = i.call(o, arrayOf(v)) }
-        if (key is PrivateName) privateFieldAdd(o, key, v)
-        else defineFieldValue(o, fr, key, v)
+        defineFieldValue(o, fr, key, v)
         fr.extraInitializers?.let { inits -> for (i in inits) i.call(o, EMPTY_ARGS) }
     }
 
     /**
-     * CreateDataPropertyOrThrow of a field: where the object has the shape the field's last definition started from
+     * CreateDataPropertyOrThrow of a field (of a private one, PrivateFieldAdd): where the object has the shape the field's last definition started from
      * ([FieldRecord.step]), the property is added through that transition (no lookup of the key, none of the
      * transition); else as any definition, the transition noted where it added the key to a shared shape.
      */
@@ -488,14 +412,15 @@ object Rt {
                 }
                 if (pm == null || pm.find(key) < 0) {
                     val m = o.ensureProps()
-                    m.add(key, v, Attr.ALL)
-                    val next = m.shape
+                    m.add(key, v, if (key is PrivateName) PrivateElements.FIELD else Attr.ALL)
+                    val next = m.shape!!
                     if (next.shared) fr.step = FieldStep(cur, next)
                     return
                 }
             }
         }
-        o.createDataPropertyOrThrow(key, v)
+        if (key is PrivateName) PrivateElements.addField(o, key, v)
+        else o.createDataPropertyOrThrow(key, v)
     }
 
     @JvmStatic
@@ -519,114 +444,106 @@ object Rt {
     @JvmStatic
     fun makeClosure(realm: Realm, code: CodeBlock, env: Env?, home: JSObject?): JSClosure {
         val proto = when {
+            !code.isGenerator && !code.isAsync -> realm.functionPrototype
             code.isGenerator && code.isAsync -> realm.asyncGeneratorFunctionPrototype
             code.isGenerator -> realm.generatorFunctionPrototype
-            code.isAsync -> realm.asyncFunctionPrototype
-            else -> realm.functionPrototype
+            else -> realm.asyncFunctionPrototype
         }
         val fn = JSClosure(realm, code, env, proto)
         fn.homeObject = home
-        if (makeClosureProps(realm, fn, code)) return fn
-        fn.defineOwn("length", code.length.toDouble(), Attr.CONFIGURABLE)
-        if (code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK) {
-            val nm = when (code.kind) {
-                FunctionKind.GETTER -> "get " + code.name
-                FunctionKind.SETTER -> "set " + code.name
-                else -> code.name
+        var site = code.closureSite as ClosureSite?
+        if (site == null || site.roots !== proto.childShapes) site = closureSite(realm, fn, code)
+        if (site != null) {
+            fn.shape = site.shape
+            fn.s0 = site.length
+            fn.s1 = site.name
+            when (site.prototype) {
+                2 -> fn.s2 = PropertyMap.LAZY
+                PropertyMap.INLINE -> {
+                    fn.s2 = Undefined
+                    fn.s3 = Undefined
+                    fn.more = PropertyMap.LAZY_MORE
+                }
+                else -> return fn
             }
-            fn.defineOwn("name", nm, Attr.CONFIGURABLE)
+            fn.special = fn.special or JSObject.CELLS
+            return fn
         }
-        if (code.kind == FunctionKind.NORMAL && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0) {
-            // Own "arguments"/"caller" of sloppy functions as in other engines, so reading them does not hit the
-            // %ThrowTypeError% accessors. Always undefined: callers and their arguments are never exposed.
+        fn.defineOwn("length", code.length.toDouble(), Attr.CONFIGURABLE)
+        closureName(code)?.let { fn.defineOwn("name", it, Attr.CONFIGURABLE) }
+        if (isSloppy(code)) {
             fn.defineOwn("arguments", Undefined, Attr.NONE)
             fn.defineOwn("caller", Undefined, Attr.NONE)
         }
-        if (code.isGenerator) {
-            val p = JSObject(if (code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
-            fn.defineOwn("prototype", p, Attr.WRITABLE)
-        } else if (code.flags and CodeBlock.CONSTRUCTOR != 0 && code.flags and CodeBlock.CLASS_CTOR == 0) {
-            val p = JSObject(realm.objectPrototype)
-            p.defineOwn("constructor", fn, Attr.WC)
-            fn.defineOwn("prototype", p, Attr.WRITABLE)
-        }
+        if (hasPrototype(code)) fn.defineOwn("prototype", closurePrototype(fn), Attr.WRITABLE)
         return fn
+    }
+
+    /** The `name` a closure of [code] starts with; null: none. */
+    private fun closureName(code: CodeBlock): String? = when (code.kind) {
+        FunctionKind.CLASS_FIELD_INIT, FunctionKind.STATIC_BLOCK -> null
+        FunctionKind.GETTER -> "get " + code.name
+        FunctionKind.SETTER -> "set " + code.name
+        else -> code.name
+    }
+
+    /**
+     * Whether closures of [code] have own `arguments` and `caller`, as a sloppy function has in other engines, so that
+     * reading them does not hit the %ThrowTypeError% accessors. Always undefined: callers and their arguments are never
+     * exposed.
+     */
+    private fun isSloppy(code: CodeBlock) =
+        code.kind == FunctionKind.NORMAL && !code.isGenerator && !code.isAsync && code.flags and (CodeBlock.STRICT or CodeBlock.ARROW) == 0
+
+    /** Whether closures of [code] start with a `prototype` (a class's is defined with the class). */
+    private fun hasPrototype(code: CodeBlock) =
+        code.isGenerator || code.flags and CodeBlock.CONSTRUCTOR != 0 && code.flags and CodeBlock.CLASS_CTOR == 0
+
+    /** The object a new closure's `prototype` is: a generator's to be the prototype of its generators, a constructor's to be its instances'. */
+    fun closurePrototype(fn: JSClosure): JSObject {
+        val realm = fn.realm
+        if (fn.code.isGenerator) return JSObject(if (fn.code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
+        val p = JSObject(realm.objectPrototype)
+        val root = Shape.emptyShapeOf(p)
+        var ps = realm.prototypeShape
+        if (ps == null || !ps.isUnder(root)) {
+            ps = root?.append("constructor", Attr.WC)
+            realm.prototypeShape = ps
+        }
+        if (ps != null) {
+            p.s0 = fn
+            p.shape = ps
+        } else p.defineOwn("constructor", fn, Attr.WC)
+        return p
     }
 
     private val CLOSURE_KEYS = arrayOf<Any>("length", "name", "arguments", "caller", "prototype")
     private val CLOSURE_ATTRS = intArrayOf(Attr.CONFIGURABLE, Attr.CONFIGURABLE, Attr.NONE, Attr.NONE, Attr.WRITABLE)
-    private val PROTOTYPE_KEYS = arrayOf<Any>("constructor")
 
     /**
-     * The own properties of a new closure ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
-     * `caller`, a constructor's or generator's `prototype`) installed at once from a layout the realm keeps per kind,
-     * as an object literal's are: defined one by one, each was a lookup, a shape transition and a copy, and a function
-     * expression took 200 ns to evaluate. False where there is no shared layout (the caller defines them).
+     * What the closures of [code] start with ([makeClosure]'s: `length`, `name`, a sloppy function's `arguments` and
+     * `caller`, a constructor's or generator's `prototype`), of a shape the realm keeps per kind; [fn] is one, still
+     * without properties. Null where there is no shared shape (the caller defines them).
      */
-    private fun makeClosureProps(realm: Realm, fn: JSClosure, code: CodeBlock): Boolean {
-        val flags = code.flags
-        val named = code.kind != FunctionKind.CLASS_FIELD_INIT && code.kind != FunctionKind.STATIC_BLOCK
-        val sloppy = code.kind == FunctionKind.NORMAL && flags and (CodeBlock.STRICT or CodeBlock.ARROW or CodeBlock.GENERATOR or CodeBlock.ASYNC) == 0
-        val generator = code.isGenerator
-        val withProto = generator || (flags and CodeBlock.CONSTRUCTOR != 0 && flags and CodeBlock.CLASS_CTOR == 0)
-        val pi = (if (generator) 1 else 0) or (if (code.isAsync) 2 else 0)
-        val variant = (if (named) 1 else 0) or (if (sloppy) 2 else 0) or (if (withProto) 4 else 0)
-        // the root shape of closures of this prototype: looked up by class (Function.prototype's objects are of several
-        // classes) only when the prototype's roots changed
-        val proto = fn.proto ?: return false
-        val cs = proto.childShapes
-        val root: Shape?
-        if (cs != null && realm.closureRoots[2 * pi] === cs) root = realm.closureRoots[2 * pi + 1] as Shape?
-        else {
-            root = Shape.emptyShapeOf(fn)
-            realm.closureRoots[2 * pi] = proto.childShapes
-            realm.closureRoots[2 * pi + 1] = root
-        }
-        if (root == null) return false
+    private fun closureSite(realm: Realm, fn: JSClosure, code: CodeBlock): ClosureSite? {
+        val name = closureName(code)
+        val sloppy = isSloppy(code)
+        val withProto = hasPrototype(code)
+        val pi = (if (code.isGenerator) 1 else 0) or (if (code.isAsync) 2 else 0)
+        val variant = (if (name != null) 1 else 0) or (if (sloppy) 2 else 0) or (if (withProto) 4 else 0)
+        val root = Shape.emptyShapeOf(fn) ?: return null
         val idx = pi * 8 + variant
-        var l = realm.closureLayouts[idx]
-        if (l == null || l.root !== root) {
-            val n = 1 + (if (named) 1 else 0) + (if (sloppy) 2 else 0) + (if (withProto) 1 else 0)
-            val keys = arrayOfNulls<Any>(n)
-            val attrs = IntArray(n)
-            var k = 0
-            for (i in 0 until 5) {
-                val on = when (i) { 0 -> true; 1 -> named; 2, 3 -> sloppy; else -> withProto }
-                if (on) { keys[k] = CLOSURE_KEYS[i]; attrs[k] = CLOSURE_ATTRS[i]; k++ }
-            }
-            @Suppress("UNCHECKED_CAST")
-            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
-            realm.closureLayouts[idx] = l
+        var s = realm.closureShapes[idx]
+        if (s == null || !s.isUnder(root)) {
+            val on = booleanArrayOf(true, name != null, sloppy, sloppy, withProto)
+            val at = (0 until 5).filter { on[it] }
+            s = root.appendAll(Array(at.size) { CLOSURE_KEYS[at[it]] }, IntArray(at.size) { CLOSURE_ATTRS[at[it]] }) ?: return null
+            realm.closureShapes[idx] = s
         }
-        val values = arrayOfNulls<Any?>(l.keys.size)
-        var k = 0
-        values[k++] = Ops.num(code.length)
-        if (named) values[k++] = when (code.kind) {
-            FunctionKind.GETTER -> "get " + code.name
-            FunctionKind.SETTER -> "set " + code.name
-            else -> code.name
-        }
-        if (sloppy) {
-            values[k++] = Undefined
-            values[k++] = Undefined
-        }
-        if (withProto) {
-            val p: JSObject
-            if (generator) p = JSObject(if (code.isAsync) realm.asyncGeneratorPrototype else realm.generatorPrototype)
-            else {
-                p = JSObject(realm.objectPrototype)
-                val proot = Shape.emptyShapeOf(p)
-                var pl = realm.prototypeLayout
-                if (pl == null || pl.root !== proot) {
-                    pl = PropertyMap.layoutOf(proot, PROTOTYPE_KEYS, Attr.WC)
-                    realm.prototypeLayout = pl
-                }
-                if (pl != null) p.props = PropertyMap.withLayout(pl, arrayOf(fn)) else p.defineOwn("constructor", fn, Attr.WC)
-            }
-            values[k] = p
-        }
-        fn.props = PropertyMap.withLayout(l, values)
-        return true
+        val lazy = if (withProto) s.size - 1 else 0
+        // (a prototype after two names or after four: put as makeClosure puts it)
+        if (withProto && lazy != 2 && lazy != PropertyMap.INLINE || sloppy && !withProto || name == null && s.size > 1) return null
+        return ClosureSite(fn.proto!!.childShapes, s, Ops.num(code.length), name, lazy).also { code.closureSite = it }
     }
 
     @JvmStatic
@@ -745,24 +662,20 @@ object Rt {
         val p = from.props!!
         if (excluded == null && e.plain && target.props == null && target.extensible && target.proto === from.proto &&
             target.javaClass === from.javaClass) {
-            val copy = p.copyOfShared()
-            if (copy != null) {
-                target.props = copy
-                return true
-            }
+            if (target.startAs(p)) return true
         }
-        val values = p.values
         val slots = e.slots
         for (i in 0 until n) {
-            val k = keys[i]
+            val k = keys[i]!!
             if (ex != null && ex.has(k)) continue
-            target.createDataPropertyOrThrow(k, values[slots[i]])
+            target.createDataPropertyOrThrow(k, p.at(slots[i]))
         }
         return true
     }
 
     @JvmStatic
     fun arraySpread(realm: Realm, arr: JSArray, v: Any?) {
+        if (Iteration.appendArray(realm, v, arr)) return
         if (v is JSArray && v.special and JSObject.SPECIAL_ALL == JSObject.EXOTIC_OWN && !v.sparse && Iteration.isPristineArrayIteration(realm, v)) {
             // charged up front for the instruction budget as before; holes read through the prototype chain, element by
             // element, so the clock is also read as the copy goes
@@ -776,6 +689,7 @@ object Rt {
             return
         }
         val rec = Iteration.getIterator(realm, v, false)
+        if (Iteration.appendRest(rec, arr)) return
         while (true) {
             val x = Iteration.stepValue(rec)
             if (x === NotFound) break
@@ -787,6 +701,7 @@ object Rt {
     fun arrayToArgs(arr: JSArray): Array<Any?> {
         val n = arr.length.toInt()
         if (n == 0) return EMPTY_ARGS
+        if (!arr.sparse && n <= arr.denseLen && !arr.holesIn(0, n)) return arr.boxes(0, n)
         val out = arrayOfNulls<Any?>(n)
         for (i in 0 until n) out[i] = arr.get(i, arr)
         return out
@@ -795,7 +710,7 @@ object Rt {
     // ------------------------------------------------------------------ arguments objects
 
     /**
-     * The properties of arguments object [o] of up to 5 arguments, installed at once from a layout the realm keeps per
+     * The properties of arguments object [o] of up to 5 arguments, made at once in a shape the realm keeps per
      * count (`length`, the indices, @@iterator, `callee`: [callee], or the accessors that throw where it is null), as
      * [makeClosureProps] does a closure's: defined one by one they took 250 ns. False where it does not apply.
      */
@@ -804,8 +719,8 @@ object Rt {
         if (n > 5) return false
         val root = Shape.emptyShapeOf(o) ?: return false
         val idx = (if (callee == null) 0 else 6) + n
-        var l = realm.argumentsLayouts[idx]
-        if (l == null || l.root !== root) {
+        var s = realm.argumentsShapes[idx]
+        if (s == null || !s.isUnder(root)) {
             val keys = arrayOfNulls<Any>(n + 3)
             val attrs = IntArray(n + 3)
             keys[0] = "length"; attrs[0] = Attr.WC
@@ -813,15 +728,15 @@ object Rt {
             keys[n + 1] = JSSymbol.iterator; attrs[n + 1] = Attr.WC
             keys[n + 2] = "callee"; attrs[n + 2] = if (callee == null) Attr.NONE or Attr.ACCESSOR else Attr.WC
             @Suppress("UNCHECKED_CAST")
-            l = PropertyMap.layoutOf(root, keys as Array<Any>, attrs) ?: return false
-            realm.argumentsLayouts[idx] = l
+            s = root.appendAll(keys as Array<Any>, attrs) ?: return false
+            realm.argumentsShapes[idx] = s
         }
-        val values = arrayOfNulls<Any?>(n + 3)
-        values[0] = Ops.num(n)
-        System.arraycopy(args, 0, values, 1, n)
-        values[n + 1] = realm.arrayProtoValues
-        values[n + 2] = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
-        o.props = PropertyMap.withLayout(l, values)
+        val last = callee ?: Accessor(realm.throwTypeError, realm.throwTypeError)
+        o.startUnset(s)
+        o.s0 = Ops.num(n)
+        for (i in 0 until n) o.put(i + 1, args[i])
+        o.put(n + 1, realm.arrayProtoValues)
+        o.put(n + 2, last)
         return true
     }
 
@@ -865,6 +780,56 @@ object Rt {
         o.defineOwn(JSSymbol.iterator, realm.arrayProtoValues, Attr.WC)
         o.defineOwn("callee", fn, Attr.WC)
         return o
+    }
+
+    // `arguments` of which no object is made (FnInfo.plainArguments), unless something asks for more than there is without:
+    // a property that is no argument, an `apply` or an iteration that is not the engine's own. One then, and the same one
+    // from there on, as what has it may have changed it.
+
+    /** The arguments object of [f]; [form] 1: with the function as its `callee`. */
+    @JvmStatic
+    fun argumentsObject(f: Frame, form: Int): JSObject {
+        val e = f.ext ?: Frame.FrameExt().also { f.ext = it }
+        return e.argumentsObject ?: (if (form == 1) createMappedArguments(f.fn!!, f.args, null, IntArray(0)) else createUnmappedArguments(f.realm, f.args))
+            .also { e.argumentsObject = it }
+    }
+
+    @JvmStatic
+    fun argumentsLength(f: Frame): Any? {
+        val o = f.ext?.argumentsObject ?: return Ops.num(f.args.size)
+        return o.get("length", o)
+    }
+
+    @JvmStatic
+    fun argumentsElem(f: Frame, key: Any?, form: Int): Any? {
+        if (key is Double && f.ext?.argumentsObject == null) {
+            val i = key.toInt()
+            if (i.toDouble() == key && i >= 0) {
+                val a = f.args
+                if (i < a.size) return a[i]
+                if (!f.realm.objectPrototype.hasProperty(i)) return Undefined
+            }
+        }
+        val o = argumentsObject(f, form)
+        return o.get(Ops.toPropertyKey(key), o)
+    }
+
+    /** f.apply(thisArg, arguments), [fnv] being `f.apply` and [target] f. */
+    @JvmStatic
+    fun applyArguments(f: Frame, fnv: Any?, target: Any?, thisArg: Any?, form: Int, code: CodeBlock, pc: Int): Any? {
+        if (fnv is NativeFunction && fnv.intrinsic == MathIntrinsic.FN_APPLY && fnv.realm === f.realm && f.ext?.argumentsObject == null &&
+            target is JSObject && target.isCallable) {
+            f.realm.agent.tick()
+            return target.call(thisArg, if (f.args.isEmpty()) EMPTY_ARGS else f.args.copyOf())
+        }
+        if (fnv !is JSObject || !fnv.isCallable) throw notCallable(fnv, code, pc)
+        return fnv.call(target, arrayOf(thisArg, argumentsObject(f, form)))
+    }
+
+    @JvmStatic
+    fun spreadArguments(f: Frame, arr: JSArray, form: Int) {
+        if (f.ext?.argumentsObject == null && Iteration.plainIteration(f.realm)) for (v in f.args) arr.pushInit(v)
+        else arraySpread(f.realm, arr, argumentsObject(f, form))
     }
 
     // ------------------------------------------------------------------ errors
@@ -1015,6 +980,14 @@ object Rt {
     }
 
     /**
+     * The value of the throw completion [t] is to native code that goes on after it as the specifications say (a promise
+     * rejected, an iterator closed): the script's exceptions and the host's alike. What no script catches (a limit, a
+     * fault of the engine) is thrown on.
+     */
+    @JvmStatic
+    fun thrownValue(t: Throwable, realm: Realm): Any? = if (t is JSException) t.value else catchValue(t, realm, null, 0)
+
+    /**
      * Gives an error thrown in frame [f] at [pc] its stack trace: errors without one get it now; errors the engine
      * raised in the current step of [f] (see JSErrorObject.capturedAt) get it again with the exact pc. An error that
      * was created earlier, caught by native code and rethrown later (a rejected promise awaited) keeps its stack.
@@ -1035,13 +1008,29 @@ object Rt {
         v.capturedAt = null
     }
 
+    /**
+     * Where compiled code left the position of a body built in place, or of its own frame, when it called what replaces it:
+     * after its TAIL_CALL, at an instruction that calls nothing. A trace of the stack has no such frame, as there is none in
+     * the interpreter ([replaced]).
+     */
+    private fun afterTailCall(code: CodeBlock, pc: Int): Boolean {
+        val c = code.code
+        return pc >= 2 && pc < c.size && (c[pc] == Op.RETURN || c[pc] == Op.JUMP) && c[pc - 2] == Op.TAIL_CALL
+    }
+
+    /** The TAIL_CALL's own position where [pc] is after it ([afterTailCall]), of a callee that does not replace the caller. */
+    @JvmStatic fun calledAt(code: CodeBlock, pc: Int): Int = if (afterTailCall(code, pc)) pc - 2 else pc
+
+    /** Whether the call of [code] at [pc] was replaced by its call of [callee]. */
+    fun replaced(code: CodeBlock, pc: Int, callee: CodeBlock?): Boolean =
+        callee != null && afterTailCall(code, pc) && callee.flags and (CodeBlock.CLASS_CTOR or CodeBlock.GENERATOR or CodeBlock.ASYNC or CodeBlock.HOSTED) == 0
+
     /** The position of [f] at [pc] (of the body inlined there, if any) in its source, or null without one. */
     @JvmStatic
     fun locationAt(f: Frame, pc: Int): SourceLocation? {
-        val inl = f.inlineFn
-        val code = inl?.code ?: f.code
+        val code = f.body
         val src = code.source ?: return null
-        val pos = code.positionAt(if (inl != null) f.inlinePc else pc)
+        val pos = code.positionAt(if (f.inlined != 0) f.inlinePc else pc)
         if (pos < 0) return null
         val (l, c) = src.lineCol(pos)
         return SourceLocation(src.name, l, c)
@@ -1079,13 +1068,13 @@ object Rt {
     fun dynamicImport(f: Frame, spec: Any?, opts: Any?): Any? = f.realm.agent.moduleLoader.dynamicImport(f, spec, opts)
 
     @JvmStatic
-    fun promiseResolveForAwait(realm: Realm, v: Any?): Any? = Promises.promiseResolve(realm, realm.promiseConstructor, v)
+    fun promiseResolveForAwait(realm: Realm, v: Any?): Any? = Promises.awaited(realm, v)
 
     @JvmStatic
     fun promiseResolveOrNull(realm: Realm, v: Any?): Any? = try {
-        Promises.promiseResolve(realm, realm.promiseConstructor, v)
-    } catch (e: JSException) {
-        Promises.rejected(realm, e.value)
+        Promises.awaited(realm, v)
+    } catch (t: Throwable) {
+        Promises.rejected(realm, thrownValue(t, realm))
     }
 
     @JvmStatic
@@ -1129,19 +1118,19 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
     override fun getOwnProperty(key: Any): PropertyDescriptor? {
         val d = ordinaryGetOwnProperty(key) ?: return null
         val s = slotOf(key)
-        if (s >= 0) d.value = env.slots[s]
+        if (s >= 0) d.value = env.at(s)
         return d
     }
 
     override fun getOwnValue(key: Any, receiver: Any?): Any? {
         val s = slotOf(key)
-        if (s >= 0) return env.slots[s]
+        if (s >= 0) return env.at(s)
         return super.getOwnValue(key, receiver)
     }
 
     override fun get(key: Any, receiver: Any?): Any? {
         val s = slotOf(key)
-        if (s >= 0) return env.slots[s]
+        if (s >= 0) return env.at(s)
         return super.get(key, receiver)
     }
 
@@ -1150,7 +1139,7 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
         if (s >= 0 && receiver === this) {
             // OrdinarySet on own data property, then map
             val ok = ordinarySet(key, value, receiver)
-            if (ok) env.slots[s] = value
+            if (ok) env.vars[s] = value
             return ok
         }
         return ordinarySet(key, value, receiver)
@@ -1163,13 +1152,13 @@ class JSMappedArguments(proto: JSObject?, @JvmField val env: DeclEnv) : JSArgume
             newDesc = PropertyDescriptor()
             newDesc.present = desc.present
             newDesc.writable = desc.writable; newDesc.enumerable = desc.enumerable; newDesc.configurable = desc.configurable
-            newDesc.value(env.slots[s])
+            newDesc.value(env.at(s))
         }
         if (!ordinaryDefineOwnProperty(key, newDesc)) return false
         if (s >= 0) {
             if (desc.isAccessor) mapped!!.remove(key as Int)
             else {
-                if (desc.hasValue) env.slots[s] = desc.value
+                if (desc.hasValue) env.vars[s] = desc.value
                 if (desc.hasWritable && !desc.writable) mapped!!.remove(key as Int)
             }
         }

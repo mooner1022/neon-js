@@ -62,9 +62,20 @@ object Jit {
     @JvmField val LOOP_CHECK = if (OSR_STRESS) 1 else 4096
 
     /**
-     * An interpreted loop of [cb] made [LOOP_CHECK] more iterations. Credits them toward compiling the block (adaptive
-     * mode: 64 per period, so a function whose time goes into its loops is compiled after about 64K iterations even
-     * when it is called only a few times), and queues the block once due rather than at its next call, so its code is
+     * The work of interpreted loops between two calls of [loop], as the length of the code their turns went over. An
+     * interpreter may count it besides the iterations: a turn of a large loop takes as long as hundreds of a small one's,
+     * and a loop of fewer than [LOOP_CHECK] iterations a call would never be seen otherwise. A function whose loop was a
+     * thousand statements long ran interpreted for a second before.
+     */
+    const val LOOP_WORK = 1 shl 16
+
+    /** A unit whose loops asked for its code before this many calls: the activation running is what the code is for. */
+    private const val FEW_CALLS = 8
+
+    /**
+     * An interpreted loop of [cb] made [LOOP_CHECK] more iterations, or [LOOP_WORK] more of work. Credits them toward
+     * compiling the block (adaptive mode: 64 per period, so a function whose time goes into its loops is compiled after
+     * about 64K iterations, or a million ints of code, even when it is called only a few times), and queues the block once due rather than at its next call, so its code is
      * ready while the loop still runs. Returns whether compiled code is installed that the loop can continue in
      * ([osr]).
      *
@@ -76,10 +87,12 @@ object Jit {
         val config = agent.config
         if (cb.compiled != null) return config.executionMode != MODE_INTERPRETER
         cb.invocationCount += 64
+        cb.loopCount += 64
         if (config.executionMode != MODE_ADAPTIVE || cb.jitFailed || cb.jitTask != null) return false
         if (cb.invocationCount < config.jitThreshold && !OSR_STRESS) return false
         if (!dev.mooner.neonjs.jit.opt.Dialects.of(cb).compilesAtLoops(cb)) return false
         if (!compilable(cb)) return false
+        if (cb.invocationCount - cb.loopCount < FEW_CALLS) cb.enteredAtLoops = true
         if (config.backgroundJit && !OSR_STRESS && JitQueue.submit(cb, backend(agent), agent)) return false
         return compileNow(cb, agent) != null
     }
@@ -93,12 +106,17 @@ object Jit {
     @JvmStatic
     fun osr(f: VmFrame): Any? {
         val unit = f.unit
+        // (a loop the code leaves out has run now: made again with it, which may be done at once)
+        (unit.compiled as? dev.mooner.neonjs.jit.opt.T2Code)?.let { if (it.leavesOut(f.pc) && it.enteredAt(f.pc) == null) it.seen(f) }
         val c = unit.compiled as CompiledCode
-        var r = if (c is dev.mooner.neonjs.jit.opt.T2Code && !c.hasEntry(f.pc)) VmRt.NO_OSR else enter(c, f)
+        val at = if (c is dev.mooner.neonjs.jit.opt.T2Code) c.enteredAt(f.pc) else c
+        var r = if (at == null) VmRt.NO_OSR else enter(at, f)
         // the optimizing tier's code declines a frame whose registers lack the kinds it speculated on (it changed
         // nothing then): the baseline, which takes any, continues the loop, and the tier's code is not tried there again
         if (r === VmRt.NO_OSR && c is dev.mooner.neonjs.jit.opt.T2Code) {
-            c.declined(f.pc)
+            ((at ?: c) as dev.mooner.neonjs.jit.opt.T2Code).declined(f.pc)
+            // (a loop around one the code leaves out is none in it: it takes only the first turn's values)
+            if (at != null && c.unseen.isNotEmpty()) c.seen(f)
             val b = unit.baseline as CompiledCode?
             if (b != null && b !== c) r = enter(b, f)
         }
@@ -106,11 +124,36 @@ object Jit {
         return r
     }
 
-    private fun enter(c: CompiledCode, f: VmFrame): Any? = try {
-        c.run(f)
-    } catch (e: Throwable) {
-        osrEntered.incrementAndGet()
-        throw dev.mooner.neonjs.jit.opt.Dialects.of(f.unit).leaveCompiled(e, f)
+    private fun enter(c: CompiledCode, f: VmFrame): Any? {
+        val r = enterOnce(c, f)
+        return if (r === VmRt.REENTER) reenter(c, f) else r
+    }
+
+    /**
+     * Gives [f], a loop of which left [c] to be entered again ([VmRt.REENTER]), to it, as often as that happens. Returns as
+     * [CompiledCode.run] of an interpreted frame does, [VmRt.DEOPTED] also where the code took it no more (it had it at
+     * this loop's header a moment ago, with the same registers: not expected).
+     */
+    fun reenter(c: CompiledCode, f: VmFrame): Any? {
+        var r: Any?
+        do r = enterOnce(c, f) while (r === VmRt.REENTER)
+        if (r !== VmRt.NO_OSR) return r
+        (c as? dev.mooner.neonjs.jit.opt.T2Code)?.declined(f.pc)
+        return VmRt.DEOPTED
+    }
+
+    private fun enterOnce(c: CompiledCode, f: VmFrame): Any? {
+        val first = f.pc == 0 && f.unit.flags and (CodeUnit.GENERATOR or CodeUnit.ASYNC) != 0
+        if (first) f.pc = VmRt.LOOP_AT_START
+        try {
+            val r = c.run(f)
+            if (first && r === VmRt.NO_OSR) f.pc = 0
+            return r
+        } catch (e: Throwable) {
+            if (f.pc == VmRt.LOOP_AT_START) f.pc = 0
+            osrEntered.incrementAndGet()
+            throw dev.mooner.neonjs.jit.opt.Dialects.of(f.unit).leaveCompiled(e, f)
+        }
     }
 
     /** Loops continued in compiled code ([osr]), and attempts at a pc the code has no entry at. */
@@ -129,6 +172,10 @@ object Jit {
         cb.compiled = code
         return true
     }
+
+    /** [install]s [code] where [cb]'s activations run [old] (it did not give way meanwhile). */
+    @JvmStatic
+    fun replace(cb: CodeUnit, old: CompiledCode, code: CompiledCode): Boolean = COMPILED.compareAndSet(cb, old, code)
 
     /** Makes [cb]'s baseline the code new activations run again, if [code] is the one they run now. */
     @JvmStatic
@@ -149,7 +196,7 @@ object Jit {
 
     /** The backend compiling for [agent]: JVM classes defined by its code definer. */
     @JvmStatic
-    fun backend(agent: VmAgent): JitBackend = ClassBackend(agent.config.codeDefiner ?: CodeDefiners.default, agent.config.tier2)
+    fun backend(agent: VmAgent): JitBackend = ClassBackend(agent.config.codeDefiner ?: CodeDefiners.default, agent.config.tier2 || dev.mooner.neonjs.jit.opt.T2.STRESS)
 
     /** In compiled mode, queues the functions [cb] defines (once per block; not for blocks compiled in advance). */
     private fun queueChildren(cb: CodeUnit, agent: VmAgent) {
