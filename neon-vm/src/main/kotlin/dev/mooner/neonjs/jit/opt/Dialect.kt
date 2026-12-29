@@ -136,8 +136,11 @@ interface Dialect {
      */
     fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean = false
 
-    /** What the code may hold of constant [value], of a sort of the language's own, besides reading it from the constants. */
-    fun constBits(value: Any): Long = 0
+    /**
+     * Writes what the code may hold of constant [value], neither a number nor one of the language's singletons, besides
+     * reading it from the constants: all a code generator asks of it (GraphIdentity).
+     */
+    fun constContent(value: Any, out: java.io.DataOutputStream) {}
 }
 
 /** The dialect of each code block. */

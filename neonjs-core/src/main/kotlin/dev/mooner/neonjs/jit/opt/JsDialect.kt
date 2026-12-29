@@ -27,6 +27,7 @@ internal object JsDialect : Dialect {
         out.writeBoolean((g.kindSystem as JsKinds).ints)
         out.writeBoolean(JvmCompiler.ELEMS)
         out.writeInt(JvmCompiler.DEOPT_STRESS)
+        out.writeInt(TextComparison.BY_CHARACTER)
         val t = JvmCompiler.backEdgeTargets(g.code.code)
         out.writeInt(t.size)
         for (pc in t) out.writeInt(pc)
@@ -108,8 +109,23 @@ internal object JsDialect : Dialect {
         return true
     }
 
-    /** A BigInt's low bits (BigWords). */
-    override fun constBits(value: Any): Long = if (value is dev.mooner.neonjs.runtime.JSBigInt) value.toLong() else 0
+    /**
+     * A BigInt's low bits (BigWords); a string's length and the characters it is compared by (JsCodegen.equalsText: all
+     * of a short one, else the first and the last; JsCodegen.character: that of a string of one).
+     */
+    override fun constContent(value: Any, out: java.io.DataOutputStream) {
+        when (value) {
+            is dev.mooner.neonjs.runtime.JSBigInt -> out.writeLong(value.toLong())
+            is String -> {
+                out.writeInt(value.length)
+                if (value.length <= maxOf(2, TextComparison.BY_CHARACTER)) out.writeChars(value)
+                else {
+                    out.writeChar(value.first().code)
+                    out.writeChar(value.last().code)
+                }
+            }
+        }
+    }
 
     /** Eval code and module bodies are compiled at neither their calls nor their loops; functions and classic scripts are. */
     override fun compilesAtLoops(cb: CodeUnit): Boolean =
