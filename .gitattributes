@@ -3,3 +3,5 @@
 *.sh text eol=lf
 *.bat text eol=crlf
 *.jar binary
+# The tests compare what programs print with these; a checkout with CRLF fails them.
+/neonjs-core/src/test/resources/** text=auto eol=lf
