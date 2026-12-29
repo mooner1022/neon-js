@@ -148,7 +148,7 @@ internal object Unswitch {
             b.preds.mapTo(n.preds) { bmap[it] ?: it }
             b.entryRegs?.let { r -> n.entryRegs = Array(r.size) { v(r[it]) } }
         }
-        for ((s, n) in smap) {
+        for (n in smap.values) {
             val vs = n.callerState.values
             for (k in vs.indices) vs[k] = v(vs[k])
             n.mapFrame { v(it) }

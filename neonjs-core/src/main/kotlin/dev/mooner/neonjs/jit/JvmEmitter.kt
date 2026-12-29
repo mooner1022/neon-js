@@ -3,7 +3,6 @@ package dev.mooner.neonjs.jit
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.PropertyMap
 import org.objectweb.asm.Label
-import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes.*
 
 // JavaScript's names in the generated code (the core's: Emit.kt)

@@ -474,7 +474,7 @@ object Interpreter {
     /** Notes the call of [fn], no closure, at [pc] in [cb]; what is left of [work] ([recordIntrinsic]). */
     private fun recordOther(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>, work: Int): Int {
         if (fn is NativeFunction) return if (fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, work) else work
-        if (fn is dev.mooner.neonjs.runtime.BoundFunction) {
+        if (fn is BoundFunction) {
             val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
             (all[pc] ?: CallFeedback().also { all[pc] = it }).recordBound(fn)
         }

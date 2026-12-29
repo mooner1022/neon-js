@@ -12,7 +12,6 @@ import org.objectweb.asm.tree.LdcInsnNode
 import org.objectweb.asm.tree.LineNumberNode
 import org.objectweb.asm.tree.MethodInsnNode
 import org.objectweb.asm.tree.MethodNode
-import org.objectweb.asm.tree.VarInsnNode
 
 /**
  * A function's calls of [WasmRt]'s loads and stores, changed to the access where the instruction is (WasmCodegen,

@@ -262,13 +262,7 @@ object Generators {
         return g
     }
 
-    private fun protoOf(fn: JSObject, default: JSObject): JSObject {
-        val p = fn.get("prototype", fn)
-        if (p is JSObject) return p
-        return if (fn is JSFunction) {
-            if (default === fn.realm.generatorPrototype || default === fn.realm.asyncGeneratorPrototype) default else default
-        } else default
-    }
+    private fun protoOf(fn: JSObject, default: JSObject): JSObject = fn.get("prototype", fn) as? JSObject ?: default
 
     // ------------------------------------------------------------------ async functions
 

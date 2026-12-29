@@ -96,7 +96,7 @@ internal class BigWords(private val g: Graph, private val kinds: Kinds, private 
                 for (p in b.phis) {
                     var r: Range? = if (p in unknown) NONE else null
                     if (r == null) for (v in p.inputs) range(v)?.let { x -> r = r?.join(x) ?: x }
-                    if (r != null && put(p, r!!)) changed = true
+                    if (r != null && put(p, r)) changed = true
                 }
                 for (i in b.insts) if (i.hasResult && !i.virtual) of(i)?.let { if (put(i, it)) changed = true }
             }

@@ -33,7 +33,7 @@ internal val InlineSite.args: Array<Value> get() = frame.copyOfRange(2, frame.si
 internal val InlineSite.env: Value get() = frame[frame.size - 1]
 internal val InlineSite.construct: Boolean get() = flags and SITE_CONSTRUCT != 0
 /** Whether the body is a builtin's bytecode ([HostedSite]): the frame has no record of the call, as of any builtin's. */
-internal val InlineSite.hosted: Boolean get() = code.flags and dev.mooner.neonjs.compiler.CodeBlock.HOSTED != 0
+internal val InlineSite.hosted: Boolean get() = code.flags and CodeBlock.HOSTED != 0
 /** This site, or the innermost around it that the frame has a record of; null: the function compiled itself. */
 internal fun InlineSite?.shown(): InlineSite? {
     var s = this

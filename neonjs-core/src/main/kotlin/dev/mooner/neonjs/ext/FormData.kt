@@ -22,7 +22,7 @@ internal object FormData {
     fun entryValue(realm: Realm, value: Any, filename: String?): Any {
         if (value !is Blob.JSBlob) return value
         if (value is Blob.JSFile && filename == null) return value
-        val name = filename ?: if (value is Blob.JSFile) value.name else "blob"
+        val name = filename ?: "blob"
         val lastModified = if (value is Blob.JSFile) value.lastModified else Math.floor(realm.agent.currentTimeMillis())
         return Blob.JSFile(realm.intrinsic("%File.prototype%"), value.data, value.offset, value.size, value.type, name, lastModified)
     }

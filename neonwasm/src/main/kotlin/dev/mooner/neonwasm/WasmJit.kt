@@ -561,7 +561,7 @@ internal object WasmRt {
         f.pc = pc
         // the locals as the code's entries read them (WasmKinds.osrRead)
         val n = code.nLocals
-        f.slots = locals(unit as WasmUnit, ctx.stack, ctx.refs, fp)
+        f.slots = locals(unit, ctx.stack, ctx.refs, fp)
         f.sp = n
         return try {
             Jit.osr(f)

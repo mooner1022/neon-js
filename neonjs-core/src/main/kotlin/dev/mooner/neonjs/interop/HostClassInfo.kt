@@ -424,7 +424,7 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
             return sam
         }
 
-        private val KOTLIN_FUNCTION = kotlin.Function::class.java
+        private val KOTLIN_FUNCTION = Function::class.java
 
         /** Single abstract method of an interface, or null. */
         fun samOf(i: Class<*>): Method? {

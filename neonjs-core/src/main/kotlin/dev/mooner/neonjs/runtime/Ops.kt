@@ -196,10 +196,6 @@ object Ops {
         else -> v.toString()
     }
 
-    /** ToString keeping ropes (for concatenation). */
-    @JvmStatic
-    fun toJSString(v: Any?): CharSequence = v as? CharSequence ?: toString(v)
-
     @JvmStatic
     fun toPropertyKey(v: Any?): Any {
         when (v) {

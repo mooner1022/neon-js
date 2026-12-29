@@ -40,7 +40,7 @@ object T2 {
      * that would run in the JVM's bytecode interpreter, far slower than the baseline's compiled code: the block keeps
      * its baseline.
      */
-    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", dev.mooner.neonjs.jit.CodeDefiner.HOTSPOT_MAX)
+    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", CodeDefiner.HOTSPOT_MAX)
 
     /** Whether `-Dneonjs.jit.t2MaxCode` set [MAX_CODE]: then it alone decides, not the definer (CodeDefiner.compilesMethod). */
     private val MAX_CODE_SET = System.getProperty("neonjs.jit.t2MaxCode") != null

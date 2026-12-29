@@ -606,7 +606,7 @@ internal class IrBuilder(
             val chain = if (load.c < 0) null else g.data[load.c] as Array<*>
             if (chain == null || chain.size != 1 || load.state == null || check.op != JsIr.CHECK_CLASS || held.holds(check)) continue
             val test = uses[check]?.singleOrNull() as? Inst ?: continue
-            if (test.op != JsIr.DIRECT || dev.mooner.neonjs.builtins.Direct.entries[test.a].id != dev.mooner.neonjs.builtins.Direct.TEST || test.inputs[0] !== check) continue
+            if (test.op != JsIr.DIRECT || Direct.entries[test.a].id != Direct.TEST || test.inputs[0] !== check) continue
             val b = load.block!!
             val proto = Inst(JsIr.REGEXP_PROTO, NO_VALUES, 0, 0, 0, load.pc, load.stmt)
             proto.hasResult = true
@@ -621,7 +621,7 @@ internal class IrBuilder(
             val t = test.block!!
             of.block = t
             t.insts.add(t.insts.indexOf(test), of)
-            instead(test, Inst(JsIr.DIRECT, arrayOf(of, proto, *test.inputs.copyOfRange(1, test.inputs.size)), dev.mooner.neonjs.builtins.Direct.testLiteral.index, test.b, test.c, test.pc, test.stmt), uses, made)
+            instead(test, Inst(JsIr.DIRECT, arrayOf(of, proto, *test.inputs.copyOfRange(1, test.inputs.size)), Direct.testLiteral.index, test.b, test.c, test.pc, test.stmt), uses, made)
             made[r] = virtual(JsIr.HELD_REGEXP, at, r)
             check.block!!.insts.remove(check)
             r.block!!.insts.remove(r)
@@ -1515,7 +1515,7 @@ internal class IrBuilder(
                 if (!MathIntrinsic.callsThis(fb.intrinsic) || fb.inner == null || fb.count >= Inlining.MIN_COUNT) return argc
                 val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
                 val list = if (fb.intrinsic == MathIntrinsic.FN_APPLY && argc > 1) ops[3] else null
-                val none = list is Const && (list.value === dev.mooner.neonjs.runtime.Undefined || list.value === Null)
+                val none = list is Const && (list.value === Undefined || list.value === Null)
                 // (a list of another number of elements each time, or of many: read where the call is, [listed])
                 val any = LISTS && list != null && !none && (fb.length == -2 || fb.length > MAX_SPREAD)
                 if (list != null && !none && !any && fb.length !in 0..MAX_SPREAD) return argc
@@ -1534,7 +1534,7 @@ internal class IrBuilder(
                 made.add(ops[1])
                 made.add(if (argc > 0) ops[2] else dead())
                 if (fb.intrinsic == MathIntrinsic.FN_CALL) for (k in 1 until argc) made.add(ops[2 + k])
-                else if (any) this@JsBody.list = arrayOfAny(at, list!!, 0, pc + 1, before)
+                else if (any) this@JsBody.list = arrayOfAny(at, list, 0, pc + 1, before)
                 else if (list != null && !none) items(at, list, fb.length, 0, pc + 1, before, made)
                 give(at, argc + 2, made, before)
                 through = pc
@@ -2140,7 +2140,7 @@ internal class IrBuilder(
                 val v = stack[stack.size - 2]
                 // (an object made here: its prototype is known without it)
                 val made = v is Inst && v.op == JsIr.NEW_INSTANCE
-                val r = add(cur, before(Inst(JsIr.INSTANCE_OF, arrayOf(if (made) (v as Inst).inputs[0] else v, proto), if (made) 1 else 0, 0, 0, pc, stmt)))
+                val r = add(cur, before(Inst(JsIr.INSTANCE_OF, arrayOf(if (made) v.inputs[0] else v, proto), if (made) 1 else 0, 0, 0, pc, stmt)))
                 r.hasResult = true
                 pop()
                 pop()
@@ -2310,7 +2310,7 @@ internal class IrBuilder(
                         // body without a return and `this` the object its super() made
                         val thisV = pop()
                         val v = pop()
-                        if (v is Const && v.value === dev.mooner.neonjs.runtime.Undefined && JsIr.constructed(thisV)) stack.add(thisV)
+                        if (v is Const && v.value === Undefined && JsIr.constructed(thisV)) stack.add(thisV)
                         else stack.add(add(cur, Inst(op, arrayOf(v, thisV), 0, 0, 0, pc, stmt).also { it.hasResult = true }))
                     }
                 }
@@ -3141,7 +3141,7 @@ internal class IrBuilder(
                 fun typeOfNamed(x: Value, name: Value) = (x as? Inst)?.takeIf { t ->
                     t.op == Op.TYPEOF && name is Const && name.value is String && (t.block!!.site === site || regs.none { it === t })
                 }
-                fun nullish(v: Value) = v is Const && (v.value === dev.mooner.neonjs.runtime.Undefined || v.value === Null)
+                fun nullish(v: Value) = v is Const && (v.value === Undefined || v.value === Null)
                 if (l in sometimes && nullish(r)) asked.add(l) else if (r in sometimes && nullish(l)) asked.add(r)
                 val t = typeOfNamed(l, r) ?: typeOfNamed(r, l)
                 val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
@@ -3283,7 +3283,7 @@ internal class IrBuilder(
             // parameters that only ever received numbers are taken as such, as at the start of the function ([entry]), with
             // an exit before the call: the values of a slot or an array are of no kind known here
             val taken = Array(argc) { ops[ops.size - argc + it] }
-            val params = (target as CodeBlock).profile?.params
+            val params = target.profile?.params
             val before = guarded ?: tested
             if (speculate && before != null && params != null && !target.t2FailedAt(target.code.size)) for (k in 0 until minOf(argc, params.size)) {
                 val v = taken[k]
@@ -3409,7 +3409,7 @@ internal class IrBuilder(
         var e = site.entry ?: return null
         val shape = madeShapes[obj]
         // (the last of two, where the first failed: PropGrounds)
-        if (shape == null && e.link != null && e.link!!.link == null && code.t2Failed?.hasMoved(pc) == true) e = e.withLink(null)
+        if (shape == null && e.link != null && e.link.link == null && code.t2Failed?.hasMoved(pc) == true) e = e.withLink(null)
         g.rely(code, pc, PropGrounds(site, e))
         if (shape != null) {
             while (e.shape !== shape) e = e.link ?: return null

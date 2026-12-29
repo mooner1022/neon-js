@@ -1703,7 +1703,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
                     is JumpInsnNode -> label(insn.label)
                     is LdcInsnNode -> str(insn.cst.javaClass.name + ":" + insn.cst)
                     is TypeInsnNode -> str(insn.desc)
-                    is org.objectweb.asm.tree.FieldInsnNode -> {
+                    is FieldInsnNode -> {
                         str(insn.owner)
                         str(insn.name)
                         str(insn.desc)

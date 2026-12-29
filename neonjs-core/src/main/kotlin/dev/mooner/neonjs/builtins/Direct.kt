@@ -10,7 +10,6 @@ import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.NativeFunction
 import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.runtime.Ops
-import dev.mooner.neonjs.runtime.Rope
 import dev.mooner.neonjs.runtime.Undefined
 import kotlin.math.abs
 

@@ -67,7 +67,7 @@ class HostAccess private constructor(b: Builder) {
      * [dev.mooner.neonjs.interop.HostInvoker], or a mark for a member that gets none), shared and collected as
      * [classInfos] are.
      */
-    internal val invokers = java.util.concurrent.ConcurrentHashMap<java.lang.reflect.Member, Any>()
+    internal val invokers = java.util.concurrent.ConcurrentHashMap<Member, Any>()
 
     /**
      * The generated implementations of the interfaces JS functions and objects are given as under this policy (a

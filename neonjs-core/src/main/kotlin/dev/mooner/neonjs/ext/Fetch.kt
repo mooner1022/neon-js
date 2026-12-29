@@ -219,7 +219,7 @@ internal object Fetch {
         r.statusText = statusText
         if (headersInit !== Undefined) Headers.fill(realm, r.headers!!, headersInit, "Response headers")
         if (body != null) {
-            if (status in NULL_BODY_STATUSES) typeErr("Response constructor: a ${status} response cannot have a body")
+            if (status in NULL_BODY_STATUSES) typeErr("Response constructor: a $status response cannot have a body")
             r.body = body.first
             if (body.second != null && !r.headers!!.contains("Content-Type")) r.headers!!.append("Content-Type", body.second!!)
         }

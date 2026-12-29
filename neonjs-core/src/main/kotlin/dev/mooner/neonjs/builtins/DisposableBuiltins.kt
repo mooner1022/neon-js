@@ -127,7 +127,7 @@ class DisposeCapability {
         fun suppress(realm: Realm, completion: Throwable?, t: Throwable): Throwable {
             // (what a script could not catch ends the disposal there: the resources left are not disposed of, which
             // would run the script's code after a limit or a fault of the engine)
-            if (!dev.mooner.neonjs.vm.Iteration.catchable(t)) throw t
+            if (!Iteration.catchable(t)) throw t
             if (completion == null) return t
             return JSException(newSuppressedError(realm, Rt.thrownValue(t, realm), Rt.thrownValue(completion, realm)))
         }

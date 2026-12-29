@@ -15,7 +15,7 @@ internal object Types {
         c("isExternal") { _ -> false },
         c("isDate") { v -> v is JSDate },
         c("isArgumentsObject") { v -> v is JSArgumentsObject },
-        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is dev.mooner.neonjs.runtime.JSBigInt },
+        c("isBigIntObject") { v -> v is JSPrimitiveWrapper && v.primitive is JSBigInt },
         c("isBooleanObject") { v -> v is JSPrimitiveWrapper && v.primitive is Boolean },
         c("isNumberObject") { v -> v is JSPrimitiveWrapper && v.primitive is Double },
         c("isStringObject") { v -> v is JSStringObject },
@@ -144,7 +144,7 @@ internal object Types {
                     val d = o.getOwnProperty(k) ?: continue
                     if (!d.enumerable) continue
                 }
-                out.add(if (k is Int) k.toString() else k)
+                out.add(k)
             }
             JSArray.of(f.realm.arrayPrototype, out.toTypedArray())
         }

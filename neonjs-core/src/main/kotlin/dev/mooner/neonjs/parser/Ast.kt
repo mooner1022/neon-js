@@ -109,14 +109,10 @@ class FunctionNode(
     var hasDirectEval = false
     /** Contains a direct eval anywhere inside (including nested arrow functions). */
     var containsEval = false
-    /** Sloppy-mode functions whose name is in scope in the function body (named function expressions). */
-    var selfBinding: String? = null
     /** Index into the source string range used for Function.prototype.toString. */
     var srcStart = 0
     var srcEnd = 0
     var name: String = ""
-    /** Inferred function name used for anonymous functions (NamedEvaluation is applied at runtime). */
-    var hasNameProperty = true
 }
 
 class ClassNode(val id: Identifier?, val superClass: Node?, val body: List<Node>) : Node() {

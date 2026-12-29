@@ -209,7 +209,7 @@ internal class Facts(
      * not), elsewhere once the declaration ends.
      */
     class Declared(val initializedAt: Int, val patternStart: Int, val patternEnd: Int)
-    val declared = java.util.IdentityHashMap<dev.mooner.neonjs.compiler.Binding, Declared>()
+    val declared = java.util.IdentityHashMap<Binding, Declared>()
     val topDeclared = HashMap<String, Declared>()
 
     init {

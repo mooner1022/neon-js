@@ -25,7 +25,7 @@ open class Frame(
     compiled: dev.mooner.neonjs.jit.CompiledCode? = code.compiled as dev.mooner.neonjs.jit.CompiledCode?,
 ) : VmFrame(args, if (compiled != null) VmFrame.NO_SLOTS else VmFrame.slotsFor(code), code.numRegs) {
     override val unit: dev.mooner.neonjs.compiler.CodeUnit get() = code
-    override val agent: dev.mooner.neonjs.runtime.VmAgent get() = realm.agent
+    override val agent: VmAgent get() = realm.agent
 
     /**
      * Generator / async and tail-call state, created on first use: most frames never need it, and every call allocates

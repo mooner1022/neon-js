@@ -227,7 +227,7 @@ internal object Codecs {
                 in 0xF0..0xF4 -> 3
                 else -> return false
             }
-            if (i + n >= to && n > 0) return false
+            if (i + n >= to) return false
             var lower = 0x80
             var upper = 0xBF
             if (x == 0xE0) lower = 0xA0

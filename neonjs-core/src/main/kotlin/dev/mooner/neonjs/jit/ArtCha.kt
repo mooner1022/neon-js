@@ -1,6 +1,5 @@
 package dev.mooner.neonjs.jit
 
-import dev.mooner.neonjs.vm.Frame
 import java.util.concurrent.ConcurrentHashMap
 
 /**

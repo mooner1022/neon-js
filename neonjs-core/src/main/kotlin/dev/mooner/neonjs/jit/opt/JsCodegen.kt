@@ -44,7 +44,6 @@ private const val JSOBJECT = "dev/mooner/neonjs/runtime/JSObject"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
 private const val SHAPE_D = "L$SHAPE;"
-private const val PMAP_D = "L$PMAP;"
 private const val NUMBER_CELL = "$PMAP\$NumberCell"
 private const val SUPER = IrCodegen.SUPER
 
@@ -1226,7 +1225,7 @@ internal class JsCodegen(
             mv.visitLabel(none)
         }
         if (g.body) return
-        frames = DirectCalls.Activation(this, g.code as dev.mooner.neonjs.compiler.CodeBlock, params).also { it.enter(orRun = true) }
+        frames = DirectCalls.Activation(this, g.code as CodeBlock, params).also { it.enter(orRun = true) }
         if (g.tailCalls) tailTarget = temp()
         mv.visitLabel(guarded)
     }
@@ -1570,7 +1569,7 @@ internal class JsCodegen(
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
                 mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "arrayPrototype", "L$JSOBJECT;")
                 mv.visitFieldInsn(GETFIELD, PMAP, "special", "I")
-                iconst(dev.mooner.neonjs.runtime.JSObject.INTACT)
+                iconst(JSObject.INTACT)
                 mv.visitInsn(IAND)
                 mv.visitJumpInsn(IFNE, known)
                 frame()
@@ -1607,7 +1606,7 @@ internal class JsCodegen(
                     mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
                     iconst(i.a)
                     mv.visitJumpInsn(IF_ICMPGT, there)
-                    load(Const(dev.mooner.neonjs.runtime.Undefined), JT.ANY)
+                    load(Const(Undefined), JT.ANY)
                     mv.visitJumpInsn(GOTO, got)
                     mv.visitLabel(there)
                 }
@@ -3213,7 +3212,7 @@ internal class JsCodegen(
         mv.visitVarInsn(DSTORE, d)
         mv.visitVarInsn(DLOAD, d)
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
-        mv.visitLdcInsn(dev.mooner.neonjs.jit.JitRt.ELEM_MISS)
+        mv.visitLdcInsn(JitRt.ELEM_MISS)
         mv.visitInsn(LCMP)
         mv.visitJumpInsn(IFNE, have)
         operands()

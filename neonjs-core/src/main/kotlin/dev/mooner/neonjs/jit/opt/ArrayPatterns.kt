@@ -260,7 +260,7 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
         insertAfter(it, check)
         gone.add(it)
         val array: Value = if (literal) source else check
-        val size = if (literal) (source as Inst).inputs.size else Int.MAX_VALUE
+        val size = if (literal) source.inputs.size else Int.MAX_VALUE
         // the record in the states, one virtual value per number of steps made
         val held = HashMap<Int, Inst>()
         fun record(k: Int) = held.getOrPut(k) {
@@ -280,17 +280,17 @@ internal class ArrayPatterns(private val g: Graph, private val undefined: Value,
                     insertAfter(s, e)
                 }
             } else if (s.op == Op.ITER_REST) {
-                Inst(JsIr.ARRAY_LITERAL, (source as Inst).inputs.let { v -> if (k < v.size) v.copyOfRange(k, v.size) else NO_VALUES }, 0, 0, 0, s.pc, s.stmt).also { e ->
+                Inst(JsIr.ARRAY_LITERAL, source.inputs.let { v -> if (k < v.size) v.copyOfRange(k, v.size) else NO_VALUES }, 0, 0, 0, s.pc, s.stmt).also { e ->
                     e.hasResult = true
                     insertAfter(s, e)
                 }
-            } else if (k < size) (source as Inst).inputs[k] else undefined
+            } else if (k < size) source.inputs[k] else undefined
             uses[s]?.let { u -> if (v is Inst) uses.getOrPut(v) { ArrayList(2) }.addAll(u) }
             replace(s, v)
             resolved[s] = v
         }
         gone.addAll(r.closes)
-        if (literal) (source as Inst).virtual = true
+        if (literal) source.virtual = true
         // (the handler's copy, or the handler's own use of it: not reached from here)
         for (u in uses[it].orEmpty()) if (u is Inst && inHandler(u)) u.inputs[0] = undefined
         changed = true

@@ -92,9 +92,6 @@ class FnInfo(val node: Node, val parent: FnInfo?) {
     var numRegs = 0
     /** True for script/module/eval top-level code. */
     var isTopLevel = false
-
-    /** Functions that have their own this/arguments/new.target (non-arrow). */
-    val hasOwnThis get() = !isArrow
 }
 
 /** Resolution result stored in Identifier.ref (and ThisExpression/MetaProperty/Super ref). */
@@ -109,7 +106,7 @@ enum class CodeMode { SCRIPT, MODULE, EVAL_DIRECT, EVAL_INDIRECT, FUNCTION_CTOR 
  * Builds the scope tree, declares bindings (with hoisting and Annex B semantics), resolves identifier references and
  * allocates registers / environment slots.
  */
-class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val evalInFunction: Boolean = false) {
+class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false) {
 
     private class RefSite(val node: Node, val name: String, val scope: Scope, val pos: Int)
 
@@ -337,10 +334,8 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false, val eva
                 scope.declare(name, BKind.FUNCTION)
             } else {
                 val b = vs.bindings[name]
-                if (b == null || b.kind != BKind.PARAM || true) {
-                    if (b == null) vs.declare(name, BKind.FUNCTION) else if (b.kind == BKind.VAR || b.kind == BKind.FUNCTION) b.kind = BKind.FUNCTION
-                    else if (b.kind == BKind.PARAM) vs.declare(name, BKind.FUNCTION)
-                }
+                if (b == null || b.kind == BKind.PARAM) vs.declare(name, BKind.FUNCTION)
+                else if (b.kind == BKind.VAR) b.kind = BKind.FUNCTION
             }
         } else {
             val b = scope.declare(name, BKind.BLOCK_FUNCTION)

@@ -1474,17 +1474,17 @@ abstract class IrCodegen(
                     count = if (SPLIT_CORE_STRESS) { b -> (b * -1640531527 ushr 16).let { if (it % SPLIT_COLD_STRESS == 0) 0L else 1L + it } }
                     else { b -> if ((b * -1640531527 ushr 16) % SPLIT_COLD_STRESS == 0) 1L else 0L }
                     first = MethodSplitter(name, run)
-                } else if (dev.mooner.neonjs.jit.SplitProfile.active) {
+                } else if (SplitProfile.active) {
                     val key = MethodSplitter.keyOf(run, name)
-                    if (dev.mooner.neonjs.jit.SplitProfile.counts()) {
+                    if (SplitProfile.counts()) {
                         first = MethodSplitter(name, run)
-                        val from = dev.mooner.neonjs.jit.SplitProfile.countingFrom(key, first.blocks)
+                        val from = SplitProfile.countingFrom(key, first.blocks)
                         if (from >= 0) first.count(from)
-                    } else if (SPLIT_COLD > 0) dev.mooner.neonjs.jit.SplitProfile.of(key)?.let { ran ->
+                    } else if (SPLIT_COLD > 0) SplitProfile.of(key)?.let { ran ->
                         // (a method no count was read for is split as it is, with nothing more done for it)
                         first = MethodSplitter(name, run)
                         hot = ran.max() / SPLIT_COLD
-                        if (hot > 0 && ran.size == first!!.blocks) count = { ran[it] }
+                        if (hot > 0 && ran.size == first.blocks) count = { ran[it] }
                     }
                 }
                 val by = count
@@ -1529,7 +1529,7 @@ abstract class IrCodegen(
                         oversize = 0
                         try {
                             return split(layout, target, limit).also {
-                                dev.mooner.neonjs.jit.SplitProfile.applied()
+                                SplitProfile.applied()
                                 cored = at > 0
                             }
                         } catch (e: JitBailout) {

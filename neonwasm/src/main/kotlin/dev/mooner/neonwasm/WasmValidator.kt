@@ -109,10 +109,9 @@ internal class WasmValidator(private val m: WasmModule) {
 }
 
 /** Validates and compiles one function body. */
-private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>, private val index: Int, body: FuncBody) {
+private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>, private val index: Int, private val body: FuncBody) {
     private val type = m.funcType(index)
     private val r = WasmReader(m.bytes, body.codeStart, body.codeEnd)
-    private val body = body
     private val nParams = type.params.size
     private val nLocals = nParams + body.localCount
     /** the slots of the frame the locals take: as many as there are locals, but for v128s */

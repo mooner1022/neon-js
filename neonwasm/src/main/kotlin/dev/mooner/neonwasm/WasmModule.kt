@@ -150,7 +150,7 @@ class WasmModule internal constructor(
     internal val links: Array<WasmLink> by lazy(LazyThreadSafetyMode.PUBLICATION) { Array(codes.size) { codes[it].unit.link } }
 
     /** Whether its functions were looked for among those compiled before ([WasmShapes.install]). */
-    internal @JvmField @Volatile var shared = false
+    @JvmField @Volatile internal var shared = false
     /** What the code of its functions depends on besides them ([WasmShapes.signature]). */
     internal val signature: java.nio.ByteBuffer by lazy(LazyThreadSafetyMode.PUBLICATION) { WasmShapes.signature(this) }
 

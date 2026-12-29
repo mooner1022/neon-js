@@ -148,7 +148,6 @@ internal object TNum {
     @JvmField val BI_1E6: BigInteger = BigInteger.valueOf(1_000_000)
     @JvmField val BI_1E9: BigInteger = BigInteger.valueOf(1_000_000_000)
     @JvmField val BI_60: BigInteger = BigInteger.valueOf(60)
-    @JvmField val BI_3600: BigInteger = BigInteger.valueOf(3600)
 
     /** Exact BigInteger of an integral Double. */
     fun big(d: Double): BigInteger =

@@ -132,7 +132,7 @@ object ConsoleBuiltins {
                     if (s in "sdifjoOc" && next < args.size) {
                         val a = args[next++]
                         when (s) {
-                            's' -> sb.append(if (a is JSObject) Inspector.inspect(a, 1) else if (a is dev.mooner.neonjs.runtime.JSBigInt) dev.mooner.neonjs.runtime.BigInts.toString(a) + "n" else Inspector.display(a))
+                            's' -> sb.append(if (a is JSObject) Inspector.inspect(a, 1) else if (a is JSBigInt) BigInts.toString(a) + "n" else Inspector.display(a))
                             'd', 'i' -> sb.append(numberSpec(a, s == 'i'))
                             'f' -> sb.append(if (a is JSObject || a is JSSymbol) "NaN" else NumberConv.toString(safeNumber(a)))
                             'j' -> sb.append(Inspector.inspect(a, 4))
@@ -164,12 +164,12 @@ object ConsoleBuiltins {
         is Boolean -> if (a) 1.0 else 0.0
         is CharSequence -> NumberConv.stringToNumber(a.toString())
         Null -> 0.0
-        is dev.mooner.neonjs.runtime.JSBigInt -> a.toDouble()
+        is JSBigInt -> a.toDouble()
         else -> Double.NaN
     }
 
     private fun numberSpec(a: Any?, integer: Boolean): String {
-        if (a is dev.mooner.neonjs.runtime.JSBigInt) return dev.mooner.neonjs.runtime.BigInts.toString(a) + "n"
+        if (a is JSBigInt) return BigInts.toString(a) + "n"
         if (a is JSObject || a is JSSymbol) return "NaN"
         val d = safeNumber(a)
         return NumberConv.toString(if (integer && d.isFinite()) (if (d < 0) ceil(d) else floor(d)) else d)

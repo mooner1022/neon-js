@@ -1354,11 +1354,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                     else -> true
                 }
             }) ctorCb.flags = ctorCb.flags or CodeBlock.PLAIN_INSTANCES
-        if (ctorCb.sourceText() == null || true) {
-            ctorCb.source = source
-            ctorCb.srcStart = cls.srcStart
-            ctorCb.srcEnd = cls.srcEnd
-        }
+        ctorCb.source = source
+        ctorCb.srcStart = cls.srcStart
+        ctorCb.srcEnd = cls.srcEnd
         mark(cls)
         emit(Op.MAKE_CLASS, const(ctorCb), flags)     // proto ctor
         val rC = allocReg()

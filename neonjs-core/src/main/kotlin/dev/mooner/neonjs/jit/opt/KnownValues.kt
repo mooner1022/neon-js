@@ -71,7 +71,7 @@ internal object KnownValues {
 
     /** Whether [v] is no object, by what makes it (a phi by its inputs, [depth] deep). */
     fun primitive(v: Value, depth: Int): Boolean = when {
-        v is Const -> v.value !is dev.mooner.neonjs.runtime.JSObject
+        v is Const -> v.value !is JSObject
         // (its inputs come after the graph is built)
         v is Phi -> depth > 0 && v.inputs.isNotEmpty() && v.inputs.all { it === v || primitive(it, depth - 1) }
         v !is Inst -> false

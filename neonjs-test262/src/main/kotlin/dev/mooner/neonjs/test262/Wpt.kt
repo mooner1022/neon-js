@@ -1,7 +1,6 @@
 package dev.mooner.neonjs.test262
 
 import dev.mooner.neonjs.ExecutionMode
-import dev.mooner.neonjs.NeonContext
 import dev.mooner.neonjs.NeonEngine
 import dev.mooner.neonjs.NeonException
 import java.io.File

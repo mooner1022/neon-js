@@ -410,7 +410,7 @@ object Modules {
         if (m.hasTLA) return false
         // deferred dependencies count too: evaluating m evaluates their asynchronous parts
         for (i in m.requests.indices) {
-            if (m.phaseOf(i) == dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) continue
+            if (m.phaseOf(i) == ModuleRequest.PHASE_SOURCE) continue
             if (!readyForSyncExecution(m.imported(i), seen)) return false
         }
         return true
@@ -607,7 +607,7 @@ object Modules {
                 val dep = loadOne(realm, loader, map, req, m.key)
                 m.loaded[i] = dep
                 // a source-phase import only needs the module itself, not its graph
-                if (req.phase != dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) stack.add(dep)
+                if (req.phase != ModuleRequest.PHASE_SOURCE) stack.add(dep)
             }
         }
     }
@@ -664,7 +664,7 @@ object Modules {
         index++
         stack.add(m)
         for (i in m.requests.indices) {
-            if (m.phaseOf(i) == dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) continue
+            if (m.phaseOf(i) == ModuleRequest.PHASE_SOURCE) continue
             val r = m.imported(i)
             index = innerLink(r, stack, index)
             if (r.status == ModuleRecord.Status.LINKING) m.dfsAncestorIndex = minOf(m.dfsAncestorIndex, r.dfsAncestorIndex)
@@ -730,9 +730,9 @@ object Modules {
         stack.add(m)
         for (i in m.requests.indices) {
             val deps = when (m.phaseOf(i)) {
-                dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE -> continue
+                ModuleRequest.PHASE_SOURCE -> continue
                 // deferred: only the asynchronous parts of its graph are evaluated now
-                dev.mooner.neonjs.compiler.ModuleRequest.PHASE_DEFER -> gatherAsyncDependencies(m.imported(i))
+                ModuleRequest.PHASE_DEFER -> gatherAsyncDependencies(m.imported(i))
                 else -> listOf(m.imported(i))
             }
             for (d in deps) {
@@ -791,7 +791,7 @@ object Modules {
         if (m.status == ModuleRecord.Status.EVALUATED) return
         m.asyncEvaluation = false
         m.status = ModuleRecord.Status.EVALUATED
-        m.topLevelCapability?.let { it.resolveWith(Undefined) }
+        m.topLevelCapability?.resolveWith(Undefined)
         val execList = ArrayList<ModuleRecord>()
         gatherAncestors(m, execList)
         execList.sortBy { it.asyncEvaluationOrder }
@@ -808,7 +808,7 @@ object Modules {
                 }
                 x.asyncEvaluation = false
                 x.status = ModuleRecord.Status.EVALUATED
-                x.topLevelCapability?.let { it.resolveWith(Undefined) }
+                x.topLevelCapability?.resolveWith(Undefined)
             }
         }
     }
@@ -820,7 +820,7 @@ object Modules {
         m.status = ModuleRecord.Status.EVALUATED
         m.asyncEvaluation = false
         // the module's own promise is rejected before those of its async parents (test262 rejection-order.js)
-        m.topLevelCapability?.let { it.rejectWith(error) }
+        m.topLevelCapability?.rejectWith(error)
         for (p in ArrayList(m.asyncParentModules)) asyncRejected(p, error)
     }
 

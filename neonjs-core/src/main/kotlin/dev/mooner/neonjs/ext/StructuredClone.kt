@@ -26,7 +26,7 @@ internal class StructuredClone(private val realm: Realm) {
 
     fun run(value: Any?, transfer: List<Any?>): Any? {
         val transferred = ArrayList<JSArrayBuffer>()
-        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JSArrayBuffer, Boolean>())
+        val seen = java.util.Collections.newSetFromMap(IdentityHashMap<JSArrayBuffer, Boolean>())
         for (t in transfer) {
             val b = t as? JSArrayBuffer
             if (b == null || b.isShared) throw dataCloneError("Value at index ${transferred.size} of the transfer list is not transferable")
@@ -60,7 +60,7 @@ internal class StructuredClone(private val realm: Realm) {
 
     private fun clone(v: Any?): Any? {
         when (v) {
-            null, Undefined, Null, is Boolean, is Double, is dev.mooner.neonjs.runtime.JSBigInt -> return v
+            null, Undefined, Null, is Boolean, is Double, is JSBigInt -> return v
             // (flat: another thread may get it)
             is CharSequence -> return v.toString()
             is JSSymbol -> throw dataCloneError("Symbol() could not be cloned")

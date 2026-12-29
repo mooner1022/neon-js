@@ -71,7 +71,7 @@ class WeakTable {
         for (first in buckets) {
             var e = first
             while (e != null) {
-                e.get()?.let { k -> f(k, e!!.value) }
+                e.get()?.let { k -> f(k, e.value) }
                 e = e.next
             }
         }

@@ -1083,7 +1083,7 @@ class HostBridge @JvmOverloads constructor(
     private fun asSpecific(a: Sig, b: Sig): Boolean {
         val pa = a.params
         val pb = b.params
-        if (pa.size != pb.size) return a === b
+        if (pa.size != pb.size) return false
         for (i in pa.indices) if (!subtype(pa[i], pb[i])) return false
         return true
     }

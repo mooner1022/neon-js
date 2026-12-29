@@ -296,7 +296,7 @@ fun interface Resumer {
  * where that may move on. [early]: made before a loop that may not get to it ([Inst.early]).
  */
 class Speculation(
-    @JvmField val code: dev.mooner.neonjs.compiler.CodeUnit,
+    @JvmField val code: CodeUnit,
     @JvmField val pc: Int,
     @JvmField val cold: Boolean = false,
     @JvmField val loop: Boolean = false,
