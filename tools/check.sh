@@ -64,8 +64,9 @@ stress_modes() {
   t262 "adaptive, t2Stress + osrStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.osrStress" --mode adaptive "${scope[@]}"
   t262 "adaptive, t2Stress + deopt/osr/reenterStress" "-Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress -Dneonjs.jit.reenterStress" --mode adaptive "${scope[@]}"
   # the optimizing tier's baselines (a language without a baseline compiler of its own): no exit may be taken
-  # (generated even where a graph of the same identity has a class, and compared: GraphIdentity must say all)
-  NO_EXITS=1 t262 "compiled, irBaseline + baselineCheck" "-Dneonjs.jit.irBaseline -Dneonjs.jit.baselineCheck" --mode compiled "${scope[@]}"
+  # (generated even where a graph of the same identity has a class, and compared: GraphIdentity must say all; without
+  # the tier's code over them, whose exits would be counted)
+  NO_EXITS=1 t262 "compiled, irBaseline + baselineCheck" "-Dneonjs.jit.tier2=false -Dneonjs.jit.irBaseline -Dneonjs.jit.baselineCheck" --mode compiled "${scope[@]}"
   t262 "adaptive, irBaseline + t2/deopt/osrStress" "-Dneonjs.jit.irBaseline -Dneonjs.jit.t2Stress -Dneonjs.jit.deoptStress -Dneonjs.jit.osrStress" --mode adaptive "${scope[@]}"
 }
 
