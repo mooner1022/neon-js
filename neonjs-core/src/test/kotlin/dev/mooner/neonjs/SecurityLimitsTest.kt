@@ -109,7 +109,7 @@ class SecurityLimitsTest {
             // mid-size numbers, each conversion short but charged as a whole
             "var b = 10n ** 30000n - 1n; for (;;) b.toString()",
             "var b = 10n ** 30000n - 1n; for (;;) b.toLocaleString()",
-            "var b = 10n ** 30000n - 1n, s; for (;;) s = `\${b}`",
+            $$"var b = 10n ** 30000n - 1n, s; for (;;) s = `${b}`",
             "var b = 10n ** 30000n - 1n; for (;;) [b, b, b, b].join()",
             "var b = 7n ** 40000n; for (;;) b.toString(16)",
         )) assertEndsWithin(2000, code)
@@ -172,7 +172,7 @@ class SecurityLimitsTest {
         for (code in cases) assertEndsWithin(3000, code)
         ctx(timeLimit()).use { c ->
             val r = c.eval("""[/(?<=ab|cd)x/.exec('cdx').index, /(?<=a(b)c)x/.exec('abcx')[1], /(?<a>x)|(?<a>y)/.exec('y').groups.a,
-                /(a)|(b)|(c)/.exec('c').join(), /x(?:a|b|c)*y/.exec('xabcbay')[0], /(?<=(\d+)(\d+))${'$'}/.exec('1053').slice(1).join(),
+                /(a)|(b)|(c)/.exec('c').join(), /x(?:a|b|c)*y/.exec('xabcbay')[0], /(?<=(\d+)(\d+))$/.exec('1053').slice(1).join(),
                 'abc'.replace(/b|c|a/g, '-'), /((?<a>x)|y)|(?<a>z)/.exec('z').groups.a].join('|')""").asString()
             assertEquals("2|b|y|c,,,c|xabcbay|1,053|---|z", r)
             for (p in listOf("(?<a>x)(?<a>y)", "(?:(?<a>x)|(?<a>y))(?<a>z)")) {

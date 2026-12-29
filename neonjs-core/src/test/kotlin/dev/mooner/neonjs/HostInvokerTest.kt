@@ -102,7 +102,7 @@ class HostInvokerTest {
             ctx(direct, access).use { c ->
                 setup(c)
                 val f = c.eval("(function () { try { return String($script) } catch (e) { return 'threw ' + e } })")
-                (0 until times).map { f.call().asString() }.joinToString("\n")
+                (0 until times).joinToString("\n") { f.call().asString() }
             }
         }
         assertEquals(results[1], results[0], script)
@@ -215,7 +215,7 @@ class HostInvokerTest {
     fun mappedTypesGoThroughTheBridge() {
         val mapped = HostAccess.builder(HostAccess.Level.ALL)
             .targetTypeMapping(String::class.java, java.util.UUID::class.java, { it.length == 36 }, { java.util.UUID.fromString(it) })
-            .targetTypeMapping(java.lang.Double::class.java, String::class.java, null, { "n$it" })
+            .targetTypeMapping(Double::class.javaObjectType, String::class.java, null, { "n$it" })
             .build()
         assertEquals("4", both("p.uuid('123e4567-e89b-42d3-a456-426614174000')", access = mapped))
         assertEquals("<n1.0>,<a>", both("[p.echo(1), p.echo('a')].join()", access = mapped))

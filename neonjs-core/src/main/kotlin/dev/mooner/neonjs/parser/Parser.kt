@@ -134,7 +134,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         enterScope(functionFlags(isAsync, isGenerator))
         next()
         expect(T.LPAREN)
-        parseBindingList(T.RPAREN, false, true)
+        parseBindingList(T.RPAREN, allowEmpty = false, allowTrailingComma = true)
         if (type != T.EOF) unexpected()
     }
 
@@ -142,7 +142,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         enterScope(SCOPE_TOP)
         enterScope(functionFlags(isAsync, isGenerator))
         next()
-        parseBlockBody(false, true, null)
+        parseBlockBody(endsWithBrace = false, directives = true, null)
     }
 
     internal fun parseSingleFunction(isAsync: Boolean, isGenerator: Boolean): FunctionNode {
@@ -192,7 +192,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         val p = sp()
         expect(T.LBRACE)
         if (newScope) enterScope(0)
-        val body = parseBlockBody(true, false, null)
+        val body = parseBlockBody(endsWithBrace = true, directives = false, null)
         if (newScope) exitScope()
         return fin(BlockStatement(body), p)
     }
@@ -274,7 +274,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
                 }
                 "class" -> {
                     if (context != null) unexpected()
-                    val cls = parseClass(true, false)
+                    val cls = parseClass(isStatement = true, optionalId = false)
                     return fin(ClassDeclaration(cls), p)
                 }
                 "if" -> return parseIf(p)
@@ -538,7 +538,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
         val kind = if (isKw("for") || isKw("while") || isKw("do")) 1 else if (isKw("switch")) 2 else 0
         // The labels before this one label the same statement: they share a target, updated once.
         val top = labels.top()
-        val target = if (top != null && top.name != null && top.target.statementStart == p.start) {
+        val target = if (top?.name != null && top.target.statementStart == p.start) {
             top.target.also { it.statementStart = lex.start; it.kind = kind }
         } else Label.Target(kind, lex.start)
         labels.push(name, target)
@@ -857,7 +857,7 @@ internal open class ParserImpl(src: String, options: ParseOptions) : ExpressionP
                 return fin(ExportDefaultDeclaration(fin(FunctionDeclaration(fn), dp)), p)
             }
             if (isKw("class")) {
-                val cls = parseClass(true, true)
+                val cls = parseClass(isStatement = true, optionalId = true)
                 return fin(ExportDefaultDeclaration(fin(ClassDeclaration(cls), dp)), p)
             }
             val expr = parseMaybeAssign(false)

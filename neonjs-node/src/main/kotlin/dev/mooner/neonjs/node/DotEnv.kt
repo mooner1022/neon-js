@@ -23,7 +23,7 @@ object DotEnv {
             while (s < e && isSpace(text[s])) s++
             while (e > s && isSpace(text[e - 1])) e--
         }
-        fun find(c: Char, from: Int = 0): Int = text.indexOf(c, s + from).let { if (it < 0 || it >= e) -1 else it - s }
+        fun find(c: Char, from: Int = 0): Int = text.indexOf(c, s + from).let { if (it in 0..<e) it - s else -1 }
         fun trimmed(from: Int, to: Int): String {
             var a = from
             var b = to
@@ -120,7 +120,7 @@ object DotEnv {
                 // Regular key value pair, up to a comment
                 val newline = find('\n')
                 val lineEnd = if (newline >= 0) s + newline else e
-                val hash = text.indexOf('#', s).let { if (it < 0 || it >= lineEnd) lineEnd else it }
+                val hash = text.indexOf('#', s).let { if (it in 0..<lineEnd) it else lineEnd }
                 store[key] = trimmed(s, hash)
                 if (newline >= 0) s += newline + 1 else s = e
             }

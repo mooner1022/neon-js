@@ -50,8 +50,7 @@ internal class Json private constructor(private val s: String) {
         val sb = StringBuilder()
         while (true) {
             if (i >= s.length) error("unterminated string")
-            val ch = s[i++]
-            when (ch) {
+            when (val ch = s[i++]) {
                 '"' -> return sb.toString()
                 '\\' -> {
                     when (val e = s[i++]) {

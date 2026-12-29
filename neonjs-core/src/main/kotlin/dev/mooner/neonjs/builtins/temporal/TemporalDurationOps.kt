@@ -393,7 +393,7 @@ internal object TDur {
         return Window(r1, startNs, endNs, startDD, endDD)
     }
 
-    private fun between(lo: BigInteger, x: BigInteger, hi: BigInteger): Boolean = lo <= x && x <= hi
+    private fun between(lo: BigInteger, x: BigInteger, hi: BigInteger): Boolean = x in lo..hi
 
     /** NudgeToCalendarUnit; the total is stored in [totalOut][0] when given. */
     private fun nudgeToCalendarUnit(

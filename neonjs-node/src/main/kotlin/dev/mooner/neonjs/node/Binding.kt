@@ -94,7 +94,7 @@ internal class Binding(private val rt: NodeRuntime) {
         }
         fn("hrtime", 0) { f, _, _, _ ->
             val n = if (f.realm.agent.clock != null) 0L else System.nanoTime() - startNanos
-            JSArray.of(f.realm.arrayPrototype, arrayOf<Any?>((n / 1_000_000_000).toDouble(), (n % 1_000_000_000).toDouble()))
+            JSArray.of(f.realm.arrayPrototype, arrayOf((n / 1_000_000_000).toDouble(), (n % 1_000_000_000).toDouble()))
         }
         fn("hrtimeBigint", 0) { f, _, _, _ ->
             JSBigInt.of(if (f.realm.agent.clock != null) 0L else System.nanoTime() - startNanos)

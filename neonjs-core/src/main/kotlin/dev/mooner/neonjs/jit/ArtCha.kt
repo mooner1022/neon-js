@@ -17,7 +17,7 @@ internal object ArtCha {
     /** Whether this runtime keeps records of unloaded implementations (ART of Android 8.0 and 8.1). */
     val keepsUnloadedImplementations: Boolean by lazy {
         try {
-            Class.forName("android.os.Build\$VERSION").getField("SDK_INT").getInt(null) in 26..27
+            Class.forName($$"android.os.Build$VERSION").getField("SDK_INT").getInt(null) in 26..27
         } catch (_: Throwable) {
             false
         }
@@ -32,7 +32,7 @@ internal object ArtCha {
     }
 
     // linked with this object: from then on CompiledCode.run has several implementations, which CHA no longer tracks
-    private val compiledCodeImplementations = arrayOf<CompiledCode>(NotCompiled, AlsoNotCompiled)
+    private val compiledCodeImplementations = arrayOf(NotCompiled, AlsoNotCompiled)
 
     /** Links two implementations of [CompiledCode] from the engine's own class loader, once (harmless elsewhere). */
     fun linkCompiledCodeImplementations() = compiledCodeImplementations.size

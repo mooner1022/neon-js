@@ -179,12 +179,16 @@ class NodeTests(val root: File, val timeoutMs: Long) {
      * are the harness's own).
      */
     private fun compile(c: NeonContext, path: String): Any? {
-        val src = if (path == "test/common/index.js") COMMON else if (path == "neonjs/node-test.js") TEST_MODULE else {
-            val f = File(root, path).canonicalFile
-            if (!f.path.startsWith(root.canonicalPath) || !f.isFile) return null
-            f.readText()
+        val src = when (path) {
+            "test/common/index.js" -> COMMON
+            "neonjs/node-test.js" -> TEST_MODULE
+            else -> {
+                val f = File(root, path).canonicalFile
+                if (!f.path.startsWith(root.canonicalPath) || !f.isFile) return null
+                f.readText()
+            }
         }
-        val body = if (src.startsWith("#!")) "//" + src else src
+        val body = if (src.startsWith("#!")) "//$src" else src
         // a test that declares its own process (const process = require('process')) gets no parameter of that name
         val params = if (OWN_PROCESS.containsMatchIn(src)) "exports, require, module, __filename, __dirname" else "exports, require, module, __filename, __dirname, process"
         return c.eval("(function ($params) { $body\n})", "/$path")

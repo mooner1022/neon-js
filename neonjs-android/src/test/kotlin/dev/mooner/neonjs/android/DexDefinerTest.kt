@@ -7,7 +7,6 @@ import dev.mooner.neonjs.SandboxPolicy
 import dev.mooner.neonjs.jit.CodeDefiners
 import dev.mooner.neonjs.jit.IsolatedCodeDefiner
 import dev.mooner.neonjs.jit.JvmCodeDefiner
-import dev.mooner.neonjs.jit.JvmCompiler
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 

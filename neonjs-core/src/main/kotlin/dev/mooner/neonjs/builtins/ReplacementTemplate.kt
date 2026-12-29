@@ -118,7 +118,7 @@ internal class CharBuffer(private val agent: Agent, expected: Int) {
             agent.reserveAllocation(size * 2)
             chars = chars.copyOf(size.toInt())
         }
-        (s as java.lang.String).getChars(from, to, chars, length)
+        s.toCharArray(chars, length, from, to)
         length = total.toInt()
     }
 

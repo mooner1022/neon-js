@@ -193,7 +193,7 @@ class WebGlobalsTest {
             assertEquals("true,true,true,true", c.eval("""
                 var a = performance.now(), b = performance.now();
                 [a >= 0 && b >= a, Math.abs(performance.timeOrigin - Date.now()) < 60000,
-                 /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}${'$'}/.test(crypto.randomUUID()),
+                 /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID()),
                  crypto.getRandomValues(new Uint8Array(64)).some(x => x !== 0)].join()
             """).asString())
         }

@@ -55,7 +55,7 @@ object SplitProfile {
     }
 
     /** Whether split methods are looked up here at all: counts were read, or this run counts. */
-    val active: Boolean get() = counting || !known.isEmpty()
+    val active: Boolean get() = counting || known.isNotEmpty()
 
     /** The methods split with blocks put apart so far. */
     val used: Int get() = moved.get()

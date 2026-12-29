@@ -12,6 +12,7 @@ import dev.mooner.neonjs.jit.JvmCompiler
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.parser.ParseOptions
 import dev.mooner.neonjs.parser.Parser
+import kotlin.math.abs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -183,7 +184,7 @@ class DxConverterTest {
                     r.pos += tries * 8
                     repeat(r.uleb()) {
                         val handlers = r.sleb()
-                        repeat(Math.abs(handlers)) { r.uleb(); r.uleb() }
+                        repeat(abs(handlers)) { r.uleb(); r.uleb() }
                         if (handlers <= 0) r.uleb()
                     }
                 }

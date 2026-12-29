@@ -207,10 +207,14 @@ object Concat {
         var total = 0
         var numbers = 0
         for (p in parts) {
-            if (p is Double) {
-                numbers++
-                total += INT
-            } else if (p is String && p.length < FLAT) total += p.length else return null
+            when (p) {
+                is Double -> {
+                    numbers++
+                    total += INT
+                }
+                is String if p.length < FLAT -> total += p.length
+                else -> return null
+            }
             if (total > FLAT) return null
         }
         if (numbers == 0 || parts[0].let { it is String && it.length >= LONG }) return null

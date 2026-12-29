@@ -617,8 +617,11 @@ object Interpreter {
                         Op.GET_PROP -> {
                             val o = s[sp - 1]
                             val site = k[code[pc++]] as PropSite
-                            s[sp - 1] = if (o is JSObject) PropCache.get(o, site)
-                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site)
+                            s[sp - 1] = when (o) {
+                                is JSObject -> PropCache.get(o, site)
+                                is CharSequence -> PropCache.getString(realm, o, site)
+                                else -> Rt.getPrimitiveProp(realm, o, site)
+                            }
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_PROP -> {
@@ -984,7 +987,7 @@ object Interpreter {
                 pc = f.pc
                 sp = f.sp
                 val e = f.ext
-                if (e != null && e.pendingThrow != null) {
+                if (e?.pendingThrow != null) {
                     pendingThrow = e.pendingThrow
                     e.pendingThrow = null
                     opStart = e.throwPc

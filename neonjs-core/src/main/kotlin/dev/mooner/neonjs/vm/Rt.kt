@@ -353,16 +353,16 @@ object Rt {
             val cb = init.code
             val code = cb.code
             val n = code.size
-            val c: Any? = when {
-                n == 2 && code[1] == Op.RETURN -> when (code[0]) {
+            val c: Any? = when (n) {
+                2 if code[1] == Op.RETURN -> when (code[0]) {
                     Op.PUSH_UNDEF -> Undefined
                     Op.PUSH_NULL -> Null
                     Op.PUSH_TRUE -> true
                     Op.PUSH_FALSE -> false
                     else -> NotFound
                 }
-                n == 3 && code[2] == Op.RETURN && code[0] == Op.PUSH_INT -> Ops.num(code[1])
-                n == 3 && code[2] == Op.RETURN && code[0] == Op.PUSH_CONST -> cb.constants[code[1]].let { if (it is String || it is Double) it else NotFound }
+                3 if code[2] == Op.RETURN && code[0] == Op.PUSH_INT -> Ops.num(code[1])
+                3 if code[2] == Op.RETURN && code[0] == Op.PUSH_CONST -> cb.constants[code[1]].let { if (it is String || it is Double) it else NotFound }
                 else -> NotFound
             }
             if (c !== NotFound) {
@@ -622,7 +622,7 @@ object Rt {
     @JvmStatic
     fun copyDataProperties(target: JSObject, src: Any?, excluded: Array<Any?>?) {
         if (src === Undefined || src === Null) return
-        val ex = if (excluded != null && excluded.size > 8) Excluded(null, HashSet<Any?>(excluded.asList())) else if (excluded != null) Excluded(excluded, null) else null
+        val ex = if (excluded != null && excluded.size > 8) Excluded(null, HashSet(excluded.asList())) else if (excluded != null) Excluded(excluded, null) else null
         if (src is JSObject && copyPlain(target, src, excluded, ex)) return
         val from = Ops.toObject(src)
         val keys = from.ownPropertyKeys()

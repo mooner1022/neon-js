@@ -8,6 +8,7 @@ import dev.mooner.neonjs.builtins.JSTypedArray
 import dev.mooner.neonjs.builtins.TypedArrayBuiltins
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import kotlin.math.floor
 
 /**
  * `Blob` and `File` (File API). The bytes of a blob never change, so a slice shares its blob's array. Reading
@@ -32,7 +33,7 @@ internal object Blob {
 
     /** A blob's type: "" unless all of it is printable ASCII, then in lower case. */
     private fun normalizeType(t: String): String {
-        for (c in t) if (c.code < 0x20 || c.code > 0x7E) return ""
+        for (c in t) if (c.code !in 0x20..0x7E) return ""
         return t.lowercase(java.util.Locale.ROOT)
     }
 
@@ -81,13 +82,12 @@ internal object Blob {
         val sb = StringBuilder(s.length)
         var i = 0
         while (i < s.length) {
-            val c = s[i]
-            when {
-                c == '\r' -> {
+            when (val c = s[i]) {
+                '\r' -> {
                     sb.append(native)
                     if (i + 1 < s.length && s[i + 1] == '\n') i++
                 }
-                c == '\n' -> sb.append(native)
+                '\n' -> sb.append(native)
                 else -> sb.append(c)
             }
             i++
@@ -147,7 +147,7 @@ internal object Blob {
             // FilePropertyBag: the inherited BlobPropertyBag members, then lastModified
             val (native, type) = blobOptions(o, "File")
             val lm = Idl.member(o, "lastModified")
-            val lastModified = if (lm === Undefined) Math.floor(realm.agent.currentTimeMillis()) else Idl.integer(lm, 64, signed = true, what = "File lastModified")
+            val lastModified = if (lm === Undefined) floor(realm.agent.currentTimeMillis()) else Idl.integer(lm, 64, signed = true, what = "File lastModified")
             val data = processParts(realm, parts, native, "File")
             JSFile(proto, data, 0, data.size, type, name, lastModified)
         }

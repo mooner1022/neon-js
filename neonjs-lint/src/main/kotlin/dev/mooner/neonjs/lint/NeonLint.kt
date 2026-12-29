@@ -38,9 +38,9 @@ object NeonLint {
     } catch (e: Tree.Cancelled) {
         LintResult(emptyList(), 0, truncated = false, cancelled = true)
     } catch (e: StackOverflowError) {
-        LintResult(listOf(Diagnostic(TOO_DEEP, Severity.ERROR, 0, 0, "The source is nested too deeply to check.", emptyList())), 0, false, false)
+        LintResult(listOf(Diagnostic(TOO_DEEP, Severity.ERROR, 0, 0, "The source is nested too deeply to check.", emptyList())), 0, truncated = false, cancelled = false)
     } catch (e: Exception) {
-        LintResult(listOf(internalError(e.toString())), 0, false, false)
+        LintResult(listOf(internalError(e.toString())), 0, truncated = false, cancelled = false)
     }
 
     private fun internalError(detail: String) =
@@ -50,7 +50,7 @@ object NeonLint {
         val module = options.sourceType == SourceType.MODULE
         val max = maxOf(options.maxDiagnostics, 0)
         val parsed = Parser.parseTolerant(source, ParseOptions(isModule = module), ParseLimits(maxOf(max, 1), options.isCancelled))
-        if (parsed.stopped == ParseStop.CANCELLED || options.isCancelled()) return LintResult(emptyList(), 0, false, true)
+        if (parsed.stopped == ParseStop.CANCELLED || options.isCancelled()) return LintResult(emptyList(), 0, truncated = false, cancelled = true)
 
         val syntax = parsed.problems.map { p ->
             val d = p.diagnosis

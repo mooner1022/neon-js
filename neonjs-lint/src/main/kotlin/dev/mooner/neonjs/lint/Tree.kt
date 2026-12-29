@@ -51,7 +51,7 @@ class Tree internal constructor(val program: Program, private val cancelled: () 
             identifiers.add(v)
             return
         }
-        val f = if (n is FunctionNode) n else fn
+        val f = n as? FunctionNode ?: fn
         fun read(c: Node?) = visit(c, n, f, Role.READ)
         fun key(c: Node, computed: Boolean) = visit(c, n, f, if (computed) Role.READ else Role.KEY)
         fun list(l: List<Node?>) = l.forEach { read(it) }

@@ -266,10 +266,10 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 expect(T.RBRACKET)
                 base = fin(MemberExpression(base, prop, true, optional), p)
             } else if (optional && type != T.LPAREN && type != T.TEMPLATE) {
-                base = fin(MemberExpression(base, parsePropertyAccessName(), false, true), p)
+                base = fin(MemberExpression(base, parsePropertyAccessName(), computed = false, optional = true), p)
             } else if (!optional && eat(T.DOT)) {
                 if (base is Super && type == T.PRIVATE_NAME) raise(lex.start, "Unexpected private field access on super")
-                base = fin(MemberExpression(base, parsePropertyAccessName(), false, false), p)
+                base = fin(MemberExpression(base, parsePropertyAccessName(), computed = false, optional = false), p)
             } else if (!noCalls && type == T.LPAREN) {
                 val refErrors = DestructuringErrors()
                 val oldYield = yieldPos
@@ -277,7 +277,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 val oldAwaitIdent = awaitIdentPos
                 yieldPos = -1; awaitPos = -1; awaitIdentPos = -1
                 next()
-                val args = parseExprList(T.RPAREN, true, false, refErrors)
+                val args = parseExprList(T.RPAREN, allowTrailingComma = true, allowEmpty = false, refErrors)
                 if (maybeAsyncArrow && !optional && !optionalChained && type == T.ARROW && !lex.nlBefore) {
                     checkPatternErrors(refErrors)
                     checkYieldAwaitInDefaultParams()
@@ -329,7 +329,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         if (type == T.AT) {
             pendingDecorators = parseDecorators()
             if (!isKw("class")) unexpected()
-            return parseClass(false, false)
+            return parseClass(isStatement = false, optionalId = false)
         }
         when (type) {
             T.NAME -> {
@@ -341,7 +341,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                         "true" -> { next(); return fin(BooleanLiteral(true), p) }
                         "false" -> { next(); return fin(BooleanLiteral(false), p) }
                         "function" -> { next(); return parseFunctionExpression(p, false) }
-                        "class" -> return parseClass(false, false)
+                        "class" -> return parseClass(isStatement = false, optionalId = false)
                         "new" -> return parseNew()
                         "super" -> return parseSuper()
                         "import" -> return parseImportExpr()
@@ -413,7 +413,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
             T.LPAREN -> return parseParenAndDistinguishExpression(noIn)
             T.LBRACKET -> {
                 next()
-                val elements = parseExprList(T.RBRACKET, true, true, refErrors)
+                val elements = parseExprList(T.RBRACKET, allowTrailingComma = true, allowEmpty = true, refErrors)
                 return fin(ArrayLiteral(elements.toMutableList()), p)
             }
             T.LBRACE -> return parseObj(false, refErrors)
@@ -483,8 +483,8 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
             raise(lex.start, "Cannot use new with import()")
         }
         val cp = sp()
-        val callee = parseSubscripts(parseExprAtom(null, false), cp, true, false)
-        val args = if (eat(T.LPAREN)) parseExprList(T.RPAREN, true, false, null).map { it!! } else emptyList()
+        val callee = parseSubscripts(parseExprAtom(null, false), cp, noCalls = true, noIn = false)
+        val args = if (eat(T.LPAREN)) parseExprList(T.RPAREN, allowTrailingComma = true, allowEmpty = false, null).map { it!! } else emptyList()
         return fin(NewExpression(callee, args), p)
     }
 
@@ -787,7 +787,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         if (eat(T.COLON)) {
             if (kind != PropKind.INIT) unexpected(lex.prevEnd - 1)
             val value = if (isPattern) parseMaybeDefault() else parseMaybeAssign(false, refErrors)
-            return fin(Property(key, value, PropKind.INIT, keyInfo.computed, false, false), p)
+            return fin(Property(key, value, PropKind.INIT, keyInfo.computed, shorthand = false, method = false), p)
         }
         if (type == T.LPAREN) {
             if (isPattern) unexpected()
@@ -808,7 +808,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
             id.start = key.start; id.end = key.end; id.line = key.line; id.col = key.col
             if (isPattern) {
                 val v = parseMaybeDefaultFrom(id)
-                return fin(Property(key, v, PropKind.INIT, false, true, false), p)
+                return fin(Property(key, v, PropKind.INIT, computed = false, shorthand = true, method = false), p)
             }
             if (type == T.ASSIGN && refErrors != null) {
                 if (refErrors.shorthandAssign < 0) refErrors.shorthandAssign = lex.start
@@ -816,9 +816,9 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 val right = parseMaybeAssign(false)
                 val ap = AssignmentPattern(id, right)
                 ap.start = id.start; ap.line = id.line; ap.col = id.col; ap.end = lex.prevEnd
-                return fin(Property(key, ap, PropKind.INIT, false, true, false), p)
+                return fin(Property(key, ap, PropKind.INIT, computed = false, shorthand = true, method = false), p)
             }
-            return fin(Property(key, id, PropKind.INIT, false, true, false), p)
+            return fin(Property(key, id, PropKind.INIT, computed = false, shorthand = true, method = false), p)
         }
         unexpected()
     }
@@ -887,7 +887,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         checkYieldAwaitInDefaultParams()
         val fn = FunctionNode(null, params, EmptyStatement(), kind, isAsync, isGenerator)
         fn.isStatic = isStatic
-        parseFunctionBody(fn, false, true, false)
+        parseFunctionBody(fn, isArrow = false, isMethod = true, noIn = false)
         yieldPos = oldYield; awaitPos = oldAwait; awaitIdentPos = oldAwaitIdent
         fin(fn, p)
         fn.srcStart = nameStart?.start ?: p.start
@@ -907,7 +907,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         }
         yieldPos = -1; awaitPos = -1; awaitIdentPos = -1
         val fn = FunctionNode(null, params, EmptyStatement(), FunctionKind.ARROW, isAsync, false)
-        parseFunctionBody(fn, true, false, noIn)
+        parseFunctionBody(fn, isArrow = true, isMethod = false, noIn)
         yieldPos = oldYield; awaitPos = oldAwait; awaitIdentPos = oldAwaitIdent
         fin(fn, p)
         fn.srcStart = p.start
@@ -919,7 +919,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
      * A function's or method's parameters after its `(`, up to and with its `)`. (Open for the recovery mode, which
      * diagnoses a list left open before the body.)
      */
-    protected open fun parseParams(): MutableList<Node> = parseBindingList(T.RPAREN, false, true)
+    protected open fun parseParams(): MutableList<Node> = parseBindingList(T.RPAREN, allowEmpty = false, allowTrailingComma = true)
 
     fun isSimpleParamList(params: List<Node>): Boolean = params.all { it is Identifier }
 
@@ -940,7 +940,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
             val oldLabels = withFreshLabels()
             val bp = sp()
             expect(T.LBRACE)
-            val body = parseBlockBody(true, true) { directive ->
+            val body = parseBlockBody(endsWithBrace = true, directives = true) { directive ->
                 if (directive.raw.length == 12 && directive.raw.substring(1, 11) == "use strict") {
                     if (!fn.hasSimpleParams) raise(directive.start, "Illegal 'use strict' directive in function with non-simple parameter list")
                     strict = true
@@ -995,7 +995,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         val p = sp()
         if (type == T.LBRACKET) {
             next()
-            val elts = parseBindingList(T.RBRACKET, true, true)
+            val elts = parseBindingList(T.RBRACKET, allowEmpty = true, allowTrailingComma = true)
             return fin(ArrayPattern(elts.toMutableList<Node?>().also { l -> for (i in l.indices) if (l[i] is EmptyHole) l[i] = null }), p)
         }
         if (type == T.LBRACE) return parseObj(true, null)
@@ -1194,10 +1194,10 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
                 e = parseIdentReference()
                 while (type == T.DOT) {
                     next()
-                    e = fin(MemberExpression(e, parsePropertyAccessName(), false, false), p)
+                    e = fin(MemberExpression(e, parsePropertyAccessName(), computed = false, optional = false), p)
                 }
                 if (eat(T.LPAREN)) {
-                    val args = parseExprList(T.RPAREN, true, false, null).map { it!! }
+                    val args = parseExprList(T.RPAREN, allowTrailingComma = true, allowEmpty = false, null).map { it!! }
                     e = fin(CallExpression(e, args, false), p)
                 }
             }
@@ -1392,7 +1392,7 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
             labels = oldLabels
             exitScope()
             yieldPos = oldYield; awaitPos = oldAwait; awaitIdentPos = oldAwaitIdent
-            initFn = FunctionNode(null, ArrayList(), value, FunctionKind.CLASS_FIELD_INIT, false, false)
+            initFn = FunctionNode(null, ArrayList(), value, FunctionKind.CLASS_FIELD_INIT, isAsync = false, isGenerator = false)
             initFn.isExpressionBody = true
             initFn.strict = true
             initFn.isStatic = isStatic
@@ -1432,12 +1432,12 @@ internal abstract class ExpressionParser(src: String, options: ParseOptions) : P
         enterScope(SCOPE_CLASS_STATIC_BLOCK or SCOPE_SUPER)
         val bp = sp()
         expect(T.LBRACE)
-        val body = parseBlockBody(true, false, null)
+        val body = parseBlockBody(endsWithBrace = true, directives = false, null)
         exitScope()
         labels = oldLabels
         yieldPos = oldYield; awaitPos = oldAwait; awaitIdentPos = oldAwaitIdent
         val sb = fin(StaticBlock(body), p)
-        val fn = FunctionNode(null, ArrayList(), fin(BlockStatement(body), bp), FunctionKind.STATIC_BLOCK, false, false)
+        val fn = FunctionNode(null, ArrayList(), fin(BlockStatement(body), bp), FunctionKind.STATIC_BLOCK, isAsync = false, isGenerator = false)
         fn.strict = true
         fn.isStatic = true
         fin(fn, bp)

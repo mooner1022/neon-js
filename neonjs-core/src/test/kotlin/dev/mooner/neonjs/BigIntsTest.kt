@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.util.Random
+import kotlin.math.floor
 
 /** BigInts: their own arithmetic ([JSBigInt]) against BigInteger's, and in programs. */
 class BigIntsTest {
@@ -63,7 +64,7 @@ class BigIntsTest {
                 val e = r.nextInt(if (a.bitLength() < 40) 130 else 5)
                 same(a.pow(e), x.pow(e))
                 val d = if (r.nextBoolean()) a.toDouble() else Double.fromBits(r.nextLong())
-                if (d - d == 0.0 && d == Math.floor(d)) same(BigDecimal(d).toBigIntegerExact(), JSBigInt.of(d))
+                if (d - d == 0.0 && d == floor(d)) same(BigDecimal(d).toBigIntegerExact(), JSBigInt.of(d))
             }
         }
     }

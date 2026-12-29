@@ -158,9 +158,9 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
 
     /** Jumps to [target] if ToBoolean(n) == [jumpIf]. */
     fun condJump(n: Node, jumpIf: Boolean, target: Label) {
-        when {
-            n is UnaryExpression && n.op == "!" -> condJump(n.argument, !jumpIf, target)
-            n is LogicalExpression && n.op == "&&" -> {
+        when (n) {
+            is UnaryExpression if n.op == "!" -> condJump(n.argument, !jumpIf, target)
+            is LogicalExpression if n.op == "&&" -> {
                 if (jumpIf) {
                     val skip = newLabel()
                     condJump(n.left, false, skip)
@@ -171,7 +171,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                     condJump(n.right, false, target)
                 }
             }
-            n is LogicalExpression && n.op == "||" -> {
+            is LogicalExpression if n.op == "||" -> {
                 if (jumpIf) {
                     condJump(n.left, true, target)
                     condJump(n.right, true, target)
@@ -182,7 +182,7 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                     place(skip)
                 }
             }
-            n is BooleanLiteral -> if (n.value == jumpIf) emitJump(Op.JUMP, target)
+            is BooleanLiteral -> if (n.value == jumpIf) emitJump(Op.JUMP, target)
             else -> {
                 expr(n)
                 emitJump(if (jumpIf) Op.JUMP_IF_TRUE else Op.JUMP_IF_FALSE, target)
@@ -212,12 +212,13 @@ internal abstract class ExprEmitter(fi: FnInfo, source: Source, analyzer: ScopeA
                 emit(Op.NOT)
             }
             "-" -> {
-                val a = n.argument
-                if (a is NumberLiteral) pushConst(-a.value)
-                else if (a is BigIntLiteral) emit(Op.PUSH_CONST, const(a.value.negate()))
-                else {
-                    expr(a)
-                    emit(Op.NEG)
+                when (val a = n.argument) {
+                    is NumberLiteral -> pushConst(-a.value)
+                    is BigIntLiteral -> emit(Op.PUSH_CONST, const(a.value.negate()))
+                    else -> {
+                        expr(a)
+                        emit(Op.NEG)
+                    }
                 }
             }
             "+" -> {

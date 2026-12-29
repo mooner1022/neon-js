@@ -26,6 +26,7 @@ import org.objectweb.asm.tree.analysis.BasicInterpreter
 import org.objectweb.asm.tree.analysis.BasicValue
 import org.objectweb.asm.tree.analysis.Frame
 import java.util.BitSet
+import kotlin.math.abs
 
 /**
  * Splits the `run` method of a class the tier generated into methods a JVM compiles. A JVM method holds 64 KB of code
@@ -706,7 +707,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             val mid = (before[starts[r]] + before[starts[r + 1]]) / 2
             var best = -1
             for (c in starts[r] + 1 until starts[r + 1]) {
-                if (cut[c] && !tail[c] && before[c] > before[starts[r]] && (best < 0 || Math.abs(before[c] - mid) < Math.abs(before[best] - mid))) best = c
+                if (cut[c] && !tail[c] && before[c] > before[starts[r]] && (best < 0 || abs(before[c] - mid) < abs(before[best] - mid))) best = c
             }
             if (best < 0) return null
             out.add(best)
@@ -1418,7 +1419,7 @@ internal class MethodSplitter(private val owner: String, private val m: MethodNo
             for (b in from until to) {
                 val o = out[b - from] ?: continue
                 fun into(s: Int, set: BitSet) {
-                    if (s < from || s >= to || regionOf[s] != r) return
+                    if (s !in from..<to || regionOf[s] != r) return
                     val t = out[s - from] ?: return
                     val before = t.cardinality()
                     t.or(set)

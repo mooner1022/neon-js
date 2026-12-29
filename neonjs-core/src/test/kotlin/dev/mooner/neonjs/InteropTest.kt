@@ -88,7 +88,7 @@ class Clock {
     fun millis(i: java.time.Instant) = i.toEpochMilli()
     fun legacy(d: java.util.Date) = d.time
     fun day(d: java.time.LocalDate) = d.toString()
-    fun zone(z: java.time.ZonedDateTime) = z.zone.id
+    fun zone(z: java.time.ZonedDateTime): String = z.zone.id
     fun now(): java.time.Instant = java.time.Instant.parse("2026-01-02T03:04:05.678Z")
 }
 

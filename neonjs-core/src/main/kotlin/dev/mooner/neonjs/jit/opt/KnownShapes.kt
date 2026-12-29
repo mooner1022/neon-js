@@ -3,6 +3,8 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.Shape
+import kotlin.math.abs
+import kotlin.math.round
 
 /**
  * What the shape checks established, used again (docs/OPTIMIZING_TIER.md, P4). A LOAD_SLOT, STORE_SLOT or ADD_SLOT past
@@ -116,7 +118,7 @@ internal object KnownShapes {
                 Op.SUB -> constant(v.inputs[1])?.let { -it }
                 else -> null
             }
-            return if (d == null || d != Math.rint(d) || Math.abs(d) > 1 shl 30 || !kinds.system.isNumeric(kinds.of(v.inputs[0]))) v to 0.0 else v.inputs[0] to d
+            return if (d == null || d != round(d) || abs(d) > 1 shl 30 || !kinds.system.isNumeric(kinds.of(v.inputs[0]))) v to 0.0 else v.inputs[0] to d
         }
 
         /** The objects made that a phi may be too. */

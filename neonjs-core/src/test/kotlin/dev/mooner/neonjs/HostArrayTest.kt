@@ -32,7 +32,7 @@ class HostArrayTest {
             // converted to a string, a Java array is its elements joined; here GraalJS gives Java's "[I@..." for
             // a.toString() itself (and the elements everywhere else)
             assertEquals("3,1,2|3,1,2|3,1,21|true|3,1,2|b,a,c|1,2,3",
-                c.str("[String(a), `\${a}`, a + 1, a == '3,1,2', a.toString(), String(s), String(n)].join('|')"))
+                c.str($$"[String(a), `${a}`, a + 1, a == '3,1,2', a.toString(), String(s), String(n)].join('|')"))
             assertEquals("[3,1,2]|{\"a\":[3,1,2]}|[[1,2],[3]]|[1,\"x\",null]",
                 c.str("[JSON.stringify(a), JSON.stringify({ a }), JSON.stringify(n), JSON.stringify(h.objects())].join('|')"))
             // Array.prototype's methods, those making arrays making JS arrays
@@ -156,7 +156,7 @@ class HostArrayTest {
             assertEquals("20", c.str("String(f.splice(1, 1, 5))"))
             assertEquals(listOf(10, 5, 30), fixed)
             c["i"] = java.util.List.of(1, 2)
-            assertEquals("TypeError: Cannot assign to element 0 of java.util.ImmutableCollections\$List12", c.str("try { i.splice(0, 1, 5); 'no' } catch (e) { String(e) }"))
+            assertEquals($$"TypeError: Cannot assign to element 0 of java.util.ImmutableCollections$List12", c.str("try { i.splice(0, 1, 5); 'no' } catch (e) { String(e) }"))
         }
     }
 

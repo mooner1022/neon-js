@@ -8,7 +8,6 @@ import dev.mooner.neonjs.android.DexCheckingDefiner
 import dev.mooner.neonjs.android.DexCodeDefiner
 import dev.mooner.neonjs.android.DexConverters
 import dev.mooner.neonjs.jit.CodeDefiners
-import dev.mooner.neonjs.jit.JvmCompiler
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.concurrent.Callable

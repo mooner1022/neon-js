@@ -4,6 +4,7 @@ import dev.mooner.neonjs.fixtures.Narrowed
 import dev.mooner.neonjs.fixtures.Version
 import dev.mooner.neonjs.fixtures.Visible
 import dev.mooner.neonjs.runtime.Null
+import kotlin.math.pow
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -206,7 +207,7 @@ class InteropContractTest {
             // methods inherited from the package-private AbstractStringBuilder (through visibility bridges)
             assertEquals("2,a,true,1a,z1a,za,0,a", c.eval("sb.setLength(2); [sb.length(), sb.charAt(0), sb.capacity() >= 2, String(sb.reverse()), String(sb.insert(0, 'z')), String(sb.deleteCharAt(1)), sb.indexOf('z'), sb.substring(1)].join()").asString())
             // text in JS: conversions go through toString(); a builder is not a string
-            assertEquals("za,za,za,true,false", c.eval("[sb + '', `${'$'}{sb}`, String(sb), sb == 'za', sb === 'za'].join()").asString())
+            assertEquals("za,za,za,true,false", c.eval($$"[sb + '', `${sb}`, String(sb), sb == 'za', sb === 'za'].join()").asString())
             // the host sees the same object, and changes show on both sides
             val host = c.eval("sb").asHostObject<StringBuilder>()
             host.append("!")
@@ -414,7 +415,7 @@ class InteropContractTest {
             // stays a Double, so it comes back as the same number rather than as a BigInt
             c.eval("m.put('safe', 2 ** 53 - 1); m.put('inexact', 2 ** 60)")
             assertEquals(maxSafe, m["safe"])
-            assertEquals(Math.pow(2.0, 60.0), m["inexact"])
+            assertEquals(2.0.pow(60.0), m["inexact"])
             assertEquals("number,true,true", c.eval("[typeof m.get('inexact'), m.get('inexact') === 2 ** 60, o.id(-(2 ** 60)) === -(2 ** 60)].join()").asString())
             // JS functions implementing host interfaces see longs the same way, and may return a BigInt for a long
             val f = c.eval("x => typeof x").`as`(java.util.function.LongFunction::class.java)
@@ -446,7 +447,7 @@ class InteropContractTest {
         ctx(lookupAll, javaGlobal = true).use { c ->
             c["cls"] = StringBuilder::class.java
             c.exposeClass("SB", StringBuilder::class.java)
-            assertEquals("true,true,true", c.eval("[cls === SB, Java.type('java.lang.StringBuilder') === SB, Java.type('java.util.Map').Entry === Java.type('java.util.Map${'$'}Entry')].join()").asString())
+            assertEquals("true,true,true", c.eval($$"[cls === SB, Java.type('java.lang.StringBuilder') === SB, Java.type('java.util.Map').Entry === Java.type('java.util.Map$Entry')].join()").asString())
         }
     }
 
@@ -507,7 +508,7 @@ class InteropContractTest {
         // get the overload it would get on its own, for overloads of many shapes
         ctx().use { c ->
             val lists = listOf(StringBuilder::class.java, Math::class.java, String::class.java, Overloads::class.java, java.util.ArrayList::class.java,
-                java.util.Arrays::class.java, Character::class.java)
+                java.util.Arrays::class.java, Char::class.javaObjectType)
                 .flatMap { cls -> c.bridge.classInfo(cls).let { it.instanceMethods.values + it.staticMethods.values } }
                 .filter { it.size > 1 }
             assertTrue(lists.size > 30, "${lists.size}")

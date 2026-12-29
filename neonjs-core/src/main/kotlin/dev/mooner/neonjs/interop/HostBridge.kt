@@ -319,7 +319,7 @@ class HostBridge @JvmOverloads constructor(
         }
         private val LOOKUP_CONSTRUCTOR: Constructor<java.lang.invoke.MethodHandles.Lookup>? by lazy {
             try {
-                java.lang.invoke.MethodHandles.Lookup::class.java.getDeclaredConstructor(Class::class.java, Int::class.javaPrimitiveType).also { it.isAccessible = true }
+                java.lang.invoke.MethodHandles.Lookup::class.java.getDeclaredConstructor(Class::class.java, Int::class.java).also { it.isAccessible = true }
             } catch (_: Throwable) {
                 null
             }
@@ -372,8 +372,8 @@ class HostBridge @JvmOverloads constructor(
 
         /** Widening primitive conversions (JLS 5.1.2): the types each primitive type converts to. */
         private val PRIMITIVE_WIDENING: Map<Class<*>, Set<Class<*>>> = run {
-            val b = java.lang.Byte.TYPE; val s = java.lang.Short.TYPE; val c = Character.TYPE; val i = Integer.TYPE
-            val l = java.lang.Long.TYPE; val f = java.lang.Float.TYPE; val d = java.lang.Double.TYPE
+            val b = Byte::class.java; val s = Short::class.java; val c = Char::class.java; val i = Int::class.java
+            val l = Long::class.java; val f = Float::class.java; val d = Double::class.java
             mapOf(b to setOf(s, i, l, f, d), s to setOf(i, l, f, d), c to setOf(i, l, f, d), i to setOf(l, f, d), l to setOf(f, d), f to setOf(d))
         }
 
@@ -404,14 +404,14 @@ class HostBridge @JvmOverloads constructor(
                 n = n.substring(0, n.length - 2).trim()
             }
             var c: Class<*> = when (n) {
-                "boolean" -> java.lang.Boolean.TYPE
-                "byte" -> java.lang.Byte.TYPE
-                "char" -> Character.TYPE
-                "short" -> java.lang.Short.TYPE
-                "int" -> Integer.TYPE
-                "long" -> java.lang.Long.TYPE
-                "float" -> java.lang.Float.TYPE
-                "double" -> java.lang.Double.TYPE
+                "boolean" -> Boolean::class.java
+                "byte" -> Byte::class.java
+                "char" -> Char::class.java
+                "short" -> Short::class.java
+                "int" -> Int::class.java
+                "long" -> Long::class.java
+                "float" -> Float::class.java
+                "double" -> Double::class.java
                 else -> Class.forName(n, false, loader)
             }
             if (dims == 0 && c.isPrimitive) throw ClassNotFoundException("$name is a primitive type")
@@ -494,22 +494,22 @@ class HostBridge @JvmOverloads constructor(
         when (v) {
             Undefined, Null, null -> return if (t.isPrimitive) IMPOSSIBLE else 1
             is Boolean -> return when (t) {
-                java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> 0
+                Boolean::class.java, Boolean::class.javaObjectType -> 0
                 Any::class.java -> 2
                 else -> IMPOSSIBLE
             }
             is Double -> {
                 val integral = v == round(v) && !v.isInfinite()
                 return when (t) {
-                    java.lang.Double.TYPE, java.lang.Double::class.java -> if (integral) 2 else 1
-                    java.lang.Float.TYPE, java.lang.Float::class.java -> 3
+                    Double::class.java, Double::class.javaObjectType -> if (integral) 2 else 1
+                    Float::class.java, Float::class.javaObjectType -> 3
                     // any whole number a long holds, as in GraalJS: 2 ** 60 too, though past 2^53 - 1 the number may already
                     // have been rounded in JS
-                    java.lang.Long.TYPE, java.lang.Long::class.java -> if (integral && v >= -9.223372036854775808E18 && v < 9.223372036854775808E18) 1 else IMPOSSIBLE
-                    java.lang.Integer.TYPE, java.lang.Integer::class.java -> if (integral && v >= Int.MIN_VALUE && v <= Int.MAX_VALUE) 1 else IMPOSSIBLE
-                    java.lang.Short.TYPE, java.lang.Short::class.java -> if (integral && v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) 2 else IMPOSSIBLE
-                    java.lang.Byte.TYPE, java.lang.Byte::class.java -> if (integral && v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) 2 else IMPOSSIBLE
-                    java.lang.Number::class.java, Any::class.java -> 3
+                    Long::class.java, Long::class.javaObjectType -> if (integral && v >= -9.223372036854775808E18 && v < 9.223372036854775808E18) 1 else IMPOSSIBLE
+                    Int::class.java, Int::class.javaObjectType -> if (integral && v >= Int.MIN_VALUE && v <= Int.MAX_VALUE) 1 else IMPOSSIBLE
+                    Short::class.java, Short::class.javaObjectType -> if (integral && v >= Short.MIN_VALUE && v <= Short.MAX_VALUE) 2 else IMPOSSIBLE
+                    Byte::class.java, Byte::class.javaObjectType -> if (integral && v >= Byte.MIN_VALUE && v <= Byte.MAX_VALUE) 2 else IMPOSSIBLE
+                    Number::class.java, Any::class.java -> 3
                     BigInteger::class.java -> if (integral) 4 else IMPOSSIBLE
                     BigDecimal::class.java -> 4
                     else -> IMPOSSIBLE
@@ -517,7 +517,7 @@ class HostBridge @JvmOverloads constructor(
             }
             is CharSequence -> return when {
                 t == String::class.java || t == CharSequence::class.java -> 0
-                t == Character.TYPE || t == Character::class.java -> if (v.length == 1) 1 else IMPOSSIBLE
+                t == Char::class.java || t == Char::class.javaObjectType -> if (v.length == 1) 1 else IMPOSSIBLE
                 t == Any::class.java -> 2
                 t.isPrimitive || t.isArray -> IMPOSSIBLE
                 t.isEnum -> if (t.enumConstants.any { (it as Enum<*>).name == v.toString() }) 2 else IMPOSSIBLE
@@ -525,8 +525,8 @@ class HostBridge @JvmOverloads constructor(
             }
             is JSBigInt -> return when (t) {
                 BigInteger::class.java -> 0
-                java.lang.Long.TYPE, java.lang.Long::class.java -> if (v.isLong()) 1 else IMPOSSIBLE
-                java.lang.Number::class.java, Any::class.java -> 3
+                Long::class.java, Long::class.javaObjectType -> if (v.isLong()) 1 else IMPOSSIBLE
+                Number::class.java, Any::class.java -> 3
                 else -> IMPOSSIBLE
             }
             is HostObject -> {
@@ -569,14 +569,14 @@ class HostBridge @JvmOverloads constructor(
     }
 
     private fun boxed(t: Class<*>): Class<*>? = when (t) {
-        Integer.TYPE -> Integer::class.java
-        java.lang.Long.TYPE -> java.lang.Long::class.java
-        java.lang.Double.TYPE -> java.lang.Double::class.java
-        java.lang.Boolean.TYPE -> java.lang.Boolean::class.java
-        Character.TYPE -> Character::class.java
-        java.lang.Float.TYPE -> java.lang.Float::class.java
-        java.lang.Short.TYPE -> java.lang.Short::class.java
-        java.lang.Byte.TYPE -> java.lang.Byte::class.java
+        Int::class.java -> Int::class.javaObjectType
+        Long::class.java -> Long::class.javaObjectType
+        Double::class.java -> Double::class.javaObjectType
+        Boolean::class.java -> Boolean::class.javaObjectType
+        Char::class.java -> Char::class.javaObjectType
+        Float::class.java -> Float::class.javaObjectType
+        Short::class.java -> Short::class.javaObjectType
+        Byte::class.java -> Byte::class.javaObjectType
         else -> null
     }
 
@@ -619,19 +619,19 @@ class HostBridge @JvmOverloads constructor(
         when (t) {
             Any::class.java -> return toObject(v)
             String::class.java, CharSequence::class.java -> return if (v is CharSequence) v.toString() else Ops.toString(v)
-            java.lang.Boolean.TYPE, java.lang.Boolean::class.java -> return Ops.toBoolean(v)
-            java.lang.Double.TYPE, java.lang.Double::class.java -> return Ops.toNumber(v)
-            java.lang.Float.TYPE, java.lang.Float::class.java -> return Ops.toNumber(v).toFloat()
-            java.lang.Long.TYPE, java.lang.Long::class.java -> return if (v !is JSBigInt) Ops.toNumber(v).toLong()
+            Boolean::class.java, Boolean::class.javaObjectType -> return Ops.toBoolean(v)
+            Double::class.java, Double::class.javaObjectType -> return Ops.toNumber(v)
+            Float::class.java, Float::class.javaObjectType -> return Ops.toNumber(v).toFloat()
+            Long::class.java, Long::class.javaObjectType -> return if (v !is JSBigInt) Ops.toNumber(v).toLong()
                 else if (v.isLong()) v.toLong() else throw JSException.rangeError("BigInt $v does not fit in a long")
-            Integer.TYPE, Integer::class.java -> return Ops.toNumber(v).toInt()
-            java.lang.Short.TYPE, java.lang.Short::class.java -> return Ops.toNumber(v).toInt().toShort()
-            java.lang.Byte.TYPE, java.lang.Byte::class.java -> return Ops.toNumber(v).toInt().toByte()
-            Character.TYPE, Character::class.java -> {
+            Int::class.java, Int::class.javaObjectType -> return Ops.toNumber(v).toInt()
+            Short::class.java, Short::class.javaObjectType -> return Ops.toNumber(v).toInt().toShort()
+            Byte::class.java, Byte::class.javaObjectType -> return Ops.toNumber(v).toInt().toByte()
+            Char::class.java, Char::class.javaObjectType -> {
                 if (v is CharSequence && v.length == 1) return v[0]
                 return Ops.toNumber(v).toInt().toChar()
             }
-            java.lang.Number::class.java -> return toObject(v) as? Number ?: Ops.toNumber(v)
+            Number::class.java -> return toObject(v) as? Number ?: Ops.toNumber(v)
             BigInteger::class.java -> return (v as? JSBigInt)?.toBigInteger() ?: BigDecimal(Ops.toNumber(v)).toBigIntegerExact()
             BigDecimal::class.java -> return if (v is JSBigInt) BigDecimal(v.toBigInteger()) else BigDecimal(Ops.toNumber(v))
         }
@@ -735,13 +735,13 @@ class HostBridge @JvmOverloads constructor(
 
     /** The Java element type a typed array of [t] holds as it is: byte for 8-bit ones, int for Int32... */
     private fun ownElementType(t: dev.mooner.neonjs.builtins.ElementType): Class<*> = when (t) {
-        dev.mooner.neonjs.builtins.ElementType.INT8, dev.mooner.neonjs.builtins.ElementType.UINT8, dev.mooner.neonjs.builtins.ElementType.UINT8C -> java.lang.Byte.TYPE
-        dev.mooner.neonjs.builtins.ElementType.INT16 -> java.lang.Short.TYPE
-        dev.mooner.neonjs.builtins.ElementType.UINT16 -> Character.TYPE
-        dev.mooner.neonjs.builtins.ElementType.INT32 -> Integer.TYPE
-        dev.mooner.neonjs.builtins.ElementType.FLOAT16, dev.mooner.neonjs.builtins.ElementType.FLOAT32 -> java.lang.Float.TYPE
-        dev.mooner.neonjs.builtins.ElementType.FLOAT64 -> java.lang.Double.TYPE
-        dev.mooner.neonjs.builtins.ElementType.UINT32, dev.mooner.neonjs.builtins.ElementType.BIGINT64, dev.mooner.neonjs.builtins.ElementType.BIGUINT64 -> java.lang.Long.TYPE
+        dev.mooner.neonjs.builtins.ElementType.INT8, dev.mooner.neonjs.builtins.ElementType.UINT8, dev.mooner.neonjs.builtins.ElementType.UINT8C -> Byte::class.java
+        dev.mooner.neonjs.builtins.ElementType.INT16 -> Short::class.java
+        dev.mooner.neonjs.builtins.ElementType.UINT16 -> Char::class.java
+        dev.mooner.neonjs.builtins.ElementType.INT32 -> Int::class.java
+        dev.mooner.neonjs.builtins.ElementType.FLOAT16, dev.mooner.neonjs.builtins.ElementType.FLOAT32 -> Float::class.java
+        dev.mooner.neonjs.builtins.ElementType.FLOAT64 -> Double::class.java
+        dev.mooner.neonjs.builtins.ElementType.UINT32, dev.mooner.neonjs.builtins.ElementType.BIGINT64, dev.mooner.neonjs.builtins.ElementType.BIGUINT64 -> Long::class.java
     }
 
     /** The bytes an ArrayBuffer, TypedArray or DataView [v] covers: its buffer, offset and length; null for anything else. */
@@ -767,7 +767,7 @@ class HostBridge @JvmOverloads constructor(
     /** A Java array of [ct] holding typed array [ta]'s elements (a byte[] of an 8-bit one: its bytes as they are). */
     private fun javaArrayOf(ta: dev.mooner.neonjs.builtins.JSTypedArray, ct: Class<*>): Any {
         val n = ta.typedLength().toInt()
-        if (ct == java.lang.Byte.TYPE && ta.type.size == 1) {
+        if (ct == Byte::class.java && ta.type.size == 1) {
             val out = ByteArray(n)
             if (n > 0) System.arraycopy(ta.buffer.data, ta.byteOffset, out, 0, n)
             return out
@@ -797,7 +797,7 @@ class HostBridge @JvmOverloads constructor(
 
     /** A zero-initialized Java array of [ct] and length [n]: capped, charged before it is made, a RangeError if it fails. */
     private fun javaArray(ct: Class<*>, n: Long): Any {
-        if (n < 0 || n > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: $n")
+        if (n !in 0..MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: $n")
         realm.agent.reserveAllocation(n * (if (ct.isPrimitive) 8 else 4))
         return try {
             java.lang.reflect.Array.newInstance(ct, n.toInt())
@@ -1175,7 +1175,7 @@ class HostBridge @JvmOverloads constructor(
     /** `new (Java.type('int[]'))(n)`: a zero-initialized Java array; [len] is capped to protect the host heap. */
     fun newArray(component: Class<*>, len: Any?): Any? {
         val d = Ops.toIntegerOrInfinity(len)
-        if (d < 0 || d > MAX_ARRAY_LENGTH) throw JSException.rangeError("Invalid Java array length: ${Ops.toDisplayString(len)}")
+        if (d !in 0.0..MAX_ARRAY_LENGTH.toDouble()) throw JSException.rangeError("Invalid Java array length: ${Ops.toDisplayString(len)}")
         return toJS(javaArray(component, d.toLong()))
     }
 

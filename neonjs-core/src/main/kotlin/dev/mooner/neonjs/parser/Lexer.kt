@@ -157,7 +157,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
     /** Skips whitespace and comments, sets nlBefore. */
     private fun skipSpace() {
         val atStart = pos == 0 || (src.startsWith("#!") && start == 0 && type == T.EOF && prevEnd == 0)
-        var sawOnlyTrivia = atStart
+        val sawOnlyTrivia = atStart
         while (pos < src.length) {
             val c = src[pos].code
             when {
@@ -223,8 +223,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
     }
 
     private fun readToken() {
-        val c = src[pos].code
-        when (c) {
+        when (val c = src[pos].code) {
             '('.code -> punct(T.LPAREN, 1)
             ')'.code -> punct(T.RPAREN, 1)
             '{'.code -> punct(T.LBRACE, 1)
@@ -526,8 +525,7 @@ class Lexer(val src: String, val sourceName: String? = null, val isModule: Boole
         val escPos = pos
         pos++
         if (pos >= src.length) error("Unterminated string constant", start)
-        val c = src[pos].code
-        when (c) {
+        when (val c = src[pos].code) {
             'n'.code -> { sb.append('\n'); pos++ }
             't'.code -> { sb.append('\t'); pos++ }
             'r'.code -> { sb.append('\r'); pos++ }

@@ -559,10 +559,10 @@ internal object BuiltinRules {
                     n.right is UnaryExpression && (n.right as UnaryExpression).op == "typeof" -> n.left
                     else -> continue
                 }
-                val value = when {
-                    other is StringLiteral -> other.value
-                    other is TemplateLiteral && other.expressions.isEmpty() -> other.quasis[0].cooked ?: continue
-                    other is Identifier && other.name == "undefined" && other.ref is GlobalRef -> "undefined (the value)"
+                val value = when (other) {
+                    is StringLiteral -> other.value
+                    is TemplateLiteral if other.expressions.isEmpty() -> other.quasis[0].cooked ?: continue
+                    is Identifier if other.name == "undefined" && other.ref is GlobalRef -> "undefined (the value)"
                     else -> continue
                 }
                 if (value !in TYPEOF_VALUES) c.report(other, "Invalid typeof comparison value.", listOf(value))
@@ -701,10 +701,10 @@ internal object BuiltinRules {
 
     /** Reports each part of [value] the same as its place in [target]. */
     private fun selfAssigned(target: Node, value: Node, report: (Node) -> Unit) {
-        when {
-            target is Identifier && value is Identifier -> if (target.name == value.name && !value.parenthesized) report(value)
-            target is MemberExpression && value is MemberExpression -> if (sameReference(target, value)) report(value)
-            target is ArrayPattern && value is ArrayLiteral -> {
+        when (target) {
+            is Identifier if value is Identifier -> if (target.name == value.name && !value.parenthesized) report(value)
+            is MemberExpression if value is MemberExpression -> if (sameReference(target, value)) report(value)
+            is ArrayPattern if value is ArrayLiteral -> {
                 for (i in 0 until minOf(target.elements.size, value.elements.size)) {
                     val t = target.elements[i] ?: continue
                     val v = value.elements[i] ?: continue
@@ -717,10 +717,10 @@ internal object BuiltinRules {
         }
     }
 
-    private fun sameReference(a: Node, b: Node): Boolean = when {
-        a is Identifier && b is Identifier -> a.name == b.name
-        a is ThisExpression && b is ThisExpression -> true
-        a is MemberExpression && b is MemberExpression -> {
+    private fun sameReference(a: Node, b: Node): Boolean = when (a) {
+        is Identifier if b is Identifier -> a.name == b.name
+        is ThisExpression if b is ThisExpression -> true
+        is MemberExpression if b is MemberExpression -> {
             val ka = if (a.computed) staticName(a.property, true) ?: (a.property as? Identifier)?.let { "\u0000" + it.name } else (a.property as? Identifier)?.name ?: (a.property as? PrivateIdentifier)?.let { "#" + it.name }
             val kb = if (b.computed) staticName(b.property, true) ?: (b.property as? Identifier)?.let { "\u0000" + it.name } else (b.property as? Identifier)?.name ?: (b.property as? PrivateIdentifier)?.let { "#" + it.name }
             ka != null && ka == kb && sameReference(a.obj, b.obj)
@@ -728,10 +728,10 @@ internal object BuiltinRules {
         else -> false
     }
 
-    private fun isNaN(n: Node): Boolean = when {
-        n is Identifier -> n.name == "NaN" && n.ref is GlobalRef
-        n is MemberExpression -> !n.computed && (n.property as? Identifier)?.name == "NaN" && (n.obj as? Identifier)?.let { it.name == "Number" && it.ref is GlobalRef } == true
-        n is SequenceExpression -> isNaN(n.expressions.last())
+    private fun isNaN(n: Node): Boolean = when (n) {
+        is Identifier -> n.name == "NaN" && n.ref is GlobalRef
+        is MemberExpression -> !n.computed && (n.property as? Identifier)?.name == "NaN" && (n.obj as? Identifier)?.let { it.name == "Number" && it.ref is GlobalRef } == true
+        is SequenceExpression -> isNaN(n.expressions.last())
         else -> false
     }
 
@@ -758,12 +758,12 @@ internal object BuiltinRules {
         var n: Node = a
         var p: Node? = parent
         while (true) {
-            when {
-                p is AssignmentExpression -> return p.target === n
-                p is UpdateExpression -> return p.argument === n
-                p is ForInStatement -> return p.left === n
-                p is ForOfStatement -> return p.left === n
-                p is ArrayLiteral || p is ObjectLiteral || p is Property || p is SpreadElement -> {
+            when (p) {
+                is AssignmentExpression -> return p.target === n
+                is UpdateExpression -> return p.argument === n
+                is ForInStatement -> return p.left === n
+                is ForOfStatement -> return p.left === n
+                is ArrayLiteral, is ObjectLiteral, is Property, is SpreadElement -> {
                     if (p is Property && p.value !== n) return false
                     val map = parentOf ?: java.util.IdentityHashMap<Node, Node?>().also { m -> for (v in tree.visits) m.putIfAbsent(v.node, v.parent); parentOf = m }
                     n = p

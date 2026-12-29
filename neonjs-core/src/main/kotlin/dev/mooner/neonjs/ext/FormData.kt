@@ -3,6 +3,7 @@ package dev.mooner.neonjs.ext
 import dev.mooner.neonjs.builtins.Builtins
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
+import kotlin.math.floor
 
 /**
  * `FormData` (XMLHttpRequest Standard), without form elements: a list of entries whose values are strings or files;
@@ -23,7 +24,7 @@ internal object FormData {
         if (value !is Blob.JSBlob) return value
         if (value is Blob.JSFile && filename == null) return value
         val name = filename ?: "blob"
-        val lastModified = if (value is Blob.JSFile) value.lastModified else Math.floor(realm.agent.currentTimeMillis())
+        val lastModified = if (value is Blob.JSFile) value.lastModified else floor(realm.agent.currentTimeMillis())
         return Blob.JSFile(realm.intrinsic("%File.prototype%"), value.data, value.offset, value.size, value.type, name, lastModified)
     }
 
@@ -193,7 +194,7 @@ internal object FormData {
             if (next < 0) bad()
             val bytes = data.copyOfRange(bodyStart, next)
             val value: Any = if (filename != null) {
-                Blob.newFile(realm, bytes, type, filename, Math.floor(realm.agent.currentTimeMillis()))
+                Blob.newFile(realm, bytes, type, filename, floor(realm.agent.currentTimeMillis()))
             } else {
                 WebGlobals.utf8Decode(realm, bytes)
             }

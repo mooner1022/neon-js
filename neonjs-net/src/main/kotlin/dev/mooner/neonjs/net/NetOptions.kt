@@ -32,7 +32,7 @@ class NetOptions private constructor(b: Builder) {
     /** The longest a whole fetch may take, redirects and body included (default: 0, none). */
     val callTimeoutMillis: Long = b.callTimeoutMillis
     /** The `User-Agent` of requests that do not set one (default: `NeonJS/<version>`). */
-    val userAgent: String = b.userAgent ?: "NeonJS/" + (dev.mooner.neonjs.NeonEngine::class.java.`package`?.implementationVersion ?: "dev")
+    val userAgent: String = b.userAgent ?: "NeonJS/${dev.mooner.neonjs.NeonEngine::class.java.`package`?.implementationVersion ?: "dev"}"
     /**
      * The host's client, whose connection pool, dispatcher, DNS, TLS settings and interceptors are used (default: a
      * new one). The policy is applied on a client derived from it: redirects, caches, cookies and proxies are not

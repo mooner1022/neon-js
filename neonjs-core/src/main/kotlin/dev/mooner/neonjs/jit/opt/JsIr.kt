@@ -545,9 +545,9 @@ object JsIr {
     const val DIRECT = 2053
 
     /** Whether [v] is a number as far as its operation says (an arithmetic one of BigInts is not): a guess to choose by. */
-    fun likelyNumber(v: Value) = when {
-        v is Const -> v.value is Double
-        v !is Inst -> false
+    fun likelyNumber(v: Value) = when (v) {
+        is Const -> v.value is Double
+        !is Inst -> false
         else -> when (v.op) {
             CHECK_NUMBER, CHECK_INT32, MATH, CHAR_CODE, LENGTH, TYPED_LENGTH, CELL_LOAD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.BAND, Op.BOR, Op.BXOR,
             Op.SHL, Op.SAR, Op.SHR, Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC -> true

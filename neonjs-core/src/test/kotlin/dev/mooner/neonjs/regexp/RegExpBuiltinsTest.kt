@@ -17,7 +17,7 @@ class RegExpBuiltinsTest {
         for ((template, expected) in listOf(
             "" to " ", "x" to "x x", "$" to "$ $", "$$" to "$ $", "$$1" to "$1 $1", "$&" to "ab-12 cd-34", "[$1|$2]" to "[ab|12] [cd|34]",
             "$2$1" to "12ab 34cd", "$3" to "$3 $3", "$0" to "$0 $0", "$01$02" to "ab12 cd34", "$10" to "ab0 cd0", "$20" to "120 340", "$1$" to "ab$ cd$",
-            "<$`>" to "<> <ab-12 >", "<$'>" to "< cd-34> <>", "\$x$1" to "\$xab \$xcd", "$<a>" to "$<a> $<a>", "$" + "$" + "&" to "$& $&",
+            "<$`>" to "<> <ab-12 >", "<$'>" to "< cd-34> <>", $$"$x$1" to $$"$xab $xcd", "$<a>" to "$<a> $<a>", "$" + "$" + "&" to "$& $&",
         )) assertEquals(expected, eval("'$s'.replace(/(\\w+)-(\\d+)/g, ${quote(template)})"), template)
         for ((template, expected) in listOf(
             "$<n>:$<w>" to "12:ab 34:cd", "$<nope>." to ". .", "$<n" to "$<n $<n", "$<w>$1$2" to "abab12 cdcd34", "a$<w>b$$" to "aabb$ acdb$",

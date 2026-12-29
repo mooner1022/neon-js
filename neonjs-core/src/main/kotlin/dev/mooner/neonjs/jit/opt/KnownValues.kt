@@ -70,11 +70,11 @@ internal object KnownValues {
     fun notNullish(v: Value): Boolean = isNone(UNDEFINED or NULL or UNINITIALIZED or 32, v)
 
     /** Whether [v] is no object, by what makes it (a phi by its inputs, [depth] deep). */
-    fun primitive(v: Value, depth: Int): Boolean = when {
-        v is Const -> v.value !is JSObject
+    fun primitive(v: Value, depth: Int): Boolean = when (v) {
+        is Const -> v.value !is JSObject
         // (its inputs come after the graph is built)
-        v is Phi -> depth > 0 && v.inputs.isNotEmpty() && v.inputs.all { it === v || primitive(it, depth - 1) }
-        v !is Inst -> false
+        is Phi -> depth > 0 && v.inputs.isNotEmpty() && v.inputs.all { it === v || primitive(it, depth - 1) }
+        !is Inst -> false
         else -> when (v.op) {
             Op.ADD, Op.SUB, Op.MUL, Op.DIV, Op.MOD, Op.EXP, Op.SHL, Op.SAR, Op.SHR, Op.BAND, Op.BOR, Op.BXOR, Op.EQ, Op.NE, Op.SEQ, Op.SNE, Op.LT, Op.GT,
             Op.LE, Op.GE, Op.NEG, Op.BNOT, Op.NOT, Op.INC, Op.DEC, Op.TO_NUMBER, Op.TO_NUMERIC, Op.TYPEOF, Op.CONCAT, Op.TO_PART, Op.INSTANCEOF, Op.IN,

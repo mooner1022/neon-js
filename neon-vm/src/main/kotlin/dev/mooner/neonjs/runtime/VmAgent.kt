@@ -48,6 +48,7 @@ open class VmConfig {
  * (Part of the core's interface for languages: public for NeonJS's language modules, not a stable API.)
  */
 open class VmAgent(config: VmConfig) {
+    // (not declared in the constructor: the initializers below would then read an override, not set yet)
     open val config: VmConfig = config
     @JvmField var depth = 0
     /**

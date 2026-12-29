@@ -46,7 +46,7 @@ internal class WasmValidator(private val m: WasmModule) {
                 ExternKind.MEMORY -> m.allMemories.size
                 else -> m.allGlobals.size
             }
-            if (e.index < 0 || e.index >= n) invalid("unknown ${ExternKind.name(e.kind).let { if (it == "func") "function" else it }}")
+            if (e.index !in 0..<n) invalid("unknown ${ExternKind.name(e.kind).let { if (it == "func") "function" else it }}")
         }
         if (m.start >= 0) {
             if (m.start >= m.funcTypes.size) invalid("unknown function")
@@ -232,7 +232,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
     }
 
     private fun label(depth: Int): Int {
-        if (depth < 0 || depth >= csp) invalid("unknown label")
+        if (depth !in 0..<csp) invalid("unknown label")
         return csp - 1 - depth
     }
 
@@ -326,8 +326,7 @@ private class FuncCompiler(private val m: WasmModule, private val refs: Set<Int>
 
     private fun instruction() {
         if (r.atEnd) malformed("unexpected end")
-        val op = r.u8()
-        when (op) {
+        when (val op = r.u8()) {
             0x00 -> {
                 if (live()) emit(Op.UNREACHABLE)
                 setUnreachable()

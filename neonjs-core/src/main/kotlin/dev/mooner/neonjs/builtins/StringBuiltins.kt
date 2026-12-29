@@ -688,8 +688,7 @@ internal object StringBuiltins {
                 i++
                 continue
             }
-            val d = template[i + 1]
-            when (d) {
+            when (val d = template[i + 1]) {
                 '$' -> { sb.append('$'); i += 2 }
                 '&' -> { room(matched.length); sb.append(matched); i += 2 }
                 '`' -> { room(minOf(position, str.length)); sb.append(str, 0, minOf(position, str.length)); i += 2 }

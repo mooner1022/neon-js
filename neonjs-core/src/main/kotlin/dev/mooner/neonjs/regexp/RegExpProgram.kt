@@ -163,8 +163,8 @@ class RegExpProgram internal constructor(
 
     /** Of a [single] program: where the first match in [s] is, -1 for none, or -2 where it is to be matched as any program. */
     internal fun findOne(s: String): Int {
-        for (i in 0 until s.length) {
-            val c = s[i].code
+        for ((i, ch) in s.withIndex()) {
+            val c = ch.code
             if (c < 128) {
                 if ((if (c < 64) startLow else startHigh) ushr c and 1L != 0L) return i
             } else if (startOther) return -2

@@ -158,7 +158,7 @@ class ForInIterator private constructor(start: JSObject, private val fast: EnumC
                     var depth = 0
                     while (p != null && p.special and JSObject.SPECIAL_ALL == 0 && ++depth < 8) {
                         val c = (p.shape ?: break).enumCache
-                        if (c !is EnumCache.Entry || c.keys.size != 0) break
+                        if (c !is EnumCache.Entry || c.keys.isNotEmpty()) break
                         p = p.proto
                     }
                     if (p == null) return ForInIterator(v, e, s)

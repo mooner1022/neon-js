@@ -224,7 +224,7 @@ class Layout private constructor(
     private fun seededHash(key: Any): Int {
         var h = SEED
         when (key) {
-            is String -> for (i in 0 until key.length) h = (h xor key[i].code) * -0x61c88647 + (h ushr 15)
+            is String -> for (c in key) h = (h xor c.code) * -0x61c88647 + (h ushr 15)
             is Int -> h = (h xor key) * -0x61c88647
             else -> h = h xor (key as IdentityKey).hash
         }

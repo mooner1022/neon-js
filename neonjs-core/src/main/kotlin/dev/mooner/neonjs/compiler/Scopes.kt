@@ -262,8 +262,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false) {
             while (st is LabeledStatement) st = st.body
             if (st is ExportNamedDeclaration) st = st.declaration ?: continue
             if (st is ExportDefaultDeclaration) {
-                val d = st.declaration
-                when (d) {
+                when (val d = st.declaration) {
                     is FunctionDeclaration -> {
                         declareFunctionDecl(d, scope, isFnTop, d.function.id?.name ?: "*default*")
                     }
@@ -490,10 +489,11 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false) {
                 }
             }
             is ExportDefaultDeclaration -> {
-                val d = n.declaration
-                if (d is FunctionDeclaration) visitFunction(d.function)
-                else if (d is ClassDeclaration) visitClass(d.cls)
-                else visitExpr(d)
+                when (val d = n.declaration) {
+                    is FunctionDeclaration -> visitFunction(d.function)
+                    is ClassDeclaration -> visitClass(d.cls)
+                    else -> visitExpr(d)
+                }
             }
             is ExportAllDeclaration -> {}
             is ErrorNode -> {}
@@ -1097,8 +1097,7 @@ class ScopeAnalyzer(val mode: CodeMode, val evalStrict: Boolean = false) {
             if (name == "arguments" && !fn.isArrow && !fn.isTopLevel) {
                 // "arguments" is not hoisted if it would shadow the arguments object (it is then one of the
                 // parameterNames of FunctionDeclarationInstantiation)
-                val existing = vs.bindings[name]
-                if (existing == null) continue
+                if (name !in vs.bindings) continue
             }
             var vb = vs.bindings[name]
             if (vb == null) vb = vs.declare(name, BKind.VAR)

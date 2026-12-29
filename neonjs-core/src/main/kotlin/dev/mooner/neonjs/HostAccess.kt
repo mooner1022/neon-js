@@ -434,7 +434,7 @@ class HostAccess private constructor(b: Builder) {
             "java.lang.System", "java.lang.ProcessBuilder", "java.lang.Process", "java.lang.ProcessHandle",
             "java.lang.SecurityManager", "java.lang.Module", "java.lang.ModuleLayer", "java.lang.StackWalker",
             "java.lang.ref.Cleaner", "sun.misc.Unsafe", "java.lang.invoke.MethodHandles",
-            "java.lang.invoke.MethodHandles\$Lookup", "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
+            $$"java.lang.invoke.MethodHandles$Lookup", "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
             // Android: processes, system services and properties, heap dumps, the application's Context (the rest of
             // android., as android.widget.Toast, stays usable)
             "android.os.Process", "android.os.ServiceManager", "android.os.SystemProperties", "android.os.Debug",

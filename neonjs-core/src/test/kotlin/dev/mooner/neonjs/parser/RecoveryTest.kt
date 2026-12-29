@@ -130,11 +130,11 @@ class RecoveryTest {
     fun aTemplateIsPassedOverWithItsSubstitutions() {
         assertEquals(
             listOf("1 Expected ',' but found 'bar'", "2 Identifier 'd' has already been declared"),
-            errors("foo(`a \${ {k: 1}.k } b` bar);\nlet d = 1; let d = 2;"),
+            errors($$"foo(`a ${ {k: 1}.k } b` bar);\nlet d = 1; let d = 2;"),
         )
         assertEquals(
             listOf("2 Expected ',' but found 'bar'", "3 Identifier 'd' has already been declared"),
-            errors("foo(`a \${ x }\n\${y} }` bar);\nlet d = 1; let d = 2;"),
+            errors($$"foo(`a ${ x }\n${y} }` bar);\nlet d = 1; let d = 2;"),
         )
     }
 
@@ -282,7 +282,7 @@ class RecoveryTest {
         assertEquals(listOf("2 Unterminated string constant"), parsed.problems.map { "${"function f() {}\n'abc\nf();".substring(0, it.pos).count { c -> c == '\n' } + 1} ${it.message}" })
         assertEquals(listOf("1 Invalid hexadecimal escape sequence", "2 Identifier 'e' has already been declared"), errors("x = '\\xZZ';\nlet e; let e;"))
         // (the engine's position: the `}` the template goes on from)
-        assertEquals(listOf("2 Unterminated template literal"), errors("x = `abc\n\${y}\ndef"))
+        assertEquals(listOf("2 Unterminated template literal"), errors($$"x = `abc\n${y}\ndef"))
         assertEquals(listOf("1 Unterminated comment"), errors("x = 1; /* abc\nlet e; let e;"))
         assertEquals(listOf("1 Invalid or unexpected token", "2 Identifier 'e' has already been declared"), errors("x = 3in;\nlet e; let e;"))
         assertEquals(listOf("1 Invalid regular expression: missing /", "2 Identifier 'e' has already been declared"), errors("x = /abc\nlet e; let e;"))
@@ -322,7 +322,7 @@ class RecoveryTest {
         assertEquals(listOf("1 syntax/missing-expression"), diagnoses("function g(a) { return a + ; }"))
         assertEquals(listOf("1 syntax/missing-expression", "2 Identifier 'k' has already been declared"), diagnoses("if () {\n  let k; let k;\n}"))
         assertEquals(listOf("1 syntax/missing-expression"), diagnoses("let o = { a: , b: 1 };"))
-        assertEquals(listOf("1 syntax/missing-expression"), diagnoses("x = `a \${} b`;"))
+        assertEquals(listOf("1 syntax/missing-expression"), diagnoses($$"x = `a ${} b`;"))
         // the engine's message and position stay the error's
         val p = parse("let x = ;").problems.single()
         assertEquals("Unexpected token ';'", p.message)

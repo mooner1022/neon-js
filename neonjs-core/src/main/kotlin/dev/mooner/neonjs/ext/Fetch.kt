@@ -213,7 +213,7 @@ internal object Fetch {
         val headersInit = Idl.member(init, "headers")
         val status = Idl.member(init, "status").let { if (it === Undefined) 200 else Idl.integer(it, 16, signed = false, what = "ResponseInit status").toInt() }
         val statusText = Idl.member(init, "statusText").let { if (it === Undefined) "" else Idl.byteString(it, "ResponseInit statusText") }
-        if (status < 200 || status > 599) throw JSException.rangeError("The status provided ($status) is outside the range [200, 599].")
+        if (status !in 200..599) throw JSException.rangeError("The status provided ($status) is outside the range [200, 599].")
         if (!isReasonPhrase(statusText)) typeErr("Invalid statusText")
         r.status = status
         r.statusText = statusText

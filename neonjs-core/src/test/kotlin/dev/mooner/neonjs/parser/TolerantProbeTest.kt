@@ -50,7 +50,7 @@ class TolerantProbeTest {
             val p = o.problems?.firstOrNull()
             p != null && "${p.pos}: ${p.message}" != o.engineError
         }
-        val falseErrors = accepted.filter { it.problems != null && it.problems.isNotEmpty() }
+        val falseErrors = accepted.filter { !it.problems.isNullOrEmpty() }
         val slow = outcomes.filter { it.millis > 2000 }
         val counts = rejected.mapNotNull { it.problems?.size }.groupingBy { if (it >= 5) "5+" else "$it" }.eachCount().toSortedMap()
 

@@ -1,6 +1,8 @@
 package dev.mooner.neonjs.runtime
 
 import java.math.BigInteger
+import kotlin.math.ln
+import kotlin.math.pow
 
 /**
  * BigInt operations that charge their cost before they run, of the [JSBigInt]s that are large (the others take no time to
@@ -29,12 +31,12 @@ internal object BigInts {
 
     /** Estimated time (ns) of a product of an [n]-int and an [m]-int number: schoolbook, or Karatsuba / Toom-Cook. */
     fun mulNanos(n: Long, m: Long): Double =
-        if (minOf(n, m) < KARATSUBA) n.toDouble() * m * 0.25 else Math.pow(n.toDouble() * m, 0.7325)
+        if (minOf(n, m) < KARATSUBA) n.toDouble() * m * 0.25 else (n.toDouble() * m).pow(0.7325)
 
     private fun divNanos(n: Long, m: Long): Double {
         val q = n - m + 1
         if (q <= 0) return 0.0
-        return if (m < KARATSUBA || q < BZ_OFFSET) q.toDouble() * m * 0.25 else Math.pow(q.toDouble() * m, 0.7325)
+        return if (m < KARATSUBA || q < BZ_OFFSET) q.toDouble() * m * 0.25 else (q.toDouble() * m).pow(0.7325)
     }
 
     fun charge(resultBits: Long, nanos: Double) {
@@ -103,14 +105,14 @@ internal object BigInts {
 
     /** BigInteger's printing time (ns) for an [n]-int number: recursive above schoolbook, dividing at each level. */
     private fun printNanos(n: Long): Double {
-        val levels = maxOf(1.0, Math.log(n / 20.0) / Math.log(2.0))
+        val levels = maxOf(1.0, ln(n / 20.0) / ln(2.0))
         return if (n < KARATSUBA) n.toDouble() * n * 0.25 else mulNanos(n, n) * levels
     }
 
     fun toString(v: JSBigInt, radix: Int = 10): String {
         val n = ints(v)
         if (n <= 16) return v.toString(radix)
-        val chars = (v.bitLength() / (Math.log(radix.toDouble()) / Math.log(2.0))).toLong() + 2
+        val chars = (v.bitLength() / (ln(radix.toDouble()) / ln(2.0))).toLong() + 2
         val agent = Agent.current.get()
         agent?.checkStringLength(chars)
         if (!v.isLarge) return v.toString(radix)
@@ -136,7 +138,7 @@ internal object BigInts {
     }
 
     /** Digits of the first power of [radix] that divides a number printed in pieces: half a [PIECE_INTS] number's. */
-    private fun leafDigits(radix: Int): Int = (PIECE_INTS * 16 / (Math.log(radix.toDouble()) / Math.log(2.0))).toInt()
+    private fun leafDigits(radix: Int): Int = (PIECE_INTS * 16 / (ln(radix.toDouble()) / ln(2.0))).toInt()
 
     /** Powers of a radix kept between conversions, as BigInteger keeps its own: up to this size (bits). */
     private const val CACHED_POWER_BITS = 1 shl 22
@@ -167,7 +169,7 @@ internal object BigInts {
             return
         }
         // the power nearest the square root of x, as BigInteger splits (x has at least twice the first power's bits)
-        val i = Math.round(Math.log(x.bitLength() / 2.0 / powers[0].bitLength()) / Math.log(2.0)).toInt()
+        val i = Math.round(ln(x.bitLength() / 2.0 / powers[0].bitLength()) / ln(2.0)).toInt()
         while (powers.size <= i) {
             val p = powers[powers.size - 1]
             beforeStep(a, mulNanos(ints(p), ints(p)))
@@ -221,7 +223,7 @@ internal object BigInts {
         var i = from
         while (i < to - 1 && s[i] == '0') i++
         if (to - i <= FEW_DIGITS) return JSBigInt.parse(s, i, to, radix).let { if (negative) it.negate() else it }
-        val bitsPerDigit = Math.log(radix.toDouble()) / Math.log(2.0)
+        val bitsPerDigit = ln(radix.toDouble()) / ln(2.0)
         if ((to - i) * bitsPerDigit > Ops.MAX_BIGINT_BITS + 1) tooBig()
         val v = if (Integer.bitCount(radix) == 1) parsePowerOfTwo(s, i, to, Integer.numberOfTrailingZeros(radix))
         else parseDivided(s, i, to, radix, HashMap())

@@ -97,7 +97,7 @@ object ClassDiff {
         }
 
         companion object {
-            private val baselineHash = Regex("(T2\\\$base)\\\$[0-9a-f]{16}\\b")
+            private val baselineHash = Regex($$"(T2\\$base)\\$[0-9a-f]{16}\\b")
 
             fun read(f: File): Equivalences {
                 val types = ArrayList<Pair<Regex, String>>()

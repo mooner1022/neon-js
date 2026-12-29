@@ -22,7 +22,7 @@ class Realm(@JvmField val agent: Agent) {
     @JvmField val stringShape: Shape = Shape.newRoot(CharSequence::class.java)
     lateinit var numberPrototype: JSObject
     /** As [stringShape], of numbers (PropCache.getNumber): no own property, Number.prototype their prototype. */
-    @JvmField val numberShape: Shape = Shape.newRoot(java.lang.Double::class.java)
+    @JvmField val numberShape: Shape = Shape.newRoot(Double::class.javaObjectType)
 
     /** As [numberShape], of symbols. */
     @JvmField val symbolShape: Shape = Shape.newRoot(JSSymbol::class.java)

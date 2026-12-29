@@ -189,7 +189,7 @@ class ProxyObject(@JvmField var target: JSObject?, @JvmField var handler: JSObje
         val keys = ArrayList<Any>(raw.size)
         val seen = HashSet<Any>()
         for (v in raw) {
-            val k: Any = if (v is JSSymbol) v else PK.fromString(v.toString())
+            val k: Any = v as? JSSymbol ?: PK.fromString(v.toString())
             if (!seen.add(k)) throw JSException.typeError("'ownKeys' on proxy: trap returned duplicate entries")
             keys.add(k)
         }

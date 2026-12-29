@@ -101,7 +101,7 @@ class ElementAccessTest {
     @Test
     fun asTheInterpreter() {
         for (shard in listOf(5, 41)) {
-            val src = "var SHARDS = 80, SHARD = $shard;" + SCRIPT
+            val src = "var SHARDS = 80, SHARD = $shard;$SCRIPT"
             val expected = context(ExecutionMode.INTERPRETER, 1).use { it.eval(src).asString() }
             assertEquals(expected, context(ExecutionMode.ADAPTIVE, 6).use { it.eval(src).asString() })
             // (code the JVM refused would only have been slower)
@@ -110,7 +110,7 @@ class ElementAccessTest {
     }
 
     private companion object {
-        val SCRIPT = """
+        const val SCRIPT = """
 var T=[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,Float32Array,Float64Array];
 var N=24, out=[], h=0;
 function put(x){ x=String(x); for(var i=0;i<x.length;i++) h=(h*31+x.charCodeAt(i))|0; }

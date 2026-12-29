@@ -1356,14 +1356,22 @@ internal class WasmCodegen(g: Graph, mv: MethodVisitor, kinds: Kinds, cw: ClassW
     override fun pushConst(c: Const, want: Byte) {
         when (val v = c.value) {
             null -> if (want == ANY_KIND) mv.visitInsn(ACONST_NULL) else WasmKinds.rep(want).zero(mv)
-            is Int -> if (want == I64) long(v.toLong()) else if (want == F32 && !Float.fromBits(v).isNaN()) mv.visitLdcInsn(Float.fromBits(v)) else {
-                iconst(v)
-                WasmKinds.convert(this, I32, want)
+            is Int -> when (want) {
+                I64 -> long(v.toLong())
+                F32 if !Float.fromBits(v).isNaN() -> mv.visitLdcInsn(Float.fromBits(v))
+                else -> {
+                    iconst(v)
+                    WasmKinds.convert(this, I32, want)
+                }
             }
             // (a NaN from its bits: the class file's constants need not keep them)
-            is Long -> if (want == I32) iconst(v.toInt()) else if (want == F64 && !Double.fromBits(v).isNaN()) mv.visitLdcInsn(Double.fromBits(v)) else {
-                long(v)
-                WasmKinds.convert(this, I64, want)
+            is Long -> when (want) {
+                I32 -> iconst(v.toInt())
+                F64 if !Double.fromBits(v).isNaN() -> mv.visitLdcInsn(Double.fromBits(v))
+                else -> {
+                    long(v)
+                    WasmKinds.convert(this, I64, want)
+                }
             }
             else -> throw JitBailout("wasm: a constant of ${v.javaClass.name}")
         }

@@ -261,8 +261,7 @@ internal class WasmDecoder(private val bytes: ByteArray) {
         var e: ConstExpr? = null
         var n = 0
         while (true) {
-            val op = r.u8()
-            val c = when (op) {
+            val c = when (val op = r.u8()) {
                 0x0B -> break
                 ConstExpr.I32_CONST -> ConstExpr(op, r.s32().toLong())
                 ConstExpr.I64_CONST -> ConstExpr(op, r.s64())

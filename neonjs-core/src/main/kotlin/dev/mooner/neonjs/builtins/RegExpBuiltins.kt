@@ -433,7 +433,7 @@ internal object RegExpBuiltins {
 
     private val GROUPS = NativeDefs {
         for (k in 1..9) {
-            val name = "$" + k
+            val name = "$$k"
             getter(name) { f, t, _, _ -> staticsFor(f, t, name).slot(k) ?: emptySlot(name) }
         }
     }

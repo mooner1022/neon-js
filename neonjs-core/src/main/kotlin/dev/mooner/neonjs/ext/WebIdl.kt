@@ -9,6 +9,10 @@ import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.vm.Promises
 import dev.mooner.neonjs.vm.Rt
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.round
 
 /**
  * A web interface as WebIDL's ECMAScript binding defines it: an interface object that must be called with `new` (and
@@ -212,20 +216,20 @@ internal object Idl {
             upper = 9007199254740991.0
             lower = if (signed) -9007199254740991.0 else 0.0
         } else {
-            upper = if (signed) Math.pow(2.0, bits - 1.0) - 1 else Math.pow(2.0, bits.toDouble()) - 1
-            lower = if (signed) -Math.pow(2.0, bits - 1.0) else 0.0
+            upper = if (signed) 2.0.pow(bits - 1.0) - 1 else 2.0.pow(bits.toDouble()) - 1
+            lower = if (signed) -(2.0.pow(bits - 1.0)) else 0.0
         }
         var x = Ops.toNumber(v)
         if (x == 0.0) x = 0.0
         if (enforceRange) {
             if (x.isNaN() || x.isInfinite()) typeErr("$what is not a finite number")
             x = truncate(x)
-            if (x < lower || x > upper) typeErr("$what is outside the range $lower..$upper")
+            if (x !in lower..upper) typeErr("$what is outside the range $lower..$upper")
             return x + 0.0
         }
         if (!x.isNaN() && clamp) {
             x = minOf(maxOf(x, lower), upper)
-            return Math.rint(x) + 0.0
+            return round(x) + 0.0
         }
         if (x.isNaN() || x.isInfinite() || x == 0.0) return 0.0
         x = truncate(x)
@@ -235,13 +239,13 @@ internal object Idl {
             val r = if (signed && m.testBit(63)) m.subtract(java.math.BigInteger.ONE.shiftLeft(64)) else m
             return r.toDouble() + 0.0
         }
-        val mod = Math.pow(2.0, bits.toDouble())
+        val mod = 2.0.pow(bits.toDouble())
         x = ((x % mod) + mod) % mod
         if (signed && x >= mod / 2) x -= mod
         return x + 0.0
     }
 
-    private fun truncate(x: Double) = if (x < 0) Math.ceil(x) else Math.floor(x)
+    private fun truncate(x: Double) = if (x < 0) ceil(x) else floor(x)
 
     /**
      * A `record<K, V>` argument: for each own key of [o] (symbols included: their descriptors are asked for too), the

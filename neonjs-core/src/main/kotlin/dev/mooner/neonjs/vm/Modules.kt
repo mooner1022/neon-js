@@ -160,22 +160,21 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
         for (ie in compiled.importEntries) {
             val m = imported(ie.request)
             val slot = compiled.scope.lookup(ie.localName)
-            if (ie.importName == ImportEntry.NAMESPACE) {
-                e.vars[slot] = Modules.namespaceOf(m)
-            } else if (ie.importName == ImportEntry.DEFERRED_NAMESPACE) {
-                e.vars[slot] = Modules.namespaceOf(m, deferred = true)
-            } else if (ie.importName == ImportEntry.MODULE_SOURCE) {
-                e.vars[slot] = m.getModuleSource()
-            } else {
-                val r = m.resolveExport(ie.importName)
-                if (r == null || r === AMBIGUOUS) {
-                    throw JSException.syntaxError(
-                        if (r == null) "The requested module '${requests[ie.request].specifier}' does not provide an export named '${ie.importName}'"
-                        else "The requested module '${requests[ie.request].specifier}' contains conflicting star exports for name '${ie.importName}'"
-                    )
+            when (ie.importName) {
+                ImportEntry.NAMESPACE -> e.vars[slot] = Modules.namespaceOf(m)
+                ImportEntry.DEFERRED_NAMESPACE -> e.vars[slot] = Modules.namespaceOf(m, deferred = true)
+                ImportEntry.MODULE_SOURCE -> e.vars[slot] = m.getModuleSource()
+                else -> {
+                    val r = m.resolveExport(ie.importName)
+                    if (r == null || r === AMBIGUOUS) {
+                        throw JSException.syntaxError(
+                            if (r == null) "The requested module '${requests[ie.request].specifier}' does not provide an export named '${ie.importName}'"
+                            else "The requested module '${requests[ie.request].specifier}' contains conflicting star exports for name '${ie.importName}'"
+                        )
+                    }
+                    r as ResolvedBinding
+                    e.vars[slot] = Modules.bindingValueOrRef(r)
                 }
-                r as ResolvedBinding
-                e.vars[slot] = Modules.bindingValueOrRef(r)
             }
         }
         // hoisted function declarations
@@ -350,15 +349,15 @@ object Modules {
     fun importRefLazy(r: ResolvedBinding): Any = if (r.module.env == null) r else importRef(r)
 
     /** Value (namespace / module source) or live reference for an import binding resolved to [r]. */
-    fun bindingValueOrRef(r: ResolvedBinding): Any? = when {
-        r.bindingName == null -> namespaceOf(r.module, r.deferred)
-        r.bindingName == ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
+    fun bindingValueOrRef(r: ResolvedBinding): Any? = when (r.bindingName) {
+        null -> namespaceOf(r.module, r.deferred)
+        ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
         else -> importRef(r)
     }
 
-    fun bindingValueOrRefLazy(r: ResolvedBinding): Any = when {
-        r.bindingName == null -> namespaceOf(r.module, r.deferred)
-        r.bindingName == ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
+    fun bindingValueOrRefLazy(r: ResolvedBinding): Any = when (r.bindingName) {
+        null -> namespaceOf(r.module, r.deferred)
+        ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
         else -> importRefLazy(r)
     }
 

@@ -388,7 +388,7 @@ class OrderedTable(private val hasValues: Boolean) {
         fun seededHash(k: Any?): Int {
             var h = SEED
             when (k) {
-                is String -> for (i in 0 until k.length) h = mix(h, k[i].code)
+                is String -> for (c in k) h = mix(h, c.code)
                 is Double -> { val b = java.lang.Double.doubleToLongBits(k); h = mix(mix(h, b.toInt()), (b ushr 32).toInt()) }
                 is JSBigInt -> { h = mix(h, k.signum()); for (v in k.ints()) h = mix(h, v) }
                 null -> {}
@@ -437,7 +437,7 @@ class JSWeakRef(proto: JSObject?, target: Any) : JSObject(proto) {
 
 class JSFinalizationRegistry(proto: JSObject?, @JvmField val cleanup: JSObject, @JvmField val realm: Realm) : JSObject(proto) {
     class Cell(target: Any, val held: Any?, val token: Any?, q: ReferenceQueue<Any>, val owner: JSFinalizationRegistry) : WeakReference<Any>(target, q)
-    val registered = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Cell, Boolean>())
+    val registered: MutableSet<Cell> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     val queue = ReferenceQueue<Any>()
 }
 

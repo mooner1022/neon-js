@@ -209,17 +209,17 @@ abstract class T2Code(@JvmField val data: Array<Any?>, @JvmField val block: Code
          * Deoptimizations after which a version of a block's code gives way to its baseline (and the block is compiled
          * again without the speculations that failed, [RECOMPILES] times at most, then not at all).
          */
-        @JvmField val DEOPT_LIMIT = Integer.getInteger("neonjs.jit.t2DeoptLimit", 16)
+        @JvmField val DEOPT_LIMIT: Int = Integer.getInteger("neonjs.jit.t2DeoptLimit", 16)
         /**
          * Exits of one speculation after which the code gives way as well: one that keeps failing (an int sum that
          * overflows once a call) does not wait for [DEOPT_LIMIT] calls.
          */
-        @JvmField val SPEC_LIMIT = Integer.getInteger("neonjs.jit.t2SpecLimit", 4)
+        @JvmField val SPEC_LIMIT: Int = Integer.getInteger("neonjs.jit.t2SpecLimit", 4)
         const val RECOMPILES = 3
         /** How many times a block is compiled again for ways taken at last, before its code has every way. */
-        @JvmField val MOST_COLD = Integer.getInteger("neonjs.jit.t2MostCold", 4)
+        @JvmField val MOST_COLD: Int = Integer.getInteger("neonjs.jit.t2MostCold", 4)
         /** How many times a block is compiled again for loops reached at last, before its code has every loop. */
-        @JvmField val MOST_LOOPS = Integer.getInteger("neonjs.jit.t2MostLoops", 8)
+        @JvmField val MOST_LOOPS: Int = Integer.getInteger("neonjs.jit.t2MostLoops", 8)
 
         /**
          * An exit of [code] running [f] (its resumer) where the speculation [data] names (a [Speculation]) failed: it is

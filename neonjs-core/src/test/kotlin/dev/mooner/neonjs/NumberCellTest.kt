@@ -102,7 +102,7 @@ class NumberCellTest {
     @Test
     fun asTheInterpreter() {
         for (shard in listOf(3, 17)) {
-            val src = "var SHARDS = 40, SHARD = $shard;" + SCRIPT
+            val src = "var SHARDS = 40, SHARD = $shard;$SCRIPT"
             val expected = context(ExecutionMode.INTERPRETER).use { it.eval(src).asString() }
             assertEquals(expected, context(ExecutionMode.ADAPTIVE).use { it.eval(src).asString() })
             // (code the JVM refused would only have been slower)
@@ -111,7 +111,7 @@ class NumberCellTest {
     }
 
     private companion object {
-        val SCRIPT = """
+        const val SCRIPT = """
 var out = [];
 function show(v) { return typeof v === 'number' ? (Object.is(v, -0) ? '-0' : String(v)) : typeof v === 'object' && v ? JSON.stringify(v) : typeof v + ':' + String(v) }
 function log(n, v) { out.push(n + ' ' + show(v)) }

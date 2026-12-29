@@ -574,8 +574,7 @@ internal object JSONBuiltins {
         sb.append('"')
         // the usual string, with nothing to escape: appended whole
         var clean = true
-        for (j in 0 until s.length) {
-            val c = s[j]
+        for (c in s) {
             if (c < ' ' || c == '"' || c == '\\' || c in '\uD800'..'\uDFFF') {
                 clean = false
                 break
