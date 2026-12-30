@@ -2,6 +2,15 @@ package dev.mooner.neonjs.android
 
 import com.android.dx.cf.direct.DirectClassFile
 import com.android.dx.cf.direct.StdAttributeFactory
+import com.android.dx.command.dexer.DxContext
+import com.android.dx.dex.DexOptions
+import com.android.dx.dex.cf.CfOptions
+import com.android.dx.dex.cf.CfTranslator
+import com.android.dx.dex.file.DexFile
+import com.android.dx.rop.code.RegisterSpec
+import com.android.dx.rop.cst.CstType
+import com.android.dx.rop.type.Prototype
+import com.android.dx.rop.type.Type
 import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.compiler.Compiler
 import dev.mooner.neonjs.compiler.Source
@@ -12,9 +21,13 @@ import dev.mooner.neonjs.jit.JvmCompiler
 import dev.mooner.neonjs.jit.opt.T2
 import dev.mooner.neonjs.parser.ParseOptions
 import dev.mooner.neonjs.parser.Parser
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -118,12 +131,89 @@ class DxConverterTest {
             compiled("function f$n(a, i) { var s = 0;\n${(0 until n).joinToString("\n") { k -> line.replace("K", "$k") }}\n  return s; }", "f$n", t2 = true)
         }
         val alone = classes.map { DxConverter.toDex(listOf(it), 26) }
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val pool = Executors.newFixedThreadPool(4)
         try {
             val made = (0 until 80).map { k -> pool.submit<ByteArray> { DxConverter.toDex(listOf(classes[k % classes.size]), 26) } }
             for ((k, m) in made.withIndex()) assertTrue(alone[k % classes.size].contentEquals(m.get()), "translation $k")
         } finally {
             pool.shutdownNow()
+        }
+        for (c in classes) assertEquals(emptyList<String>(), keptByDx(c), c.name)
+    }
+
+    @Test
+    fun dxKeepsNothingOfTheClassesItTranslated() {
+        // each generated class has a name of its own: what dx's static tables kept of them filled the heap of a program
+        // that goes on compiling
+        val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val small = (0 until 20).map { compiled("function small$it(a, b) { return a * b + $it }", "small$it", t2 = it % 2 == 0) }
+        val large = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
+        for (c in small) DxConverter.toDex(listOf(c), 26)
+        DxConverter.toDex(small + large, 26, 9000) // (dx's optimizer has the large one)
+        for (c in small + large) assertEquals(emptyList<String>(), keptByDx(c), c.name)
+        // nor of one it cannot translate
+        val broken = GeneratedClass(large.name, large.bytes.copyOf(large.bytes.size / 2))
+        assertThrows(RuntimeException::class.java) { DxConverter.toDex(small + broken, 26) }
+        for (c in small + broken) assertEquals(emptyList<String>(), keptByDx(c), c.name)
+        // nor of a class that makes arrays of itself, as an enum class does: the type of such an array is in all of the
+        // tables. (What the check looks for is there once dx itself translates it.)
+        for (e in listOf(LazyThreadSafetyMode::class, DeprecationLevel::class, AnnotationTarget::class, RegexOption::class, CharCategory::class)) {
+            val enum = GeneratedClass(e.java.name, e.java.getResourceAsStream("${e.java.simpleName}.class")!!.readBytes())
+            dxAlone(enum)
+            assertEquals(setOf("Prototype", "RegisterSpec", "Type", "CstType"), keptByDx(enum).map { it.substringBefore(' ') }.toSet())
+            DxConverter.toDex(listOf(enum), 26)
+            assertEquals(emptyList<String>(), keptByDx(enum))
+        }
+    }
+
+    @Test
+    fun aTranslationKeepsItsTypesWhenAnotherOfTheClassEnds() {
+        val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val small = compiled("function small(a, b) { return a * b + 1 }", "small")
+        val large = (0 until 4).map { compiled("function big$it(a, i) { var s = 0;\n$body\n  return s; }", "big$it", t2 = true) }
+        val descriptor = "L${small.name.replace('.', '/')};"
+        val types = dxTable(Type::class.java, "internTable")
+        val pool = Executors.newSingleThreadExecutor()
+        var seen = false
+        try {
+            for (attempt in 1..20) {
+                // small first, then the optimizer's work on the large ones
+                val long = pool.submit<ByteArray> { DxConverter.toDex(listOf(small) + large, 26, 9000) }
+                while (types[descriptor] == null && !long.isDone) Thread.onSpinWait()
+                val type = types[descriptor]
+                DxConverter.toDex(listOf(small), 26)
+                val after = types[descriptor]
+                seen = !long.isDone // (else this thread had to wait for a processor: once more)
+                long.get()
+                if (seen) {
+                    assertSame(type!!, after)
+                    break
+                }
+            }
+        } finally {
+            pool.shutdown()
+        }
+        assertTrue(seen, "no translation ended during the longer one")
+        assertEquals(emptyList<String>(), keptByDx(small))
+    }
+
+    @Test
+    fun othersMayUseDxAtTheSameTime() {
+        // another library that translates with dx has its types in the same tables, and compares them by identity
+        val body = (0 until 40).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
+        val theirs = compiled("function theirs(a, i) { var s = 0;\n$body\n  return s; }", "theirs", t2 = true)
+        val ours = (0 until 20).map { compiled("function ours$it(a, b) { return a * b + $it }", "ours$it") }
+        val expected = dxAlone(theirs)
+        val done = AtomicBoolean()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val converters = List(2) { pool.submit { while (!done.get()) for (c in ours) DxConverter.toDex(listOf(c), 26) } }
+            repeat(100) { assertTrue(expected.contentEquals(dxAlone(theirs)), "translation $it") }
+            done.set(true)
+            for (c in converters) c.get()
+        } finally {
+            done.set(true)
+            pool.shutdown()
         }
     }
 
@@ -153,6 +243,27 @@ class DxConverterTest {
     private companion object {
         /** ART does not compile a method of more code units than this (CompilerOptions' huge method threshold). */
         const val ART_HUGE_METHOD = 10_000
+
+        /** The dex of [c] made by dx itself, as any other user of it does. */
+        fun dxAlone(c: GeneratedClass): ByteArray {
+            val options = DexOptions().apply { minSdkVersion = 26 }
+            val dex = DexFile(options)
+            val cf = DirectClassFile(c.bytes, c.name.replace('.', '/') + ".class", true)
+            cf.setAttributeFactory(StdAttributeFactory.THE_ONE)
+            dex.add(CfTranslator.translate(DxContext(), cf, null, CfOptions(), options, dex))
+            return dex.toDex(null, false)
+        }
+
+        /** What dx's static tables hold of class [c]. */
+        fun keptByDx(c: GeneratedClass): List<String> {
+            val descriptor = "L${c.name.replace('.', '/')};"
+            return listOf(
+                Prototype::class.java to "internTable", RegisterSpec::class.java to "theInterns",
+                Type::class.java to "internTable", CstType::class.java to "interns",
+            ).flatMap { (of, field) -> dxTable(of, field).map { (k, v) -> "${of.simpleName} $k $v" }.filter { descriptor in it } }
+        }
+
+        fun dxTable(of: Class<*>, field: String) = of.getDeclaredField(field).apply { isAccessible = true }.get(null) as Map<*, *>
 
         /** The `insns_size` of the largest code item in dex file [dex]. */
         fun largestCodeItem(dex: ByteArray): Int {
