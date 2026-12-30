@@ -138,11 +138,19 @@ class DxConverterTest {
         } finally {
             pool.shutdownNow()
         }
+        translateOthers()
         for (c in classes) assertEquals(emptyList<String>(), keptByDx(c), c.name)
     }
 
+    /** Has the tables of dx rid of the classes translated before: as many others are, as leave entries in them. */
+    private fun translateOthers() {
+        for (c in others) DxConverter.toDex(listOf(c), 26)
+    }
+
+    private val others by lazy { (0 until DxTables.MOST_KEPT).map { compiled("function other$it(a, b) { return a * b + $it }", "other$it") } }
+
     @Test
-    fun dxKeepsNothingOfTheClassesItTranslated() {
+    fun dxKeepsLittleOfTheClassesItTranslated() {
         // each generated class has a name of its own: what dx's static tables kept of them filled the heap of a program
         // that goes on compiling
         val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
@@ -150,10 +158,13 @@ class DxConverterTest {
         val large = compiled("function big(a, i) { var s = 0;\n$body\n  return s; }", "big", t2 = true)
         for (c in small) DxConverter.toDex(listOf(c), 26)
         DxConverter.toDex(small + large, 26, 9000) // (dx's optimizer has the large one)
+        val kept = (small + large + others).onEach { DxConverter.toDex(listOf(it), 26) }.count { keptByDx(it).isNotEmpty() }
+        assertTrue(kept < DxTables.MOST_KEPT, "entries of $kept classes")
         for (c in small + large) assertEquals(emptyList<String>(), keptByDx(c), c.name)
         // nor of one it cannot translate
         val broken = GeneratedClass(large.name, large.bytes.copyOf(large.bytes.size / 2))
         assertThrows(RuntimeException::class.java) { DxConverter.toDex(small + broken, 26) }
+        translateOthers()
         for (c in small + broken) assertEquals(emptyList<String>(), keptByDx(c), c.name)
         // nor of a class that makes arrays of itself, as an enum class does: the type of such an array is in all of the
         // tables. (What the check looks for is there once dx itself translates it.)
@@ -162,6 +173,7 @@ class DxConverterTest {
             dxAlone(enum)
             assertEquals(setOf("Prototype", "RegisterSpec", "Type", "CstType"), keptByDx(enum).map { it.substringBefore(' ') }.toSet())
             DxConverter.toDex(listOf(enum), 26)
+            translateOthers()
             assertEquals(emptyList<String>(), keptByDx(enum))
         }
     }
@@ -170,18 +182,21 @@ class DxConverterTest {
     fun aTranslationKeepsItsTypesWhenAnotherOfTheClassEnds() {
         val body = (0 until 80).joinToString("\n") { k -> "  s = s * 1.000001 + a[(i + $k) % 7] - (s > 1e6 ? $k : 1);" }
         val small = compiled("function small(a, b) { return a * b + 1 }", "small")
-        val large = (0 until 4).map { compiled("function big$it(a, i) { var s = 0;\n$body\n  return s; }", "big$it", t2 = true) }
-        val descriptor = "L${small.name.replace('.', '/')};"
+        val large = (0 until 8).map { compiled("function big$it(a, i) { var s = 0;\n$body\n  return s; }", "big$it", t2 = true) }
+        val (descriptor, started) = listOf(small, large[0]).map { "L${it.name.replace('.', '/')};" }
         val types = dxTable(Type::class.java, "internTable")
         val pool = Executors.newSingleThreadExecutor()
         var seen = false
         try {
             for (attempt in 1..20) {
+                translateOthers()
+                DxConverter.toDex(listOf(small), 26) // (its entries are to go with the next ones, but for the translation that follows)
                 // small first, then the optimizer's work on the large ones
                 val long = pool.submit<ByteArray> { DxConverter.toDex(listOf(small) + large, 26, 9000) }
-                while (types[descriptor] == null && !long.isDone) Thread.onSpinWait()
+                while (types[started] == null && !long.isDone) Thread.onSpinWait()
                 val type = types[descriptor]
                 DxConverter.toDex(listOf(small), 26)
+                translateOthers()
                 val after = types[descriptor]
                 seen = !long.isDone // (else this thread had to wait for a processor: once more)
                 long.get()
@@ -194,6 +209,7 @@ class DxConverterTest {
             pool.shutdown()
         }
         assertTrue(seen, "no translation ended during the longer one")
+        translateOthers()
         assertEquals(emptyList<String>(), keptByDx(small))
     }
 

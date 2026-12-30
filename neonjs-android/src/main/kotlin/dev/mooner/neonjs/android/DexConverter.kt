@@ -93,9 +93,7 @@ object DxConverter : DexConverter {
         if (unsure.isEmpty()) return@translating dex
         val sizes = DexSizes.largestMethods(dex)
         for (i in unsure) if ((sizes[classes[i].name.replace('.', '/')] ?: Int.MAX_VALUE) >= optimizeFrom) optimize[i] = true
-        if (unsure.none { optimize[it] }) return@translating dex
-        RegisterSpec.clearInternTable() // those of the first dex: the optimizer needs memory of its own
-        translate(classes, minSdk, optimize)
+        if (unsure.any { optimize[it] }) translate(classes, minSdk, optimize) else dex
     }
 
     private fun parse(c: GeneratedClass): DirectClassFile {
@@ -106,6 +104,9 @@ object DxConverter : DexConverter {
     }
 
     private fun translate(classes: List<GeneratedClass>, minSdk: Int, optimize: BooleanArray): ByteArray {
+        // the registers of translations before (see [DxTables]) are the most of what dx keeps, 100,000 after 300 classes,
+        // and their hashes collide
+        RegisterSpec.clearInternTable()
         val options = DexOptions()
         options.minSdkVersion = minSdk
         val dex = DexFile(options)
@@ -151,9 +152,18 @@ object DxConverter : DexConverter {
  * its own, which is in the signatures of all calls of its methods, so each left entries that no other class uses: a
  * program that goes on compiling filled its heap with them (30 MB after 95 s of Test262 on Android).
  */
-private object DxTables {
+internal object DxTables {
     /** The classes being translated, by descriptor, each with the number of translations it is in. */
     private val translated = HashMap<String, Int>()
+
+    /** The classes that were translated since the tables were last rid of them. */
+    private val done = HashSet<String>()
+
+    /**
+     * The most classes the tables have entries of, but for those being translated. (Not none: every thread would look
+     * through the tables, of 16,000 places each, after every class, and the others wait for it.)
+     */
+    const val MOST_KEPT = 32
 
     /**
      * The types in dx's table of them, and in its table of class constants. Both have a `clearInternTable`, but dx
@@ -174,10 +184,15 @@ private object DxTables {
     private fun table(of: Class<*>, field: String): ConcurrentMap<*, *> =
         of.getDeclaredField(field).apply { isAccessible = true }.get(null) as ConcurrentMap<*, *>
 
-    /** The result of [translate], which has dx read or translate [classes]; what dx keeps of them is gone after. */
+    /** The result of [translate], which has dx read or translate [classes]; what dx keeps of them goes some time after. */
     inline fun <T> translating(classes: List<GeneratedClass>, translate: () -> T): T {
         val names = classes.map { "L${it.name.replace('.', '/')};" }
-        synchronized(translated) { for (n in names) translated[n] = (translated[n] ?: 0) + 1 }
+        synchronized(translated) {
+            for (n in names) {
+                translated[n] = (translated[n] ?: 0) + 1
+                done.remove(n)
+            }
+        }
         try {
             return translate()
         } finally {
@@ -186,16 +201,21 @@ private object DxTables {
     }
 
     private fun release(names: List<String>) {
-        val done = names.filterTo(HashSet()) { n ->
+        for (n in names) {
             val others = translated.getValue(n) - 1
-            if (others > 0) translated[n] = others else translated.remove(n)
-            others == 0
+            if (others > 0) translated[n] = others
+            else {
+                translated.remove(n)
+                done.add(n)
+            }
         }
+        if (done.size < MOST_KEPT) return
         // these compare by content: a running translation makes what it lost again. (They hold types, and must not
         // outlast them: a class can be translated more than once.)
         Prototype.clearInternTable()
         RegisterSpec.clearInternTable()
         for (t in types) t.removeIf { classOf(it) in done }
+        done.clear()
     }
 
     /**
