@@ -79,12 +79,12 @@ internal object ArgumentLists {
         var r = if (most) Double.NEGATIVE_INFINITY else Double.POSITIVE_INFINITY
         if (list is JSArray) {
             val d = list.nums
-            if (d != null) for (i in 0 until n) r = if (most) Math.max(r, d[i]) else Math.min(r, d[i])
+            if (d != null) for (i in 0 until n) r = if (most) maxOf(r, d[i]) else minOf(r, d[i])
             else {
                 val e = list.elems
                 for (i in 0 until n) {
                     val v: Double = e[i] as? Double ?: return null
-                    r = if (most) Math.max(r, v) else Math.min(r, v)
+                    r = if (most) maxOf(r, v) else minOf(r, v)
                 }
             }
         } else {
@@ -92,7 +92,7 @@ internal object ArgumentLists {
             val t = a.type
             for (i in 0 until n) {
                 val v = BufferOps.loadNumber(a.buffer, a.byteOffset + (i shl t.shift), t)
-                r = if (most) Math.max(r, v) else Math.min(r, v)
+                r = if (most) maxOf(r, v) else minOf(r, v)
             }
         }
         return r

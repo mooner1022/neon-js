@@ -177,7 +177,7 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
                 for (m in list) {
                     val prop = when {
                         name.length > 3 && name.startsWith("get") && m.parameterCount == 0 && m.returnType != Void.TYPE -> decap(name.substring(3))
-                        name.length > 2 && name.startsWith("is") && m.parameterCount == 0 && (m.returnType == java.lang.Boolean.TYPE || m.returnType == java.lang.Boolean::class.java) -> decap(name.substring(2))
+                        name.length > 2 && name.startsWith("is") && m.parameterCount == 0 && (m.returnType == Boolean::class.java || m.returnType == Boolean::class.javaObjectType) -> decap(name.substring(2))
                         else -> null
                     } ?: continue
                     if (prop in methods || prop in fields) continue
@@ -424,7 +424,7 @@ class HostClassInfo private constructor(val cls: Class<*>, val access: HostAcces
             return sam
         }
 
-        private val KOTLIN_FUNCTION = kotlin.Function::class.java
+        private val KOTLIN_FUNCTION = Function::class.java
 
         /** Single abstract method of an interface, or null. */
         fun samOf(i: Class<*>): Method? {

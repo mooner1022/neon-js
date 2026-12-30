@@ -53,7 +53,7 @@ internal object NodeLib {
         // only the parameters the library uses (a library may declare a process of its own); the wrapper opens on the
         // first line of the source, so that stack traces give the library's own lines
         val params = "exports, require, module, binding" + (if (usesPrimordials) ", primordials" else "") + (if (usesProcess) ", process" else "")
-        val cb = Evaluator.compileScript(realm, "(function ($params) { " + src + "\n})", "node:$name")
+        val cb = Evaluator.compileScript(realm, "(function ($params) { $src\n})", "node:$name")
         val lib = Lib(cb, usesPrimordials, usesProcess)
         cache?.putIfAbsent(name, lib)
         return lib

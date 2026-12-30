@@ -36,9 +36,18 @@ under what needs no optimizer (`DexConverter.splitSize`), since one that does ha
 optimizing tier keeps its code under 8,000 bytes (HotSpot's own limit), which optimized dx keeps under 10,000 code
 units.
 
-dx also keeps a table of every register spec it made, one for each constant and register, and never clears it: 108,585
-after 333 classes. `DxConverter` clears it before each translation. Translations without the optimizer share nothing
-else that changes, so the JIT's threads make them at the same time.
+dx also keeps what it made of method signatures, registers, types and class constants in static tables, and never clears
+them: 108,585 registers after 333 classes, and 30 MB of signatures and types after 95 s of Test262 on Android, since the
+name of a generated class is in the signatures of all calls of its methods. `DxConverter` clears the registers before
+each translation, and once 32 more classes are translated, the signatures, too. From the other two tables, whose entries
+dx compares by identity, it then removes those of the classes that no translation has any more: clearing them
+(`clearInternTable`) breaks every translation running at the time, also one of another library in the process that uses
+dx. Translations without the optimizer share nothing else that changes, so the JIT's threads make them at the same time.
+
+Loading the classes is another matter: before Android 10, threads that load the first classes of dex files at the same
+time can stop for good, together with the garbage collector (`ClassLinker::RegisterDexFile` of ART; seen on API 26 with
+Test262). There, `DexCodeDefiner` loads one class at a time. What it cannot rule out is a thread of the app that loads a
+dex file, or calls a `java.lang.reflect.Proxy`, at that very moment.
 
 Beyond that, dx is frozen: the current path can only reject classes after
 conversion (read `insns_size` of the `code_item`s in the dex just produced and fail that class, so the function stays

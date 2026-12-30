@@ -129,19 +129,6 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
     var awaitPos = -1
     var awaitIdentPos = -1
 
-    /** Set when a direct eval call is parsed inside the current function. */
-    val functionStack = ArrayList<FunctionInfo>()
-
-    class FunctionInfo(val node: Node?) {
-        var hasDirectEval = false
-        var usesArguments = false
-        var usesThis = false
-        var usesSuperProperty = false
-        var usesSuperCall = false
-        var usesNewTarget = false
-        var containsEval = false
-    }
-
     val type: T get() = lex.type
     val value: Any? get() = lex.value
 
@@ -245,8 +232,6 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
         unexpected()
     }
 
-    fun isLineTerminatorBefore(): Boolean = lex.nlBefore
-
     /** Peek at the next token type and value without consuming. */
     inline fun <R> lookahead(f: () -> R): R {
         val s = lex.save()
@@ -263,14 +248,6 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
         node.end = lex.prevEnd
         node.line = line
         node.col = col
-        return node
-    }
-
-    fun <N : Node> finishAt(node: N, startNode: Node): N {
-        node.start = startNode.start
-        node.end = lex.prevEnd
-        node.line = startNode.line
-        node.col = startNode.col
         return node
     }
 
@@ -306,8 +283,6 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
         }
         throw IllegalStateException()
     }
-
-    val inFunction: Boolean get() = currentVarScope().flags and SCOPE_FUNCTION != 0 || (scopeStack.size > 0 && functionStack.size > 1)
 
     val inGenerator: Boolean
         get() {
@@ -479,11 +454,4 @@ internal abstract class ParserBase(val src: String, val options: ParseOptions) {
         labels = LabelStack()
         return old
     }
-
-    // ------------------------------------------------------------ function info
-
-    val currentFunctionInfo: FunctionInfo get() = functionStack[functionStack.size - 1]
-
-    /** The nearest non-arrow function info (where `this`/`arguments` usage is recorded). */
-    fun thisFunctionInfo(): FunctionInfo = functionStack[functionStack.size - 1]
 }

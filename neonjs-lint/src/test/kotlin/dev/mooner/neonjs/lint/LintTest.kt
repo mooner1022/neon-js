@@ -440,7 +440,7 @@ class LintTest {
             clean(""" f("\\d+", /\d+/); """, "useless-escape", t)
             clean(""" f("\n\t\x41é\u{1F600}"); """, "useless-escape", t)
             clean(""" f('It\'s', "say \"hi\"", "it\'s"); """, "useless-escape", t)
-            clean(" f(`\\\${name}`, `a\\`b`); ", "useless-escape", t)
+            clean($$" f(`\\${name}`, `a\\`b`); ", "useless-escape", t)
             clean(""" f("http:\/\/x"); """, "useless-escape", t)
             clean(" f(String.raw`\\d+`); ", "useless-escape", t)
             clean(""" f("\\\\d", "one line \""" + "\n" + """and the next"); """, "useless-escape", t)
@@ -451,19 +451,19 @@ class LintTest {
         assertEquals(listOf("'\\d' is no escape in a string: it is just 'd'. For a regular expression's \\d, write '\\\\d'."), messages(""" f("\d+"); """).filter { it.startsWith("'\\") })
         assertEquals(listOf("'\\.' is no escape in a string: it is just '.'. For a regular expression's \\., write '\\\\.'."), messages(""" f("a\.b"); """).filter { it.startsWith("'\\") })
         // (each piece of a template, between its expressions)
-        assertEquals(2, spans(" f(`\\d\${x}\\w`); ", "useless-escape").size)
+        assertEquals(2, spans($$" f(`\\d${x}\\w`); ", "useless-escape").size)
         // (a string the recovery mode cut short is read only as far as its node goes; a template left open, which it
         // closes at the source's end, and one with an ErrorNode in it are not read)
         clean(""" let a = "a\d;""" + "\nlet b = 1;", "useless-escape")
         clean(" var greeting = `Hello\nfunction isNumber(s) {\n  return /^\\d+(\\.\\d+)?$/.test(s);\n}\n", "useless-escape", SourceType.SCRIPT)
-        clean(" const pattern = `\\d+-\${}`; log(`\\(\${a +})`); ", "useless-escape")
-        clean("var greeting = `Hello\nfunction isNumber(s) {\n  return /^\\d+(\\.\\d+)?\$/.test(s);\n}\nvar label = `Number`;", "useless-escape", SourceType.SCRIPT)
+        clean($$" const pattern = `\\d+-${}`; log(`\\(${a +})`); ", "useless-escape")
+        clean("var greeting = `Hello\nfunction isNumber(s) {\n  return /^\\d+(\\.\\d+)?$/.test(s);\n}\nvar label = `Number`;", "useless-escape", SourceType.SCRIPT)
         clean("const title = `Report\nexport const html = String.raw`<input pattern=\"\\d{4}\">`;", "useless-escape")
         // (nor what the recovery mode reads on its line after a statement it passed over: here a regular expression's text)
         clean("if (a b) /;\"\\d\"/g.exec(s);", "useless-escape", SourceType.SCRIPT)
         clean("if (a b) /;[1,,2]/g.test(s);", "sparse-array", SourceType.SCRIPT)
         // (a template that is a tag is no tagged template)
-        assertEquals(1, spans(" const patterns = [`^\\d+\$` `^\\w+\$`]; ", "useless-escape").size)
+        assertEquals(1, spans($$" const patterns = [`^\\d+$` `^\\w+$`]; ", "useless-escape").size)
     }
 
     @Test
@@ -565,7 +565,7 @@ class LintTest {
             for (code in listOf(
                 "while (true) { if (done()) break; }", "for (;;) { }", "do { } while (false);", "const DEBUG = false; if (DEBUG) f();",
                 "if (typeof x === \"string\") f();", "if (a || true) f();", "function g(undefined) { if (undefined) f(); }",
-                "if (`\${a}`) f();", "if (-a) f();",
+                $$"if (`${a}`) f();", "if (-a) f();",
             )) clean(code, "constant-condition", t)
         }
         assertEquals(listOf("L1 w cond-assign"), marks("if (a = 1) f();"))

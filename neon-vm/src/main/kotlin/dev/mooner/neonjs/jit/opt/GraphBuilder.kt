@@ -364,7 +364,7 @@ abstract class GraphBuilder(
         private fun buildCatchEntry(e: Block, pc: Int) {
             val caught = add(e, Inst(Ir.CATCH_VALUE, NO_VALUES, 0, 0, 0, pc, stmtOf[pc]).also { it.hasResult = true })
             val live = liveIn[pc]
-            val regs = Array<Value>(nregs) { r ->
+            val regs = Array(nregs) { r ->
                 if (live[r]) add(e, Inst(Ir.LOAD_HOME, NO_VALUES, firstHome + r, 0, 0, pc, -1).also { it.hasResult = true }) else dead()
             }
             goto(e, blockAt[pc]!!)
@@ -478,7 +478,7 @@ abstract class GraphBuilder(
                 leader[h[k + 1]] = true
                 leader[h[k + 2]] = true
             }
-            for (p in 0 until bc.size) if (leader[p] && starts[p]) blockAt[p] = Block(-1, p, site)
+            for (p in bc.indices) if (leader[p] && starts[p]) blockAt[p] = Block(-1, p, site)
             val lt = code.lineTable
             var stmt = -1
             var k = 0

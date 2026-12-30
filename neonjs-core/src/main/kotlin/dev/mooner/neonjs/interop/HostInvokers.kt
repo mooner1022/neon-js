@@ -159,8 +159,7 @@ internal object HostInvokers {
 
     private val worker = ThreadPoolExecutor(
         1, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue(),
-        { r -> Thread(r, "neonjs-host").also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY - 1 } },
-    ).also { it.allowCoreThreadTimeOut(true) }
+    ) { r -> Thread(r, "neonjs-host").also { it.isDaemon = true; it.priority = Thread.NORM_PRIORITY - 1 } }.also { it.allowCoreThreadTimeOut(true) }
 
     // two permanent implementations, linked before any generated one: see dev.mooner.neonjs.jit.ArtCha
     private object None : HostInvoker() {
@@ -171,7 +170,7 @@ internal object HostInvokers {
         override fun call(bridge: Any, target: Any?, args: Array<Any?>): Any? = NOT_APPLICABLE
     }
 
-    private val permanent = arrayOf<HostInvoker>(None, AlsoNone)
+    private val permanent = arrayOf(None, AlsoNone)
 
     /**
      * Asks for the invoker of [member] (a Method or a Field) for [slot], which gets it once made: at once where the
@@ -596,22 +595,22 @@ internal object HostInvokers {
             mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false)
         }
         when (p) {
-            java.lang.Double.TYPE -> {
+            Double::class.java -> {
                 number()
                 mv.visitVarInsn(DSTORE, value)
             }
-            java.lang.Double::class.java -> {
+            Double::class.javaObjectType -> {
                 isA("java/lang/Double")
                 mv.visitVarInsn(ALOAD, arg)
                 mv.visitTypeInsn(CHECKCAST, "java/lang/Double")
                 mv.visitVarInsn(ASTORE, value)
             }
-            java.lang.Float.TYPE -> {
+            Float::class.java -> {
                 number()
                 mv.visitInsn(D2F)
                 mv.visitVarInsn(FSTORE, value)
             }
-            Integer.TYPE, Integer::class.java -> {
+            Int::class.java, Int::class.javaObjectType -> {
                 // a whole number in the range of an int
                 number()
                 mv.visitVarInsn(DSTORE, scratch)
@@ -623,13 +622,13 @@ internal object HostInvokers {
                 mv.visitJumpInsn(IFNE, other)
                 mv.visitVarInsn(DLOAD, scratch)
                 mv.visitInsn(D2I)
-                if (p == Integer.TYPE) mv.visitVarInsn(ISTORE, value)
+                if (p == Int::class.java) mv.visitVarInsn(ISTORE, value)
                 else {
                     mv.visitMethodInsn(INVOKESTATIC, "java/lang/Integer", "valueOf", "(I)Ljava/lang/Integer;", false)
                     mv.visitVarInsn(ASTORE, value)
                 }
             }
-            java.lang.Long.TYPE, java.lang.Long::class.java -> {
+            Long::class.java, Long::class.javaObjectType -> {
                 // a whole number a long holds: below 2^63 (which converts to the largest long, as every number above does)
                 number()
                 mv.visitVarInsn(DSTORE, scratch)
@@ -646,20 +645,20 @@ internal object HostInvokers {
                 mv.visitJumpInsn(IFEQ, other)
                 mv.visitVarInsn(DLOAD, scratch)
                 mv.visitInsn(D2L)
-                if (p == java.lang.Long.TYPE) mv.visitVarInsn(LSTORE, value)
+                if (p == Long::class.java) mv.visitVarInsn(LSTORE, value)
                 else {
                     mv.visitMethodInsn(INVOKESTATIC, "java/lang/Long", "valueOf", "(J)Ljava/lang/Long;", false)
                     mv.visitVarInsn(ASTORE, value)
                 }
             }
-            java.lang.Boolean.TYPE -> {
+            Boolean::class.java -> {
                 isA("java/lang/Boolean")
                 mv.visitVarInsn(ALOAD, arg)
                 mv.visitTypeInsn(CHECKCAST, "java/lang/Boolean")
                 mv.visitMethodInsn(INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false)
                 mv.visitVarInsn(ISTORE, value)
             }
-            java.lang.Boolean::class.java -> {
+            Boolean::class.javaObjectType -> {
                 isA("java/lang/Boolean")
                 mv.visitVarInsn(ALOAD, arg)
                 mv.visitTypeInsn(CHECKCAST, "java/lang/Boolean")
@@ -684,8 +683,8 @@ internal object HostInvokers {
             }
             else -> {
                 // a host object of the parameter's type is the object
-                if (p.isPrimitive || p.isArray || boxed(p) != null || p == Character::class.java || p == java.lang.Float::class.java ||
-                    p == java.lang.Short::class.java || p == java.lang.Byte::class.java) return false
+                if (p.isPrimitive || p.isArray || boxed(p) != null || p == Char::class.javaObjectType || p == Float::class.javaObjectType ||
+                    p == Short::class.javaObjectType || p == Byte::class.javaObjectType) return false
                 val type = Type.getInternalName(p)
                 mv.visitVarInsn(ALOAD, arg)
                 mv.visitMethodInsn(INVOKESTATIC, BASE, "hostTarget", "($OBJ)$OBJ", false)
@@ -709,7 +708,7 @@ internal object HostInvokers {
     private fun alwaysWrapped(t: Class<*>, valueClass: Class<*>): Boolean =
         Modifier.isFinal(t.modifiers) && !t.isPrimitive && !t.isArray && t != valueClass && t != Class::class.java &&
             !CharSequence::class.java.isAssignableFrom(t) && !Number::class.java.isAssignableFrom(t) &&
-            t != java.lang.Boolean::class.java && t != Character::class.java && t.name != "kotlin.Unit" &&
+            t != Boolean::class.javaObjectType && t != Char::class.javaObjectType && t.name != "kotlin.Unit" &&
             !java.util.concurrent.CompletionStage::class.java.isAssignableFrom(t) && !java.lang.reflect.Proxy.isProxyClass(t) &&
             !t.name.startsWith("dev.mooner.neonjs.")
 
@@ -717,18 +716,18 @@ internal object HostInvokers {
     private fun result(mv: MethodVisitor, t: Class<*>, valueClass: Class<*>) {
         when (t) {
             Void.TYPE -> mv.visitFieldInsn(GETSTATIC, BASE, "UNDEFINED", OBJ)
-            java.lang.Double.TYPE -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
-            java.lang.Float.TYPE -> {
+            Double::class.java -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
+            Float::class.java -> {
                 mv.visitInsn(F2D)
                 mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
             }
-            Integer.TYPE, java.lang.Short.TYPE, java.lang.Byte.TYPE -> {
+            Int::class.java, Short::class.java, Byte::class.java -> {
                 mv.visitInsn(I2D)
                 mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", false)
             }
-            java.lang.Long.TYPE -> mv.visitMethodInsn(INVOKESTATIC, BASE, "ofLong", "(J)$OBJ", false)
-            java.lang.Boolean.TYPE -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", false)
-            Character.TYPE -> mv.visitMethodInsn(INVOKESTATIC, BASE, "ofChar", "(C)$OBJ", false)
+            Long::class.java -> mv.visitMethodInsn(INVOKESTATIC, BASE, "ofLong", "(J)$OBJ", false)
+            Boolean::class.java -> mv.visitMethodInsn(INVOKESTATIC, "java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", false)
+            Char::class.java -> mv.visitMethodInsn(INVOKESTATIC, BASE, "ofChar", "(C)$OBJ", false)
             String::class.java -> {
                 val some = Label()
                 mv.visitInsn(DUP)
@@ -747,14 +746,14 @@ internal object HostInvokers {
     }
 
     private fun boxed(t: Class<*>): Class<*>? = when (t) {
-        Integer.TYPE -> Integer::class.java
-        java.lang.Long.TYPE -> java.lang.Long::class.java
-        java.lang.Double.TYPE -> java.lang.Double::class.java
-        java.lang.Boolean.TYPE -> java.lang.Boolean::class.java
-        Character.TYPE -> Character::class.java
-        java.lang.Float.TYPE -> java.lang.Float::class.java
-        java.lang.Short.TYPE -> java.lang.Short::class.java
-        java.lang.Byte.TYPE -> java.lang.Byte::class.java
+        Int::class.java -> Int::class.javaObjectType
+        Long::class.java -> Long::class.javaObjectType
+        Double::class.java -> Double::class.javaObjectType
+        Boolean::class.java -> Boolean::class.javaObjectType
+        Char::class.java -> Char::class.javaObjectType
+        Float::class.java -> Float::class.javaObjectType
+        Short::class.java -> Short::class.javaObjectType
+        Byte::class.java -> Byte::class.javaObjectType
         else -> null
     }
 

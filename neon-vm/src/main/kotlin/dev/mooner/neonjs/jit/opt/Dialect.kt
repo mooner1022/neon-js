@@ -64,13 +64,13 @@ interface Dialect {
      * Writes `run` and the other T2Code.direct methods of class [name], calling [g]'s code, its Graph.codeMethod; with
      * [entryMethod], what the class has besides that method.
      */
-    fun directEntries(g: Graph, cw: org.objectweb.asm.ClassWriter, name: String) {}
+    fun directEntries(g: Graph, cw: ClassWriter, name: String) {}
 
     /**
      * Writes what a class [name] of [g]'s code has besides its methods: fields, to [cw], and to [init], the end of its
      * constructor (the object in local 0, [Graph.data] in 1), what they are given there.
      */
-    fun members(g: Graph, cw: org.objectweb.asm.ClassWriter, init: MethodVisitor, name: String) {}
+    fun members(g: Graph, cw: ClassWriter, init: MethodVisitor, name: String) {}
 
     /** Whether some tier compiles [cb] (the JIT's policy asks: Jit.canCompile); a NO_JIT block stays interpreted. */
     fun canCompile(cb: CodeUnit): Boolean = cb.flags and CodeUnit.NO_JIT == 0
@@ -136,8 +136,11 @@ interface Dialect {
      */
     fun constIdentity(value: Any, out: java.io.DataOutputStream): Boolean = false
 
-    /** What the code may hold of constant [value], of a sort of the language's own, besides reading it from the constants. */
-    fun constBits(value: Any): Long = 0
+    /**
+     * Writes what the code may hold of constant [value], neither a number nor one of the language's singletons, besides
+     * reading it from the constants: all a code generator asks of it (GraphIdentity).
+     */
+    fun constContent(value: Any, out: java.io.DataOutputStream) {}
 }
 
 /** The dialect of each code block. */

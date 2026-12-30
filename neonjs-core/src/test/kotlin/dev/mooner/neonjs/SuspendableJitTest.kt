@@ -1,6 +1,7 @@
 package dev.mooner.neonjs
 
 import dev.mooner.neonjs.jit.opt.T2
+import dev.mooner.neonjs.jit.opt.TextComparison
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -67,6 +68,40 @@ class SuspendableJitTest {
         for (mode in ExecutionMode.values()) {
             val engine = NeonEngine.builder().executionMode(mode).build()
             assertEquals(expected, engine.newContext().use { it.eval(src).asString() }, "$mode")
+        }
+    }
+
+    /**
+     * Functions whose code is the same but for a constant string do not share a class where the code holds the string's
+     * characters: a comparison would be with the other function's (GraphIdentity).
+     */
+    @Test
+    fun constantStringsAreTheFunctionsOwn() {
+        val texts = listOf("a", "b", "", "ab", "ba", "aab", "abb", "abcde", "abxde", "xbcde", "abcdx", "abcdef")
+        val relations = listOf("<", ">", "<=", ">=")
+        val src = buildString {
+            append("const out = [], fs = [];\n")
+            for (t in texts) {
+                append("fs.push(function* (x) { yield x === '$t'; });\n")
+                append("fs.push(function* (x) { switch (x) { case '$t': yield 1; break; case '$t!': yield 2; break; default: yield 0; } });\n")
+                for (r in relations) append("fs.push(function* (x) { yield x $r '$t'; });\n")
+            }
+            append("const xs = [${texts.joinToString { "'$it', '$it!'" }}];\n")
+            append("for (const f of fs) { let s = ''; for (let i = 0; i < 40; i++) { s = ''; for (const x of xs) s += Number(f(x).next().value); } out.push(s); }\n")
+            append("out.join();")
+        }
+        fun run(mode: ExecutionMode, tier: Boolean) = NeonEngine.builder().executionMode(mode).optimizingTier(tier).build()
+            .newContext().use { it.eval(src).asString() }
+        val by = TextComparison.BY_CHARACTER
+        val expected = run(ExecutionMode.INTERPRETER, false)
+        try {
+            // (as on HotSpot, and as on ART)
+            for (n in listOf(1, 4)) {
+                TextComparison.BY_CHARACTER = n
+                for (tier in listOf(false, true)) assertEquals(expected, run(ExecutionMode.COMPILED, tier), "by $n, tier $tier")
+            }
+        } finally {
+            TextComparison.BY_CHARACTER = by
         }
     }
 

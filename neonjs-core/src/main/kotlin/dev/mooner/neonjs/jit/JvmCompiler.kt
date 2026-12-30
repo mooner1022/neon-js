@@ -517,7 +517,7 @@ object JvmCompiler {
         fun label(pc: Int): Label = labels.getOrPut(pc) { Label() }
 
         /** [n] new JVM locals, from the outermost generator (the method's). */
-        override fun alloc(n: Int): Int = if (outer != null) outer.alloc(n) else nextTemp.also { nextTemp += n }
+        override fun alloc(n: Int): Int = outer?.alloc(n) ?: nextTemp.also { nextTemp += n }
 
         fun reg(r: Int) = regBase + r
 

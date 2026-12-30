@@ -9,9 +9,13 @@ import com.android.dx.dex.cf.CfOptions
 import com.android.dx.dex.cf.CfTranslator
 import com.android.dx.dex.file.DexFile
 import com.android.dx.rop.code.RegisterSpec
+import com.android.dx.rop.cst.CstType
+import com.android.dx.rop.type.Prototype
+import com.android.dx.rop.type.Type
 import dev.mooner.neonjs.jit.CodeDefiner
 import dev.mooner.neonjs.jit.GeneratedClass
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentMap
 
 /**
  * Translates generated JVM class files into a dex file, in memory. [DxConverter] (dx) is built in; the
@@ -77,7 +81,7 @@ object DxConverter : DexConverter {
      * the class file where that tells ([unoptimizedSize]), else by the dex made without, which is then most often the
      * one asked for.
      */
-    internal fun toDex(classes: List<GeneratedClass>, minSdk: Int, optimizeFrom: Int): ByteArray {
+    internal fun toDex(classes: List<GeneratedClass>, minSdk: Int, optimizeFrom: Int): ByteArray = DxTables.translating(classes) {
         val optimize = BooleanArray(classes.size)
         val unsure = ArrayList<Int>()
         for ((i, c) in classes.withIndex()) {
@@ -86,10 +90,10 @@ object DxConverter : DexConverter {
             else if (unoptimizedSize(cf) >= optimizeFrom) unsure.add(i)
         }
         val dex = translate(classes, minSdk, optimize)
-        if (unsure.isEmpty()) return dex
+        if (unsure.isEmpty()) return@translating dex
         val sizes = DexSizes.largestMethods(dex)
         for (i in unsure) if ((sizes[classes[i].name.replace('.', '/')] ?: Int.MAX_VALUE) >= optimizeFrom) optimize[i] = true
-        return if (unsure.any { optimize[it] }) translate(classes, minSdk, optimize) else dex
+        if (unsure.any { optimize[it] }) translate(classes, minSdk, optimize) else dex
     }
 
     private fun parse(c: GeneratedClass): DirectClassFile {
@@ -100,9 +104,8 @@ object DxConverter : DexConverter {
     }
 
     private fun translate(classes: List<GeneratedClass>, minSdk: Int, optimize: BooleanArray): ByteArray {
-        // dx keeps every register spec it ever made, one for each constant and register, in a table it does not clear:
-        // the classes of a program that goes on compiling fill the heap with them (100,000 after 300 classes), and its
-        // hashes collide. (Another translation makes those it lost again: the specs are compared by their content.)
+        // the registers of translations before (see [DxTables]) are the most of what dx keeps, 100,000 after 300 classes,
+        // and their hashes collide
         RegisterSpec.clearInternTable()
         val options = DexOptions()
         options.minSdkVersion = minSdk
@@ -141,6 +144,86 @@ object DxConverter : DexConverter {
     /** The most code units of a byte of JVM code, but for a few methods; and where a method has more than 256 registers. */
     private const val PER_BYTE = 1.6
     private const val PER_BYTE_WIDE = 2.6
+}
+
+/**
+ * What dx keeps of the classes it translated, in static tables that nothing empties: the signatures of methods, the
+ * registers (one for each constant and register), the types and the class constants. Each generated class has a name of
+ * its own, which is in the signatures of all calls of its methods, so each left entries that no other class uses: a
+ * program that goes on compiling filled its heap with them (30 MB after 95 s of Test262 on Android).
+ */
+internal object DxTables {
+    /** The classes being translated, by descriptor, each with the number of translations it is in. */
+    private val translated = HashMap<String, Int>()
+
+    /** The classes that were translated since the tables were last rid of them. */
+    private val done = HashSet<String>()
+
+    /**
+     * The most classes the tables have entries of, but for those being translated. (Not none: every thread would look
+     * through the tables, of 16,000 places each, after every class, and the others wait for it.)
+     */
+    const val MOST_KEPT = 32
+
+    /**
+     * The types in dx's table of them, and in its table of class constants. Both have a `clearInternTable`, but dx
+     * compares types by identity: a translation fails that had one before and gets another for the same class after.
+     * That would be any running at the time, of this converter or of others in the process that use dx (another script
+     * engine). So the types of single classes are removed, once no translation has them. Without access to the tables,
+     * they stay.
+     */
+    private val types: List<MutableCollection<Type>> = try {
+        listOf(table(Type::class.java, "internTable").values, table(CstType::class.java, "interns").keys).map {
+            @Suppress("UNCHECKED_CAST")
+            it as MutableCollection<Type>
+        }
+    } catch (_: Exception) {
+        emptyList() // another version of dx
+    }
+
+    private fun table(of: Class<*>, field: String): ConcurrentMap<*, *> =
+        of.getDeclaredField(field).apply { isAccessible = true }.get(null) as ConcurrentMap<*, *>
+
+    /** The result of [translate], which has dx read or translate [classes]; what dx keeps of them goes some time after. */
+    inline fun <T> translating(classes: List<GeneratedClass>, translate: () -> T): T {
+        val names = classes.map { "L${it.name.replace('.', '/')};" }
+        synchronized(translated) {
+            for (n in names) {
+                translated[n] = (translated[n] ?: 0) + 1
+                done.remove(n)
+            }
+        }
+        try {
+            return translate()
+        } finally {
+            synchronized(translated) { release(names) }
+        }
+    }
+
+    private fun release(names: List<String>) {
+        for (n in names) {
+            val others = translated.getValue(n) - 1
+            if (others > 0) translated[n] = others
+            else {
+                translated.remove(n)
+                done.add(n)
+            }
+        }
+        if (done.size < MOST_KEPT) return
+        // these compare by content: a running translation makes what it lost again. (They hold types, and must not
+        // outlast them: a class can be translated more than once.)
+        Prototype.clearInternTable()
+        RegisterSpec.clearInternTable()
+        for (t in types) t.removeIf { classOf(it) in done }
+        done.clear()
+    }
+
+    /**
+     * The descriptor of the class that [type] is, is an array of, or is before its constructor ran. (Not by
+     * [Type.getComponentType]: it puts the type it returns back in the table.)
+     */
+    private fun classOf(type: Type): String =
+        (if (type.isUninitialized) type.initializedType else type).descriptor.trimStart('[')
 }
 
 object DexConverters {

@@ -10,9 +10,10 @@ import dev.mooner.neonjs.runtime.JSObject
 import dev.mooner.neonjs.runtime.NativeFunction
 import dev.mooner.neonjs.runtime.NumberConv
 import dev.mooner.neonjs.runtime.Ops
-import dev.mooner.neonjs.runtime.Rope
 import dev.mooner.neonjs.runtime.Undefined
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Builtins the optimizing tier calls as static methods, with the values themselves (JsIr.DIRECT): no array of
@@ -585,7 +586,7 @@ object Direct {
     /** Of a number: of the string it is in decimal, which is its integer part unless it is written with an exponent. */
     @JvmStatic fun parseInt(v: Double): Double {
         val a = abs(v)
-        if (a < 1e21 && a >= 1e-6) return if (v < 0) Math.ceil(v) else Math.floor(v)
+        if (a < 1e21 && a >= 1e-6) return if (v < 0) ceil(v) else floor(v)
         return if (v == 0.0) 0.0 else GlobalBuiltins.parseInt(NumberConv.toString(v), Undefined)
     }
     @JvmStatic fun parseFloat(s: String): Double {
@@ -613,23 +614,23 @@ object Direct {
     @JvmStatic fun isSafeInteger(v: Double): Boolean = isInteger(v) && abs(v) <= 9007199254740991.0
     @JvmStatic fun toFixed(v: Double, digits: Double): String? {
         val f = Ops.integerPart(digits)
-        return if (f < 0 || f > 100) null else NumberConv.toFixed(v, f.toInt())
+        return if (f in 0.0..100.0) NumberConv.toFixed(v, f.toInt()) else null
     }
 
     @JvmStatic fun random(): Double = Agent.current().nextRandom()
     @JvmStatic fun dateNow(): Double = DateTime.now()
 
     @JvmStatic fun sign(v: Double): Double = MathBuiltins.sign(v)
-    @JvmStatic fun cbrt(v: Double): Double = Math.cbrt(v)
+    @JvmStatic fun cbrt(v: Double): Double = kotlin.math.cbrt(v)
     @JvmStatic fun log2(v: Double): Double = MathBuiltins.log2(v)
-    @JvmStatic fun log10(v: Double): Double = Math.log10(v)
-    @JvmStatic fun log1p(v: Double): Double = Math.log1p(v)
-    @JvmStatic fun expm1(v: Double): Double = Math.expm1(v)
-    @JvmStatic fun sinh(v: Double): Double = Math.sinh(v)
-    @JvmStatic fun cosh(v: Double): Double = Math.cosh(v)
-    @JvmStatic fun tanh(v: Double): Double = Math.tanh(v)
-    @JvmStatic fun asin(v: Double): Double = Math.asin(v)
-    @JvmStatic fun acos(v: Double): Double = Math.acos(v)
+    @JvmStatic fun log10(v: Double): Double = kotlin.math.log10(v)
+    @JvmStatic fun log1p(v: Double): Double = kotlin.math.ln1p(v)
+    @JvmStatic fun expm1(v: Double): Double = kotlin.math.expm1(v)
+    @JvmStatic fun sinh(v: Double): Double = kotlin.math.sinh(v)
+    @JvmStatic fun cosh(v: Double): Double = kotlin.math.cosh(v)
+    @JvmStatic fun tanh(v: Double): Double = kotlin.math.tanh(v)
+    @JvmStatic fun asin(v: Double): Double = kotlin.math.asin(v)
+    @JvmStatic fun acos(v: Double): Double = kotlin.math.acos(v)
     @JvmStatic fun fround(v: Double): Double = v.toFloat().toDouble()
     @JvmStatic fun clz32(v: Double): Int = Integer.numberOfLeadingZeros(Ops.toInt32(v))
     @JvmStatic fun hypot(a: Double, b: Double): Double = MathBuiltins.hypot(doubleArrayOf(a, b))

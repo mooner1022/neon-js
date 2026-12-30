@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.ext
 
 import dev.mooner.neonjs.runtime.*
+import kotlin.math.floor
 
 /**
  * `performance` (High Resolution Time): `now()` counts milliseconds from the realm's time origin, set when the web
@@ -25,7 +26,7 @@ internal object Performance {
         if (realm.agent.clock != null) return 0.0
         val origin = realm.intrinsicsAny.getOrPut("%TimeOrigin%") { System.nanoTime() } as Long
         val ms = (System.nanoTime() - origin) / 1e6
-        return Math.floor(ms / RESOLUTION_MS) * RESOLUTION_MS
+        return floor(ms / RESOLUTION_MS) * RESOLUTION_MS
     }
 
     fun install(realm: Realm) {
@@ -43,7 +44,7 @@ internal object Performance {
         // [Replaceable] readonly attribute of the global object: setting it replaces the accessor with a data property
         val get = NativeFunction(realm, "performance", 0, { _, _, _, _ -> performance }, namePrefix = "get")
         val set = NativeFunction(realm, "performance", 1, { _, t, a, _ ->
-            val target = if (t is JSObject) t else realm.globalObject
+            val target = t as? JSObject ?: realm.globalObject
             target.defineOwnProperty("performance", PropertyDescriptor.data(a.arg(0), Attr.ALL))
             Undefined
         }, namePrefix = "set")

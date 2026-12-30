@@ -684,7 +684,7 @@ internal object IteratorBuiltins {
     /** Validates the size argument of chunks/windows: an integral Number in [1, 2^32 - 1], without coercion. */
     private fun chunkingSize(o: JSObject, v: Any?, what: String): Long {
         if (v !is Double || !Ops.isIntegral(v)) closeAndThrow(o, "$what must be an integral number")
-        if (v < 1.0 || v > 4294967295.0) closeAndThrow(o, JSException.rangeError("$what must be between 1 and 2^32 - 1"))
+        if (v !in 1.0..4294967295.0) closeAndThrow(o, JSException.rangeError("$what must be between 1 and 2^32 - 1"))
         return v.toLong()
     }
 

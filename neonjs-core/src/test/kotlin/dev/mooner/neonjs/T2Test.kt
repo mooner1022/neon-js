@@ -7,7 +7,6 @@ import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.JvmCompiler
 import dev.mooner.neonjs.jit.opt.IrBuilder
 import dev.mooner.neonjs.jit.opt.T2
-import dev.mooner.neonjs.vm.Frame
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -1199,9 +1198,9 @@ class T2Test {
         // B.prototype.f itself: the parent's method from its slot, its body in place; and in sumF, both levels in the loop
         NeonEngine.builder().executionMode(ExecutionMode.ADAPTIVE).jitThreshold(1 shl 30).console(null).build().newContext().use { ctx ->
             ctx.eval(src)
-            val f = IrPrinter(ctx, "B.prototype.f")
+            val f = printed(ctx, "B.prototype.f")
             assertTrue(Regex("GET_SUPER_BASE v\\d+\\n\\s+v\\d+ = LoadSlot").containsMatchIn(f) && !f.contains("GET_SUPER_PROP") && !f.contains(" CALL "), f)
-            val sum = IrPrinter(ctx, "sumF")
+            val sum = printed(ctx, "sumF")
             assertTrue(sum.contains("ClosureHome") && !sum.contains(" CALL ") && !sum.contains("GET_SUPER_PROP"), sum)
         }
         val expr = "[callF(b), callF(c), sumF(10), getG(b), getG(c), statS(B), statS(C), callP(), misc(b), log.join()," +
@@ -1223,7 +1222,7 @@ class T2Test {
     }
 
     /** The IR of the function [expr] evaluates to in [ctx]. */
-    private fun IrPrinter(ctx: NeonContext, expr: String): String =
+    private fun printed(ctx: NeonContext, expr: String): String =
         dev.mooner.neonjs.jit.opt.IrPrinter.print(IrBuilder((ctx.eval(expr).raw as JSClosure).code, ints = true, elems = true).build())
 
     @Test

@@ -81,7 +81,7 @@ class EngineFaultTest {
         const val PLACES = 25
 
         /** Whatever a script could do after an exception at one of its places it writes to `log`; without one, nothing. */
-        val PROGRAM = """
+        const val PROGRAM = """
             var log = [];
             function guard(f) {
                 try { return f() } catch (e) { log.push('caught ' + e); return 1 } finally { if (log.length) log.push('finally') }

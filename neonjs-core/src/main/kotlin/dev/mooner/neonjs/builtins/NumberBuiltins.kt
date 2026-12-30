@@ -10,11 +10,14 @@ import kotlin.math.cbrt
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.cosh
+import kotlin.math.exp
 import kotlin.math.expm1
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.ln1p
 import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sinh
 import kotlin.math.sqrt
@@ -62,7 +65,7 @@ internal object NumberBuiltins {
             if (x.isNaN()) "NaN"
             else if (x.isInfinite()) (if (x > 0) "Infinity" else "-Infinity")
             else {
-                if (f < 0 || f > 100) rangeErr("toExponential() argument must be between 0 and 100")
+                if (f !in 0.0..100.0) rangeErr("toExponential() argument must be between 0 and 100")
                 NumberConv.toExponential(x, if (args.arg(0) === Undefined) null else f.toInt())
             }
         }
@@ -83,7 +86,7 @@ internal object NumberBuiltins {
                 if (x.isNaN()) "NaN"
                 else if (x.isInfinite()) NumberConv.toString(x)
                 else {
-                    if (p < 1 || p > 100) rangeErr("toPrecision() argument must be between 1 and 100")
+                    if (p !in 1.0..100.0) rangeErr("toPrecision() argument must be between 1 and 100")
                     NumberConv.toPrecision(x, p.toInt())
                 }
             }
@@ -92,7 +95,7 @@ internal object NumberBuiltins {
             val x = thisNumber(t, "toString")
             val r = args.arg(0)
             val radix = if (r === Undefined) 10.0 else Ops.toIntegerOrInfinity(r)
-            if (radix < 2 || radix > 36) rangeErr("toString() radix must be between 2 and 36")
+            if (radix !in 2.0..36.0) rangeErr("toString() radix must be between 2 and 36")
             NumberConv.toStringRadix(x, radix.toInt())
         }.intrinsic = MathIntrinsic.NUMBER_TO_STRING
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisNumber(t, "valueOf") }
@@ -117,7 +120,7 @@ internal object MathBuiltins {
         f1("clz32", Direct.CLZ32) { x -> Integer.numberOfLeadingZeros(Ops.toInt32(x)).toDouble() }
         f1("cos", MathIntrinsic.COS) { cos(it) }
         f1("cosh", Direct.COSH) { cosh(it) }
-        f1("exp", MathIntrinsic.EXP) { Math.exp(it) }
+        f1("exp", MathIntrinsic.EXP) { exp(it) }
         f1("expm1", Direct.EXPM1) { expm1(it) }
         f1("floor", MathIntrinsic.FLOOR) { floor(it) }
         f1("fround", Direct.FROUND) { x -> x.toFloat().toDouble() }
@@ -160,7 +163,7 @@ internal object MathBuiltins {
         m.method(realm, "imul", 2) { _, _, args, _ -> (Ops.toInt32(args.arg(0)) * Ops.toInt32(args.arg(1))).toDouble() }.intrinsic = MathIntrinsic.IMUL
         m.method(realm, "max", 2) { _, _, args, _ ->
             // (two arguments: Math.max, which the optimizing tier calls in place)
-            if (args.size == 2) return@method Math.max(Ops.toNumber(args[0]), Ops.toNumber(args[1]))
+            if (args.size == 2) return@method maxOf(Ops.toNumber(args[0]), Ops.toNumber(args[1]))
             val nums = DoubleArray(args.size) { Ops.toNumber(args[it]) }
             var r = Double.NEGATIVE_INFINITY
             for (d in nums) {
@@ -170,7 +173,7 @@ internal object MathBuiltins {
             r
         }.intrinsic = MathIntrinsic.MAX
         m.method(realm, "min", 2) { _, _, args, _ ->
-            if (args.size == 2) return@method Math.min(Ops.toNumber(args[0]), Ops.toNumber(args[1]))
+            if (args.size == 2) return@method minOf(Ops.toNumber(args[0]), Ops.toNumber(args[1]))
             val nums = DoubleArray(args.size) { Ops.toNumber(args[it]) }
             var r = Double.POSITIVE_INFINITY
             for (d in nums) {
@@ -188,8 +191,8 @@ internal object MathBuiltins {
 
     fun log2(x: Double): Double {
         val r = ln(x) / ln(2.0)
-        val ri = Math.rint(r)
-        return if (x > 0 && abs(r - ri) < 1e-12 && Math.pow(2.0, ri) == x) ri else r
+        val ri = round(r)
+        return if (x > 0 && abs(r - ri) < 1e-12 && 2.0.pow(ri) == x) ri else r
     }
 
     fun hypot(nums: DoubleArray): Double {
@@ -237,11 +240,11 @@ object Float16 {
         if (e < -14) {
             // subnormal: value = m * 2^-24
             val m = ad / Math.scalb(1.0, -24)
-            val r = Math.rint(m)
+            val r = kotlin.math.round(m)
             return (sign or r.toInt()).toShort()
         }
         val mant = ad / Math.scalb(1.0, e) - 1.0 // in [0,1)
-        var m = Math.rint(mant * 1024.0)
+        var m = kotlin.math.round(mant * 1024.0)
         var exp = e
         if (m >= 1024.0) {
             m = 0.0
@@ -347,7 +350,7 @@ internal object BigIntBuiltins {
             val x = thisBigInt(t, "toString")
             val r = args.arg(0)
             val radix = if (r === Undefined) 10.0 else Ops.toIntegerOrInfinity(r)
-            if (radix < 2 || radix > 36) rangeErr("toString() radix must be between 2 and 36")
+            if (radix !in 2.0..36.0) rangeErr("toString() radix must be between 2 and 36")
             BigInts.toString(x, radix.toInt())
         }
         proto.method(realm, "valueOf", 0) { _, t, _, _ -> thisBigInt(t, "valueOf") }

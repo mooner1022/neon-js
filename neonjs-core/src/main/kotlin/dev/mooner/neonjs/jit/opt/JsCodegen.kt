@@ -44,8 +44,7 @@ private const val JSOBJECT = "dev/mooner/neonjs/runtime/JSObject"
 private const val PMAP = "dev/mooner/neonjs/runtime/PropertyMap"
 private const val SHAPE = "dev/mooner/neonjs/runtime/Shape"
 private const val SHAPE_D = "L$SHAPE;"
-private const val PMAP_D = "L$PMAP;"
-private const val NUMBER_CELL = "$PMAP\$NumberCell"
+private const val NUMBER_CELL = $$"$$PMAP$NumberCell"
 private const val SUPER = IrCodegen.SUPER
 
 /** How a value is compared with a constant string ([JsCodegen.equalsText]). */
@@ -189,10 +188,9 @@ internal class JsCodegen(
             JT.BOOL -> if (k == JT.BOOL) iconst(if (v == true) 1 else 0) else throw JitBailout("constant $v as a boolean")
             JT.INT -> if (k == JT.INT) iconst((v as Double).toInt()) else throw JitBailout("constant $v as an int")
             JT.NUM -> if (JT.isNum(k)) {
-                val d = v as Double
-                when {
-                    d == 0.0 && 1.0 / d > 0 -> mv.visitInsn(DCONST_0)
-                    d == 1.0 -> mv.visitInsn(DCONST_1)
+                when (val d = v as Double) {
+                    0.0 if 1.0 / d > 0 -> mv.visitInsn(DCONST_0)
+                    1.0 -> mv.visitInsn(DCONST_1)
                     else -> mv.visitLdcInsn(d)
                 }
             } else throw JitBailout("constant $v as a number")
@@ -1226,7 +1224,7 @@ internal class JsCodegen(
             mv.visitLabel(none)
         }
         if (g.body) return
-        frames = DirectCalls.Activation(this, g.code as dev.mooner.neonjs.compiler.CodeBlock, params).also { it.enter(orRun = true) }
+        frames = DirectCalls.Activation(this, g.code as CodeBlock, params).also { it.enter(orRun = true) }
         if (g.tailCalls) tailTarget = temp()
         mv.visitLabel(guarded)
     }
@@ -1570,7 +1568,7 @@ internal class JsCodegen(
                 mv.visitFieldInsn(GETFIELD, FRAME, "realm", REALM_D)
                 mv.visitFieldInsn(GETFIELD, "dev/mooner/neonjs/runtime/Realm", "arrayPrototype", "L$JSOBJECT;")
                 mv.visitFieldInsn(GETFIELD, PMAP, "special", "I")
-                iconst(dev.mooner.neonjs.runtime.JSObject.INTACT)
+                iconst(JSObject.INTACT)
                 mv.visitInsn(IAND)
                 mv.visitJumpInsn(IFNE, known)
                 frame()
@@ -1607,7 +1605,7 @@ internal class JsCodegen(
                     mv.visitFieldInsn(GETFIELD, ARRAY, "denseLen", "I")
                     iconst(i.a)
                     mv.visitJumpInsn(IF_ICMPGT, there)
-                    load(Const(dev.mooner.neonjs.runtime.Undefined), JT.ANY)
+                    load(Const(Undefined), JT.ANY)
                     mv.visitJumpInsn(GOTO, got)
                     mv.visitLabel(there)
                 }
@@ -2322,15 +2320,18 @@ internal class JsCodegen(
         for (k in 1 until i.inputs.size) {
             val e = i.inputs[k]
             val c = (e as? Const)?.value
-            if (c is String && kindOf(v) == JT.ANY && v !is Const) equalsText(v, e)
-            else if (c is Double && JT.isNum(kindOf(v))) {
-                load(v, JT.NUM)
-                load(e, JT.NUM)
-                rt(if (i.a == 0) "sameNumber" else "equalNumbers", "(DD)Z")
-            } else {
-                load(v, JT.ANY)
-                load(e, JT.ANY)
-                rt(if (i.a == 0) "sameValueZero" else "strictEq", "($OBJ$OBJ)Z")
+            when (c) {
+                is String if kindOf(v) == JT.ANY && v !is Const -> equalsText(v, e)
+                is Double if JT.isNum(kindOf(v)) -> {
+                    load(v, JT.NUM)
+                    load(e, JT.NUM)
+                    rt(if (i.a == 0) "sameNumber" else "equalNumbers", "(DD)Z")
+                }
+                else -> {
+                    load(v, JT.ANY)
+                    load(e, JT.ANY)
+                    rt(if (i.a == 0) "sameValueZero" else "strictEq", "($OBJ$OBJ)Z")
+                }
             }
             if (i.a == 0) mv.visitJumpInsn(IFNE, found)
             else {
@@ -2491,11 +2492,13 @@ internal class JsCodegen(
             iconst(if ((i.a == type) != (i.b == 1)) 1 else 0)
         } else {
             load(v, JT.ANY)
-            if (i.a == JsIr.T_NUMBER) mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
-            else if (i.a == JsIr.T_BOOLEAN) mv.visitTypeInsn(INSTANCEOF, "java/lang/Boolean")
-            else {
-                iconst(i.a)
-                rt("typeofIs", "(${OBJ}I)Z")
+            when (i.a) {
+                JsIr.T_NUMBER -> mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
+                JsIr.T_BOOLEAN -> mv.visitTypeInsn(INSTANCEOF, "java/lang/Boolean")
+                else -> {
+                    iconst(i.a)
+                    rt("typeofIs", "(${OBJ}I)Z")
+                }
             }
             if (i.b == 1) {
                 mv.visitInsn(ICONST_1)
@@ -3213,7 +3216,7 @@ internal class JsCodegen(
         mv.visitVarInsn(DSTORE, d)
         mv.visitVarInsn(DLOAD, d)
         mv.visitMethodInsn(INVOKESTATIC, "java/lang/Double", "doubleToRawLongBits", "(D)J", false)
-        mv.visitLdcInsn(dev.mooner.neonjs.jit.JitRt.ELEM_MISS)
+        mv.visitLdcInsn(JitRt.ELEM_MISS)
         mv.visitInsn(LCMP)
         mv.visitJumpInsn(IFNE, have)
         operands()
@@ -4170,16 +4173,16 @@ internal class JsCodegen(
                 mv.visitJumpInsn(IF_ACMPEQ, to)
             }
             // (a number before an object: one class compared, where the other goes through those above a value's own)
-            val object_ = Label()
+            val notNumber = Label()
             mv.visitVarInsn(ALOAD, t)
             mv.visitTypeInsn(INSTANCEOF, "java/lang/Double")
-            mv.visitJumpInsn(IFEQ, object_)
+            mv.visitJumpInsn(IFEQ, notNumber)
             mv.visitVarInsn(ALOAD, t)
             unboxNum()
             truth(JT.NUM)
             mv.visitJumpInsn(IFNE, yes)
             mv.visitJumpInsn(GOTO, no)
-            mv.visitLabel(object_)
+            mv.visitLabel(notNumber)
             mv.visitVarInsn(ALOAD, t)
             mv.visitTypeInsn(INSTANCEOF, JSOBJECT)
             mv.visitJumpInsn(IFEQ, other)

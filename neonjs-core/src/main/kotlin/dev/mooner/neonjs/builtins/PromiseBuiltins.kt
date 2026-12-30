@@ -407,7 +407,7 @@ internal object URICoding {
 
     private fun set(chars: String) = BooleanArray(128).also { for (c in chars) it[c.code] = true }
     /** What encodeURI and encodeURIComponent leave as it is, and the escapes decodeURI and decodeURIComponent do. */
-    @JvmField val URI = set(ALNUM + ";/?:@&=+$,-_.!~*'()#")
+    @JvmField val URI = set("$ALNUM;/?:@&=+$,-_.!~*'()#")
     @JvmField val COMPONENT = set("$ALNUM-_.!~*'()")
     @JvmField val RESERVED = set(";/?:@&=+$,#")
     @JvmField val NONE = set("")

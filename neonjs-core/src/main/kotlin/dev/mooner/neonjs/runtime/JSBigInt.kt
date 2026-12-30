@@ -22,7 +22,7 @@ class JSBigInt private constructor(
     private val isWord: Boolean get() = big == null && (mag == null || mag === PLUS || mag === MINUS)
     private val word: Long get() = if (mag == null && small < 0) -small else small
 
-    fun signum(): Int = if (mag == null) (if (big != null) big.signum() else java.lang.Long.signum(small)) else if (mag === PLUS) 1 else if (mag === MINUS) -1 else small.toInt()
+    fun signum(): Int = if (mag == null) (big?.signum() ?: java.lang.Long.signum(small)) else if (mag === PLUS) 1 else if (mag === MINUS) -1 else small.toInt()
 
     /** Whether operations are [BigInteger]'s, whose time and size are to be charged ([BigInts]); below this none takes 50 us. */
     val isLarge: Boolean get() = big != null
@@ -116,7 +116,7 @@ class JSBigInt private constructor(
 
     fun toString(radix: Int): String {
         if (big != null) return big.toString(radix)
-        if (mag == null) return java.lang.Long.toString(small, radix)
+        if (mag == null) return small.toString(radix)
         // as many digits at a time as an int has room for
         var digits = 1
         var power = radix.toLong()

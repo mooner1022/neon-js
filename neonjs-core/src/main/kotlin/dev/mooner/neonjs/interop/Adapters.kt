@@ -521,10 +521,10 @@ internal object Implementations {
     private fun usable(bridge: HostBridge) = HostInvokers.ENABLED && bridge.directCalls
 
     /** The counter of the calls [iface]'s proxies run under [bridge]'s policy, or null where none is kept (any more). */
-    fun uses(bridge: HostBridge, iface: Class<*>): java.util.concurrent.atomic.AtomicInteger? {
+    fun uses(bridge: HostBridge, iface: Class<*>): AtomicInteger? {
         if (!usable(bridge)) return null
         val m = bridge.access.implementations
-        return (m[iface] ?: m.putIfAbsent(iface, java.util.concurrent.atomic.AtomicInteger()) ?: m[iface]) as? java.util.concurrent.atomic.AtomicInteger
+        return (m[iface] ?: m.putIfAbsent(iface, AtomicInteger()) ?: m[iface]) as? AtomicInteger
     }
 
     /** [iface]'s proxies have run enough calls: its class is made in the background. */

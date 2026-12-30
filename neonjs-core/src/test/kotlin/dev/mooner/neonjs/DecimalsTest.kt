@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.util.SplittableRandom
+import kotlin.math.nextDown
+import kotlin.math.nextUp
 
 /** Numbers written as decimals and read from them, against the platform's. */
 class DecimalsTest {
@@ -32,8 +34,8 @@ class DecimalsTest {
 
     @Test
     fun powersAndTheirNeighbours() {
-        for (e in -1074..1023) Math.scalb(1.0, e).let { write(it); write(Math.nextUp(it)); write(Math.nextDown(it)); write(-it) }
-        for (e in -323..308) for (m in intArrayOf(1, 2, 5, 9, 17, 99)) "${m}e$e".toDouble().let { write(it); write(Math.nextUp(it)); write(Math.nextDown(it)) }
+        for (e in -1074..1023) Math.scalb(1.0, e).let { write(it); write(it.nextUp()); write(it.nextDown()); write(-it) }
+        for (e in -323..308) for (m in intArrayOf(1, 2, 5, 9, 17, 99)) "${m}e$e".toDouble().let { write(it); write(it.nextUp()); write(it.nextDown()) }
     }
 
     @Test

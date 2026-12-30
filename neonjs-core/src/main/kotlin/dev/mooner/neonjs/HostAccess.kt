@@ -67,7 +67,7 @@ class HostAccess private constructor(b: Builder) {
      * [dev.mooner.neonjs.interop.HostInvoker], or a mark for a member that gets none), shared and collected as
      * [classInfos] are.
      */
-    internal val invokers = java.util.concurrent.ConcurrentHashMap<java.lang.reflect.Member, Any>()
+    internal val invokers = java.util.concurrent.ConcurrentHashMap<Member, Any>()
 
     /**
      * The generated implementations of the interfaces JS functions and objects are given as under this policy (a
@@ -434,7 +434,7 @@ class HostAccess private constructor(b: Builder) {
             "java.lang.System", "java.lang.ProcessBuilder", "java.lang.Process", "java.lang.ProcessHandle",
             "java.lang.SecurityManager", "java.lang.Module", "java.lang.ModuleLayer", "java.lang.StackWalker",
             "java.lang.ref.Cleaner", "sun.misc.Unsafe", "java.lang.invoke.MethodHandles",
-            "java.lang.invoke.MethodHandles\$Lookup", "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
+            $$"java.lang.invoke.MethodHandles$Lookup", "java.io.ObjectInputStream", "java.io.ObjectOutputStream",
             // Android: processes, system services and properties, heap dumps, the application's Context (the rest of
             // android., as android.widget.Toast, stays usable)
             "android.os.Process", "android.os.ServiceManager", "android.os.SystemProperties", "android.os.Debug",

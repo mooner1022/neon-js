@@ -17,6 +17,9 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Stands in for a dex converter on a JVM: the "dex file" is the dex magic followed by the class files. */
@@ -43,8 +46,8 @@ private class FakeConverter : DexConverter {
     }
 }
 
-/** Stands in for InMemoryDexClassLoader: defines the class files of a [FakeConverter] "dex file". */
-private class FakeLoaders : DexLoaders {
+/** Stands in for InMemoryDexClassLoader: defines the class files of a [FakeConverter] "dex file", each after [loading]. */
+private class FakeLoaders(override val registersAtOnce: Boolean = true, private val loading: () -> Unit = {}) : DexLoaders {
     val created = AtomicInteger()
     override val hasInMemory get() = true
     override val hasFile get() = false
@@ -67,6 +70,7 @@ private class FakeLoaders : DexLoaders {
 
             override fun findClass(name: String): Class<*> {
                 val b = classes[name] ?: throw ClassNotFoundException(name)
+                loading()
                 return defineClass(name, b, 0, b.size)
             }
         }
@@ -107,6 +111,57 @@ class DexBatchTest {
         assertTrue(r.all { it != null })
         assertEquals(2, DexCheckingDefiner.batches.get() - before, "the probe class, then the batch")
         assertEquals(4, DexCheckingDefiner.converted.get() - converted)
+    }
+
+    @Test
+    fun whereArtMayStopOneThreadLoadsAtATime(@TempDir dir: File) {
+        // ART before Android 10: DexCodeDefiner.load
+        val classes = classesOf(blocks())
+        val loading = AtomicInteger()
+        val loaded = AtomicInteger()
+        val loaders = FakeLoaders(registersAtOnce = false) {
+            assertEquals(1, loading.incrementAndGet())
+            Thread.sleep(1)
+            loading.decrementAndGet()
+            loaded.incrementAndGet()
+        }
+        // (new definers for each class: the lock is ART's, one for the process. With a directory: made, then found)
+        atOnce(4) { thread ->
+            for (c in classes) for (d in listOf(null, File(dir, "$thread"), File(dir, "$thread"))) {
+                DexCodeDefiner(d, 26, FakeConverter(), loaders).define(c.name, c.bytes, javaClass.classLoader)
+                DexCodeDefiner(d, 26, FakeConverter(), loaders).defineOnce(c.name, c.bytes, javaClass.classLoader)
+            }
+        }
+        assertEquals(4 * classes.size * 6, loaded.get())
+    }
+
+    @Test
+    fun elsewhereThreadsLoadAtTheSameTime() {
+        val classes = classesOf(blocks())
+        val both = CyclicBarrier(2)
+        val definer = DexCodeDefiner(null, 26, FakeConverter(), FakeLoaders { both.await(30, TimeUnit.SECONDS) })
+        atOnce(2) { for (c in classes) definer.define(c.name, c.bytes, javaClass.classLoader) }
+    }
+
+    /** The class files made of [blocks]. */
+    private fun classesOf(blocks: List<CodeBlock>): List<GeneratedClass> {
+        val made = ArrayList<GeneratedClass>()
+        val conv = FakeConverter()
+        val keeping = object : DexConverter by conv {
+            override fun toDex(classes: List<GeneratedClass>, minSdk: Int) = conv.toDex(classes, minSdk).also { made.addAll(classes) }
+        }
+        assertTrue(JvmCompiler.compileAll(blocks, DexCodeDefiner(null, 26, keeping, FakeLoaders())).all { it != null })
+        return made
+    }
+
+    /** Runs [body] in [threads] threads, given their numbers; throws what one of them threw. */
+    private fun atOnce(threads: Int, body: (Int) -> Unit) {
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            for (f in (0 until threads).map { pool.submit { body(it) } }) f.get()
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

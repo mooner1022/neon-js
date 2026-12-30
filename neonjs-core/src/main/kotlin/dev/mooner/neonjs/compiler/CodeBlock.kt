@@ -286,7 +286,7 @@ internal object ElemForm {
         if (o is CharSequence) return if (!load) NONE else if (i >= 0 && i < o.length) STRING else STRING or OPEN
         if (o !is dev.mooner.neonjs.builtins.JSTypedArray || o.elemCode == 0) return NONE
         val n = o.fixedLength
-        val at = if (load && (i < 0 || i >= n)) OPEN else 0
+        val at = if (load && i !in 0..<n) OPEN else 0
         val s = o.buffer.store
         // (elements of another type: the access makes bytes of them)
         if (s !is ByteArray && !dev.mooner.neonjs.builtins.BufferOps.holds(s, o.type))
@@ -462,7 +462,7 @@ class CodeBlock(name: String, @JvmField val kind: FunctionKind) : CodeUnit(name)
     @JvmField var length = 0
     /** Triples (pc of a call or `new` instruction, source start, source end of its callee) sorted by pc. */
     var callSites: IntArray
-        get() = calls.let { if (it is IntArray) it else PackedInts.Reader(it as ByteArray).ints(3).also { t -> calls = t } }
+        get() = calls.let { it as? IntArray ?: PackedInts.Reader(it as ByteArray).ints(3).also { t -> calls = t } }
         set(v) { calls = if (v.isEmpty()) NO_CALLS else PackedInts.pack(v, 3) }
     @Volatile private var calls: Any = NO_CALLS
     @JvmField var source: Source? = null

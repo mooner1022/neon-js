@@ -80,12 +80,12 @@ class Failures {
 
     companion object {
         /** How many times a unit is compiled again for checks moved out of loops that did not get to them, before none is. */
-        @JvmField val MOST_EARLY = Integer.getInteger("neonjs.jit.t2MostEarly", 4)
+        @JvmField val MOST_EARLY: Int = Integer.getInteger("neonjs.jit.t2MostEarly", 4)
 
         /**
          * How many times a unit is compiled again because its code's grounds moved on, and how many of them are tried at one
          * place: a program that changes its prototypes for good settles after a few, one that never stops is not followed.
          */
-        @JvmField val MOST_MOVED = Integer.getInteger("neonjs.jit.t2MostMoved", 8)
+        @JvmField val MOST_MOVED: Int = Integer.getInteger("neonjs.jit.t2MostMoved", 8)
     }
 }

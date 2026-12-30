@@ -285,7 +285,7 @@ internal class MadeObjects(
                 if (i.virtual) for (k in i.inputs.indices) if (i.inputs[k] === o) i.inputs[k] = heldAt(v)
                 if (i.op == JsIr.LOAD_SLOT && of(i) || i.op == JsIr.CELL_LOAD && of(i)) replace(i, fieldsOf(v)[i.b])
             }
-            val gone = seen.keys.filterTo(HashSet<Inst>()) { writes(it) || it.op == JsIr.SLOT_CELL && of(it) }
+            val gone = seen.keys.filterTo(HashSet()) { writes(it) || it.op == JsIr.SLOT_CELL && of(it) }
             if (p == null) {
                 // (what is left of it is in the calls' own records, which hold what the call began with)
                 replace(o, heldAt(o))

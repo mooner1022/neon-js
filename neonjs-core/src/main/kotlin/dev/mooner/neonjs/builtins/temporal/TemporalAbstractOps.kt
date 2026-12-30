@@ -3,6 +3,9 @@ package dev.mooner.neonjs.builtins.temporal
 import dev.mooner.neonjs.runtime.*
 import java.math.BigDecimal
 import java.math.BigInteger
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 // ====================================================================== errors
 
@@ -13,7 +16,7 @@ internal fun asciiEqualsIgnoreCase(s: String, lower: String): Boolean {
     if (s.length != lower.length) return false
     for (i in s.indices) {
         var c = s[i]
-        if (c in 'A'..'Z') c = c + 32
+        if (c in 'A'..'Z') c += 32
         if (c != lower[i]) return false
     }
     return true
@@ -148,11 +151,10 @@ internal object TNum {
     @JvmField val BI_1E6: BigInteger = BigInteger.valueOf(1_000_000)
     @JvmField val BI_1E9: BigInteger = BigInteger.valueOf(1_000_000_000)
     @JvmField val BI_60: BigInteger = BigInteger.valueOf(60)
-    @JvmField val BI_3600: BigInteger = BigInteger.valueOf(3600)
 
     /** Exact BigInteger of an integral Double. */
     fun big(d: Double): BigInteger =
-        if (Math.abs(d) < 9.0e18) BigInteger.valueOf(d.toLong()) else BigDecimal(d).toBigInteger()
+        if (abs(d) < 9.0e18) BigInteger.valueOf(d.toLong()) else BigDecimal(d).toBigInteger()
 
     /** Normalizes -0 to +0. */
     fun pz(d: Double): Double = if (d == 0.0) 0.0 else d
@@ -167,7 +169,7 @@ internal object TNum {
         var den = d.abs()
         val negative = (n.signum() < 0) != (d.signum() < 0)
         // scale so that the integer quotient has at least 66 significant bits
-        var shift = 66 - (num.bitLength() - den.bitLength())
+        val shift = 66 - (num.bitLength() - den.bitLength())
         if (shift > 0) num = num.shiftLeft(shift) else if (shift < 0) den = den.shiftLeft(-shift)
         val qr = num.divideAndRemainder(den)
         var q = qr[0]
@@ -207,8 +209,8 @@ internal object TNum {
         val r = x % inc
         if (r == 0L) return x
         val negative = x < 0
-        val absQ = Math.abs(x / inc)
-        val twice = Math.abs(r) * 2
+        val absQ = abs(x / inc)
+        val twice = abs(r) * 2
         val up = applyURM(mode.unsigned(negative), absQ and 1L == 1L, twice.compareTo(inc))
         val rounded = if (up) absQ + 1 else absQ
         return (if (negative) -rounded else rounded) * inc
@@ -294,14 +296,14 @@ internal object TM {
     fun balanceMonth(m: Long): Int = (Math.floorMod(m - 1, 12L) + 1).toInt()
 
     fun isValidIsoDate(y: Double, m: Double, d: Double): Boolean {
-        if (m < 1 || m > 12) return false
+        if (m !in 1.0..12.0) return false
         if (d < 1 || d > daysInMonthD(y, m.toInt())) return false
         return true
     }
 
     /** Builds an IsoDate from a year that must lie well outside the Temporal range to be rejected. */
     fun makeDate(y: Double, m: Int, d: Int): IsoDate {
-        if (Math.abs(y) > 1.0e9) tRangeErr("date outside of supported range")
+        if (abs(y) > 1.0e9) tRangeErr("date outside of supported range")
         return IsoDate(y.toInt(), m, d)
     }
 
@@ -324,7 +326,7 @@ internal object TM {
         else -> 0
     }
 
-    fun compareTime(a: TimeRec, b: TimeRec): Int = java.lang.Long.compare(a.nanosOfDay(), b.nanosOfDay()).let { if (it > 0) 1 else if (it < 0) -1 else 0 }
+    fun compareTime(a: TimeRec, b: TimeRec): Int = a.nanosOfDay().compareTo(b.nanosOfDay()).let { if (it > 0) 1 else if (it < 0) -1 else 0 }
 
     fun compareDateTime(a: IsoDateTime, b: IsoDateTime): Int {
         val c = compareDate(a.date, b.date)
@@ -332,13 +334,13 @@ internal object TM {
     }
 
     fun isoDateWithinLimits(d: IsoDate): Boolean {
-        if (Math.abs(d.year) > 300000) return false
+        if (abs(d.year) > 300000) return false
         val days = epochDays(d)
         return days >= -MAX_EPOCH_DAYS - 1 && days <= MAX_EPOCH_DAYS
     }
 
     fun isoDateTimeWithinLimits(dt: IsoDateTime): Boolean {
-        if (Math.abs(dt.date.year) > 300000) return false
+        if (abs(dt.date.year) > 300000) return false
         val days = epochDays(dt.date)
         if (days < -MAX_EPOCH_DAYS - 1 || days > MAX_EPOCH_DAYS) return false
         if (days == -MAX_EPOCH_DAYS - 1 && dt.time.nanosOfDay() == 0L) return false
@@ -354,10 +356,10 @@ internal object TM {
 
     /** CheckISODaysRange */
     fun checkIsoDaysRange(d: IsoDate) {
-        if (Math.abs(d.year) > 300000 || Math.abs(epochDays(d)) > MAX_EPOCH_DAYS) tRangeErr("date outside of supported range")
+        if (abs(d.year) > 300000 || abs(epochDays(d)) > MAX_EPOCH_DAYS) tRangeErr("date outside of supported range")
     }
 
-    fun isValidEpochNs(ns: BigInteger): Boolean = ns >= NS_MIN_INSTANT && ns <= NS_MAX_INSTANT
+    fun isValidEpochNs(ns: BigInteger): Boolean = ns in NS_MIN_INSTANT..NS_MAX_INSTANT
 
     /** GetUTCEpochNanoseconds */
     fun utcEpochNs(dt: IsoDateTime): BigInteger =
@@ -558,7 +560,7 @@ internal object TOpt {
         val v = o.get("roundingIncrement", o)
         if (v === Undefined) return 1
         val i = toIntegerWithTruncation(v)
-        if (i < 1 || i > 1e9) tRangeErr("roundingIncrement out of range")
+        if (i !in 1.0..1e9) tRangeErr("roundingIncrement out of range")
         return i.toLong()
     }
 
@@ -571,8 +573,8 @@ internal object TOpt {
             return -1
         }
         if (v.isNaN() || v.isInfinite()) tRangeErr("fractionalSecondDigits must be 'auto' or 0 through 9")
-        val c = Math.floor(v)
-        if (c < 0 || c > 9) tRangeErr("fractionalSecondDigits must be 'auto' or 0 through 9")
+        val c = floor(v)
+        if (c !in 0.0..9.0) tRangeErr("fractionalSecondDigits must be 'auto' or 0 through 9")
         return c.toInt()
     }
 
@@ -616,7 +618,7 @@ internal object TOpt {
 internal fun toIntegerWithTruncation(v: Any?): Double {
     val n = Ops.toNumber(v)
     if (n.isNaN() || n.isInfinite()) tRangeErr("value must be a finite number")
-    val t = if (n < 0) Math.ceil(n) else Math.floor(n)
+    val t = if (n < 0) ceil(n) else floor(n)
     return t + 0.0
 }
 
@@ -630,7 +632,7 @@ internal fun toPositiveIntegerWithTruncation(v: Any?): Double {
 /** ToIntegerIfIntegral */
 internal fun toIntegerIfIntegral(v: Any?): Double {
     val n = Ops.toNumber(v)
-    if (n.isNaN() || n.isInfinite() || n != Math.floor(n)) tRangeErr("value must be an integer")
+    if (n.isNaN() || n.isInfinite() || n != floor(n)) tRangeErr("value must be an integer")
     return n + 0.0
 }
 

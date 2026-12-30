@@ -92,7 +92,7 @@ internal object Idna {
                     continue
                 }
                 val u = Punycode.decode(label.substring(4))
-                if (u == null || u.isEmpty() || u.all { it.code <= 0x7F }) {
+                if (u.isNullOrEmpty() || u.all { it.code <= 0x7F }) {
                     error = true
                     continue
                 }
@@ -232,7 +232,7 @@ internal object Punycode {
             }
             bias = adapt((i - oldi).toInt(), out.size + 1, oldi == 0L)
             n += (i / (out.size + 1)).toInt()
-            if (n > 0x10FFFF || n < 0) return null
+            if (n !in 0..0x10FFFF) return null
             i %= (out.size + 1)
             out.add(i.toInt(), n)
             i++

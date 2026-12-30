@@ -124,7 +124,7 @@ object ShadowRealms {
                 dev.mooner.neonjs.parser.Parser.parse(source, dev.mooner.neonjs.parser.ParseOptions(sourceName = "<ShadowRealm>"))
             } catch (e: dev.mooner.neonjs.parser.JSSyntaxError) {
                 // early errors are reported as a SyntaxError of the caller's realm
-                throw dev.mooner.neonjs.vm.Evaluator.syntaxError(callerRealm, e)
+                throw Evaluator.syntaxError(callerRealm, e)
             }
             dev.mooner.neonjs.compiler.Compiler.compileEval(prog, dev.mooner.neonjs.compiler.Source("<ShadowRealm>", source), direct = false)
         }
@@ -151,7 +151,7 @@ object ShadowRealms {
                 cap.resolveWith(wrap(callerRealm, o.get(PK.fromString(exportName), o)))
             } catch (t: Throwable) {
                 // (what a script could not catch goes on: a limit, or a fault of the engine's own code)
-                if (!dev.mooner.neonjs.vm.Iteration.catchable(t)) throw t
+                if (!Iteration.catchable(t)) throw t
                 val err = if (t is JSException) t.value else callerRealm.newError(ErrorKind.TYPE, "importValue failed")
                 cap.rejectWith(err)
             }

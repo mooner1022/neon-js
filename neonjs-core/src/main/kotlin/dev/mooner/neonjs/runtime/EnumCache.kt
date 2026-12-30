@@ -32,7 +32,7 @@ object EnumCache {
     /** Of a shape of one map alone, asked once: its keys are kept when asked again (most such objects are enumerated once). */
     private val ONCE = Any()
 
-    private val EMPTY = Entry(arrayOf(), IntArray(0), false, true, true)
+    private val EMPTY = Entry(arrayOf(), IntArray(0), hasAccessor = false, complete = true, plain = true)
 
     /**
      * The enumerable own string keys of [o] in property order, or null where they need the general steps: an exotic
@@ -113,7 +113,7 @@ object EnumCache {
                 var c = pm.shape!!.enumCache
                 if (c !is Entry && c !== NONE) c = read(pm, true)
                 if (c is Entry) {
-                    if (c.keys.size != 0) return false
+                    if (c.keys.isNotEmpty()) return false
                 } else {
                     for (i in 0 until pm.used) {
                         if (!pm.isLive(i)) continue

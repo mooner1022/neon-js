@@ -66,7 +66,7 @@ internal object RegExpJit {
         override fun run(m: RegExpMatcher, pos: Int, input: String, last: Int) = false
     }
 
-    private val permanent = arrayOf<RegExpCode>(None, AlsoNone)
+    private val permanent = arrayOf(None, AlsoNone)
 
     /** The code of [prog], or null while it has none; asks for it when the program is hot. */
     fun codeFor(prog: RegExpProgram, config: VmConfig): RegExpCode? {
@@ -141,9 +141,9 @@ internal object RegExpJit {
     internal fun exclusion(code: IntArray, x: Int, next: Int): Int {
         var pc = next
         // (what is saved on the way is undone where the path fails)
-        for (steps in 0 until 16) when (code[pc]) {
-            Op.SAVE_START, Op.SAVE_END, Op.SET_I32, Op.SET_CHAR_POS -> pc += Op.size(code, pc)
-            Op.GOTO -> pc += 2 + code[pc + 1]
+        for (steps in 0 until 16) pc += when (code[pc]) {
+            Op.SAVE_START, Op.SAVE_END, Op.SET_I32, Op.SET_CHAR_POS -> Op.size(code, pc)
+            Op.GOTO -> 2 + code[pc + 1]
             Op.MATCH, Op.LOOKAHEAD_MATCH, Op.NEGATIVE_LOOKAHEAD_MATCH -> return ALWAYS
             Op.LINE_END -> return APART
             else -> {

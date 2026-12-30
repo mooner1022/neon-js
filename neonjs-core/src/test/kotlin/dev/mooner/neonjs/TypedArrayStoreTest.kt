@@ -45,7 +45,7 @@ class TypedArrayStoreTest {
     }
 
     private companion object {
-        val SCRIPT = """
+        const val SCRIPT = """
 var T=[Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,Int32Array,Uint32Array,Float16Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array];
 var vals=[0,-0,1,-1,127,128,255,256,-129,65535,65536,2147483647,2147483648,4294967295,4294967296.5,-2147483649,0.5,1.5,2.5,-0.5,1e-8,1e300,NaN,Infinity,-Infinity,3.4e38];
 var log=[];

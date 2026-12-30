@@ -130,9 +130,9 @@ internal object Licm {
         val k = h.preds.indexOf(pre)
         // (what allocations not made hold on the way in: a version of their own, for it is not what they hold in the loop)
         val entering = LinkedHashMap<Inst, Inst>()
-        fun enter(v: Value): Value = when {
-            v is Phi && v.block === h -> v.inputs[k]
-            v is Inst && v.virtual && v.block in body -> entering[v] ?: Inst(v.op, v.inputs, v.a, v.b, v.c, v.pc, v.stmt).also { c ->
+        fun enter(v: Value): Value = when (v) {
+            is Phi if v.block === h -> v.inputs[k]
+            is Inst if v.virtual && v.block in body -> entering[v] ?: Inst(v.op, v.inputs, v.a, v.b, v.c, v.pc, v.stmt).also { c ->
                 c.hasResult = true
                 c.virtual = true
                 c.kind = v.kind
@@ -229,7 +229,7 @@ internal object Licm {
         }
         if (e.insts.isEmpty()) return
         e.insts.addAll(0, entering.values)
-        val goto = Inst(Ir.GOTO, arrayOf<Value>(), 0, 0, 0, h.pc, -1)
+        val goto = Inst(Ir.GOTO, arrayOf(), 0, 0, 0, h.pc, -1)
         goto.targets = listOf(h)
         goto.block = e
         e.insts.add(goto)

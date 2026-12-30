@@ -178,7 +178,7 @@ internal object BufferOps {
 
     /** CreateByteDataBlock: zeroed bytes, RangeError instead of OutOfMemoryError. */
     fun allocate(len: Long): ByteArray {
-        if (len < 0 || len > MAX_BYTE_LENGTH) rangeErr("Array buffer allocation failed")
+        if (len !in 0..MAX_BYTE_LENGTH) rangeErr("Array buffer allocation failed")
         if (len == 0L) return EMPTY
         Agent.current.get()?.reserveAllocation(len)
         try {

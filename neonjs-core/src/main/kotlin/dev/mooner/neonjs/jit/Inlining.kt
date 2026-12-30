@@ -31,7 +31,7 @@ internal object Inlining {
      * Calls a site must have recorded for its majority callee before it is inlined; `-Dneonjs.jit.inlineMinCount=N`
      * changes it (1 inlines nearly every call that ran: for stress tests).
      */
-    @JvmField val MIN_COUNT = Integer.getInteger("neonjs.jit.inlineMinCount", 16)
+    @JvmField val MIN_COUNT: Int = Integer.getInteger("neonjs.jit.inlineMinCount", 16)
 
     /** The instructions an inlined body may contain: those the code generator compiles for it (JvmCompiler, Gen). */
     private val ALLOWED = BooleanArray(256).also { a ->

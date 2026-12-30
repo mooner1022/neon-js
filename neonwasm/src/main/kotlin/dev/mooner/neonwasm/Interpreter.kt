@@ -7,6 +7,7 @@ import java.lang.Double.doubleToRawLongBits
 import java.lang.Double.longBitsToDouble
 import java.lang.Float.floatToRawIntBits
 import java.lang.Float.intBitsToFloat
+import kotlin.math.sqrt
 
 /**
  * Runs [Code]: one JVM call per wasm call, on the context's shared value stack. A frame's slots start at fp: its
@@ -553,7 +554,7 @@ internal object Numeric {
             0x8E -> fb(floor(a.toDouble()).toFloat())
             0x8F -> fb(trunc(a.toDouble()).toFloat())
             0x90 -> fb(nearest(a.toDouble()).toFloat())
-            else -> fb(Math.sqrt(a.toDouble()).toFloat())
+            else -> fb(sqrt(a.toDouble()).toFloat())
         }
     }
 
@@ -586,7 +587,7 @@ internal object Numeric {
             0x9C -> db(floor(a))
             0x9D -> db(trunc(a))
             0x9E -> db(nearest(a))
-            else -> db(Math.sqrt(a))
+            else -> db(sqrt(a))
         }
     }
 
@@ -651,15 +652,15 @@ internal object Numeric {
     // Those the JVM has no instruction for, on the values: compiled code calls them too.
 
     /** (A NaN quieted: Math's roundings may return it as it is.) */
-    @JvmStatic fun ceil(a: Double): Double = if (a != a) a + a else Math.ceil(a)
-    @JvmStatic fun floor(a: Double): Double = if (a != a) a + a else Math.floor(a)
-    @JvmStatic fun trunc(a: Double): Double = if (a != a) a + a else if (a < 0.0) Math.ceil(a) else Math.floor(a)
-    @JvmStatic fun nearest(a: Double): Double = if (a != a) a + a else Math.rint(a)
+    @JvmStatic fun ceil(a: Double): Double = if (a != a) a + a else kotlin.math.ceil(a)
+    @JvmStatic fun floor(a: Double): Double = if (a != a) a + a else kotlin.math.floor(a)
+    @JvmStatic fun trunc(a: Double): Double = if (a != a) a + a else if (a < 0.0) kotlin.math.ceil(a) else kotlin.math.floor(a)
+    @JvmStatic fun nearest(a: Double): Double = if (a != a) a + a else kotlin.math.round(a)
 
-    @JvmStatic fun min(a: Float, x: Float): Float = if (a != a || x != x) a + x else Math.min(a, x)
-    @JvmStatic fun max(a: Float, x: Float): Float = if (a != a || x != x) a + x else Math.max(a, x)
-    @JvmStatic fun min(a: Double, x: Double): Double = if (a != a || x != x) a + x else Math.min(a, x)
-    @JvmStatic fun max(a: Double, x: Double): Double = if (a != a || x != x) a + x else Math.max(a, x)
+    @JvmStatic fun min(a: Float, x: Float): Float = if (a != a || x != x) a + x else kotlin.math.min(a, x)
+    @JvmStatic fun max(a: Float, x: Float): Float = if (a != a || x != x) a + x else kotlin.math.max(a, x)
+    @JvmStatic fun min(a: Double, x: Double): Double = if (a != a || x != x) a + x else kotlin.math.min(a, x)
+    @JvmStatic fun max(a: Double, x: Double): Double = if (a != a || x != x) a + x else kotlin.math.max(a, x)
 
     @JvmStatic fun unsignedToF32(v: Long): Float = if (v >= 0) v.toFloat() else ((v ushr 1) or (v and 1)).toFloat() * 2f
     @JvmStatic fun unsignedToF64(v: Long): Double = if (v >= 0) v.toDouble() else ((v ushr 1) or (v and 1)).toDouble() * 2.0

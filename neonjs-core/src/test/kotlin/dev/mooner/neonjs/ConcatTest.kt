@@ -42,7 +42,7 @@ class ConcatTest {
         ctx.eval("var log = ''; function o(k) { log += 'e' + k; return { valueOf: function () { log += 'v' + k; return k; }, toString: function () { log += 's' + k; return 't' + k; } }; }")
         assertEquals("x12:3 e1v1e2v2e3v3", ctx.eval("log = ''; var r = 'x' + o(1) + o(2) + ':' + o(3); r + ' ' + log").asString())
         assertEquals("1object e1e2v1", ctx.eval("log = ''; var r = o(1) + typeof o(2); r + ' ' + log").asString())
-        assertEquals("t1t2 e1s1e2s2", ctx.eval("log = ''; var r = `\${o(1)}\${o(2)}`; r + ' ' + log").asString())
+        assertEquals("t1t2 e1s1e2s2", ctx.eval($$"log = ''; var r = `${o(1)}${o(2)}`; r + ' ' + log").asString())
     }
 
     /** The parts are one instruction, and the number's method is neither read by name nor called. */
@@ -58,7 +58,7 @@ class ConcatTest {
     /** A string that grows past the limit ends the script as before, whatever makes it. */
     @Test
     fun lengthLimit() {
-        for (body in listOf("s = s + s + 'x' + 1", "s = `\${s}\${s}-`", "s += 'a' + s"))
+        for (body in listOf("s = s + s + 'x' + 1", $$"s = `${s}${s}-`", "s += 'a' + s"))
             context(ExecutionMode.INTERPRETER, 1).use { ctx ->
                 val e = assertThrows(NeonException::class.java) { ctx.eval("var s = 'abc'; for (;;) $body") }
                 assertTrue("Invalid string length" in e.message!!, "$body: $e")

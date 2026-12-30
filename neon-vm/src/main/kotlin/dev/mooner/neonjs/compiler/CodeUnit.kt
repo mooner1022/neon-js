@@ -37,7 +37,7 @@ open class CodeUnit(@JvmField val name: String) {
      * can throw or call); the position is the language's (a source offset, a line).
      */
     var lineTable: IntArray
-        get() = lines.let { if (it is IntArray) it else PackedInts.Reader(it as ByteArray).ints(2).also { t -> lines = t } }
+        get() = lines.let { it as? IntArray ?: PackedInts.Reader(it as ByteArray).ints(2).also { t -> lines = t } }
         set(v) { lines = v }
     @Volatile private var lines: Any = PackedInts.NONE
     /**

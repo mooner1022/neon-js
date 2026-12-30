@@ -1,8 +1,10 @@
 package dev.mooner.neonjs.runtime
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** ECMAScript abstract operations. */
 object Ops {
@@ -177,7 +179,7 @@ object Ops {
     fun toIndex(v: Any?): Long {
         if (v === Undefined) return 0
         val i = toIntegerOrInfinity(v)
-        if (i < 0 || i > 9007199254740991.0) throw JSException.rangeError("Invalid index")
+        if (i !in 0.0..9007199254740991.0) throw JSException.rangeError("Invalid index")
         return i.toLong()
     }
 
@@ -195,10 +197,6 @@ object Ops {
         null -> "undefined"
         else -> v.toString()
     }
-
-    /** ToString keeping ropes (for concatenation). */
-    @JvmStatic
-    fun toJSString(v: Any?): CharSequence = v as? CharSequence ?: toString(v)
 
     @JvmStatic
     fun toPropertyKey(v: Any?): Any {
@@ -566,7 +564,7 @@ object Ops {
         if (y == 0.0) return 1.0
         // (rounded as exactly, and what compiled code computes: JsCodegen.power)
         if (y == 2.0) return x * x
-        if (y == 0.5 && x > 0.0) return Math.sqrt(x)
+        if (y == 0.5 && x > 0.0) return sqrt(x)
         if ((x == 1.0 || x == -1.0) && y.isInfinite()) return Double.NaN
         return x.pow(y)
     }
@@ -650,7 +648,7 @@ object Ops {
             if (leftwards) throw JSException.rangeError("Maximum BigInt size exceeded")
             return if (x.signum() < 0) JSBigInt.MINUS_ONE else JSBigInt.ZERO
         }
-        val by = Math.abs(n.toInt())
+        val by = abs(n.toInt())
         return if (leftwards) BigInts.shiftLeft(x, by) else x.shiftRight(by)
     }
 

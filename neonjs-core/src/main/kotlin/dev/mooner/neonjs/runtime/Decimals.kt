@@ -1,6 +1,7 @@
 package dev.mooner.neonjs.runtime
 
 import java.math.BigInteger
+import kotlin.math.abs
 
 /**
  * Doubles written as decimals and read from them, in 64-bit integer arithmetic.
@@ -161,7 +162,7 @@ internal object Decimals {
         } else at++
         out[at++] = 'e'
         out[at++] = if (n > 0) '+' else '-'
-        return whole(Math.abs(n - 1).toLong(), out, at)
+        return whole(abs(n - 1).toLong(), out, at)
     }
 
     private fun length(f: Long): Int {
@@ -227,7 +228,7 @@ internal object Decimals {
      * the double is not a normal one ([w], not 0, is read as unsigned).
      */
     private fun scale(w: Long, q: Int): Double {
-        if (q < FROM || q > TO) return Double.NaN
+        if (q !in FROM..TO) return Double.NaN
         val lz = java.lang.Long.numberOfLeadingZeros(w)
         val n = w shl lz
         val t = forReading(q)
@@ -251,7 +252,7 @@ internal object Decimals {
             }
         }
         val biased = e + 1075
-        if (biased <= 0 || biased >= 2047) return Double.NaN
+        if (biased !in 1..<2047) return Double.NaN
         return java.lang.Double.longBitsToDouble(biased.toLong() shl 52 or (m and HIDDEN - 1))
     }
 

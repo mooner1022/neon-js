@@ -588,9 +588,11 @@ class MapKey private constructor(@JvmField val value: Any?) : Comparable<MapKey>
     override fun compareTo(other: MapKey): Int {
         val a = value
         val b = other.value
-        return if (a is String && b is String) a.compareTo(b)
-        else if (a is Double && b is Double) java.lang.Double.compare(if (a.isNaN()) Double.NaN else a, if (b.isNaN()) Double.NaN else b)
-        else 0
+        return when (a) {
+            is String if b is String -> a.compareTo(b)
+            is Double if b is Double -> java.lang.Double.compare(if (a.isNaN()) Double.NaN else a, if (b.isNaN()) Double.NaN else b)
+            else -> 0
+        }
     }
 
     override fun equals(other: Any?): Boolean = other is MapKey && Ops.sameValueZero(value, other.value)

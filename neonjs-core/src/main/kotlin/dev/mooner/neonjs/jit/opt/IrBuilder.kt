@@ -22,6 +22,8 @@ import dev.mooner.neonjs.vm.PrivateIC
 import dev.mooner.neonjs.vm.PrivateSite
 import dev.mooner.neonjs.runtime.MathIntrinsic
 import dev.mooner.neonjs.runtime.Undefined
+import kotlin.math.abs
+import kotlin.math.round
 
 /**
  * JavaScript's builder of the optimizing tier's graphs ([GraphBuilder]): decodes the bytecode ([Op]), builds each
@@ -309,7 +311,7 @@ internal class IrBuilder(
             val at = insts.indexOf(load)
             val cell = Inst(JsIr.SLOT_CELL, arrayOf(load.inputs[0]), load.a, load.b, insts[at + 1].pc, load.pc, load.stmt)
             cell.state = load.state
-            val value = Inst(JsIr.CELL_LOAD, arrayOf<Value>(cell), load.a, load.b, 0, load.pc, load.stmt)
+            val value = Inst(JsIr.CELL_LOAD, arrayOf(cell), load.a, load.b, 0, load.pc, load.stmt)
             for (n in listOf(cell, value)) {
                 n.hasResult = true
                 n.block = load.block
@@ -606,7 +608,7 @@ internal class IrBuilder(
             val chain = if (load.c < 0) null else g.data[load.c] as Array<*>
             if (chain == null || chain.size != 1 || load.state == null || check.op != JsIr.CHECK_CLASS || held.holds(check)) continue
             val test = uses[check]?.singleOrNull() as? Inst ?: continue
-            if (test.op != JsIr.DIRECT || dev.mooner.neonjs.builtins.Direct.entries[test.a].id != dev.mooner.neonjs.builtins.Direct.TEST || test.inputs[0] !== check) continue
+            if (test.op != JsIr.DIRECT || Direct.entries[test.a].id != Direct.TEST || test.inputs[0] !== check) continue
             val b = load.block!!
             val proto = Inst(JsIr.REGEXP_PROTO, NO_VALUES, 0, 0, 0, load.pc, load.stmt)
             proto.hasResult = true
@@ -621,7 +623,7 @@ internal class IrBuilder(
             val t = test.block!!
             of.block = t
             t.insts.add(t.insts.indexOf(test), of)
-            instead(test, Inst(JsIr.DIRECT, arrayOf(of, proto, *test.inputs.copyOfRange(1, test.inputs.size)), dev.mooner.neonjs.builtins.Direct.testLiteral.index, test.b, test.c, test.pc, test.stmt), uses, made)
+            instead(test, Inst(JsIr.DIRECT, arrayOf(of, proto, *test.inputs.copyOfRange(1, test.inputs.size)), Direct.testLiteral.index, test.b, test.c, test.pc, test.stmt), uses, made)
             made[r] = virtual(JsIr.HELD_REGEXP, at, r)
             check.block!!.insts.remove(check)
             r.block!!.insts.remove(r)
@@ -760,7 +762,7 @@ internal class IrBuilder(
                 val (l, r) = bound(v.inputs[0]) to bound(v.inputs[1])
                 if (v.op == Op.MUL) l * r else l + r
             } else if (kinds.of(v) != JT.INT) Double.POSITIVE_INFINITY
-            else if (v is Const) Math.abs(v.value as Double)
+            else if (v is Const) abs(v.value as Double)
             else 2147483648.0
         }
         fun bitwise(u: Any, v: Value) = u is Inst && (JT.isBitwise(u.op) || u.op == Op.BNOT ||
@@ -814,11 +816,11 @@ internal class IrBuilder(
             val holds = if (t.a == Op.JUMP_IF_FALSE) t.targets[1] else t.targets[0]
             if (holds.preds.size != 1) continue
             val (l, r) = c.inputs[0] to c.inputs[1]
-            when {
-                c.op == Op.LT && kinds.of(r) == JT.INT -> below.getOrPut(l) { ArrayList() }.add(holds)
-                c.op == Op.GT && kinds.of(l) == JT.INT -> below.getOrPut(r) { ArrayList() }.add(holds)
-                c.op == Op.GT && kinds.of(r) == JT.INT -> above.getOrPut(l) { ArrayList() }.add(holds)
-                c.op == Op.LT && kinds.of(l) == JT.INT -> above.getOrPut(r) { ArrayList() }.add(holds)
+            when (c.op) {
+                Op.LT if kinds.of(r) == JT.INT -> below.getOrPut(l) { ArrayList() }.add(holds)
+                Op.GT if kinds.of(l) == JT.INT -> below.getOrPut(r) { ArrayList() }.add(holds)
+                Op.GT if kinds.of(r) == JT.INT -> above.getOrPut(l) { ArrayList() }.add(holds)
+                Op.LT if kinds.of(l) == JT.INT -> above.getOrPut(r) { ArrayList() }.add(holds)
             }
         }
         if (below.isEmpty() && above.isEmpty()) return
@@ -1001,7 +1003,7 @@ internal class IrBuilder(
                 }
                 Op.CREATE_REST -> site.let { s ->
                     inst(if (s == null) op else Op.NEW_ARRAY, NO_VALUES, result = true)
-                    if (s != null) s.args.let { for (k in a until it.size) inst(Op.ARRAY_PUSH, arrayOf(pop(), it[k]), result = true) }
+                    s?.args?.let { for (k in a until it.size) inst(Op.ARRAY_PUSH, arrayOf(pop(), it[k]), result = true) }
                 }
                 Op.TO_KEY_FOR_BASE -> {
                     // (obj key -- obj key'); of the array the GET_ELEM after it reads, a number stays itself
@@ -1515,7 +1517,7 @@ internal class IrBuilder(
                 if (!MathIntrinsic.callsThis(fb.intrinsic) || fb.inner == null || fb.count >= Inlining.MIN_COUNT) return argc
                 val ops = Array(argc + 2) { stack[stack.size - argc - 2 + it] }
                 val list = if (fb.intrinsic == MathIntrinsic.FN_APPLY && argc > 1) ops[3] else null
-                val none = list is Const && (list.value === dev.mooner.neonjs.runtime.Undefined || list.value === Null)
+                val none = list is Const && (list.value === Undefined || list.value === Null)
                 // (a list of another number of elements each time, or of many: read where the call is, [listed])
                 val any = LISTS && list != null && !none && (fb.length == -2 || fb.length > MAX_SPREAD)
                 if (list != null && !none && !any && fb.length !in 0..MAX_SPREAD) return argc
@@ -1534,7 +1536,7 @@ internal class IrBuilder(
                 made.add(ops[1])
                 made.add(if (argc > 0) ops[2] else dead())
                 if (fb.intrinsic == MathIntrinsic.FN_CALL) for (k in 1 until argc) made.add(ops[2 + k])
-                else if (any) this@JsBody.list = arrayOfAny(at, list!!, 0, pc + 1, before)
+                else if (any) this@JsBody.list = arrayOfAny(at, list, 0, pc + 1, before)
                 else if (list != null && !none) items(at, list, fb.length, 0, pc + 1, before, made)
                 give(at, argc + 2, made, before)
                 through = pc
@@ -1573,7 +1575,7 @@ internal class IrBuilder(
                         val before = state(pc)
                         val key = stack.last()
                         val k = if (s == null) null else (key as? Const)?.value as? Double
-                        if (k != null && k >= 0 && k < s!!.args.size && k == Math.rint(k)) {
+                        if (k != null && k >= 0 && k < s!!.args.size && k == round(k)) {
                             pop()
                             stack.add(s.args[k.toInt()])
                             return true
@@ -1804,7 +1806,7 @@ internal class IrBuilder(
             with(at) {
                 if (stack.size < 3 || code.t2FailedAt(pc + 1)) return false
                 val k = (stack.last() as? Const)?.value as? Double ?: return false
-                if (Math.abs(k) > 1e6 || k != Math.rint(k)) return false
+                if (abs(k) > 1e6 || k != round(k)) return false
                 val (fn, array) = stack.subList(stack.size - 3, stack.size - 1).toList()
                 add(cur, before(Inst(JsIr.CHECK_INTRINSIC, arrayOf(fn), Direct.ARRAY_AT, 0, 0, pc, stmt)))
                 val numbers = numberCheck(jcode.profile?.values?.get(pc)?.toInt()?.and(0xFF) ?: 0) != null
@@ -2101,7 +2103,7 @@ internal class IrBuilder(
                 val e = (site as? PropSite ?: return false).entry ?: return false
                 if (!speculate || !exits || code.t2FailedAt(pc) || e.link != null || e.kind != PropCache.DATA) return false
                 val chain = e.chain
-                val number = e.shape.ownerClass === java.lang.Double::class.java
+                val number = e.shape.ownerClass === Double::class.javaObjectType
                 if (!number && e.shape.ownerClass !== CharSequence::class.java || chain == null || chain.size != 1 || !chain[0].cacheable) return false
                 g.rely(code, pc, PropGrounds(site, e))
                 val s = add(cur, before(Inst(if (number) JsIr.CHECK_NUMBER else JsIr.CHECK_STRING, arrayOf(stack.last()), 0, 0, 0, pc, stmt))).also { it.hasResult = true }
@@ -2140,7 +2142,7 @@ internal class IrBuilder(
                 val v = stack[stack.size - 2]
                 // (an object made here: its prototype is known without it)
                 val made = v is Inst && v.op == JsIr.NEW_INSTANCE
-                val r = add(cur, before(Inst(JsIr.INSTANCE_OF, arrayOf(if (made) (v as Inst).inputs[0] else v, proto), if (made) 1 else 0, 0, 0, pc, stmt)))
+                val r = add(cur, before(Inst(JsIr.INSTANCE_OF, arrayOf(if (made) v.inputs[0] else v, proto), if (made) 1 else 0, 0, 0, pc, stmt)))
                 r.hasResult = true
                 pop()
                 pop()
@@ -2310,7 +2312,7 @@ internal class IrBuilder(
                         // body without a return and `this` the object its super() made
                         val thisV = pop()
                         val v = pop()
-                        if (v is Const && v.value === dev.mooner.neonjs.runtime.Undefined && JsIr.constructed(thisV)) stack.add(thisV)
+                        if (v is Const && v.value === Undefined && JsIr.constructed(thisV)) stack.add(thisV)
                         else stack.add(add(cur, Inst(op, arrayOf(v, thisV), 0, 0, 0, pc, stmt).also { it.hasResult = true }))
                     }
                 }
@@ -2927,7 +2929,7 @@ internal class IrBuilder(
                 val store = op == Op.PUT_PROP
                 if (seen.size < (if (failed) 1 else 2) || seen.any { e ->
                         e.kind != (if (store) PropCache.STORE else PropCache.DATA) || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
-                            e.shape.ownerClass === java.lang.Double::class.java ||
+                            e.shape.ownerClass === Double::class.javaObjectType ||
                             JsIr.lazySlot(e.chain?.lastOrNull() ?: e.shape, e.slot)
                     }) return false
                 val cases = JsIr.SlotCases(IntArray(seen.size) { g.dataIndex(seen[it].shape) },
@@ -3121,7 +3123,7 @@ internal class IrBuilder(
                         val inputs = Array(n) { stack[stack.size - n + it] }
                         repeat(n) { stack.removeAt(stack.size - 1) }
                         val pair = add(cur, Inst(op, arrayOf(*inputs, *given), a, bb, c, pc, stmt).also { it.hasResult = true })
-                        for (k in 0..1) stack.add(add(cur, Inst(JsIr.PART, arrayOf<Value>(pair), k, 0, 0, pc, stmt).also { it.hasResult = true }))
+                        for (k in 0..1) stack.add(add(cur, Inst(JsIr.PART, arrayOf(pair), k, 0, 0, pc, stmt).also { it.hasResult = true }))
                     }
                     else -> generic(at)
                 }
@@ -3141,7 +3143,7 @@ internal class IrBuilder(
                 fun typeOfNamed(x: Value, name: Value) = (x as? Inst)?.takeIf { t ->
                     t.op == Op.TYPEOF && name is Const && name.value is String && (t.block!!.site === site || regs.none { it === t })
                 }
-                fun nullish(v: Value) = v is Const && (v.value === dev.mooner.neonjs.runtime.Undefined || v.value === Null)
+                fun nullish(v: Value) = v is Const && (v.value === Undefined || v.value === Null)
                 if (l in sometimes && nullish(r)) asked.add(l) else if (r in sometimes && nullish(l)) asked.add(r)
                 val t = typeOfNamed(l, r) ?: typeOfNamed(r, l)
                 val type = if (t == null) -1 else JsIr.typeCode(((if (t === l) r else l) as Const).value as String)
@@ -3283,7 +3285,7 @@ internal class IrBuilder(
             // parameters that only ever received numbers are taken as such, as at the start of the function ([entry]), with
             // an exit before the call: the values of a slot or an array are of no kind known here
             val taken = Array(argc) { ops[ops.size - argc + it] }
-            val params = (target as CodeBlock).profile?.params
+            val params = target.profile?.params
             val before = guarded ?: tested
             if (speculate && before != null && params != null && !target.t2FailedAt(target.code.size)) for (k in 0 until minOf(argc, params.size)) {
                 val v = taken[k]
@@ -3306,7 +3308,7 @@ internal class IrBuilder(
             val made = if (!construct || derivedCtor) null else newInstance(start, fn, null, target, target, guarded, pc, stmt)
             val enter = add(start, Inst(Ir.INLINE_ENTER, arrayOf(fn), shownAt, 0, 0, pc, stmt))
             val env = add(start, Inst(JsIr.CLOSURE_ENV, arrayOf(fn), 0, 0, 0, pc, stmt).also { it.hasResult = true })
-            val thisValue = if (made != null) made else if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
+            val thisValue = made ?: if (hosted != null) ops[1] else if (!construct && readsThis(target)) {
                 // (strict code's is what it is called with)
                 if (target.flags and (CodeBlock.STRICT or CodeBlock.ARROW) == CodeBlock.STRICT) ops[1]
                 else add(start, Inst(JsIr.INLINE_THIS, arrayOf(fn, ops[1]), if (target.flags and CodeBlock.ARROW != 0) 1 else 0, 0, 0, pc, stmt).also { it.hasResult = true })
@@ -3409,7 +3411,7 @@ internal class IrBuilder(
         var e = site.entry ?: return null
         val shape = madeShapes[obj]
         // (the last of two, where the first failed: PropGrounds)
-        if (shape == null && e.link != null && e.link!!.link == null && code.t2Failed?.hasMoved(pc) == true) e = e.withLink(null)
+        if (shape == null && e.link != null && e.link.link == null && code.t2Failed?.hasMoved(pc) == true) e = e.withLink(null)
         g.rely(code, pc, PropGrounds(site, e))
         if (shape != null) {
             while (e.shape !== shape) e = e.link ?: return null
@@ -3417,7 +3419,7 @@ internal class IrBuilder(
         }
         // (a string's, a number's or a symbol's entry: Realm.stringShape, numberShape, symbolShape, for receivers that are no objects)
         if (e.link != null || e.kind != kind || !e.shape.cacheable || e.shape.ownerClass === CharSequence::class.java ||
-            e.shape.ownerClass === java.lang.Double::class.java || e.shape.ownerClass === dev.mooner.neonjs.runtime.JSSymbol::class.java) return null
+            e.shape.ownerClass === Double::class.javaObjectType || e.shape.ownerClass === dev.mooner.neonjs.runtime.JSSymbol::class.java) return null
         if (kind == PropCache.STORE && e.chain != null) return null
         return e
     }

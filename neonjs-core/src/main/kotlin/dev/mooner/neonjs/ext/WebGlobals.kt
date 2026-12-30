@@ -1,14 +1,9 @@
 package dev.mooner.neonjs.ext
 
 import dev.mooner.neonjs.builtins.ElementType
-import dev.mooner.neonjs.builtins.JSArrayBuffer
-import dev.mooner.neonjs.builtins.JSDataView
 import dev.mooner.neonjs.builtins.JSTypedArray
 import dev.mooner.neonjs.builtins.TypedArrayBuiltins
-import dev.mooner.neonjs.builtins.getter
 import dev.mooner.neonjs.builtins.global
-import dev.mooner.neonjs.builtins.makeCtor
-import dev.mooner.neonjs.builtins.method
 import dev.mooner.neonjs.builtins.rangeErr
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
@@ -360,7 +355,7 @@ object WebGlobals {
     internal fun forgivingBase64Decode(input: String): String? {
         val sb = StringBuilder(input.length)
         // (a long string is decoded within the limits, checked every 64K characters)
-        val agent = if (input.length > 1 shl 16) dev.mooner.neonjs.runtime.Agent.current.get() else null
+        val agent = if (input.length > 1 shl 16) Agent.current.get() else null
         for ((k, c) in input.withIndex()) {
             if (c != ' ' && c != '\t' && c != '\n' && c != '\u000C' && c != '\r') sb.append(c)
             if (k and 0xFFFF == 0xFFFF) agent?.checkInterrupt()

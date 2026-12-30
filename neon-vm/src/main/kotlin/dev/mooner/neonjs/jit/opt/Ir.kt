@@ -109,11 +109,7 @@ class Graph(
         data.add(o)
         return data.size - 1
     }
-    private var nextId = 0
-
     val entry: Block get() = blocks[0]
-
-    fun newId(): Int = nextId++
 
     /** Values defined in the graph (phis and instructions), in block order. */
     fun values(): Sequence<Value> = blocks.asSequence().flatMap { b -> b.phis.asSequence() + b.insts.asSequence() }
@@ -252,7 +248,7 @@ class Inst(
      */
     @JvmField var virtual = false
     /** For an instruction LICM moved out of its loop: the code block it was made from (its exits note failures there). */
-    @JvmField var origin: dev.mooner.neonjs.compiler.CodeUnit? = null
+    @JvmField var origin: CodeUnit? = null
     /**
      * For int32 arithmetic whose every use truncates to 32 bits (ADD, SUB, SHR: IrBuilder.intArith), whose int result
      * wraps around, or a step that cannot leave the range (IrBuilder.boundedSteps): an int with no exit.

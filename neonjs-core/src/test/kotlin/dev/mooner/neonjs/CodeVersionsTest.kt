@@ -4,7 +4,6 @@ import dev.mooner.neonjs.compiler.CodeBlock
 import dev.mooner.neonjs.jit.CompiledCode
 import dev.mooner.neonjs.jit.Jit
 import dev.mooner.neonjs.jit.JvmCompiler
-import dev.mooner.neonjs.vm.Frame
 import dev.mooner.neonjs.vm.JSClosure
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test

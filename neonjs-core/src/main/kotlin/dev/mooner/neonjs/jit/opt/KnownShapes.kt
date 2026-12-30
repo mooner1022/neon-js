@@ -3,6 +3,8 @@ package dev.mooner.neonjs.jit.opt
 import dev.mooner.neonjs.compiler.ElemForm
 import dev.mooner.neonjs.compiler.Op
 import dev.mooner.neonjs.runtime.Shape
+import kotlin.math.abs
+import kotlin.math.round
 
 /**
  * What the shape checks established, used again (docs/OPTIMIZING_TIER.md, P4). A LOAD_SLOT, STORE_SLOT or ADD_SLOT past
@@ -116,7 +118,7 @@ internal object KnownShapes {
                 Op.SUB -> constant(v.inputs[1])?.let { -it }
                 else -> null
             }
-            return if (d == null || d != Math.rint(d) || Math.abs(d) > 1 shl 30 || !kinds.system.isNumeric(kinds.of(v.inputs[0]))) v to 0.0 else v.inputs[0] to d
+            return if (d == null || d != round(d) || abs(d) > 1 shl 30 || !kinds.system.isNumeric(kinds.of(v.inputs[0]))) v to 0.0 else v.inputs[0] to d
         }
 
         /** The objects made that a phi may be too. */
@@ -175,9 +177,9 @@ internal object KnownShapes {
                     val fact = objs(obj)
                     val same = fact != null && fact.shape === shape
                     var known = if (same) SHAPE else 0
-                    if (chain == null || (same && fact!!.chain == chain)) known = known or CHAIN
+                    if (chain == null || (same && fact.chain == chain)) known = known or CHAIN
                     mark(i, known, SHAPE or CHAIN)
-                    facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, chain ?: if (same) fact!!.chain else null)
+                    facts[Obj(obj)] = Fact(shape, same && fact.extensible, chain ?: if (same) fact.chain else null)
                     if (i.op == JsIr.LOAD_SLOT) facts[key] = i
                     else {
                         written(i, obj, facts)
@@ -197,7 +199,7 @@ internal object KnownShapes {
                     val same = fact != null && fact.shape === shape
                     // (its state stays: the slot's value may be no number)
                     i.known = if (same) SHAPE else 0
-                    facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, if (same) fact!!.chain else null)
+                    facts[Obj(obj)] = Fact(shape, same && fact.extensible, if (same) fact.chain else null)
                     facts[cell] = i
                 }
                 JsIr.STORE_SLOTS -> if (i.b == 1) ended(i, facts) else writtenIn((g.data[i.a] as JsIr.SlotCases).slots, facts)
@@ -231,7 +233,7 @@ internal object KnownShapes {
                     val same = fact != null && fact.shape === shape
                     var known = if (same) SHAPE else 0
                     if (fact != null && fact.extensible) known = known or EXTENSIBLE
-                    if (chain == null || (same && fact!!.chain == chain)) known = known or CHAIN
+                    if (chain == null || (same && fact.chain == chain)) known = known or CHAIN
                     mark(i, known, SHAPE or EXTENSIBLE or CHAIN)
                     // another object of that shape may be this one, and any other's prototypes may include it: then
                     // the property added hides the one a prototype's slot held for its receivers
@@ -269,9 +271,9 @@ internal object KnownShapes {
                     val chain = chainOf(g, i.c)
                     val fact = objs(obj)
                     val same = fact != null && fact.shape === shape
-                    if (same && (chain == null || fact!!.chain == chain)) return ctx.drop(obj)
+                    if (same && (chain == null || fact.chain == chain)) return ctx.drop(obj)
                     i.known = if (same) SHAPE else 0
-                    facts[Obj(obj)] = Fact(shape, same && fact!!.extensible, chain)
+                    facts[Obj(obj)] = Fact(shape, same && fact.extensible, chain)
                 }
                 JsIr.ENV_LOAD -> {
                     val k = Env(if (i.inputs.isEmpty()) null else ctx.r(i.inputs[0]), i.a, i.b, i.c and JsIr.ENV_CONSTANT != 0)

@@ -4,6 +4,7 @@ import dev.mooner.neonjs.builtins.Builtins
 import dev.mooner.neonjs.builtins.typeErr
 import dev.mooner.neonjs.runtime.*
 import dev.mooner.neonjs.unicode.Idna
+import kotlin.math.pow
 
 /**
  * `URL` and `URLSearchParams` of the WHATWG URL Standard: the basic URL parser (with state overrides for the
@@ -109,7 +110,7 @@ internal object Url {
 
     // ------------------------------------------------------------------ percent-encoding
 
-    private fun c0Control(c: Int) = c <= 0x1F || c > 0x7E
+    private fun c0Control(c: Int) = c !in 0x20..0x7E
     private fun fragmentSet(c: Int) = c0Control(c) || c == 0x20 || c == '"'.code || c == '<'.code || c == '>'.code || c == '`'.code
     private fun querySet(c: Int) = c0Control(c) || c == 0x20 || c == '"'.code || c == '#'.code || c == '<'.code || c == '>'.code
     private fun specialQuerySet(c: Int) = querySet(c) || c == '\''.code
@@ -245,9 +246,9 @@ internal object Url {
         for (p in parts) numbers.add(parseIpv4Number(p) ?: return null)
         for (k in 0 until numbers.size - 1) if (numbers[k] > 255) return null
         val last = numbers.last()
-        if (last >= Math.pow(256.0, (5 - numbers.size).toDouble())) return null
+        if (last >= 256.0.pow((5 - numbers.size).toDouble())) return null
         var ipv4 = last
-        for (k in 0 until numbers.size - 1) ipv4 += numbers[k] * Math.pow(256.0, (3 - k).toDouble()).toLong()
+        for (k in 0 until numbers.size - 1) ipv4 += numbers[k] * 256.0.pow((3 - k).toDouble()).toLong()
         return ipv4
     }
 
@@ -295,9 +296,11 @@ internal object Url {
                     if (c(p) !in '0'.code..'9'.code) return null
                     while (c(p) in '0'.code..'9'.code) {
                         val number = c(p) - '0'.code
-                        if (ipv4Piece == -1) ipv4Piece = number
-                        else if (ipv4Piece == 0) return null
-                        else ipv4Piece = ipv4Piece * 10 + number
+                        ipv4Piece = when (ipv4Piece) {
+                            -1 -> number
+                            0 -> return null
+                            else -> ipv4Piece * 10 + number
+                        }
                         if (ipv4Piece > 255) return null
                         p++
                     }
@@ -413,7 +416,7 @@ internal object Url {
         var insideBrackets = false
         var passwordTokenSeen = false
         var pointer = 0
-        val EOF = -1
+        val eof = -1
         fun remainingStartsWith(s: String): Boolean {
             for (k in s.indices) {
                 val i = pointer + 1 + k
@@ -422,10 +425,10 @@ internal object Url {
             return true
         }
         while (true) {
-            val c = if (pointer < cps.size) cps[pointer] else EOF
+            val c = if (pointer < cps.size) cps[pointer] else eof
             when (state) {
                 State.SCHEME_START -> {
-                    if (c != EOF && isAsciiAlpha(c)) {
+                    if (c != eof && isAsciiAlpha(c)) {
                         buffer.append(c.toChar().lowercaseChar())
                         state = State.SCHEME
                     } else if (override == null) {
@@ -434,7 +437,7 @@ internal object Url {
                     } else return false
                 }
                 State.SCHEME -> {
-                    if (c != EOF && (isAsciiAlpha(c) || c in '0'.code..'9'.code || c == '+'.code || c == '-'.code || c == '.'.code)) {
+                    if (c != eof && (isAsciiAlpha(c) || c in '0'.code..'9'.code || c == '+'.code || c == '-'.code || c == '.'.code)) {
                         buffer.append(c.toChar().lowercaseChar())
                     } else if (c == ':'.code) {
                         val b = buffer.toString()
@@ -513,7 +516,7 @@ internal object Url {
                         } else if (c == '#'.code) {
                             url.fragment = ""
                             state = State.FRAGMENT
-                        } else if (c != EOF) {
+                        } else if (c != eof) {
                             url.query = null
                             url.shortenPath()
                             state = State.PATH
@@ -568,7 +571,7 @@ internal object Url {
                         url.username = username.toString()
                         url.password = password.toString()
                         buffer.setLength(0)
-                    } else if (c == EOF || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code)) {
+                    } else if (c == eof || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code)) {
                         if (atSignSeen && buffer.isEmpty()) return false
                         pointer -= buffer.codePointCount(0, buffer.length) + 1
                         buffer.setLength(0)
@@ -586,7 +589,7 @@ internal object Url {
                         url.host = host
                         buffer.setLength(0)
                         state = State.PORT
-                    } else if (c == EOF || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code)) {
+                    } else if (c == eof || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code)) {
                         pointer--
                         if (url.isSpecial && buffer.isEmpty()) return false
                         if (override != null && buffer.isEmpty() && (url.includesCredentials || url.port >= 0)) return false
@@ -603,7 +606,7 @@ internal object Url {
                 }
                 State.PORT -> {
                     if (c in '0'.code..'9'.code) buffer.appendCodePoint(c)
-                    else if (c == EOF || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code) || override != null) {
+                    else if (c == eof || c == '/'.code || c == '?'.code || c == '#'.code || (url.isSpecial && c == '\\'.code) || override != null) {
                         if (buffer.isNotEmpty()) {
                             var port = 0L
                             for (d in buffer) {
@@ -633,7 +636,7 @@ internal object Url {
                         } else if (c == '#'.code) {
                             url.fragment = ""
                             state = State.FRAGMENT
-                        } else if (c != EOF) {
+                        } else if (c != eof) {
                             url.query = null
                             if (!startsWithDriveLetter(cps, pointer)) url.shortenPath() else url.path = ArrayList()
                             state = State.PATH
@@ -657,7 +660,7 @@ internal object Url {
                     }
                 }
                 State.FILE_HOST -> {
-                    if (c == EOF || c == '/'.code || c == '\\'.code || c == '?'.code || c == '#'.code) {
+                    if (c == eof || c == '/'.code || c == '\\'.code || c == '?'.code || c == '#'.code) {
                         pointer--
                         if (override == null && isWindowsDriveLetter(buffer.toString())) {
                             // the buffer is kept for the path state
@@ -686,14 +689,14 @@ internal object Url {
                     } else if (override == null && c == '#'.code) {
                         url.fragment = ""
                         state = State.FRAGMENT
-                    } else if (c != EOF) {
+                    } else if (c != eof) {
                         state = State.PATH
                         if (c != '/'.code) pointer--
                     } else if (override != null && url.host == null) url.path.add("")
                 }
                 State.PATH -> {
                     val slash = c == '/'.code || (url.isSpecial && c == '\\'.code)
-                    if (c == EOF || slash || (override == null && (c == '?'.code || c == '#'.code))) {
+                    if (c == eof || slash || (override == null && (c == '?'.code || c == '#'.code))) {
                         val b = buffer.toString()
                         if (isDoubleDot(b)) {
                             url.shortenPath()
@@ -727,12 +730,12 @@ internal object Url {
                         state = State.FRAGMENT
                     } else if (c == ' '.code) {
                         // a space before a query or fragment is encoded, so that it survives their removal
-                        val next = if (pointer + 1 < cps.size) cps[pointer + 1] else EOF
+                        val next = if (pointer + 1 < cps.size) cps[pointer + 1] else eof
                         opaque.append(if (next == '?'.code || next == '#'.code) "%20" else " ")
-                    } else if (c != EOF) percentEncode(opaque, c, ::c0Control)
+                    } else if (c != eof) percentEncode(opaque, c, ::c0Control)
                 }
                 State.QUERY -> {
-                    if ((override == null && c == '#'.code) || c == EOF) {
+                    if ((override == null && c == '#'.code) || c == eof) {
                         val set: (Int) -> Boolean = if (url.isSpecial) ::specialQuerySet else ::querySet
                         url.query = (url.query ?: "") + percentEncodeString(buffer.toString(), set)
                         buffer.setLength(0)
@@ -740,9 +743,9 @@ internal object Url {
                             url.fragment = ""
                             state = State.FRAGMENT
                         }
-                    } else if (c != EOF) buffer.appendCodePoint(c)
+                    } else if (c != eof) buffer.appendCodePoint(c)
                 }
-                State.FRAGMENT -> if (c != EOF) percentEncode(fragment, c, ::fragmentSet)
+                State.FRAGMENT -> if (c != eof) percentEncode(fragment, c, ::fragmentSet)
             }
             // the end is where the pointer is after the state ran (a state may move it back from the end)
             if (pointer >= cps.size) break

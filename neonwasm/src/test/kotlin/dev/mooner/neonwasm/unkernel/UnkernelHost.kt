@@ -13,7 +13,6 @@ import dev.mooner.neonwasm.Op
 import dev.mooner.neonwasm.ValType
 import dev.mooner.neonwasm.WasmContext
 import dev.mooner.neonwasm.WasmFunction
-import dev.mooner.neonwasm.WasmImports
 import dev.mooner.neonwasm.WasmInstance
 import dev.mooner.neonwasm.WasmMemory
 import dev.mooner.neonwasm.WasmModule
@@ -28,6 +27,7 @@ import java.nio.file.Paths
 import java.security.SecureRandom
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.system.exitProcess
 
 /**
  * An experiment: a host for unkernel's kernel bundle (`unkernel.wasm`: Linux compiled to one wasm module, with the
@@ -519,7 +519,7 @@ class UnkernelHost(
             val table = table
             if (!guestJit || table == null) throw IllegalStateException("not enabled")
             if (!validSlot(table, slot)) throw IllegalStateException("bad slot $slot")
-            if (len <= 0 || len > MAX_BLOCK_MODULE || ptr < 0 || ptr + len > memory.bytes.size) throw IllegalStateException("bad module range $ptr+$len")
+            if (len !in 1..MAX_BLOCK_MODULE || ptr < 0 || ptr + len > memory.bytes.size) throw IllegalStateException("bad module range $ptr+$len")
             val bytes = memory.bytes.copyOfRange(ptr.toInt(), (ptr + len).toInt())
             guestJitDump?.let { java.io.File(it, "block-%05d.wasm".format(guestCompiled.get() + guestFailed.get())).writeBytes(bytes) }
             val m = WasmModule.decode(bytes)
@@ -1153,5 +1153,5 @@ fun main(argv: Array<String>) {
     log.printf("[host] jit: %d functions compiled, %d not %s; the tier's version of %d, not of %d %s; %d loops continued compiled%n",
         T2.baselines.get(), T2.baselinesFailed.get(), T2.baselineReasons, T2.compiledCount.get(), T2.failedCount.get(), T2.failureReasons,
         Jit.osrEntered.get())
-    System.exit(if (ended) host.exitCode else 124)
+    exitProcess(if (ended) host.exitCode else 124)
 }

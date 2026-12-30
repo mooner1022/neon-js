@@ -53,7 +53,7 @@ internal class IntlMV private constructor(@JvmField val kind: Int, @JvmField val
         }
         if (bits < 1 shl 14) return
         val digits = bits * 0.30103
-        dev.mooner.neonjs.runtime.Agent.current.get()?.chargeWork((digits * digits * 0.3).toLong())
+        Agent.current.get()?.chargeWork((digits * digits * 0.3).toLong())
     }
 
     /** The value handed to ICU. */

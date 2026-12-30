@@ -160,22 +160,21 @@ class SourceTextModule(realm: Realm, key: String, @JvmField val compiled: Compil
         for (ie in compiled.importEntries) {
             val m = imported(ie.request)
             val slot = compiled.scope.lookup(ie.localName)
-            if (ie.importName == ImportEntry.NAMESPACE) {
-                e.vars[slot] = Modules.namespaceOf(m)
-            } else if (ie.importName == ImportEntry.DEFERRED_NAMESPACE) {
-                e.vars[slot] = Modules.namespaceOf(m, deferred = true)
-            } else if (ie.importName == ImportEntry.MODULE_SOURCE) {
-                e.vars[slot] = m.getModuleSource()
-            } else {
-                val r = m.resolveExport(ie.importName)
-                if (r == null || r === AMBIGUOUS) {
-                    throw JSException.syntaxError(
-                        if (r == null) "The requested module '${requests[ie.request].specifier}' does not provide an export named '${ie.importName}'"
-                        else "The requested module '${requests[ie.request].specifier}' contains conflicting star exports for name '${ie.importName}'"
-                    )
+            when (ie.importName) {
+                ImportEntry.NAMESPACE -> e.vars[slot] = Modules.namespaceOf(m)
+                ImportEntry.DEFERRED_NAMESPACE -> e.vars[slot] = Modules.namespaceOf(m, deferred = true)
+                ImportEntry.MODULE_SOURCE -> e.vars[slot] = m.getModuleSource()
+                else -> {
+                    val r = m.resolveExport(ie.importName)
+                    if (r == null || r === AMBIGUOUS) {
+                        throw JSException.syntaxError(
+                            if (r == null) "The requested module '${requests[ie.request].specifier}' does not provide an export named '${ie.importName}'"
+                            else "The requested module '${requests[ie.request].specifier}' contains conflicting star exports for name '${ie.importName}'"
+                        )
+                    }
+                    r as ResolvedBinding
+                    e.vars[slot] = Modules.bindingValueOrRef(r)
                 }
-                r as ResolvedBinding
-                e.vars[slot] = Modules.bindingValueOrRef(r)
             }
         }
         // hoisted function declarations
@@ -350,15 +349,15 @@ object Modules {
     fun importRefLazy(r: ResolvedBinding): Any = if (r.module.env == null) r else importRef(r)
 
     /** Value (namespace / module source) or live reference for an import binding resolved to [r]. */
-    fun bindingValueOrRef(r: ResolvedBinding): Any? = when {
-        r.bindingName == null -> namespaceOf(r.module, r.deferred)
-        r.bindingName == ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
+    fun bindingValueOrRef(r: ResolvedBinding): Any? = when (r.bindingName) {
+        null -> namespaceOf(r.module, r.deferred)
+        ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
         else -> importRef(r)
     }
 
-    fun bindingValueOrRefLazy(r: ResolvedBinding): Any = when {
-        r.bindingName == null -> namespaceOf(r.module, r.deferred)
-        r.bindingName == ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
+    fun bindingValueOrRefLazy(r: ResolvedBinding): Any = when (r.bindingName) {
+        null -> namespaceOf(r.module, r.deferred)
+        ImportEntry.MODULE_SOURCE -> r.module.getModuleSource()
         else -> importRefLazy(r)
     }
 
@@ -410,7 +409,7 @@ object Modules {
         if (m.hasTLA) return false
         // deferred dependencies count too: evaluating m evaluates their asynchronous parts
         for (i in m.requests.indices) {
-            if (m.phaseOf(i) == dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) continue
+            if (m.phaseOf(i) == ModuleRequest.PHASE_SOURCE) continue
             if (!readyForSyncExecution(m.imported(i), seen)) return false
         }
         return true
@@ -607,7 +606,7 @@ object Modules {
                 val dep = loadOne(realm, loader, map, req, m.key)
                 m.loaded[i] = dep
                 // a source-phase import only needs the module itself, not its graph
-                if (req.phase != dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) stack.add(dep)
+                if (req.phase != ModuleRequest.PHASE_SOURCE) stack.add(dep)
             }
         }
     }
@@ -664,7 +663,7 @@ object Modules {
         index++
         stack.add(m)
         for (i in m.requests.indices) {
-            if (m.phaseOf(i) == dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE) continue
+            if (m.phaseOf(i) == ModuleRequest.PHASE_SOURCE) continue
             val r = m.imported(i)
             index = innerLink(r, stack, index)
             if (r.status == ModuleRecord.Status.LINKING) m.dfsAncestorIndex = minOf(m.dfsAncestorIndex, r.dfsAncestorIndex)
@@ -730,9 +729,9 @@ object Modules {
         stack.add(m)
         for (i in m.requests.indices) {
             val deps = when (m.phaseOf(i)) {
-                dev.mooner.neonjs.compiler.ModuleRequest.PHASE_SOURCE -> continue
+                ModuleRequest.PHASE_SOURCE -> continue
                 // deferred: only the asynchronous parts of its graph are evaluated now
-                dev.mooner.neonjs.compiler.ModuleRequest.PHASE_DEFER -> gatherAsyncDependencies(m.imported(i))
+                ModuleRequest.PHASE_DEFER -> gatherAsyncDependencies(m.imported(i))
                 else -> listOf(m.imported(i))
             }
             for (d in deps) {
@@ -791,7 +790,7 @@ object Modules {
         if (m.status == ModuleRecord.Status.EVALUATED) return
         m.asyncEvaluation = false
         m.status = ModuleRecord.Status.EVALUATED
-        m.topLevelCapability?.let { it.resolveWith(Undefined) }
+        m.topLevelCapability?.resolveWith(Undefined)
         val execList = ArrayList<ModuleRecord>()
         gatherAncestors(m, execList)
         execList.sortBy { it.asyncEvaluationOrder }
@@ -808,7 +807,7 @@ object Modules {
                 }
                 x.asyncEvaluation = false
                 x.status = ModuleRecord.Status.EVALUATED
-                x.topLevelCapability?.let { it.resolveWith(Undefined) }
+                x.topLevelCapability?.resolveWith(Undefined)
             }
         }
     }
@@ -820,7 +819,7 @@ object Modules {
         m.status = ModuleRecord.Status.EVALUATED
         m.asyncEvaluation = false
         // the module's own promise is rejected before those of its async parents (test262 rejection-order.js)
-        m.topLevelCapability?.let { it.rejectWith(error) }
+        m.topLevelCapability?.rejectWith(error)
         for (p in ArrayList(m.asyncParentModules)) asyncRejected(p, error)
     }
 

@@ -290,7 +290,7 @@ private fun missingClassBytes(name: String, superName: String, ok: String, bad: 
 }
 
 /** What names of the optimizing tier's classes start with; its baselines' go on with `base$` and a hash of their code. */
-private const val OPTIMIZED = $$"dev.mooner.neonjs.jit.T2$"
+private const val OPTIMIZED = "dev.mooner.neonjs.jit.T2$"
 
 private fun cacheDirectory(dir: File): String {
     dir.deleteRecursively()

@@ -112,7 +112,7 @@ class HostExceptionTest {
     }
 
     private companion object {
-        val PRELUDE = """
+        const val PRELUDE = """
             var log = [];
             function show(e) {
                 if (e instanceof SuppressedError) return 'suppressed(' + show(e.error) + ', ' + show(e.suppressed) + ')';
@@ -132,7 +132,7 @@ class HostExceptionTest {
         """
 
         /** One a line. */
-        val PROGRAMS = """
+        const val PROGRAMS = """
             // the Promise constructor
             say(new Promise(boom))
             say(new Promise(() => boom()))

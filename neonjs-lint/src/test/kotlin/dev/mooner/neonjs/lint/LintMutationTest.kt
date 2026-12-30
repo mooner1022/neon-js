@@ -128,9 +128,9 @@ class LintMutationTest {
             val subject = when (d.code) {
                 "sparse-array" -> covering(d) { it is ArrayLiteral }
                 "constant-condition" -> tree.visits.map { it.node }.firstNotNullOfOrNull { n ->
-                    when {
-                        n is IfStatement && n.test.start == d.start && n.test.end == d.end -> n.test
-                        n is ConditionalExpression && n.test.start == d.start && n.test.end == d.end -> n
+                    when (n) {
+                        is IfStatement if n.test.start == d.start && n.test.end == d.end -> n.test
+                        is ConditionalExpression if n.test.start == d.start && n.test.end == d.end -> n
                         else -> null
                     }
                 }

@@ -44,7 +44,7 @@ class RegExpLiteralsTest {
                     assertEquals("x|c", a.eval("RegExp.leftContext + '|' + RegExp.lastMatch").toString())
                     a.eval("RegExp.prototype.test = function (s) { return this.source + (this instanceof RegExp) }")
                     b.eval("RegExp.prototype.exec = function (s) { return s === 'z' ? {} : null }")
-                    assertEquals("[a-c]true ^[a-c]+\$true", a.eval("f('a')").toString())
+                    assertEquals($$"[a-c]true ^[a-c]+$true", a.eval("f('a')").toString())
                     assertEquals("false false", b.eval("f('a')").toString())
                     assertEquals("true true", b.eval("f('z')").toString())
                 }

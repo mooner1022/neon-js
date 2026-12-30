@@ -25,7 +25,7 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
      * Whether functions are compiled ([config]'s execution mode is not the interpreter's): calls then ask the JIT's
      * policy for a function's code (Interpreter.enter), and loops go on in it (WasmRt.osr).
      */
-    internal @JvmField val jit: Boolean
+    @JvmField internal val jit: Boolean
 
     init {
         MODE?.let { config.executionMode = it }
@@ -33,15 +33,15 @@ class WasmContext(@JvmField val config: VmConfig = defaultConfig()) {
     }
 
     /** The frames compiled code runs, by call depth: an activation's is its own until it returns (WasmRt.frame). */
-    internal @JvmField var frames = arrayOfNulls<WasmFrame>(64)
+    @JvmField internal var frames = arrayOfNulls<WasmFrame>(64)
 
     // the value stack all of this context's activations share: numbers' bits, and references in the slot beside them
-    internal @JvmField var stack = LongArray(1024)
-    internal @JvmField var refs = arrayOfNulls<Any>(1024)
+    @JvmField internal var stack = LongArray(1024)
+    @JvmField internal var refs = arrayOfNulls<Any>(1024)
     /** The first slot a call from the host may use (above the frames of the code that called the host). */
-    internal @JvmField var top = 0
+    @JvmField internal var top = 0
     /** Loop iterations left before the next interrupt check. */
-    internal @JvmField var loopBudget = LOOP_BUDGET
+    @JvmField internal var loopBudget = LOOP_BUDGET
 
     /**
      * Instantiates [module] (§4.5.4): imports resolved and matched ([WasmLinkException]), memories, tables and

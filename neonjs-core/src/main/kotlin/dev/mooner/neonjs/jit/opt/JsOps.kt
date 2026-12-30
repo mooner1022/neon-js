@@ -9,16 +9,12 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ALLOCATES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.ANYTHING
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ALWAYS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_CONTAINER
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ELEMENT
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.CHANGES_ENV
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_CONSTANT
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ENV_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_ARRAY_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NEVER
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_NUMERIC_ARITH
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_OBJECT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.HOIST_SLOT_LOAD
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.IN_PLACE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.LICM_BARRIER
@@ -27,7 +23,6 @@ import dev.mooner.neonjs.jit.opt.OpInfo.Companion.NUMERIC_PURE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.OBJECT_OPERANDS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.REMOVABLE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.SPECULATES
-import dev.mooner.neonjs.jit.opt.OpInfo.Companion.RUNS_CODE
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.THROWS
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.UNBOXES
 import dev.mooner.neonjs.jit.opt.OpInfo.Companion.WRITES_ELEMENT

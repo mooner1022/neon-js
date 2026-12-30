@@ -902,8 +902,8 @@ class SecurityTest {
         val access = HostAccess.builder(HostAccess.Level.ALL).allowLookup { true }.build()
         val p = SandboxPolicy.builder().exposeJavaGlobal(true).build()
         ctx(p, access).use { c ->
-            for (cls in listOf("dev.mooner.neonjs.NeonEngine", "dev.mooner.neonjs.NeonEngine${'$'}Builder", "dev.mooner.neonjs.HostAccess",
-                "dev.mooner.neonjs.SandboxPolicy${'$'}Builder", "dev.mooner.neonjs.interop.HostBridge", "dev.mooner.neonjs.jit.JvmCompiler")) {
+            for (cls in listOf("dev.mooner.neonjs.NeonEngine", $$"dev.mooner.neonjs.NeonEngine$Builder", "dev.mooner.neonjs.HostAccess",
+                $$"dev.mooner.neonjs.SandboxPolicy$Builder", "dev.mooner.neonjs.interop.HostBridge", "dev.mooner.neonjs.jit.JvmCompiler")) {
                 assertThrows<NeonException>(cls) { c.eval("Java.type('$cls')") }
             }
             // handed to JS by the host, engine objects are opaque: a context, and a value of another context

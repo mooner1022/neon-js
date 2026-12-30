@@ -5,6 +5,7 @@ import java.math.BigInteger
 import java.math.RoundingMode
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.ln
 import kotlin.math.nextUp
 import kotlin.math.round
 
@@ -45,7 +46,7 @@ object NumberConv {
             return
         }
         val b = CharArray(Decimals.MOST)
-        sb.append(b, 0, Decimals.write(v, b))
+        sb.appendRange(b, 0, Decimals.write(v, b))
     }
 
     private const val CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -172,10 +173,11 @@ object NumberConv {
         var v = 0L
         var point = -1
         for (i in from until n) {
-            val c = s[i]
-            if (c in '0'..'9') v = v * 10 + (c - '0')
-            else if (c == '.' && point < 0) point = i
-            else return Double.NaN
+            when (val c = s[i]) {
+                in '0'..'9' -> v = v * 10 + (c - '0')
+                '.' if point < 0 -> point = i
+                else -> return Double.NaN
+            }
         }
         val digits = n - from - (if (point >= 0) 1 else 0)
         if (digits == 0 || digits > 15) return Double.NaN
@@ -193,7 +195,7 @@ object NumberConv {
             var i = 0
             while (i < len) {
                 val c = str[i]
-                if (c < '0' || c > '9') break
+                if (c !in '0'..'9') break
                 v = v * 10 + (c - '0')
                 i++
             }
@@ -257,7 +259,7 @@ object NumberConv {
         if (len == 0) return 0.0
         if (len <= 10) return java.lang.Long.parseLong(s.subSequence(i, to).toString(), radix).toDouble()
         // with more digits than this, the number is at least radix^(len - 1) >= 2^1025: Infinity
-        val maxDigits = (1025 / (Math.log(radix.toDouble()) / Math.log(2.0))).toInt() + 2
+        val maxDigits = (1025 / (ln(radix.toDouble()) / ln(2.0))).toInt() + 2
         if (len > maxDigits) return Double.POSITIVE_INFINITY
         return BigInteger(s.subSequence(i, to).toString(), radix).toDouble()
     }
@@ -273,7 +275,7 @@ object NumberConv {
      * product falls on a half: 1.45 * 10 rounds to 14.5, but 1.45 is below 1.45 and gives "1.4".
      */
     private fun fixedFast(x: Double, f: Int): String? {
-        if (f < 0 || f > 15) return null
+        if (f !in 0..15) return null
         val a = abs(x)
         val scale = POW10[f]
         val p = a * scale

@@ -130,8 +130,8 @@ internal class WasmBuilder(private val unit: WasmUnit, speculate: Boolean) :
             end()
             // the comparison the test is the result of, tested in its place
             val fused = c is Inst && fusable(c.op)
-            val inputs = if (fused) (c as Inst).inputs.clone() else arrayOf(c)
-            add(cur, Inst(Ir.BRANCH, inputs, if (fused) (c as Inst).op else 0, if (whereZero) 1 else 0, 0, pc, stmt)).targets = listOf(taken, next)
+            val inputs = if (fused) c.inputs.clone() else arrayOf(c)
+            add(cur, Inst(Ir.BRANCH, inputs, if (fused) c.op else 0, if (whereZero) 1 else 0, 0, pc, stmt)).targets = listOf(taken, next)
             return true
         }
 

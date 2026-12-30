@@ -40,7 +40,7 @@ object T2 {
      * that would run in the JVM's bytecode interpreter, far slower than the baseline's compiled code: the block keeps
      * its baseline.
      */
-    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", dev.mooner.neonjs.jit.CodeDefiner.HOTSPOT_MAX)
+    @JvmField val MAX_CODE: Int = Integer.getInteger("neonjs.jit.t2MaxCode", CodeDefiner.HOTSPOT_MAX)
 
     /** Whether `-Dneonjs.jit.t2MaxCode` set [MAX_CODE]: then it alone decides, not the definer (CodeDefiner.compilesMethod). */
     private val MAX_CODE_SET = System.getProperty("neonjs.jit.t2MaxCode") != null
@@ -426,7 +426,7 @@ object T2 {
             val later = SPLIT && !g.dialect.wholeIfCompiled
             var past = size > MAX_CODE && (later || !whole())
             val roomy = ROOMY in 1 until MAX_CODE && !baseline && g.dialect.callsSmall && definer.clipsInlining()
-            var crowded = SPLIT && SPLIT_STRESS == 0 && !past && roomy && size > ROOMY && g.blocks.any { it.loopHeader }
+            val crowded = SPLIT && SPLIT_STRESS == 0 && !past && roomy && size > ROOMY && g.blocks.any { it.loopHeader }
             if (crowded && direct && (g.direct >= 0 || g.method != null)) {
                 direct = false
                 size = generate()
@@ -500,7 +500,7 @@ object T2 {
     }
 
     private const val BASELINE_HASH = "0000000000000000"
-    private const val BASELINE_NAME = "dev/mooner/neonjs/jit/T2\$base\$" + BASELINE_HASH
+    private const val BASELINE_NAME = $$"dev/mooner/neonjs/jit/T2$base$$$BASELINE_HASH"
 
     /** Baseline classes by name (a hash of their code), per definer, weakly: a class goes when no block's code uses it. */
     private val baselineClasses = java.util.WeakHashMap<CodeDefiner, ConcurrentHashMap<String, java.lang.ref.WeakReference<Class<*>>>>()
@@ -613,8 +613,7 @@ object T2 {
         val cb = code.block
         fun run() {
             if (cb.compiled !== code) return
-            val c = compile(cb, definer) as T2Code?
-            if (c == null) return code.giveWay()
+            val c = compile(cb, definer) as T2Code? ?: return code.giveWay()
             code.atLoops?.let { if (!it.reverted) c.atLoops = it }
             if (Jit.replace(cb, code, c)) forLoops.incrementAndGet()
         }

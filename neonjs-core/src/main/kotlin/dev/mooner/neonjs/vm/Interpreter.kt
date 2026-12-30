@@ -474,7 +474,7 @@ object Interpreter {
     /** Notes the call of [fn], no closure, at [pc] in [cb]; what is left of [work] ([recordIntrinsic]). */
     private fun recordOther(cb: CodeBlock, pc: Int, fn: Any?, thisV: Any?, args: Array<Any?>, work: Int): Int {
         if (fn is NativeFunction) return if (fn.intrinsic != 0) recordIntrinsic(cb, pc, fn.intrinsic, thisV, args, work) else work
-        if (fn is dev.mooner.neonjs.runtime.BoundFunction) {
+        if (fn is BoundFunction) {
             val all = cb.callFeedback ?: arrayOfNulls<CallFeedback>(cb.code.size).also { cb.callFeedback = it }
             (all[pc] ?: CallFeedback().also { all[pc] = it }).recordBound(fn)
         }
@@ -617,8 +617,11 @@ object Interpreter {
                         Op.GET_PROP -> {
                             val o = s[sp - 1]
                             val site = k[code[pc++]] as PropSite
-                            s[sp - 1] = if (o is JSObject) PropCache.get(o, site)
-                            else if (o is CharSequence) PropCache.getString(realm, o, site) else Rt.getPrimitiveProp(realm, o, site)
+                            s[sp - 1] = when (o) {
+                                is JSObject -> PropCache.get(o, site)
+                                is CharSequence -> PropCache.getString(realm, o, site)
+                                else -> Rt.getPrimitiveProp(realm, o, site)
+                            }
                             prof?.record(opStart, s[sp - 1])
                         }
                         Op.PUT_PROP -> {
@@ -984,7 +987,7 @@ object Interpreter {
                 pc = f.pc
                 sp = f.sp
                 val e = f.ext
-                if (e != null && e.pendingThrow != null) {
+                if (e?.pendingThrow != null) {
                     pendingThrow = e.pendingThrow
                     e.pendingThrow = null
                     opStart = e.throwPc

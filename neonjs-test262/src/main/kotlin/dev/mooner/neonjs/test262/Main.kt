@@ -73,7 +73,7 @@ fun main(args: Array<String>) {
             val res = try {
                 if (parseOnly) runParseOnly(f, rel) else runExec(exec, f, rel)
             } catch (t: Throwable) {
-                Result(rel, false, false, "runner crash: $t")
+                Result(rel, passed = false, skipped = false, "runner crash: $t")
             }
             results[rel] = res
             val n = done.incrementAndGet()
@@ -136,8 +136,8 @@ val skippedFeatures = setOf(
 fun runParseOnly(f: File, rel: String): Result {
     val src = f.readText()
     val meta = TestMeta.parse(src)
-    meta.features.firstOrNull { it in skippedFeatures }?.let { return Result(rel, false, true, "feature $it") }
-    if ((!includeIntl && rel.startsWith("intl402/")) || (!includeStaging && rel.startsWith("staging/"))) return Result(rel, false, true, "intl/staging")
+    meta.features.firstOrNull { it in skippedFeatures }?.let { return Result(rel, passed = false, skipped = true, "feature $it") }
+    if ((!includeIntl && rel.startsWith("intl402/")) || (!includeStaging && rel.startsWith("staging/"))) return Result(rel, passed = false, skipped = true, "intl/staging")
     val expectParseError = meta.negativePhase == "parse"
     val modes = when {
         meta.isModule -> listOf("module")
@@ -158,22 +158,22 @@ fun runParseOnly(f: File, rel: String): Result {
             e
         }
         if (expectParseError) {
-            if (err == null) return Result(rel, false, false, "[$m] expected SyntaxError, parsed OK")
-            if (err !is JSSyntaxError) return Result(rel, false, false, "[$m] expected SyntaxError, got $err")
+            if (err == null) return Result(rel, passed = false, skipped = false, "[$m] expected SyntaxError, parsed OK")
+            if (err !is JSSyntaxError) return Result(rel, passed = false, skipped = false, "[$m] expected SyntaxError, got $err")
         } else if (err != null) {
-            return Result(rel, false, false, "[$m] ${err.javaClass.simpleName}: ${err.message}")
+            return Result(rel, passed = false, skipped = false, "[$m] ${err.javaClass.simpleName}: ${err.message}")
         }
     }
-    return Result(rel, true, false, null)
+    return Result(rel, passed = true, skipped = false, null)
 }
 
 fun runExec(exec: Exec, f: File, rel: String): Result {
     val src = f.readText()
     val meta = TestMeta.parse(src)
-    meta.features.firstOrNull { it in skippedFeatures }?.let { return Result(rel, false, true, "feature $it") }
+    meta.features.firstOrNull { it in skippedFeatures }?.let { return Result(rel, passed = false, skipped = true, "feature $it") }
     // every agent of this host can block (Atomics.wait), so [[CanBlock]] is true
-    if ("CanBlockIsFalse" in meta.flags) return Result(rel, false, true, "flag CanBlockIsFalse")
-    if ((!includeIntl && rel.startsWith("intl402/")) || (!includeStaging && rel.startsWith("staging/"))) return Result(rel, false, true, "intl/staging")
+    if ("CanBlockIsFalse" in meta.flags) return Result(rel, passed = false, skipped = true, "flag CanBlockIsFalse")
+    if ((!includeIntl && rel.startsWith("intl402/")) || (!includeStaging && rel.startsWith("staging/"))) return Result(rel, passed = false, skipped = true, "intl/staging")
     val modes = when {
         meta.isModule -> listOf(false)
         meta.onlyStrict -> listOf(true)
@@ -186,9 +186,9 @@ fun runExec(exec: Exec, f: File, rel: String): Result {
         } catch (t: Throwable) {
             Exec.Outcome(false, "runner exception: ${Exec.describe(t)}")
         }
-        if (!o.ok) return Result(rel, false, false, "[${if (strict) "strict" else "sloppy"}] ${o.message}")
+        if (!o.ok) return Result(rel, passed = false, skipped = false, "[${if (strict) "strict" else "sloppy"}] ${o.message}")
     }
-    return Result(rel, true, false, null)
+    return Result(rel, passed = true, skipped = false, null)
 }
 
 /** Prints the summary (and writes failures to [outFile]); returns the paths of the failed tests. */
