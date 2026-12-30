@@ -44,6 +44,11 @@ translation has any more: clearing them (`clearInternTable`) breaks every transl
 another library in the process that uses dx. Translations without the optimizer share nothing else that changes, so the
 JIT's threads make them at the same time.
 
+Loading the classes is another matter: before Android 10, threads that load the first classes of dex files at the same
+time can stop for good, together with the garbage collector (`ClassLinker::RegisterDexFile` of ART; seen on API 26 with
+Test262). There, `DexCodeDefiner` loads one class at a time. What it cannot rule out is a thread of the app that loads a
+dex file, or calls a `java.lang.reflect.Proxy`, at that very moment.
+
 Beyond that, dx is frozen: the current path can only reject classes after
 conversion (read `insns_size` of the `code_item`s in the dex just produced and fail that class, so the function stays
 in NeonJS's interpreter). A direct backend knows the size while emitting and can stop early.

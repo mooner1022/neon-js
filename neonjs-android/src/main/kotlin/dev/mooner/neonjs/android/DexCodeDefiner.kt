@@ -45,7 +45,7 @@ class DexCodeDefiner internal constructor(
     /** In memory, with a [cacheDir] too: files of it would pile up there, launch after launch, and never be read. */
     override fun defineOnce(name: String, bytes: ByteArray, parent: ClassLoader): Class<*> =
         if (cacheDir == null || !loaders.hasInMemory) define(name, bytes, parent)
-        else loaders.inMemory(dexOf(listOf(GeneratedClass(name, bytes))), parent)!!.loadClass(name)
+        else load(loaders.inMemory(dexOf(listOf(GeneratedClass(name, bytes))), parent)!!, name)
 
     /**
      * Whether ART compiles [method]: by the dex code [converter] makes of it, which must stay within ART's limit (10,000
@@ -89,7 +89,7 @@ class DexCodeDefiner internal constructor(
         if (dir == null) {
             val dex = dexOf(classes)
             val loader = loaders.inMemory(dex, parent) ?: throw UnsupportedOperationException("no in-memory dex class loader: DexCodeDefiner needs a cacheDir")
-            return classes.map { loader.loadClass(it.name) }
+            return classes.map { load(loader, it.name) }
         }
         val keys = classes.map { cacheKey(it.bytes) }
         val result = arrayOfNulls<Class<*>>(classes.size)
@@ -97,7 +97,7 @@ class DexCodeDefiner internal constructor(
         for (i in classes.indices) {
             val file = cachedDex(dir, keys[i])
             result[i] = if (file == null) null else try {
-                loaderFor(file, parent, null).loadClass(classes[i].name)
+                load(loaderFor(file, parent, null), classes[i].name)
             } catch (_: ClassNotFoundException) {
                 null // stale index entry: convert again
             }
@@ -108,10 +108,20 @@ class DexCodeDefiner internal constructor(
             val file = store(dir, dex, missing.map { keys[it] })
             val loader = if (file != null) loaderFor(file, parent, dex)
             else loaders.inMemory(dex, parent) ?: throw java.io.IOException("cannot store dex file in $dir")
-            for (i in missing) result[i] = loader.loadClass(classes[i].name)
+            for (i in missing) result[i] = load(loader, classes[i].name)
         }
         return result.map { it!! }
     }
+
+    /**
+     * Class [name] of [loader]. The first class of a dex file has ART register the file, and before Android 10 threads that
+     * do so at once can stop for good: one holds ART's lock of dex files and waits for the garbage collector to let it read
+     * weak references, the collector waits for every thread to reach a checkpoint, and the others, waiting for the lock,
+     * never do. (Android 10 keeps the collector out of it: ClassLinker::RegisterDexFile.) A thread that waits for a
+     * monitor of its own does not keep the collector waiting.
+     */
+    private fun load(loader: ClassLoader, name: String): Class<*> =
+        if (loaders.registersAtOnce) loader.loadClass(name) else synchronized(REGISTERING) { loader.loadClass(name) }
 
     /** The dex file the index of [dir] names for class file key [key], if it is there. */
     private fun cachedDex(dir: File, key: String): File? {
@@ -175,6 +185,9 @@ class DexCodeDefiner internal constructor(
     internal companion object {
         private val ENGINE_LOADER: ClassLoader? = CodeDefiner::class.java.classLoader
 
+        /** Held while a class is loaded where threads must not at once ([load]), by all definers: ART's lock is one, too. */
+        private val REGISTERING = Any()
+
         /** ART's largest method its compilers take, in dex code units (`--huge-method-max`). */
         const val ART_HUGE_METHOD = 10_000
     }
@@ -184,6 +197,9 @@ class DexCodeDefiner internal constructor(
 internal interface DexLoaders {
     val hasInMemory: Boolean
     val hasFile: Boolean
+
+    /** Whether threads may load the first classes of dex files at the same time ([DexCodeDefiner.load]). */
+    val registersAtOnce: Boolean get() = true
 
     /** A loader over dex file contents [dex], or null without in-memory loading (below API 26). */
     fun inMemory(dex: ByteArray, parent: ClassLoader): ClassLoader?
@@ -207,6 +223,12 @@ internal interface DexLoaders {
 
             override val hasInMemory get() = IN_MEMORY != null
             override val hasFile get() = DEX_FILE != null
+
+            override val registersAtOnce: Boolean = try {
+                Class.forName($$"android.os.Build$VERSION").getField("SDK_INT").getInt(null) >= 29
+            } catch (_: Throwable) {
+                true // not Android
+            }
 
             override fun inMemory(dex: ByteArray, parent: ClassLoader): ClassLoader? =
                 IN_MEMORY?.newInstance(ByteBuffer.wrap(dex), parent) as ClassLoader?
