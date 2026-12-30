@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.2.0        </div>
+0.3.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -107,7 +107,7 @@
   <div class="breadcrumbs"><a href="../../../index.html">neonjs-core</a><span class="delimiter">/</span><a href="../index.html">dev.mooner.neonjs.runtime</a><span class="delimiter">/</span><span class="current">Shape</span></div>
   <div class="cover ">
     <h1 class="cover"><span><span>Shape</span></span></h1>
-    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Shape</a></div><p class="paragraph">Structure token of a <a href="../-property-map/index.html">PropertyMap</a>, used by property inline caches.</p><p class="paragraph">Invariant relied upon by the caches: two maps carrying the same <i>cacheable</i> shape have the same keys in the same slots with the same attribute flags, and their owners have the same prototype and the same Java class. This holds because</p><ul><li><p class="paragraph">shared shapes form a transition tree whose root is specific to one (prototype object, owner class) pair, and a     map only moves along tree edges when a property is appended;</p></li><li><p class="paragraph">every other structural change (delete, attribute change, prototype change of a non-replayable map, slot     compaction) gives the map a fresh <a href="-companion/unique.html">unique</a> shape that no other map ever carries.</p></li></ul><p class="paragraph">Transition trees are per prototype object, so they are only touched by the agent that owns that object (contexts are single-threaded) and never shared between contexts; they die with their prototype.</p><p class="paragraph">Objects with overridden <code class="lang-kotlin">[[Get]]</code>/<code class="lang-kotlin">[[Set]]</code>/<code class="lang-kotlin">[[HasProperty]]</code> (proxies, host objects, namespaces...) carry <a href="-companion/-u-n-c-a-c-h-e-a-b-l-e.html">UNCACHEABLE</a>.</p></div></div>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">Shape</a></div><p class="paragraph">Structure token of a <a href="../-property-map/index.html">PropertyMap</a>, used by property inline caches.</p><p class="paragraph">Invariant relied upon by the caches: two maps carrying the same <i>cacheable</i> shape have the same keys in the same slots with the same attribute flags, and their owners have the same prototype and the same Java class. This holds because</p><ul><li><p class="paragraph">shared shapes form a transition tree whose root is specific to one (prototype object, owner class) pair, and a     map only moves along tree edges when a property is appended;</p></li><li><p class="paragraph">every other structural change (delete, attribute change, prototype change of a non-replayable map, slot     compaction) gives the map a fresh <a href="-companion/unique.html">unique</a> shape that no other map ever carries.</p></li></ul><p class="paragraph">Transition trees are per prototype object, so they are only touched by the agent that owns that object (contexts are single-threaded) and never shared between contexts; they die with their prototype.</p><p class="paragraph">Objects with overridden <code class="lang-kotlin">[[Get]]</code>/<code class="lang-kotlin">[[Set]]</code>/<code class="lang-kotlin">[[HasProperty]]</code> (proxies, host objects, namespaces...) carry <a href="-companion/-u-n-c-a-c-h-e-a-b-l-e.html">UNCACHEABLE</a>, their maps an <a href="-companion/uncacheable.html">uncacheable</a> shape.</p></div></div>
   </div>
   <div class="tabbedcontent">
     <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
@@ -139,7 +139,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="-tree/index.html">Tree</a></div><div class="brief "><p class="paragraph">Number of shapes in a tree.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="-tree/index.html">Tree</a></div><div class="brief "><p class="paragraph">Number of shapes in a tree (a layout copied counts as some, by its size).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -158,7 +158,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">val </span><a href="attrs.html">attrs</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Attribute flags of <span data-unresolved-link="dev.mooner.neonjs.runtime/Shape//#kotlin.Any?#kotlin.Int#kotlin.Int#dev.mooner.neonjs.runtime.Shape.Tree?#java.lang.Class[*]?#kotlin.Boolean/PointingToCallableParameters(0)/">key</span>.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">val </span><a href="attrs.html">attrs</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Attribute flags of <span data-unresolved-link="dev.mooner.neonjs.runtime/Shape//#kotlin.Any?#kotlin.Int#kotlin.Int#dev.mooner.neonjs.runtime.Shape.Tree?#java.lang.Class[*]?#kotlin.Boolean#dev.mooner.neonjs.runtime.Layout?#kotlin.Boolean/PointingToCallableParameters(0)/">key</span>.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -188,7 +188,52 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="enum-cache.html">enumCache</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The enumerable keys of the objects of this (shared) shape: an EnumCache.Entry, EnumCache.NONE, or null until asked.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="enum-cache.html">enumCache</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The enumerable keys of the objects of this (cacheable) shape: an EnumCache.Entry, or null until asked (EnumCache).</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1021881424%2FProperties%2F-941727813" anchor-label="frozen" id="-1021881424%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="frozen.html"><span><span>frozen</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1021881424%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="frozen.html">frozen</a><span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The shape of this (shared) shape's objects once frozen (PropertyMap.freeze), or null until one was.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1016683812%2FProperties%2F-941727813" anchor-label="hasIndexKeys" id="1016683812%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="has-index-keys.html"><span>has</span><wbr></wbr><span>Index</span><wbr></wbr><span><span>Keys</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1016683812%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">val </span><a href="has-index-keys.html">hasIndexKeys</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether an array index (an Int, or a string past the ints) is among the keys of a shared shape.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1302490395%2FProperties%2F-941727813" anchor-label="iterResult" id="1302490395%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="iter-result.html"><span>iter</span><wbr></wbr><span><span>Result</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1302490395%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="iter-result.html">iterResult</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether it is that of the results iterators give, <code class="lang-kotlin">value</code> and <code class="lang-kotlin">done</code> alone (Iteration.createIterResult; a program's literal, too).</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -218,7 +263,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="layout.html">layout</a><span class="token operator">: </span><a href="../-property-map/-layout/index.html">PropertyMap.Layout</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">For a shared shape of at most <a href="../-property-map/-companion/-m-a-x_-l-a-y-o-u-t.html">PropertyMap.MAX_LAYOUT</a> slots: the keys, attributes and hashes every map with this shape has, which maps grown along transitions share (PropertyMap.addShared), made by the first.</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">val </span><a href="layout.html">layout</a><span class="token operator">: </span><a href="../-layout/index.html">Layout</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The entries of the maps that have this shape: the first <span data-unresolved-link="dev.mooner.neonjs.runtime/Shape//#kotlin.Any?#kotlin.Int#kotlin.Int#dev.mooner.neonjs.runtime.Shape.Tree?#java.lang.Class[*]?#kotlin.Boolean#dev.mooner.neonjs.runtime.Layout?#kotlin.Boolean/PointingToCallableParameters(2)/">size</span> of a shared shape's (see <a href="../-layout/index.html">Layout</a>), all of another's, which has one map. (Null for <a href="-companion/-u-n-c-a-c-h-e-a-b-l-e.html">UNCACHEABLE</a> alone, which no map has.) Only the thread that runs the context reads it.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -268,6 +313,21 @@
               </div>
             </div>
           </div>
+<a data-name="1887004891%2FProperties%2F-941727813" anchor-label="watch" id="1887004891%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="watch.html"><span><span>watch</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1887004891%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="watch.html">watch</a><span class="token operator">: </span><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/WeakReference.html">WeakReference</a><span class="token operator">&lt;</span><a href="../-j-s-object/index.html">JSObject</a><span class="token operator">&gt;</span><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The Array.prototype to be told of changes of the object that has this (unique) shape (<a href="../-property-map/watch.html">PropertyMap.watch</a>); weak, since code holds shapes.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
       <div data-togglable="FUNCTION">
@@ -282,7 +342,82 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="append.html"><span class="token function">append</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token punctuation">, </span></span><span class="parameter ">attrs<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">Shape</a></div><div class="brief "><p class="paragraph">Shape after appending <a href="append.html">key</a> with <a href="append.html">attrs</a>, or a unique shape if the tree is full or the map is too large (the map then continues in dictionary mode).</p></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="append.html"><span class="token function">append</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token punctuation">, </span></span><span class="parameter ">attrs<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Shape after appending <a href="append.html">key</a> with <a href="append.html">attrs</a>, or null where the map is to have a shape of its own: the tree is full, or the map too large.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2049394621%2FFunctions%2F-941727813" anchor-label="appendAll" id="2049394621%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="append-all.html"><span>append</span><wbr></wbr><span><span>All</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2049394621%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="append-all.html"><span class="token function">appendAll</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">keys<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-array/index.html">Array</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">attrs<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>Attr.ALL</span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph"><a href="append-all.html">appendAll</a> with every key's attributes <a href="append-all.html">attrs</a>.</p></div><div class="symbol monospace"><span class="token keyword">fun </span><a href="append-all.html"><span class="token function">appendAll</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">keys<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-array/index.html">Array</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">attrs<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int-array/index.html">IntArray</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The shape after appending <a href="append-all.html">keys</a> (distinct) in order, key i with attributes <code class="lang-kotlin">attrs[i]</code>; null as <a href="append.html">append</a>'s.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1273022043%2FFunctions%2F-941727813" anchor-label="appended" id="-1273022043%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="appended.html"><span><span>appended</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1273022043%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="appended.html"><span class="token function">appended</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token punctuation">, </span></span><span class="parameter ">attrs<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">The shape <a href="append.html">append</a> gave for <a href="appended.html">key</a> with <a href="appended.html">attrs</a> before; null where it was not asked yet. Changes nothing, and may be called by any thread (a compiler's): it may miss what the thread that runs the context adds meanwhile.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1293837724%2FFunctions%2F-941727813" anchor-label="found" id="-1293837724%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="found.html"><span><span>found</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1293837724%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="found.html"><span class="token function">found</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">site<span class="token operator">: </span><a href="../-prop-site/index.html">PropSite</a><span class="token punctuation">, </span></span><span class="parameter ">put<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../-prop-i-c/index.html">PropIC</a><span class="token operator">?</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1220109152%2FFunctions%2F-941727813" anchor-label="isUnder" id="1220109152%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-under.html"><span>is</span><wbr></wbr><span><span>Under</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1220109152%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="is-under.html"><span class="token function">isUnder</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">root<span class="token operator">: </span><a href="index.html">Shape</a><span class="token operator">?</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether this shape is of the tree of <a href="is-under.html">root</a> (an empty shape; null has none): what is made of a shape kept from another object holds for one whose empty shape is <a href="is-under.html">root</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="52142384%2FFunctions%2F-941727813" anchor-label="keep" id="52142384%2FFunctions%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="keep.html"><span><span>keep</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="52142384%2FFunctions%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="keep.html"><span class="token function">keep</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">e<span class="token operator">: </span><a href="../-prop-i-c/index.html">PropIC</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph"><a href="keep.html">e</a> is in <a href="found.html">found</a> from here on, in place of what was there where the table is not to grow.</p></div></div></div>
                 </div>
               </div>
             </div>

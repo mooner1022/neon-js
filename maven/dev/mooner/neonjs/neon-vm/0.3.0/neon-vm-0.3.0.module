@@ -1,0 +1,137 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "dev.mooner.neonjs",
+    "module": "neon-vm",
+    "version": "0.3.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.8.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "apiElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-api",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.ow2.asm",
+          "module": "asm",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.ow2.asm",
+          "module": "asm-tree",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neon-vm-0.3.0.jar",
+          "url": "neon-vm-0.3.0.jar",
+          "size": 442822,
+          "sha512": "0b482d50f7e5e0db3079c67d5b4af66c1a1065baaa5d6f4dc3b711264346b4a6e9018698c80c509ffa662d6bfeba33ac6011c435e0a831e9c7226187c2c566c0",
+          "sha256": "349629188f089eea5613f6469156d21905805eb3e127a8b444e3baf1c823db45",
+          "sha1": "d5b460ef0bf384c75d824d908430c31bd80f064f",
+          "md5": "b49089eadf7f1fc17dfa826f9dff7c1d"
+        }
+      ]
+    },
+    {
+      "name": "runtimeElements",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.jvm.environment": "standard-jvm",
+        "org.gradle.jvm.version": 21,
+        "org.gradle.libraryelements": "jar",
+        "org.gradle.usage": "java-runtime",
+        "org.jetbrains.kotlin.platform.type": "jvm"
+      },
+      "dependencies": [
+        {
+          "group": "org.ow2.asm",
+          "module": "asm-analysis",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.ow2.asm",
+          "module": "asm",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.ow2.asm",
+          "module": "asm-tree",
+          "version": {
+            "requires": "9.9.1"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.4.20"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "neon-vm-0.3.0.jar",
+          "url": "neon-vm-0.3.0.jar",
+          "size": 442822,
+          "sha512": "0b482d50f7e5e0db3079c67d5b4af66c1a1065baaa5d6f4dc3b711264346b4a6e9018698c80c509ffa662d6bfeba33ac6011c435e0a831e9c7226187c2c566c0",
+          "sha256": "349629188f089eea5613f6469156d21905805eb3e127a8b444e3baf1c823db45",
+          "sha1": "d5b460ef0bf384c75d824d908430c31bd80f064f",
+          "md5": "b49089eadf7f1fc17dfa826f9dff7c1d"
+        }
+      ]
+    },
+    {
+      "name": "sourcesElements",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "neon-vm-0.3.0-sources.jar",
+          "url": "neon-vm-0.3.0-sources.jar",
+          "size": 159568,
+          "sha512": "8e9f667713f5349b334f3e1a63c7cccd15fe7e9d0d973d6cf70494398fcebec1bc72d5742488e0e0cbe61f377d056a751d81bfe4ec449b9b9cd2053f8bc50a05",
+          "sha256": "c6f1f6414ea96a7ecfd80acc9c970416305ad25f8cd3419bd5f5e62c71cb7196",
+          "sha1": "b135330e8900de5ad3829f16b654ba5444441575",
+          "md5": "1a14c30274a0e4263ed8c2f1c113f3d8"
+        }
+      ]
+    }
+  ]
+}

@@ -43,7 +43,7 @@
         </button>
         <div class="navigation-controls--break ui-kit_mobile-only"></div>
         <div class="library-version" id="library-version">
-0.2.0        </div>
+0.3.0        </div>
         <div class="navigation-controls">
         <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
                 <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
@@ -143,7 +143,7 @@
                   </span></span></div>
               <div>
                 <div class="title">
-                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="agent.html">agent</a><span class="token operator">: </span><a href="../index.html">Agent</a><span class="token operator">?</span></div></div></div>
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="agent.html">agent</a><span class="token operator">: </span><a href="../index.html">Agent</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">While it is set, the state is also in <span data-unresolved-link="dev.mooner.neonjs.runtime/Agent.Companion/running/#/PointingToDeclaration/">running</span>, where <a href="../-companion/thread-state.html">threadState</a> finds it without the thread-local.</p></div></div></div>
                 </div>
               </div>
             </div>
@@ -189,6 +189,21 @@
               <div>
                 <div class="title">
                   <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">var </span><a href="depth-limit.html">depthLimit</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">The calls this thread's stack is taken to hold above where a context is entered: no limit until its stack ran out under one, then half the depth it ran out at (<span data-unresolved-link="dev.mooner.neonjs.runtime/VmAgent.Companion/fitDepth/#kotlin.Int#kotlin.Int/PointingToDeclaration/">VmAgent.fitDepth</span>), and less again each time it runs out under that. A thread's stack is as large as whoever made the thread asked, which nothing tells; a configured call depth it cannot hold otherwise made every deep recursion there end the evaluation, where a larger stack ends it with a RangeError.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1860068739%2FProperties%2F-941727813" anchor-label="thread" id="1860068739%2FProperties%2F-941727813" data-filterable-set=":neonjs-core/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":neonjs-core/main" data-filterable-set=":neonjs-core/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="thread.html"><span><span>thread</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1860068739%2FProperties%2F-941727813"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":neonjs-core/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-jvm-field/index.html"><span class="token annotation builtin">JvmField</span></a></div></div><span class="token keyword">val </span><a href="thread.html">thread</a><span class="token operator">: </span><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html">Thread</a></div><div class="brief "><p class="paragraph">The thread this is the state of: what <a href="../-companion/thread-state.html">threadState</a> compares, final for the threads that read it unordered.</p></div></div></div>
                 </div>
               </div>
             </div>
